@@ -692,8 +692,11 @@ fn emit(main: (&str, &str), embeds: &[(String, String)], lib: &[(&str, &str)], n
 /// The prebuilt s3-core library next to a binary of this workspace (the server, a test):
 /// the rlib and the folder of its dependencies, when both are there.
 pub fn rlib_near(exe: &std::path::Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-    let mut dir = exe.parent()?.to_path_buf();
-    for _ in 0..3 {
+    let parent = exe.parent()?;
+    // Cargo also places tests in <profile>/build/s3-core/<hash>/out/.
+    let nested = parent.ends_with("out")
+        && parent.ancestors().nth(2).is_some_and(|p| p.ends_with("build/s3-core"));
+    for dir in parent.ancestors().take(if nested { 5 } else { 3 }) {
         // the newest deps/libs3_core-<hash>.rlib with its .rmeta beside it: a cargo that leaves
         // metadata stubs in rlibs keeps the metadata there; else target/<profile>/libs3_core.rlib
         let deps = dir.join("deps");
@@ -718,7 +721,6 @@ pub fn rlib_near(exe: &std::path::Path) -> Option<(std::path::PathBuf, std::path
         if top.is_file() {
             return Some((top, deps));
         }
-        dir = dir.parent()?.to_path_buf();
     }
     None
 }
