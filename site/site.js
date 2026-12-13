@@ -86,9 +86,46 @@
     rt.setArgv(argv)
     let st
     try { st = rt.runText(src, 50e6) } catch (e) { st = { error: String(e && e.message || e) } }
-    return { out, st }
+    // the pictures >px wrote, and the canvas as the run left it when it wrote none
+    const pics = rt.pictures.slice()
+    if (!pics.length && rt.canvas) pics.push({ path: 'canvas', w: rt.canvas.w, h: rt.canvas.h, px: rt.canvas.px })
+    return { out, st, pics }
+  }
+  // a picture drawn at the largest whole zoom that fits the column, pixels kept square and sharp
+  function picture(p) {
+    const fig = document.createElement('figure')
+    fig.className = 'pic'
+    const cv = document.createElement('canvas')
+    cv.width = p.w; cv.height = p.h
+    const g = cv.getContext('2d'), im = g.createImageData(p.w, p.h)
+    for (let i = 0; i < p.w * p.h; i++) { im.data[i * 4] = p.px[i * 3]; im.data[i * 4 + 1] = p.px[i * 3 + 1]; im.data[i * 4 + 2] = p.px[i * 3 + 2]; im.data[i * 4 + 3] = 255 }
+    g.putImageData(im, 0, 0)
+    const fit = () => { const wmax = Math.max(1, fig.clientWidth || 600); const z = Math.max(1, Math.min(8, Math.floor(wmax / p.w))); cv.style.width = p.w * z + 'px'; cv.style.height = p.h * z + 'px'; return z }
+    const cap = document.createElement('figcaption')
+    const save = document.createElement('a')
+    save.textContent = 'Save PNG'
+    save.href = '#'
+    save.addEventListener('click', (e) => { e.preventDefault(); cv.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = (p.path.split('/').pop() || 'picture').replace(/\.bmp$/i, '.png'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }, 'image/png') })
+    cv.addEventListener('mousemove', (e) => {
+      const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / r.width * p.w), y = Math.floor((e.clientY - r.top) / r.height * p.h)
+      if (x < 0 || y < 0 || x >= p.w || y >= p.h) return
+      const i = (y * p.w + x) * 3
+      info.textContent = 'x ' + x + '  y ' + y + '   ' + (p.px[i] + 1) + ' ' + (p.px[i + 1] + 1) + ' ' + (p.px[i + 2] + 1)
+    })
+    const name = document.createElement('span')
+    name.textContent = p.path + ' · ' + p.w + ' × ' + p.h
+    const info = document.createElement('span')
+    info.className = 'at'
+    cap.append(name, info, save)
+    fig.append(cv, cap)
+    requestAnimationFrame(fit)
+    window.addEventListener('resize', fit)
+    return fig
   }
   function show(pre, r) {
+    const box = pre.parentNode
+    box.querySelectorAll('figure.pic').forEach((f) => f.remove())
+    for (const p of r.pics || []) box.appendChild(picture(p))
     let h = esc(r.out)
     const st = r.st
     if (st && st.error) h += (r.out ? '\n' : '') + '<span class="bad">s: ' + esc(st.error) + '</span>'

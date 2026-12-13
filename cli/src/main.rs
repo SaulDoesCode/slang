@@ -260,17 +260,25 @@ fn main() {
                 with_machine("a world runs on the machine")
             }
             let src = read(&o.file);
-            let text = match s3_core::bend::build_rs(&src, &o.file) {
+            let out = o.out.clone().unwrap_or_else(|| stem(&o.file));
+            // a program built to a binary builds itself again from the s files it was built
+            // from when one of them changes, with this s3
+            let again = if out.ends_with(".rs") { None } else { std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()) };
+            let text = match s3_core::bend::build_rs(&src, &o.file, again) {
                 Ok(t) => t,
                 Err(e) => with_machine(&e),
             };
-            let out = o.out.clone().unwrap_or_else(|| stem(&o.file));
             let rs = if out.ends_with(".rs") { out.clone() } else { format!("{}.rs", out) };
             std::fs::write(&rs, &text).unwrap_or_else(|e| die(&format!("{}: {}", rs, e)));
             if out != rs {
                 let rustc = std::env::var("S3_RUSTC").unwrap_or_else(|_| "rustc".to_string());
+                // the pieces compiled before are kept beside the program: a piece whose text did
+                // not change is not compiled again
+                let inc = format!("{}.pieces", out);
                 let st = Command::new(&rustc)
-                    .args(["--edition", "2021", "--crate-name", "s_native", "-O", "-C", "codegen-units=1", "-C", "panic=abort", "-o"])
+                    .args(["--edition", "2021", "--crate-name", "s_native", "-O", "-C", "panic=abort", "-C"])
+                    .arg(format!("incremental={}", inc))
+                    .arg("-o")
                     .arg(&out)
                     .arg(&rs)
                     .status()

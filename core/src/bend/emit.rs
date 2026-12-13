@@ -386,9 +386,11 @@ impl<'a> Emit<'a> {
                     P::LLast => f("S.llast"),
                     P::LGet => f("S.lget"),
                     P::LHas => f("S.lhas"),
+                    P::Msg => f("S.dmsg"),
                     P::LSet => f("S.lset"),
                     P::LLen => f("S.llen"),
                     P::LCat => format!("S.lcat({}, {})", x[1], x[0]),
+                    P::LRevCat | P::LSpill | P::LSpillC => unreachable!("only s3 native moves a drained list at once"),
                     P::LTake => f("S.ltake"),
                     P::LDrop => f("S.ldrop"),
                     P::SplitWs => f("S.splitws"),
@@ -406,6 +408,10 @@ impl<'a> Emit<'a> {
                     P::FxOk => f("S.fx_ok"),
                     P::FxVal => f("S.fx_val"),
                     P::ShRc => f("S.sh_rc"),
+                    P::PxC => format!("V.num(S.lget(S.splitws(S.fx_val({})), {}))", x[0], x[1]),
+                    P::Pack => "\"\"".to_string(),
+                    P::PxW => format!("V.num(S.lget(S.splitws(S.fx_val({})), {}))", x[0], x[1]),
+                    P::PxK => "\"\"".to_string(),
                     P::ShOut => f("S.sh_out"),
                     P::LNamed => {
                         let mi = match &a[0] {
@@ -653,6 +659,10 @@ impl<'a> Emit<'a> {
                 }
                 Stmt::Write(e) => {
                     let _ = writeln!(o, "{}IO.write({})", pad2, self.ex(e));
+                }
+                // the pixel words take their numbers as the text in b
+                Stmt::Fx(op, Ex::App(P::Pack, _), b, v) => {
+                    let _ = writeln!(o, "{}+v{} : String <- S.fx(\"{}\", \"\", {})", pad2, v, op, self.ex(b));
                 }
                 Stmt::Fx(op, a, b, v) => {
                     let _ = writeln!(o, "{}+v{} : String <- S.fx(\"{}\", {}, {})", pad2, v, op, self.ex(a), self.ex(b));

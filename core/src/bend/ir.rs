@@ -87,10 +87,20 @@ pub enum P {
     LGet,
     /// list, index: whether the index is inside
     LHas,
+    /// the message for a word from a table known at build time, or the default: [text, Strs(words), Strs(messages), default]
+    Msg,
     /// list, index, value: the item replaced; outside, the list as it was
     LSet,
     /// list: its length
     LLen,
+    /// lists b, a (, a text f): b followed by a's items last to first, a missing item as f
+    /// (s3 native only)
+    LRevCat,
+    /// list b, value c, list a, number i, text f: b with a's items from i on pushed, each
+    /// missing one as f (s3 native only)
+    LSpill,
+    /// value c, list a, number i, text f: the last item LSpill pushes, as it was, or c
+    LSpillC,
     /// two lists, one after the other
     LCat,
     /// list, n: its first n items (n held to 0..len)
@@ -121,6 +131,14 @@ pub enum P {
     ShOut,
     /// pick: condition, a, b
     If,
+    /// the numbers and lists a pixel word takes, as they are
+    Pack,
+    /// a colour value of what `@px` read: the effect's answer, the channel 0 1 2
+    PxC,
+    /// a number of what `px>` answered: the answer, which (on tick sec mx my mb)
+    PxW,
+    /// a text of what `px>` answered: the answer, 0 for the key pressed, 1 for the keys held
+    PxK,
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +153,7 @@ pub enum Ex {
 }
 
 /// A function: its parameters, what it returns, its body.
+#[derive(Clone)]
 pub struct Fun {
     pub name: String,
     pub params: Vec<(u32, Ty)>,

@@ -8,6 +8,7 @@ pub mod lanes;
 pub mod machine;
 pub mod ops;
 pub mod part;
+pub mod pix;
 pub mod query;
 pub mod rt;
 pub mod session;

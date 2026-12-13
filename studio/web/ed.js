@@ -588,7 +588,7 @@ export class Editor {
     if (this.menu.hidden === false && k === 'Escape') { this.closeMenu(); return done() }
     if (ctrl && e.code === 'Backslash') { const s = this.selected(); this.edit(x, y, `⟪${s}¦⟫`, x + s.length + 2); return done() }
     if (ctrl && e.code === 'BracketRight') { this.replaceSel(ext ? '⨝' : '⟫'); return done() }
-    if (e.altKey && k === 'Enter') {
+    if (e.altKey && !ctrl && k === 'Enter') {
       const f = this.forkAt(this.b)
       if (!f) return done()
       const end = [...f.seps, f.close < 0 ? this.lineEnd(this.b) : f.close].find((p) => p >= this.b)

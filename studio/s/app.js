@@ -247,6 +247,7 @@ async function save() {
     t.saved = text; t.disk = text
     renderTabs()
     note('saved ' + t.path)
+    if (live.ws && $('#prestart').checked) liveStart()
   } catch (e) { fail(e.message) }
 }
 async function newFile(p) {
@@ -410,7 +411,8 @@ function report(j, label) {
   const forks = (j.forks || []).map((f) => ({ at: jsIndex(src, f.at), how: f.how, n: f.n, lines: f.lines || [] }))
   const last = new Map()
   for (const f of forks) last.set(f.at, f)
-  ed.joins = [...last.values()].map((f) => ({ at: f.at, n: f.n, lines: f.lines }))
+  // a native kernel reports how it ran, with no lines to show at its join
+  ed.joins = [...last.values()].filter((f) => f.lines.length).map((f) => ({ at: f.at, n: f.n, lines: f.lines }))
   ed.forks = [...last.values()]
   ed.notes = notes
   redraw()
@@ -436,6 +438,7 @@ async function run(quiet = false) {
     const j = await api('srun', { text: ed.value, path: t.lib ? '' : t.path, trace: true, ms: quiet ? 3000 : 20000, args: argv(), stdin: $('#stdin').value })
     report(j, `▸ ${t.path} · machine`)
     $('#stats').textContent = `${j.ops} ops · ${j.ms.toFixed(1)} ms`
+    showPics(j.pics || [], 'run', !quiet && !(j.out || '').trim() && !(j.error && j.error.msg))
   } catch (e) { fail(e.message); $('#stats').textContent = '' }
   running = false
 }
@@ -444,12 +447,14 @@ async function build() {
   const t = tab()
   if (running || !t) return
   running = true
-  $('#stats').textContent = 'compiling to Rust and building…'
+  const way = $('#way').value
+  $('#stats').textContent = { machine: 's3 build: compiling to Rust and building…', native: 's3 native: building the pieces that changed…', bend: 's3 bend: writing Bend and compiling it…' }[way]
   try {
-    const j = await api('build', { text: ed.value, path: t.lib ? 'build.s' : t.path, ms: 60000, args: argv(), stdin: $('#stdin').value, fold: $('#fold').checked })
-    report(j, `▸ ${t.path} · compiled`)
+    const j = await api('build', { text: ed.value, path: t.lib ? 'build.s' : t.path, ms: 60000, args: argv(), stdin: $('#stdin').value, fold: $('#fold').checked, way })
+    report(j, `▸ ${t.path} · ${WAYS[way]}`)
     if (j.how) { const s = document.createElement('span'); s.className = 'note'; s.textContent = j.how; out.insertBefore(s, out.firstChild.nextSibling) }
-    $('#stats').textContent = `ran ${j.ms.toFixed(1)} ms` + (j.built ? ` · built in ${(j.build_ms / 1000).toFixed(1)} s` : ' · built before')
+    $('#stats').textContent = `${WAYS[way]} · ran ${j.ms.toFixed(1)} ms` + (j.built ? ` · built in ${(j.build_ms / 1000).toFixed(1)} s` : ' · built before')
+    showPics(j.pics || [], way, !(j.out || '').trim() && !(j.error && j.error.msg))
   } catch (e) { fail(e.message); $('#stats').textContent = ''; out.replaceChildren(Object.assign(document.createElement('span'), { className: 'err', textContent: e.message })); rtab('out') }
   running = false
 }
@@ -457,8 +462,10 @@ async function rust() {
   const t = tab()
   if (!t) return
   rtab('rust')
+  const way = $('#way').value
+  $('#rsway').textContent = { machine: 'Rust, as s3 build writes it', native: 'Rust, as s3 native writes it', bend: 'Bend, as s3 bend writes it' }[way]
   $('#rs').textContent = 'compiling…'
-  try { const j = await api('rustsrc', { text: ed.value, path: t.path, fold: $('#fold').checked }); $('#rs').textContent = (j.note ? '// ' + j.note + '\n' : '') + j.rs }
+  try { const j = await api('rustsrc', { text: ed.value, path: t.lib ? '' : t.path, fold: $('#fold').checked, way }); $('#rs').textContent = (j.note ? (way === 'bend' ? '# ' : '// ') + j.note + '\n' : '') + j.rs }
   catch (e) { $('#rs').textContent = e.message }
 }
 $('#rsget').onclick = rust
@@ -876,11 +883,307 @@ function changed() {
   if ($('#live').checked) { clearTimeout(runTimer); runTimer = setTimeout(() => run(true), 500) }
 }
 
+// ---------- pictures ----------
+
+const WAYS = { run: 'machine run', machine: 's3 build', native: 's3 native', bend: 's3 bend' }
+const pics = { list: [], at: 0, way: 'run', by: {}, zoom: 1, x: 0, y: 0, img: null, data: null, w: 0, h: 0 }
+const pcv = $('#pcv'), pview = $('#pview')
+pview.tabIndex = 0
+/** The pictures a run or a build wrote; each keeps the bytes each way wrote for its path. */
+function showPics(list, way, open) {
+  const by = (pics.by[way] = new Map())
+  for (const p of list) if (p.data) by.set(p.path, p.data)
+  pics.list = list.map((p) => ({ ...p, way }))
+  const tab = $('#picstab')
+  tab.innerHTML = 'pictures' + (list.length ? ` <span class="n">${list.length}</span>` : '')
+  const keep = pics.list.findIndex((p) => pics.cur && p.path === pics.cur)
+  pics.at = keep >= 0 ? keep : Math.max(0, pics.list.length - 1)
+  strip()
+  showPic(pics.at, keep >= 0)
+  if (open && list.length) rtab('pics')
+}
+function same(p) {
+  const out = []
+  for (const [w, m] of Object.entries(pics.by)) {
+    if (w === p.way || !m.has(p.path)) continue
+    out.push([WAYS[w], m.get(p.path) === p.data])
+  }
+  return out
+}
+function strip() {
+  const st = $('#pstrip')
+  st.replaceChildren()
+  pics.list.forEach((p, i) => {
+    const d = document.createElement('div')
+    d.className = i === pics.at ? 'on' : ''
+    d.title = p.path
+    if (p.data) { const im = document.createElement('img'); im.src = `data:${p.mime};base64,${p.data}`; d.append(im) }
+    const n = document.createElement('span'); n.textContent = p.path.split('/').pop(); d.append(n)
+    const w = document.createElement('span'); w.textContent = p.note || WAYS[p.way]; d.append(w)
+    for (const [w2, ok] of same(p)) {
+      const c = document.createElement('span')
+      c.className = ok ? 'same' : 'diff'
+      c.textContent = (ok ? '= ' : '≠ ') + w2
+      c.title = ok ? 'the same bytes as ' + w2 + ' wrote' : (p.way === 'bend' || w2 === 's3 bend') ? "other bytes: colours computed while running are F32 in Bend, so some land one value apart" : 'other bytes than ' + w2 + ' wrote'
+      d.append(c)
+    }
+    d.onclick = () => { pics.at = i; strip(); showPic(i, false); pview.focus() }
+    st.append(d)
+  })
+}
+function showPic(i, keepView) {
+  const p = pics.list[i]
+  $('#pnone').hidden = !!(p && p.data)
+  pcv.hidden = !(p && p.data)
+  if (!p || !p.data) { $('#pat').textContent = p && p.note ? p.note : ''; $('#psave').hidden = true; pics.cur = null; return }
+  pics.cur = p.path
+  const im = new Image()
+  im.onload = () => {
+    pics.w = im.naturalWidth; pics.h = im.naturalHeight
+    pcv.width = pics.w; pcv.height = pics.h
+    const g = pcv.getContext('2d')
+    g.drawImage(im, 0, 0)
+    pics.data = g.getImageData(0, 0, pics.w, pics.h).data
+    if (!keepView || !pics.zoom) fitPic()
+    else placePic()
+    $('#pat').textContent = `${p.path} · ${pics.w} × ${pics.h}` + (p.bytes ? ` · ${kb(p.bytes)}` : '')
+  }
+  im.src = `data:${p.mime};base64,${p.data}`
+  const a = $('#psave')
+  a.hidden = false
+  a.href = im.src
+  a.download = p.path.split('/').pop()
+}
+function fitPic() {
+  const r = pview.getBoundingClientRect()
+  if (r.width < 20 || !pics.w) { pics.zoom = 0; return }
+  const z = Math.max(1 / 8, Math.min(64, Math.floor(Math.min((r.width - 16) / pics.w, (r.height - 16) / pics.h)) || Math.min((r.width - 16) / pics.w, (r.height - 16) / pics.h)))
+  pics.zoom = z >= 1 ? Math.floor(z) : z
+  pics.x = (r.width - pics.w * pics.zoom) / 2
+  pics.y = (r.height - pics.h * pics.zoom) / 2
+  placePic()
+}
+function placePic() {
+  const z = pics.zoom
+  if (!z) return fitPic()
+  pcv.style.width = pics.w * z + 'px'
+  pcv.style.height = pics.h * z + 'px'
+  pcv.style.transform = `translate(${Math.round(pics.x)}px, ${Math.round(pics.y)}px)`
+  $('#pzoom').textContent = z >= 1 ? z + '×' : '1/' + Math.round(1 / z)
+  grid()
+}
+function zoomPic(dir, cx, cy) {
+  const r = pview.getBoundingClientRect()
+  if (cx === undefined) { cx = r.width / 2; cy = r.height / 2 }
+  const z0 = pics.zoom
+  const steps = [1 / 8, 1 / 4, 1 / 2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]
+  let i = steps.findIndex((s) => s >= z0 - 1e-9)
+  if (i < 0) i = steps.length - 1
+  const z = steps[Math.max(0, Math.min(steps.length - 1, steps[i] === z0 ? i + dir : dir > 0 ? i : i - 1))]
+  pics.x = cx - (cx - pics.x) * z / z0
+  pics.y = cy - (cy - pics.y) * z / z0
+  pics.zoom = z
+  placePic()
+}
+// lines between pixels, drawn over the picture when the zoom leaves room for them
+let gridCv = null
+function grid() {
+  if (gridCv) { gridCv.remove(); gridCv = null }
+  if (!$('#pgrid').checked || pics.zoom < 6 || !pics.w) return
+  const r = pview.getBoundingClientRect()
+  gridCv = document.createElement('canvas')
+  gridCv.width = r.width; gridCv.height = r.height
+  gridCv.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none'
+  const g = gridCv.getContext('2d'), z = pics.zoom
+  g.strokeStyle = 'rgba(122,85,50,.35)'
+  g.beginPath()
+  for (let i = 0; i <= pics.w; i++) { const x = Math.round(pics.x + i * z) + 0.5; if (x < 0 || x > r.width) continue; g.moveTo(x, Math.max(0, pics.y)); g.lineTo(x, Math.min(r.height, pics.y + pics.h * z)) }
+  for (let j = 0; j <= pics.h; j++) { const y = Math.round(pics.y + j * z) + 0.5; if (y < 0 || y > r.height) continue; g.moveTo(Math.max(0, pics.x), y); g.lineTo(Math.min(r.width, pics.x + pics.w * z), y) }
+  g.stroke()
+  pview.append(gridCv)
+}
+pview.addEventListener('wheel', (e) => { if (!pics.w) return; e.preventDefault(); const r = pview.getBoundingClientRect(); zoomPic(e.deltaY < 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top) }, { passive: false })
+let pdrag = null
+pview.addEventListener('pointerdown', (e) => { pview.focus(); if (live.ws && e.button === 0) return; pdrag = { x: e.clientX, y: e.clientY, px: pics.x, py: pics.y }; pview.setPointerCapture(e.pointerId); pview.classList.add('drag') })
+pview.addEventListener('pointerup', () => { pdrag = null; pview.classList.remove('drag') })
+pview.addEventListener('pointermove', (e) => {
+  if (pdrag) { pics.x = pdrag.px + e.clientX - pdrag.x; pics.y = pdrag.py + e.clientY - pdrag.y; placePic(); return }
+  if (!pics.data) return
+  const r = pview.getBoundingClientRect()
+  const x = Math.floor((e.clientX - r.left - pics.x) / pics.zoom), y = Math.floor((e.clientY - r.top - pics.y) / pics.zoom)
+  const p = pics.list[pics.at] || { path: 'live' }
+  if (x < 0 || y < 0 || x >= pics.w || y >= pics.h) { $('#pat').textContent = `${p.path} · ${pics.w} × ${pics.h}`; return }
+  const i = (y * pics.w + x) * 4, d = pics.data
+  $('#pat').textContent = `x ${x}  y ${y}   ${d[i] + 1} ${d[i + 1] + 1} ${d[i + 2] + 1}`
+})
+pview.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === '+' || e.key === '=') zoomPic(1)
+  else if (e.key === '-') zoomPic(-1)
+  else if (e.key === '0') fitPic()
+  else if (e.key.toLowerCase() === 'g') { $('#pgrid').checked = !$('#pgrid').checked; store.set('pgrid', $('#pgrid').checked); grid() }
+  else if (e.key === 'ArrowRight' && pics.list.length) { pics.at = (pics.at + 1) % pics.list.length; strip(); showPic(pics.at, false) }
+  else if (e.key === 'ArrowLeft' && pics.list.length) { pics.at = (pics.at - 1 + pics.list.length) % pics.list.length; strip(); showPic(pics.at, false) }
+  else return
+  e.preventDefault()
+})
+$('#pfit').onclick = fitPic
+$('#pin').onclick = () => zoomPic(1)
+$('#pout').onclick = () => zoomPic(-1)
+$('#pgrid').checked = store.get('pgrid', true)
+$('#pgrid').onchange = () => { store.set('pgrid', $('#pgrid').checked); grid() }
+new ResizeObserver(() => { if (pics.w && !$('#t-pics').hidden) placePic() }).observe(pview)
+
+// ---------- live: frames from px> over a WebSocket, input back ----------
+
+const live = { ws: null, id: 0, img: null, w: 0, h: 0, dirty: null, queue: Promise.resolve(), n: 0, bytes: 0, t0: 0, work: 0, frames: 0, paused: false, held: new Set(), key: '', mb: 0, mx: -1, my: -1, sendT: 0, rate: [] }
+const remote = !['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname)
+$('#liveway').value = store.get('liveway', 'native')
+$('#liveway').onchange = () => store.set('liveway', $('#liveway').value)
+$('#prestart').checked = store.get('prestart', true)
+$('#prestart').onchange = () => store.set('prestart', $('#prestart').checked)
+function liveUi(on) {
+  $('#plive').classList.toggle('on', on)
+  $('#plive').textContent = on ? '■ stop' : '▶ live'
+  $('#ppause').hidden = !on
+  $('#pstep').hidden = !on
+  pview.classList.toggle('live', on)
+  if (!on) $('#ppause').textContent = '❚❚'
+}
+async function liveStart() {
+  const t = tab()
+  if (!t) return
+  liveStop(true)
+  rtab('pics')
+  const way = $('#liveway').value
+  $('#plstat').textContent = way === 'run' ? 'starting…' : 'building…'
+  liveUi(true)
+  let j
+  try { j = await api('live', { text: ed.value, path: t.lib ? 'live.s' : t.path, way, fold: $('#fold').checked, args: argv(), stdin: $('#stdin').value }) }
+  catch (e) { liveUi(false); $('#plstat').textContent = ''; report({ error: { msg: e.message } }, `▸ ${t.path} · live`); return }
+  out.replaceChildren(Object.assign(document.createElement('span'), { className: 'head', textContent: `▸ ${t.path} · live · ${j.how}` }))
+  Object.assign(live, { id: j.id, n: 0, bytes: 0, t0: performance.now(), frames: 0, paused: false, rate: [], queue: Promise.resolve() })
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}live?id=${j.id}&z=${remote ? 1 : 0}`)
+  ws.binaryType = 'arraybuffer'
+  live.ws = ws
+  ws.onmessage = (e) => {
+    if (typeof e.data === 'string') {
+      const m = JSON.parse(e.data)
+      if (m.out) out.append(document.createTextNode(m.out))
+      if (m.end) {
+        if (m.end.error) out.append(Object.assign(document.createElement('span'), { className: 'err', textContent: '× ' + m.end.error }))
+        else if (m.end.exit) out.append(Object.assign(document.createElement('span'), { className: 'note', textContent: 'exit ' + m.end.exit }))
+        $('#plstat').textContent = `ended · ${live.frames} frames` + (m.end.error ? ' · error, see output' : '')
+        liveUi(false)
+        if (m.end.error) fail(m.end.error)
+      }
+      return
+    }
+    live.queue = live.queue.then(() => liveFrame(e.data))
+  }
+  ws.onclose = () => { if (live.ws === ws) { live.ws = null; liveUi(false) } }
+  pview.focus()
+}
+async function inflate(buf) {
+  const ds = new DecompressionStream('deflate')
+  const r = new Response(new Blob([buf]).stream().pipeThrough(ds))
+  return new Uint8Array(await r.arrayBuffer())
+}
+async function liveFrame(buf) {
+  const d = new DataView(buf)
+  const w = d.getUint32(0, true), h = d.getUint32(4, true), y0 = d.getUint32(8, true), n = d.getUint32(12, true)
+  live.work = d.getFloat32(16, true)
+  live.frames = d.getUint32(20, true)
+  let rows = new Uint8Array(buf, 25)
+  if (d.getUint8(24) === 1) rows = await inflate(rows)
+  if (w !== live.w || h !== live.h || !live.img) {
+    live.w = w; live.h = h
+    pcv.width = w; pcv.height = h
+    live.img = pcv.getContext('2d').createImageData(w, h)
+    for (let i = 3; i < live.img.data.length; i += 4) live.img.data[i] = 255
+    pics.w = w; pics.h = h
+    pics.list = []; strip(); pics.cur = null
+    $('#pnone').hidden = true; pcv.hidden = false; $('#psave').hidden = false
+    fitPic()
+  }
+  const px = live.img.data
+  for (let k = 0, o = y0 * w * 4; k < rows.length; k += 3, o += 4) { px[o] = rows[k]; px[o + 1] = rows[k + 1]; px[o + 2] = rows[k + 2] }
+  live.dirty = live.dirty ? [Math.min(live.dirty[0], y0), Math.max(live.dirty[1], y0 + n)] : [y0, y0 + n]
+  pics.data = px
+  live.n++; live.bytes += buf.byteLength
+  const now = performance.now()
+  live.rate.push(now)
+  while (live.rate.length && now - live.rate[0] > 1000) live.rate.shift()
+  if (!live.drawing) { live.drawing = true; requestAnimationFrame(liveDraw) }
+}
+function liveDraw() {
+  live.drawing = false
+  if (!live.dirty || !live.img) return
+  const [a, b] = live.dirty
+  live.dirty = null
+  pcv.getContext('2d').putImageData(live.img, 0, 0, 0, a, live.w, b - a)
+  const fps = live.rate.length
+  $('#plstat').textContent = `${fps} fps · ${live.work.toFixed(1)} ms a step · ${kb(live.bytes / Math.max(1, live.n))} a frame${remote ? ' deflated' : ''} · frame ${live.frames}`
+  $('#psave').href = pcv.toDataURL('image/png')
+  $('#psave').download = 'frame-' + live.frames + '.png'
+}
+function liveStop(quiet) {
+  if (live.ws) { try { live.ws.send('stop') } catch {} live.ws.close(); live.ws = null }
+  if (live.id) { api('livestop', { id: live.id }).catch(() => {}); live.id = 0 }
+  liveUi(false)
+  if (!quiet) $('#plstat').textContent = live.frames ? `stopped · ${live.frames} frames` : ''
+}
+function liveSay(t) { if (live.ws && live.ws.readyState === 1) live.ws.send(t) }
+function liveInput() {
+  if (live.sendT) return
+  live.sendT = requestAnimationFrame(() => {
+    live.sendT = 0
+    liveSay(`in\t${live.mx} ${live.my} ${live.mb}\t${live.key}\t${[...live.held].join(' ')}`)
+    live.key = ''
+  })
+}
+const keyName = (k) => (k === ' ' ? 'Space' : k)
+$('#plive').onclick = () => (live.ws ? liveStop() : liveStart())
+$('#ppause').onclick = () => { live.paused = !live.paused; liveSay(live.paused ? 'pause' : 'go'); $('#ppause').textContent = live.paused ? '▶' : '❚❚'; pview.focus() }
+$('#pstep').onclick = () => { live.paused = true; $('#ppause').textContent = '▶'; liveSay('step'); pview.focus() }
+pview.addEventListener('pointermove', (e) => {
+  if (!live.ws) return
+  const r = pview.getBoundingClientRect()
+  live.mx = Math.floor((e.clientX - r.left - pics.x) / pics.zoom)
+  live.my = Math.floor((e.clientY - r.top - pics.y) / pics.zoom)
+  liveInput()
+}, true)
+pview.addEventListener('pointerdown', (e) => { if (!live.ws) return; live.mb = e.buttons; liveInput() }, true)
+pview.addEventListener('pointerup', (e) => { if (!live.ws) return; live.mb = e.buttons; liveInput() }, true)
+pview.addEventListener('keydown', (e) => {
+  if (!live.ws || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Escape') { pview.blur(); return }
+  const k = keyName(e.key)
+  if (!e.repeat) live.key = k
+  live.held.add(k)
+  liveInput()
+  e.preventDefault(); e.stopImmediatePropagation()
+}, true)
+pview.addEventListener('keyup', (e) => { if (!live.ws) return; live.held.delete(keyName(e.key)); liveInput() }, true)
+pview.addEventListener('blur', () => { if (live.held.size) { live.held.clear(); liveInput() } })
+
+// the way a build is made
+function setWay(w) {
+  $('#way').value = w
+  store.set('way', w)
+  $('#foldl').classList.toggle('off', w !== 'machine')
+  $('#fold').disabled = w !== 'machine'
+  $('#build').textContent = { machine: 'build', native: 'build native', bend: 'build bend' }[w]
+}
+setWay(store.get('way', 'machine'))
+$('#way').onchange = () => { setWay($('#way').value); if (!$('#t-rust').hidden) rust() }
+
 // ---------- the right side ----------
 
 function rtab(name) {
   for (const b of document.querySelectorAll('#rtabs button')) b.classList.toggle('on', b.dataset.tab === name)
   for (const el of document.querySelectorAll('#right .pane')) el.hidden = el.id !== 't-' + name
+  if (name === 'pics' && pics.w) requestAnimationFrame(() => (pics.zoom ? placePic() : fitPic()))
 }
 for (const b of document.querySelectorAll('#rtabs button')) b.onclick = () => { rtab(b.dataset.tab); if (b.dataset.tab === 'found' && !$('#flist').children.length) found('', []) }
 
@@ -889,7 +1192,7 @@ for (const b of document.querySelectorAll('#rtabs button')) b.onclick = () => { 
 addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
   const take = () => { e.preventDefault(); e.stopPropagation() }
-  if (ctrl && e.key === 'Enter') { take(); e.shiftKey ? build() : run() }
+  if (ctrl && e.key === 'Enter' && !e.altKey) { take(); e.shiftKey ? build() : run() }
   else if (ctrl && k === 's') { take(); save() }
   else if (ctrl && k === 'p') { take(); openPicker() }
   else if (ctrl && e.shiftKey && k === 'f') { take(); found('', []); fileSearch.focus() }
@@ -900,7 +1203,9 @@ addEventListener('keydown', (e) => {
   else if (e.altKey && e.key === 'ArrowLeft') { take(); goBack() }
   else if (ctrl && e.shiftKey && k === 'o') { take(); outline() }
   else if (ctrl && k === 'g') { take(); const n = parseInt(prompt('line') || '', 10); if (n > 0) ed.goTo(ed.lineAt(n - 1)) }
+  else if (ctrl && e.altKey && e.key === 'Enter') { take(); live.ws ? liveStop() : liveStart() }
   else if (ctrl && k === 'r') { take(); rust() }
+  else if (e.altKey && k === 'b') { take(); const ws = ['machine', 'native', 'bend']; setWay(ws[(ws.indexOf($('#way').value) + 1) % 3]); note('build: ' + $('#way').selectedOptions[0].textContent) }
   else if (ctrl && e.key === '`') { take(); rtab('out'); $('#cmd').focus() }
   else if (ctrl && (e.key === '=' || e.key === '+')) { take(); zoom(1) }
   else if (ctrl && e.key === '-') { take(); zoom(-1) }

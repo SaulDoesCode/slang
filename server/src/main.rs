@@ -1,5 +1,6 @@
 // s3-studio: serves the studio page and answers its requests from one core thread.
 mod core;
+mod live;
 mod room;
 
 use s3_core::json::J;
@@ -37,7 +38,9 @@ async fn api(req: &mut Request, res: &mut Response) {
         Err(e) => J::obj().with("cmd", "".into()).with("parse", e.into()),
     };
     let cmd = j.get("cmd").s("");
-    let out = if room::CMDS.contains(&cmd.as_str()) {
+    let out = if live::CMDS.contains(&cmd.as_str()) {
+        tokio::task::spawn_blocking(move || live::handle(&cmd, &j)).await.unwrap_or_else(|_| J::obj().with("error", "no answer".into()))
+    } else if room::CMDS.contains(&cmd.as_str()) {
         tokio::task::spawn_blocking(move || room::handle(&cmd, &j)).await.unwrap_or_else(|_| J::obj().with("error", "no answer".into()))
     } else {
         ask(j).await
@@ -95,6 +98,7 @@ async fn main() {
         .expect("core thread");
     let router = Router::new()
         .push(Router::with_path("api").post(api))
+        .push(Router::with_path("live").goal(live::live_ws))
         .push(Router::with_path("{*path}").get(StaticDir::new([studio.clone()]).defaults("index.html")));
     let addr = format!("{}:{}", host, port);
     println!("s3 studio on http://{}  (s files in {}, worlds in {}, studio from {})", addr, files.display(), worlds.display(), studio.display());

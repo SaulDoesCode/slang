@@ -14,6 +14,7 @@ pub const JSON_SRC: &str = include_str!("json.rs");
 pub const SESSION_SRC: &str = include_str!("session.rs");
 pub const PART_SRC: &str = include_str!("part.rs");
 pub const LANES_SRC: &str = include_str!("lanes.rs");
+pub const PIX_SRC: &str = include_str!("pix.rs");
 
 type St = Option<Vec<Option<String>>>;
 
@@ -591,7 +592,7 @@ pub fn compile_units(
 /// The runtime modules a compiled program carries.
 pub fn runtime_mods() -> String {
     let mut out = String::new();
-    for (name, src) in [("rt", RT_SRC), ("graph", GRAPH_SRC), ("machine", MACHINE_SRC), ("zone", ZONE_SRC), ("wire", WIRE_SRC), ("json", JSON_SRC), ("session", SESSION_SRC), ("part", PART_SRC), ("lanes", LANES_SRC)] {
+    for (name, src) in [("rt", RT_SRC), ("graph", GRAPH_SRC), ("machine", MACHINE_SRC), ("zone", ZONE_SRC), ("wire", WIRE_SRC), ("json", JSON_SRC), ("session", SESSION_SRC), ("part", PART_SRC), ("lanes", LANES_SRC), ("pix", PIX_SRC)] {
         let _ = write!(out, "pub mod {} {{\n{}\n}}\n\n", name, src);
     }
     out.push_str("pub use rt::*;\n\n");

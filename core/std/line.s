@@ -1,6 +1,6 @@
 {std/line.s  the line as an array: every word here acts on the whole line; k ( … ) narrows it} //
 0 \( _line.s~ 1 \= \) <-?
-0 \(  1 _line.s#
+0 \(  1 _line.s#  0 _lv#
 std/core.s.
 
 {moving the line in and out of lists; _lv numbers nested uses} //

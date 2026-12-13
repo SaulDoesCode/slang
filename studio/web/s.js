@@ -59,7 +59,7 @@ export function activeForm(t) {
 
 // ---------- commands ----------
 
-const CMDS = ['>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp']
+const CMDS = ['>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=']
 const CMD_SET = new Set(CMDS)
 export const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 export const CMD_WORDS = CMDS
@@ -301,6 +301,9 @@ const osU64 = () => BigInt(Math.floor(Math.random() * 2 ** 32)) << 32n | BigInt(
 // ---------- errors ----------
 
 export class SErr extends Error {}
+function pb(c) { if (!(c >= 1)) return 0; if (c >= 256) return 255; return Math.floor(c) - 1 }
+function pat(c, n) { if (!(c >= 0)) return -1; const i = Math.floor(c); return i < n ? i : -1 }
+function pset(cv, x, y, r, g, b) { const xi = pat(x, cv.w), yi = pat(y, cv.h); if (xi >= 0 && yi >= 0) { const i = (yi * cv.w + xi) * 3; cv.px[i] = pb(r); cv.px[i + 1] = pb(g); cv.px[i + 2] = pb(b) } }
 export class SExit extends Error { constructor(code) { super('exit ' + code); this.code = code } }
 
 // ---------- the machine ----------
@@ -332,6 +335,8 @@ export class Rt {
     this.ops = 0
     this.lib = opts.lib || {}
     this.vfs = opts.vfs || new Map()
+    this.canvas = null
+    this.pictures = []
     this.write = opts.write || ((s) => { if (typeof process !== 'undefined') process.stdout.write(s) })
     this.handles = new Map()
     this.hostWord = null // (rt, text) => true when the host handled the word
@@ -432,6 +437,7 @@ export class Rt {
     if (!this.args.length) this.fail(`${this.name(k)}@: stack is empty`)
     this.mset(k, this.args.pop())
   }
+  cv() { if (!this.canvas) this.canvas = { w: 256, h: 256, px: new Uint8Array(256 * 256 * 3) }; return this.canvas }
   need(n, c) { if (this.args.length < n) this.fail(`${c}: needs ${n} args, stack has ${this.args.length}`) }
   t(i) { return text(this.args[i]) }
   optT(i) { return i < this.args.length ? text(this.args[i]) : null }
@@ -1009,6 +1015,76 @@ const CMD = {
   },
   '***': noThreads, 't': noThreads, '-t': noThreads, '<t': noThreads, '>t': noThreads, 'tcp': noThreads,
   'n'(c) { this.need(2, c); const x = this.x(0); this.nset(this.argSym(1), x) },
+  // the canvas the pixel words draw on, as pix.rs has it; a colour value is 1..256
+  '#px'(c) {
+    this.need(2, c)
+    const side = (x) => !(x >= 1) ? 1 : x > 65535 ? 65535 : Math.floor(x)
+    const w = side(this.x(0)), h = side(this.x(1)), cv = this.cv()
+    if (w * h > 268435456) this.fail(`#px: ${w} ${h} is more than 268435456 pixels`)
+    const px = new Uint8Array(w * h * 3)
+    for (let y = 0; y < Math.min(h, cv.h); y++) px.set(cv.px.subarray(y * cv.w * 3, y * cv.w * 3 + Math.min(w, cv.w) * 3), y * w * 3)
+    cv.w = w; cv.h = h; cv.px = px
+  },
+  'px*'(c) { this.need(3, c); const cv = this.cv(), k = [pb(this.x(0)), pb(this.x(1)), pb(this.x(2))]; for (let i = 0; i < cv.w * cv.h; i++) cv.px.set(k, i * 3) },
+  'px'(c) { this.need(5, c); pset(this.cv(), this.x(0), this.x(1), this.x(2), this.x(3), this.x(4)) },
+  'px[]'(c) {
+    this.need(7, c)
+    const cv = this.cv(), a = [0, 1, 2, 3, 4, 5, 6].map((i) => this.x(i))
+    const span = (p, n, m) => { if (p !== p || n !== n) return [0, 0]; const p0 = Math.max(0, Math.floor(p)), p1 = Math.min(m, Math.floor(p) + Math.floor(n)); return p1 > p0 ? [p0, p1] : [0, 0] }
+    const [x0, x1] = span(a[0], a[2], cv.w), [y0, y1] = span(a[1], a[3], cv.h), k = [pb(a[4]), pb(a[5]), pb(a[6])]
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) cv.px.set(k, (y * cv.w + x) * 3)
+  },
+  '@px'(c) {
+    this.need(5, c)
+    const cv = this.cv(), xi = pat(this.x(0), cv.w), yi = pat(this.x(1), cv.h)
+    const v = xi < 0 || yi < 0 ? [1, 1, 1] : [0, 1, 2].map((j) => cv.px[(yi * cv.w + xi) * 3 + j] + 1)
+    for (let j = 0; j < 3; j++) this.nset(this.argSym(2 + j), v[j])
+  },
+  'px='(c) {
+    this.need(3, c)
+    const cv = this.cv(), n = cv.w * cv.h
+    for (let ch = 0; ch < 3; ch++) {
+      const k = this.argSym(ch); this.read(k)
+      const l = this.lists[k] || []
+      for (let i = 0; i < l.length && i < n; i++) cv.px[i * 3 + ch] = pb(num(l[i]))
+    }
+  },
+  // names spelled with one prefix and a number, read and written as a list together
+  '@@'(c) {
+    this.need(1, c)
+    const n = this.args.length, prefix = this.t(0)
+    const block = n >= 3 ? [Math.max(0, Math.floor(this.x(1))), Math.max(0, Math.floor(this.x(2)))] : null
+    const out = []
+    for (let i = block ? block[0] : 0; block ? i < block[0] + block[1] : true; i++) {
+      const k = this.l(this.it.sym(prefix + i))
+      const set = this.mem[k] !== undefined || this.nums[k] !== undefined
+      if (!set && !block) break
+      out.push(this.getVal(k))
+    }
+    this.args = out
+    return false
+  },
+  '@='(c) {
+    this.need(1, c)
+    const n = this.args.length, prefix = this.t(n - 1)
+    for (let i = 0; i < n - 1; i++) {
+      const k = this.l(this.it.sym(prefix + i)), v = this.args[i]
+      if (typeof v === 'number') this.nset(k, v); else this.mset(k, v)
+    }
+  },
+  // the page has no live view: px> shows nothing, and the loop around it runs once
+  'px>'() {
+    this.cv()
+    this.ow = false
+    for (const [n, x] of [['tick', 0], ['sec', 0], ['mx', -1], ['my', -1], ['mb', 0]]) this.nset(this.it.sym(n), x)
+    for (const n of ['key', 'keys']) this.mset(this.it.sym(n), '')
+  },
+  '>px'(c) {
+    this.need(1, c)
+    const cv = this.cv(), p = this.t(0)
+    this.pictures.push({ path: p, w: cv.w, h: cv.h, px: cv.px.slice() })
+    this.vfs.set(p, `(a ${cv.w} × ${cv.h} picture)`)
+  },
   '+': arith, '-': arith, '*': arith, '/': arith, '^': arith, '%': arith,
   '!!'() { this.ow = !this.ow },
   '=': compare, '!=': compare, ';': compare, '&': compare, '==': compare, '<<': compare, '>>': compare, '<<=': compare, '>>=': compare,

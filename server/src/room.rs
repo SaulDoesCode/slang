@@ -120,11 +120,21 @@ fn handle_cmd(cmd: &str, req: &J) -> Result<J, J> {
                 _ => root(),
             };
             let _ = std::env::set_current_dir(&dir);
+            let since = std::time::SystemTime::now();
             let h = std::thread::Builder::new()
                 .stack_size(s3_core::rt::MAIN_STACK)
                 .spawn(move || srun(&text, &prelude, trace, Duration::from_millis(ms), args, stdin))
                 .map_err(|e| err(e.to_string()))?;
-            h.join().unwrap_or_else(|_| err("the run panicked"))
+            let mut j = h.join().unwrap_or_else(|_| err("the run panicked"));
+            let mut pics = pictures(&dir, since);
+            if let Some(c) = j.get("canvas").str() {
+                if pics.is_empty() {
+                    pics.push(J::obj().with("path", "the canvas, not written".into()).with("mime", "image/png".into()).with("data", c.to_string().into()));
+                }
+            }
+            j.set("pics", J::Arr(pics));
+            j.set("canvas", J::Null);
+            j
         }
         "rust" => {
             let rel = req.get("path").s("");
@@ -153,8 +163,27 @@ fn handle_cmd(cmd: &str, req: &J) -> Result<J, J> {
         "rustsrc" => {
             let rel = req.get("path").s("");
             let text = req.get("text").s("");
-            let (rs, note) = s3_core::compile::compile_with((&rel, &text), &[], s3_core::LIB, None, req.get("fold").b(true)).map_err(err)?;
-            J::obj().with("rs", rs.into()).with("note", note.into())
+            let dir = match rel.is_empty() {
+                true => root(),
+                false => under(&rel)?.parent().map(|d| d.to_path_buf()).unwrap_or_else(root),
+            };
+            let _ = std::env::set_current_dir(&dir);
+            let file = if rel.is_empty() { String::new() } else { under(&rel)?.display().to_string() };
+            match req.get("way").s("machine").as_str() {
+                // what s3 native writes: the residue of the machine's run, with no machine in it
+                "native" => {
+                    let rs = s3_core::bend::build_rs(&text, &file, None).map_err(|e| err(format!("s3 native: {}", e)))?;
+                    J::obj().with("rs", rs.into()).with("note", "s3 native: the program as the machine left it after running what it knows, in pieces named by their code".into())
+                }
+                "bend" => {
+                    let (b, _) = s3_core::bend::build(&text, &file).map_err(|e| err(format!("s3 bend: {}", e)))?;
+                    J::obj().with("rs", b.into()).with("note", "s3 bend: the same residue as Bend".into())
+                }
+                _ => {
+                    let (rs, note) = s3_core::compile::compile_with((&rel, &text), &[], s3_core::LIB, None, req.get("fold").b(true)).map_err(err)?;
+                    J::obj().with("rs", rs.into()).with("note", note.into())
+                }
+            }
         }
         // a file of the standard library, as the machine has it
         "lib" => {
@@ -252,6 +281,7 @@ pub fn srun(text: &str, prelude: &str, trace: bool, limit: Duration, args: Vec<S
         }
     }
     rt.flush();
+    let canvas = rt.canvas.as_ref().map(|c| b64(&c.png()));
     let out = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
     let forks: Vec<J> = rt
         .fork_log
@@ -271,6 +301,63 @@ pub fn srun(text: &str, prelude: &str, trace: bool, limit: Duration, args: Vec<S
         .with("exit", exit)
         .with("ops", J::Num(rt.ops as f64))
         .with("ms", J::Num(start.elapsed().as_secs_f64() * 1000.0))
+        .with("canvas", canvas.map(J::Str).unwrap_or(J::Null))
+}
+
+/// Pictures a run wrote: PNG and BMP files under its folder changed since it started, newest
+/// last, as data the page shows.
+fn pictures(dir: &Path, since: std::time::SystemTime) -> Vec<J> {
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    fn look(d: &Path, depth: usize, since: std::time::SystemTime, found: &mut Vec<(std::time::SystemTime, PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.filter_map(|e| e.ok()) {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.starts_with('.') || name == "target" || name == "node_modules" {
+                continue;
+            }
+            if p.is_dir() {
+                if depth < 2 {
+                    look(&p, depth + 1, since, found);
+                }
+            } else if name.ends_with(".png") || name.ends_with(".bmp") {
+                if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+                    if t + Duration::from_millis(50) >= since {
+                        found.push((t, p));
+                    }
+                }
+            }
+        }
+    }
+    look(dir, 0, since, &mut found);
+    found.sort();
+    let skip = found.len().saturating_sub(12);
+    found
+        .into_iter()
+        .skip(skip)
+        .filter_map(|(_, p)| {
+            let b = std::fs::read(&p).ok()?;
+            let rel = p.strip_prefix(root()).map(|r| r.display().to_string()).unwrap_or_else(|_| p.display().to_string());
+            if b.len() > 24 << 20 {
+                return Some(J::obj().with("path", rel.into()).with("note", format!("{} MB, too large to show here", b.len() >> 20).into()));
+            }
+            let mime = if rel.to_ascii_lowercase().ends_with(".bmp") { "image/bmp" } else { "image/png" };
+            Some(J::obj().with("path", rel.into()).with("mime", mime.into()).with("data", b64(&b).into()).with("bytes", J::Num(b.len() as f64)))
+        })
+        .collect()
+}
+
+fn b64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(b.len() / 3 * 4 + 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        o.push(A[(n >> 18) as usize & 63] as char);
+        o.push(A[(n >> 12) as usize & 63] as char);
+        o.push(if c.len() > 1 { A[(n >> 6) as usize & 63] as char } else { '=' });
+        o.push(if c.len() > 2 { A[n as usize & 63] as char } else { '=' });
+    }
+    o
 }
 
 /// Tokens with the depth of braces they sit in; a box gives an open token, its inside,
@@ -343,10 +430,50 @@ fn place(text: &str, src: &str, at: u32) -> Option<u32> {
 
 /// The program compiled to Rust, built with rustc (once per text), and run with a time limit:
 /// what it printed, how long it ran, and how each of its forks ran.
+/// A binary made the way the request says, kept in `.s3-build/`: its path, the folder it runs
+/// in, how it was built, whether it was built now, and in how many ms.
+pub struct Made {
+    pub bin: PathBuf,
+    pub dir: PathBuf,
+    pub how: String,
+    pub fresh: bool,
+    pub built_ms: f64,
+    pub way: &'static str,
+}
+
+/// The s3 beside this server.
+pub fn s3_exe() -> Result<PathBuf, J> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join(if cfg!(windows) { "s3.exe" } else { "s3" })))
+        .filter(|p| p.is_file())
+        .ok_or_else(|| err("no s3 beside s3-studio: cargo build --release builds both"))
+}
+
+/// The folder a file's runs work in, and the build cache.
+pub fn dirs(rel: &str) -> Result<(PathBuf, PathBuf), J> {
+    let dir = match rel.is_empty() {
+        true => root(),
+        false => under(rel)?.parent().map(|d| d.to_path_buf()).unwrap_or_else(root),
+    };
+    let cache = root().join(".s3-build");
+    std::fs::create_dir_all(&cache).map_err(|e| err(e.to_string()))?;
+    Ok((dir, cache))
+}
+
 fn build(req: &J) -> Result<J, J> {
     let rel = req.get("path").s("");
     let text = req.get("text").s("");
     let ms = req.get("ms").f(20000.0).clamp(100.0, 300000.0) as u64;
+    let m = make(req)?;
+    let (dir, fresh, how, built_ms, way, bin) = (m.dir, m.fresh, m.how, m.built_ms, m.way, m.bin);
+    let units = s3_core::compile::compile_units((&rel, &text), &[], &[], s3_core::LIB).map(|c| c.srcs).unwrap_or_default();
+    run_built(req, &rel, &text, ms, dir, fresh, how, built_ms, way, bin, units)
+}
+
+pub fn make(req: &J) -> Result<Made, J> {
+    let rel = req.get("path").s("");
+    let text = req.get("text").s("");
     let fold = req.get("fold").b(true);
     let dir = match rel.is_empty() {
         true => root(),
@@ -361,46 +488,62 @@ fn build(req: &J) -> Result<J, J> {
         .filter(|p| p.is_file())
         .ok_or_else(|| err("no s3 beside s3-studio: cargo build --release builds both"))?;
     let stamp = std::fs::metadata(&s3).and_then(|m| m.modified()).ok();
-    let name = format!("{:016x}", {
-        use std::hash::{Hash, Hasher};
+    let way = match req.get("way").s("machine").as_str() {
+        "native" => "native",
+        "bend" => "bend",
+        _ => "build",
+    };
+    fn hash<T: std::hash::Hash>(x: &T) -> String {
+        use std::hash::Hasher;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        text.hash(&mut h);
-        env!("CARGO_PKG_VERSION").hash(&mut h);
-        stamp.hash(&mut h);
-        fold.hash(&mut h);
-        h.finish()
-    });
-    let bin = cache.join(&name);
+        x.hash(&mut h);
+        format!("{:016x}", h.finish())
+    }
+    let key = hash(&(&text, env!("CARGO_PKG_VERSION"), &stamp, fold, way));
+    // a native build lives in one folder per file, so the pieces compiled for the file's
+    // last build are there for the next; the others in one file per text
+    let (bin, src, keyfile) = if way == "native" {
+        let d = cache.join(format!("native-{}", hash(&rel)));
+        std::fs::create_dir_all(&d).map_err(|e| err(e.to_string()))?;
+        (d.join("prog"), d.join("prog.s"), d.join("prog.key"))
+    } else {
+        (cache.join(format!("{}-{}", key, way)), cache.join(format!("{}-{}.s", key, way)), cache.join(format!("{}-{}.key", key, way)))
+    };
     let mut built_ms = 0.0;
     let mut how;
-    let fresh = !bin.exists();
+    let fresh = !bin.exists() || std::fs::read_to_string(&keyfile).ok().as_deref() != Some(key.as_str());
     if fresh {
         let t = Instant::now();
-        let src = cache.join(format!("{}.s", name));
         std::fs::write(&src, &text).map_err(|e| err(e.to_string()))?;
         let mut cmd = std::process::Command::new(&s3);
-        cmd.arg("build").arg(&src).arg("-o").arg(&bin).current_dir(&dir);
-        if !fold {
+        cmd.arg(way).arg(&src).arg("-o").arg(&bin).current_dir(&dir);
+        if !fold && way == "build" {
             cmd.arg("--no-fold");
         }
         let o = cmd.output().map_err(|e| err(format!("{}: {}", s3.display(), e)))?;
-        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        let said = String::from_utf8_lossy(&o.stderr).into_owned() + &String::from_utf8_lossy(&o.stdout);
         if !o.status.success() || !bin.exists() {
-            let _ = std::fs::remove_file(&bin);
-            return Err(err(format!("s3 build failed:\n{}", said.chars().take(4000).collect::<String>())));
+            let _ = std::fs::remove_file(&keyfile);
+            return Err(err(format!("s3 {} failed:\n{}", way, said.chars().take(4000).collect::<String>())));
         }
         built_ms = t.elapsed().as_secs_f64() * 1000.0;
-        let notes: Vec<&str> = said.lines().filter_map(|l| l.strip_prefix("s3: ")).collect();
-        how = "s3 build".to_string();
-        for n in notes {
+        how = format!("s3 {}", way);
+        for n in said.lines().filter_map(|l| l.strip_prefix("s3: ").or_else(|| l.strip_prefix("s3 native: "))) {
             how = format!("{} · {}", how, n);
         }
-        let _ = std::fs::write(cache.join(format!("{}.how", name)), &how);
+        let _ = std::fs::write(&keyfile, &key);
+        let _ = std::fs::write(keyfile.with_extension("how"), &how);
     } else {
-        how = std::fs::read_to_string(cache.join(format!("{}.how", name))).unwrap_or_default();
+        how = std::fs::read_to_string(keyfile.with_extension("how")).unwrap_or_default();
     }
-    let units = s3_core::compile::compile_units((&rel, &text), &[], &[], s3_core::LIB).map(|c| c.srcs).unwrap_or_default();
+    Ok(Made { bin, dir, how, fresh, built_ms, way })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_built(req: &J, _rel: &str, text: &str, ms: u64, dir: PathBuf, fresh: bool, how: String, built_ms: f64, way: &'static str, bin: PathBuf, units: Vec<String>) -> Result<J, J> {
+    let text = text.to_string();
     let t = Instant::now();
+    let since = std::time::SystemTime::now();
     let args: Vec<String> = req.get("args").arr().iter().map(|a| a.s("")).collect();
     let input = req.get("stdin").s("");
     let mut child = std::process::Command::new(&bin)
@@ -482,5 +625,7 @@ fn build(req: &J) -> Result<J, J> {
         .with("ms", J::Num(run_ms))
         .with("built", J::Bool(fresh))
         .with("how", how.into())
+        .with("way", way.into())
+        .with("pics", J::Arr(pictures(&dir, since)))
         .with("build_ms", J::Num(built_ms)))
 }

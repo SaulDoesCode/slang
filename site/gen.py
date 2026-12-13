@@ -1,7 +1,7 @@
 import html, json, re
 
 FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&display=swap">'
-PAGES = [("index.html", "s"), ("guide.html", "Guide"), ("reference.html", "Reference"), ("std.html", "Library"), ("build.html", "Building")]
+PAGES = [("index.html", "s"), ("guide.html", "Guide"), ("reference.html", "Reference"), ("std.html", "Library"), ("build.html", "Building"), ("plan.html", "Plans")]
 
 def e(s):
     return html.escape(s, quote=False)
@@ -32,7 +32,7 @@ def header(cur):
     nav = "".join('<a href="%s"%s>%s</a>' % (f, ' aria-current="page"' if f == cur else '', t) for f, t in PAGES[1:])
     return '<header class="top gutter"><div class="in"><a class="mark" href="index.html">s<span>s3 0.3</span></a><nav aria-label="Site">%s</nav></div></header>' % nav
 
-FOOT = '<footer class="foot gutter"><div class="in"><span>s3 0.3</span><a href="guide.html">Guide</a><a href="reference.html">Reference</a><a href="std.html">Library</a><a href="build.html">Building</a><span>The examples run on the s machine in this page.</span></div></footer>'
+FOOT = '<footer class="foot gutter"><div class="in"><span>s3 0.3</span><a href="guide.html">Guide</a><a href="reference.html">Reference</a><a href="std.html">Library</a><a href="build.html">Building</a><a href="plan.html">Plans</a><span>The examples run on the s machine in this page.</span></div></footer>'
 
 def page(fname, title, desc, body, full=True):
     head = '<title>%s</title>\n<meta name="claude:viewport-fit-sides" content="cover">\n<meta name="description" content="%s">\n%s\n<link rel="stylesheet" href="site.css">\n' % (title, html.escape(desc), FONTS)
@@ -111,7 +111,7 @@ front += table(["way", "a fork over numbers", "10,000,000 lanes of " + c("2 * 1 
     [c("s3 bend"), "No vector kernel: Bend has no SIMD. Lanes over a list map in parallel as a tree.", "&nbsp;"],
     ["one lane at a time", "What the machine does with a fork it cannot vectorize.", "9.6 s"],
 ], ["", "", "n"])
-front += '<p class="note">s3 build and s3 native as each reports with S_FORKS=1, s3 run and one lane at a time from the repository’s lanes benchmark, all on one Linux x86-64 machine with AVX-512. No kernel uses fused multiply-add, so each prints what the machine prints. <a href="build.html#missing">What each way does not do yet</a> is listed on the building page.</p></div>'
+front += '<p class="note">s3 build and s3 native as each reports with S_FORKS=1, s3 run and one lane at a time from the repository’s lanes benchmark, all on one Linux x86-64 machine with AVX-512. No kernel uses fused multiply-add, so each prints what the machine prints. How s3 native makes lists and pictures fast is on the <a href="build.html#fast">building page</a>, and what comes next on the <a href="plan.html">plans page</a>.</p></div>'
 front += '<div class="band"><h2>In the language</h2><div class="cols">'
 for t, d, h in [
     ("Names with forms", "A name holds a text, a number, a list and a script. The last character of a word says what it does with the name: " + c("x~") + " reads, " + c("x#") + " sets a number, " + c("x;") + " adds one, " + c("x$") + " defines a script.", "guide.html#names"),
@@ -121,6 +121,8 @@ for t, d, h in [
     ("Input, files, shell", "stdin by line, files whole or by handle, the shell's output and exit code.", "guide.html#io"),
     ("Threads and TCP", "Workers that run other files and answer with code, and sockets through the same handles as files.", "guide.html#threads"),
     ("Lanes", "A line splits into lanes that run the same words on their own copies of the names, and join, filed by index.", "guide.html#lanes"),
+    ("Pictures", "Pixel words draw on a canvas and write PNG or BMP; " + c("px=") + " takes a fork's lists of colours, one lane per pixel, as a compute shader runs, and " + c("px>") + " makes it live at 60 frames a second.", "guide.html#pictures"),
+    ("Numbered names", c("p @@") + " reads p0, p1, … as a list up to the first with no value, with no length kept; " + c("v… p @=") + " writes them.", "guide.html#lists"),
     ("A standard library in s", "Stack words, folds over the line, text, maths, checks and shell pipelines, written in s.", "std.html"),
 ]:
     front += '<div><h3><a href="%s">%s</a></h3><p>%s</p></div>' % (h, e(t), d)
@@ -211,7 +213,9 @@ G.append(("lists", "Lists", dl([
     ("v xs i l=", "Sets item i of xs to v."),
     ("xs #l", "The length of xs into =, or into the name given second."),
     ("xs l-", "Deletes xs."),
-]) + ex("a b c xs l\nxs 1 v [l]  v~ >\nZ xs 0 l=  xs o l/ o~ >\nxs -l  $~ >")))
+]) + ex("a b c xs l\nxs 1 v [l]  v~ >\nZ xs 0 l=  xs o l/ o~ >\nxs -l  $~ >")
+    + P("Names spelled with one prefix and a number are a list of their own, with no length kept: " + c("v… p @=") + " sets p0, p1, … to the values on the line in order, " + c("p @@") + " puts the values of p0, p1, … on the line up to the first name with no value, and " + c("p i n @@") + " puts the block of n names from p" + c("i") + ", 404 for one with no value. In s3 native such names, and any list whose length is known when the program is built, are plain variables: a three-item list carried through a loop is three numbers in registers.")
+    + ex("5 6 7 p @=\np @@ >\np 1 2 @@ >\np0~ p2~ >")))
 
 G.append(("text", "Text", dl([
     ("t xs /l", "Splits the text t into the list xs at whitespace; with a third value, at that separator; at " + c("{}") + ", into characters."),
@@ -264,6 +268,17 @@ G.append(("lanes", "Lanes", P(
     ])
     + ex("⟪1¦2¦3⟫ 10 * =~ ⨝ collect >\n{1 2 3 4} xs /l\n⟪xs…⟫ 2 * =~ 1 + =~ ⨝ ys into  ys o l/ o~ >\n⟪1¦2¦3¦4⟫ ⨝ {+ =~} reduce >")
     + P("The machine runs a fork over numbers with arithmetic and comparisons as one vector program over the column, a fork whose lanes hold code on threads, and anything else one lane at a time. s3 build and s3 native compile a fork over numbers to a SIMD kernel; s3 bend does not. The output is the same every way. With S_FORKS=1 a run, or a built program, reports on stderr how each fork ran and how long it took.")))
+
+G.append(("pictures", "Pictures", P(
+    "The pixel words draw on a canvas, and " + c("path >px") + " writes it as a PNG (or a BMP, for a path ending in .bmp). " + c("w h #px") + " sizes the canvas, " + c("x y r g b px") + " sets a pixel, " + c("x y w h r g b px[]") + " a rectangle, " + c("r g b px*") + " all of it. A colour value is 1..256, 1 the darkest and 256 the brightest; coordinates count from 0 at the top left, as list items do, and a pixel off the canvas is not written. In the page the canvas shows under the output; hover it for each pixel's x y and colour.")
+    + ex(open('/home/claude/s3/s3/examples/pixels.s').read().replace("'pixels.png' >px", "'hills.png' >px"), lab="hills.s")
+    + P("Every number in that program is known before it runs, so s3 native and s3 bend draw it when they build: the program they write holds the finished pixels and sets them in one write per row, with no loop left. A write whose numbers depend on input or arguments stays in the program as a write.",
+        c("rs gs bs px=") + " sets the whole canvas from three lists of colour values, row after row, which is how a picture computed per pixel is made: a fork with one lane per pixel, as a compute shader runs. s3 build and s3 native make each such fork a SIMD kernel over all cores; at 512 × 512 the three forks below take 0.7, 1.6 and 1.2 ms there.")
+    + ex(open('/home/claude/s3/s3/examples/shade.s').read().replace("512 w#", "32 w#").replace("256 - =~", "16 - =~").replace(" 37 / ", " 1 / ").replace(" 53 / ", " 1 / ").replace("2 / =~ 1 + =~ ⨝ bs", "4 * =~ 1 + =~ ⨝ bs"), lab="shade.s, at 32 × 32")
+    + P("The machine in this page copies the names for every lane, so the example here is 32 × 32; examples/shade.s draws it at 512 × 512.")
+    + P(c("px>") + " makes a picture live: it shows the canvas as one frame and waits for the next step, 60 a second unless a number before it says otherwise. It sets " + c("tick") + " (the step), " + c("sec") + " (the seconds since the first frame), " + c("mx my mb") + " (the pointer on the picture and its buttons), " + c("key") + " (the key pressed since the last frame) and " + c("keys") + " (the keys held), and sets ow while a viewer is on, so a step ends with " + c("px>  step.?") + ". The editor of s3-studio runs such a program with ▶ live and sends only the rows that changed. In s3 native the forks of examples/shade.s moving write the canvas straight from their kernels: 2.4 ms a step at 512 × 512 (423 steps a second uncapped) and 9.5 ms at 1024 × 1024, well inside a 60 Hz frame. This page and s3 bend have no viewer, so the loop runs once and the program goes on, as below.")
+    + ex(open('/home/claude/s3/s3/examples/live.s').read().replace("'live.png' >px", "'live.png' >px"), lab="live.s")
+    + P(c("x y cr cg cb @px") + " reads a pixel back into three names. " + c("r") + " is the read command, so colour names here are spelled cr, cg and cb.")))
 
 G.append(("loading", "Loading files", P(
     "A call of a name with no script runs the file of that name: " + c("std/line.s.") + " loads the line library, " + c("helpers.s.") + " runs helpers.s from the program's folder. Each library file loads once however often it is called. " + c("std/all.s.") + " loads core, line, text, math and check.")
@@ -344,6 +359,8 @@ groups = [
         ("l=", "v xs i l=", "Sets item i."),
         ("l-", "xs l-", "Deletes the list."),
         ("#l", "xs [name] #l", "The length into =, or name."),
+        ("@@", "p [i n] @@", "The values of p0, p1, … up to the first with no value; or n of them from p{i}."),
+        ("@=", "v… p @=", "Sets p0, p1, … to the values in order."),
         ("/l", "text xs [sep] /l", "Splits at whitespace, at sep, or at {} into characters."),
         ("l/", "xs name [sep] l/", "Joins with spaces, or sep."),
         ("#s", "text [name] #s", "The number of characters."),
@@ -359,6 +376,16 @@ groups = [
         ("(", "… k (", "Keeps the last k values, puts the rest aside."),
         (")", ")", "Puts the values set aside back in front."),
         ("##", "##", "Pushes the number of values on the line."),
+    ]),
+    ("Pictures", [
+        ("#px", "w h #px", "The canvas is w × h pixels, each side 1..65535; 256 × 256 before any pixel word. The pixels that fit stay, the rest are 1 1 1."),
+        ("px*", "r g b px*", "Every pixel is the colour. A colour value is 1..256, 1 the darkest; its whole part counts, held to 1..256."),
+        ("px", "x y r g b px", "The pixel at x y is the colour; x and y count from 0 at the top left. Off the canvas, nothing is written."),
+        ("px[]", "x y w h r g b px[]", "Every pixel of the w × h rectangle at x y that lies on the canvas."),
+        ("@px", "x y r g b @px", "The colour at x y into the three names; 1 1 1 off the canvas."),
+        ("px=", "rs gs bs px=", "The canvas from three lists of colour values, row after row; a pixel past the end of a list keeps that channel."),
+        (">px", "path >px", "Writes the canvas: BMP for a path ending in .bmp, else PNG."),
+        ("px>", "[hz] px>", "Shows the canvas as a frame in a live view and waits for the next of hz steps a second (60). Sets tick, sec, mx my mb, key and keys; ow while a viewer is on. With none, nothing is shown and ow is cleared."),
     ]),
     ("Threads and the network", [
         ("t", "file… t", "Starts a worker for each file."),
@@ -417,6 +444,8 @@ for m in std:
         body += table(["word", "line before → after"], [[e(w), e(d)] for w, d in ws_], ["w", ""])
     if m['mod'] in ex_for:
         body += ex(ex_for[m['mod']])
+    if m['mod'] == 'line':
+        body += P("s3 native builds these words over a line read from input as well as over a known one. Their walks over the line run as single operations: a drain moves every item at once, a spill copies the rest of a list in one pass, and " + c("map") + " is a fork over the items. 300,000 numbers on one input line reversed with " + c("rev") + " take 45 ms in s3 native, read and split included.")
     if m['mod'] == 'sh':
         body += ex("std/sh.s.\n{echo one; echo two; echo one} sh |> uniq |> nl |> put", out="1  one\n2  two\n3  one\n")
     L.append((m['mod'], m['mod'], body))
@@ -442,34 +471,47 @@ B.append(("native", "s3 native", P(
     "<li>Before the Rust is written, one pass keeps only the parameters a function reads, the results a caller reads and the statements whose values are read, and passes a value read only as a number as a number.</li>"
     "<li>Files, the shell, sockets and random numbers are calls into std. A worker message that does any of these runs on its own thread from <code>&lt;t</code> to <code>&gt;t</code>; one that does none folds away.</li>"
     "<li>A fork over a list of numbers whose lanes give back numbers is one loop over the column, compiled for AVX-512, AVX2 and the baseline and chosen on the machine it runs on, and cut across its cores for long lists. It uses no fused multiply-add, so it prints what the machine prints. A remainder in a lane runs in vectors in a form exact for whole numbers below 2^53; when any input is not one, the column is taken again with the exact remainder.</li>"
-    "<li>A fork over a list of other values runs its lanes on threads in chunks. A fork with a known number of lanes that do nothing outside runs each lane as a function, the lanes split in halves over the spare cores.</li></ul>"
+    "<li>A fork over a list of other values runs its lanes on threads in chunks. A fork with a known number of lanes that do nothing outside runs each lane as a function, the lanes split in halves over the spare cores.</li>"
+    "<li>A word from input that runs as code, such as a replacement's name read with <code>x~</code>, runs through a table built in: one path for each replacement the program has at that point and each command of the machine, the paths joined after the word when they leave the line in one shape and else each run on to the end of its frame.</li>"
+    "<li>The Rust is built in pieces: each function, kernel, key table and the main is named by its own code and set in its own module, and rustc keeps the compiled pieces beside the program in <code>prog.pieces</code>. A piece whose code did not change is not compiled again: in a program of seven pieces with one lane changed, two pieces change and the build takes 0.5 s, against 0.87 s for the first.</li>"
+    "<li>Every s file the program pulls in, its own file, an include, a worker file for <code>t</code> or <code>***</code>, is kept in the program with a hash of what was read. When one has changed, the program builds itself again with the s3 that built it, compiling only the pieces that changed, and the new program runs in its place on the same arguments and input; the next run starts at once. Without that s3 it stops and names the file.</li>"
+    "<li>Live pictures: <code>px&gt;</code> sends the canvas's changed rows to the viewer whose socket is in S_FRAMES and takes the pointer and keys back; s3-studio's editor shows them over a WebSocket. The moving forks of examples/shade.s run uncapped at 423 steps a second at 512 × 512 and 105 at 1024 × 1024.</li>"
+    "<li>The pixel words: a run of pixel writes whose numbers are all known is drawn when the program is built and kept as its pixels, one write per row; the rest are calls on a canvas in the program, and <code>px=</code> takes a fork's lists of colours as they are. The files it writes are byte for byte the machine's.</li></ul>"
     + P("fib as s3 native writes it, from the fib in the <a href=\"guide.html#scripts\">guide</a>:")
-    + '<pre class="out" data-lab="rust">%s</pre>' % e("fn f1(mut v31: f64) -> f64 {\nlet mut v84: f64 = v31;\nlet mut v85: bool = (v84 < (2.0f64));\nlet mut v105: f64 = if v85 {\nv84\n} else {\nlet mut v86: f64 = (v84 - (1.0f64));\nlet mut v89: f64 = f1(v86);\nlet mut v94: f64 = (v84 - (2.0f64));\nlet mut v97: f64 = f1(v94);\nlet mut v102: f64 = (v89 + v97);\nv102\n};\nreturn v105;\n}")
-    + P("All 30 programs of the corpus, the input programs and 300 walks of the cube example give what the machine gives.")))
+    + '<pre class="out" data-lab="rust">%s</pre>' % e("mod m_48fc67f9bb16 {\nuse super::*;\npub(crate) fn f_48fc67f9bb16(mut v0: f64) -> f64 {\nlet mut v1: f64 = v0;\nlet mut v2: bool = (v1 < (2.0f64));\nif v2 {\nreturn v1;\n} else {\nlet mut v3: f64 = (v1 - (1.0f64));\nlet mut v4: f64 = f_48fc67f9bb16(v3);\nlet mut v5: f64 = (v1 - (2.0f64));\nlet mut v6: f64 = f_48fc67f9bb16(v5);\nlet mut v7: f64 = (v4 + v6);\nreturn v7;\n}\n}\n}")
+    + P("All 30 programs of the corpus, the 17 input programs and 300 walks of the cube example give what the machine gives.")))
+B.append(("fast", "Lists and pictures", P(
+    "s3 native follows each value from where it is made to where it is read, and a list that only carries values between those places is not made. What that gives:")
+    + dl([
+        ("A fork into px=", "A fork whose lists of colours only feed " + c("px=") + " writes the canvas bytes from its kernel, all three channels in one pass, with no lists made."),
+        ("A fork into a fork", "A fork whose list is read only by a later fork over it is one fork: one lane runs both, in vectors, and the list between them is never made. A chain of any length folds this way."),
+        ("A fork read at a few items", "A fork whose list is read at no more than eight items is not run: each read is the lane on that item of the input."),
+        ("Columns used again", "Each fork keeps the last columns it wrote, and a column nothing else holds any more is written again in place of a new one."),
+        ("Bands over cores", c("px=") + ", " + c("px*") + ", large " + c("px[]") + " and fused forks run as bands of rows, one band a core, from a canvas of 65,536 pixels up, in the machine and in s3 native."),
+        ("A list known whole", "A list whose items are all known when the program is built is made once, where it is written, and taken as it is at each use; a list whose length is known is its items, held as numbers with no heap."),
+        ("Walks over a line", "The drains, spills and maps of std/line.s, over a known line or one read from input, run as single operations; a loop popping one list onto another moves every item at once."),
+        ("Numbers in text", "A word read as a number and a number written as text pass through one buffer, with no allocation per item."),
+    ])
+    + table(["case", "before", "now"], [
+        ["moving shade at 1024 × 1024, a frame", "13 ms", "5.7 ms"],
+        ["moving shade at 512 × 512, steps a second", "249", "423"],
+        ["three forks in a chain over 4,000,000 numbers, a round", "8.2–9.1 ms", "2.8–3.5 ms"],
+        ["1,000,000 reads of a known list at indexes from input", "87 ms", "40 ms"],
+        ["300,000 numbers on an input line, read and split", "54 ms", "21 ms"],
+        ["the same, reversed with " + c("rev"), "132 ms", "45 ms"],
+        ["full HD fused forks, a step, two cores", "&nbsp;", "14 ms"],
+    ], ["", "n", "n"])
+    + P("Every case writes the same output and the same files as the machine.")))
 B.append(("bend", "s3 bend", P(
-    "s3 bend writes the same residue, after the same pass, as Bend 2. Numbers are F32, so a result past 24 bits of precision differs from the machine's. Bend runs effects on one thread, so a program whose worker waits on the program itself, as the TCP example does, does not finish there. 27 of the 30 corpus programs give what the machine gives; the three that differ are those cases.")))
-B.append(("missing", "What each way does not do yet", P("s3 run and s3 build carry the machine and do everything the language has. s3 native builds every program: what it cannot write without the machine (words written in Rust with <code>-n</code>, worlds, and the cases under <a href=\"#limits\">What needs the machine</a>) it builds with the machine in it, as s3 build does, and says so on stderr. These are the things s3 native and s3 bend do not do yet:")
-    + "<h3>s3 native</h3><ul>"
-    "<li>A word that comes from input and would run as code, such as an argument that is a command word read with <code>x~</code>, stops the program with a message; the machine runs it. A program cannot know such words before it runs.</li>"
-    "<li>Worker files given to <code>t</code> and <code>***</code> are built in. When the program starts it checks them, and a file changed since the build stops it with a message; s3 build runs the changed file.</li>"
-    "</ul>"
-    "<h3>s3 bend</h3><ul>"
-    "<li>Everything listed for s3 native, and the cases under <a href=\"#limits\">What needs the machine</a>, which s3 bend refuses.</li>"
-    "<li>No vector kernels: Bend has no SIMD.</li>"
-    "<li>F32 numbers: a result past 24 bits of precision prints differently from the machine.</li>"
-    "<li>Effects on one thread and no sockets: <code>tcp</code>, and a worker that waits on the program itself, do not work.</li></ul>"))
-B.append(("limits", "What needs the machine", P(
-    "These need the machine at run time. s3 native builds a program that has one with the machine in it and names the word and the line on stderr; s3 bend stops with that message:")
-    + "<ul><li>Text that comes from input run as code: <code>~</code>, a script or a replacement defined from it, or a replacement's value built from it.</li>"
-    "<li>A <code>?)</code> table that comes from input.</li>"
+    "s3 bend writes the same residue, after the same pass, as Bend 2. Its numbers are F32, so a result past 24 bits of precision prints differently from the machine's, and a colour computed while the program runs may land one value apart (10 bytes of 786,432 for examples/shade.s at 512 × 512). Bend runs effects on one thread with no sockets, has no SIMD, and compiles the program whole; a pulled-in s file that changed since the build stops the program before anything runs, naming the file. 27 of the 30 corpus programs give what the machine gives; the other three wait on a worker or a socket.")))
+B.append(("carried", "Where s3 native carries the machine", P(
+    "s3 native builds every program. A few kinds of word it builds today with the machine inside, as s3 build does, naming the word and the line on stderr; each comes to plain Rust too, as the <a href=\"plan.html#compiled\">plan</a> sets out:")
+    + "<ul><li>Text from input run as code: <code>~</code>, a script or replacement defined from it, a <code>?)</code> table from input, and a word from input that is a name with a sign.</li>"
     "<li>A name or a list index that comes from input; a number from input where numbers have replacements.</li>"
-    "<li>A fork over a list from input whose lanes write a list or a script or end the program; <code>into</code> over such lanes when a lane's line holds more than one value; an error inside lanes inside a <code>try</code>.</li>"
-    "<li>A second message to a worker before <code>&gt;t</code> takes the reply to the first; a thread index from input; a worker's error that depends on input.</li>"
-    "<li>A recursion whose end does not settle at build time; two paths that end differently and cannot be joined.</li>"
-    "<li>Lanes held from before a loop that the loop reads before it forks again.</li>"
-    "<li>A message to a worker, or a reply, built from input where the value lands outside a quoted text or a number.</li>"
-    "<li>A loop whose rounds set different names or open different frames in a way no number of rounds settles.</li></ul>"
-    + P("s3 build carries the machine, so it builds every program s3 run runs.")))
+    "<li>Words written in Rust with <code>-n</code>, and worlds.</li>"
+    "<li>Lanes over a list from input that write a list or a script or end the program, and an error inside lanes inside a <code>try</code>.</li>"
+    "<li>A second message to a worker before <code>&gt;t</code> takes the first reply; a thread index from input.</li>"
+    "<li>A recursion whose end does not settle at build time, and paths that end differently and cannot be joined.</li></ul>"))
 
 B.append(("numbers", "Measurements", P("One run each on the Linux x86-64 machine the builds were made on.")
     + table(["program", "s3 run", "s3 native", "s3 bend", "Rust by hand"], [
@@ -486,5 +528,44 @@ B.append(("numbers", "Measurements", P("One run each on the Linux x86-64 machine
     ], ["", "n"])
     + P("A built program reports each fork with S_FORKS=1. s3 native writes a line like <code>s-fork 0 f64×8 avx-512 · 10000000 lanes · native kernel · 24.0 ms</code>.")
     + P("The list loop's gap to the hand-written loop is the rule of " + c("[l]") + ": an index outside the list leaves the name as it was, so each read checks the index and keeps the old value.")))
-docpage("build.html", "Building s", "Building", "Run on the machine, build with the machine inside, or compile to Rust or Bend with no machine at all.", B, "Building s programs: folding, s3 native to plain Rust, s3 bend to Bend 2, and what each does not build.")
+docpage("build.html", "Building s", "Building", "Run on the machine, build with the machine inside, or compile to Rust or Bend with no machine at all.", B, "Building s programs: folding, s3 native to plain Rust, s3 bend to Bend 2, and how lists and pictures run fast.")
+
+# ---------------------------------------------------------------- plans
+
+PL = []
+PL.append(("gpu", "s on the GPU in the browser", P(
+    c("s3 web prog.s -o dir") + " writes a page that runs the program with no server: the program's own code as JavaScript, each fork that s3 native makes a kernel as a WebGPU compute shader in WGSL, and the canvas as a texture on the GPU, shown at each " + c("px>") + " with no copy back. The input is the residue s3 native and s3 bend already build from, written a third way.")
+    + "<ul><li>A list a kernel writes stays in a GPU buffer and is read back only when the program reads it; an unchanged list is uploaded once.</li>"
+    "<li>A fork whose lists only feed " + c("px=") + " writes the texture, a list of indices 0..n−1 is the invocation id, a chain of forks is one shader, and a buffer no list holds is the next dispatch's output.</li>"
+    "<li>Numbers on the GPU are f32. A CPU path in the same page, f64 in JavaScript, gives the machine's bytes where WebGPU is missing or exact bytes are asked for.</li>"
+    "<li>The editor's ▶ live gets <em>in the browser</em>, and the examples on this site a button that runs them on the GPU.</li></ul>"))
+PL.append(("compiled", "Every program compiled", P(
+    "Every word s3 native builds today with the machine inside comes to plain code. Text that runs as code is made of s's own words, which are finite, so the code it can become is generated ahead, kept where the program can reach it and shaken down to what it uses; a word from input then runs as compiled paths chosen by what it is, the way folding settles known values at build time. Whatever interpretation remains is written in s, so the machine becomes a part of s's own library.")))
+PL.append(("llvm", "LLVM IR", P(
+    "s builds to LLVM IR, written in s, with no Rust needed to compile a program. All of LLVM IR is reachable from s, so writing s can be writing IR in s's words. Integers are typed in the narrowest range their use needs, found at build time. Where an s program would lose to the same program in Rust, the machine code of both is compared and s writes the IR the faster one has: no s program runs slower than its Rust counterpart.")))
+PL.append(("language", "In the language", dl([
+    ("A name with no value", "Reading a name that holds nothing gives a value of its own, never a number or the text 404, so nothing stored is mistaken for it."),
+    ("Choices as values", "Besides " + c("ow") + ", an expression that evaluates one branch or the other, like a match group, keeping the decoupling " + c("ow") + " gives over if statements."),
+    ("Loops over lists and numbers", "A linear loop compiled tight, and a loop whose rounds share the work across cores."),
+    ("Channels and sockets", "Channels between workers and sockets as words of the language, at no cost beyond the operation."),
+    ("Metaprogramming", "Code that writes code past text replacement, settled at build time."),
+    ("Memory", "Memory and pointer access from the library."),
+])))
+PL.append(("library", "In the library", dl([
+    ("Words in Rust", "The library's words as native calls, with a native " + c("dice") + "; what is better in Rust is written in Rust and taken from s as a word."),
+    ("Query chains", "Keyword-highlighted chains of words doing what a query language does."),
+    ("Windows and canvases", "A GUI and canvas kit, its graphics on WebGPU, for apps on the desktop and on the web."),
+    ("A web server", "HTTPS with WebSockets, serving pages and routes, in s."),
+    ("Sound and radio", "Recording and playback, waveforms, radio and software-defined radio, with the picture words as the model."),
+])))
+PL.append(("flats", "With flats", P(
+    "flats, the embedded store, joins s as one project:")
+    + "<ul><li>The store's words (" + c("db_get") + ", " + c("db_put") + ", " + c("db_keys") + " and the rest) are commands of the language, with their rights and sandbox.</li>"
+    "<li>Names that keep their values across runs are saved in a flats store, one transaction a sync.</li>"
+    "<li>s3 native compiles store words to direct calls and links flats into the program.</li>"
+    "<li>s is the store's query language, regular queries compiled and linked as they recur.</li>"
+    "<li>The editor gets the store's views beside the code and the pictures.</li></ul>"))
+PL.append(("lists", "More of the value story", P(
+    "The rules on the <a href=\"build.html#fast\">building page</a> follow each value from where it is made to where it is read. " + c("filter") + " and " + c("fold") + " over a line become forks and reductions the same way " + c("map") + " is, and a map over words that are all numbers runs as a vector kernel.")))
+docpage("plan.html", "s Plans", "Plans", "What comes to s next, in the order it is built.", PL, "What comes to s next: the GPU in the browser, every program compiled, LLVM IR, the language, the library and flats.")
 print("ok", N[0], "examples")

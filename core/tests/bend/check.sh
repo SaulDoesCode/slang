@@ -14,6 +14,7 @@ for t in $names; do
   fi
   "$S3" run "$t.s" $a < "$in" > "$out/$t.m" 2>&1; echo "rc $?" >> "$out/$t.m"
   "$out/$t" $a < "$in" > "$out/$t.b" 2>&1; echo "rc $?" >> "$out/$t.b"
-  if cmp -s "$out/$t.m" "$out/$t.b"; then echo "ok $t"; pass=$((pass+1)); else echo "DIFF $t"; diff "$out/$t.m" "$out/$t.b" | head -8; fail=$((fail+1)); fi
+  if cmp -s "$out/$t.m" "$out/$t.b"; then echo "ok $t"; pass=$((pass+1));
+  elif python3 f32same.py "$out/$t.m" "$out/$t.b"; then echo "ok $t (the same within F32 precision)"; pass=$((pass+1)); else echo "DIFF $t"; diff "$out/$t.m" "$out/$t.b" | head -8; fail=$((fail+1)); fi
 done
 echo "$pass same, $fail not"

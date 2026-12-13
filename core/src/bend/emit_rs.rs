@@ -5,7 +5,7 @@ use super::ir::*;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-pub const PRELUDE: &str = include_str!("prelude.rs");
+pub const PRELUDE: &str = concat!(include_str!("prelude.rs"), include_str!("../pix.rs"));
 
 type Live = BTreeSet<u32>;
 
@@ -19,6 +19,18 @@ enum M {
 
 pub struct EmitRs<'a> {
     pub lmaps: Vec<Vec<(String, Ex)>>,
+    /// A fork's output that only feeds `px=`: the canvas channels it is written to.
+    fused: std::collections::HashMap<u32, Vec<usize>>,
+    /// The `px=` whose channels forks write themselves, by its answer's var.
+    fused_img: std::collections::HashMap<u32, [bool; 3]>,
+    /// Where each mapped fork stands in the program's text, for its report.
+    pub fork_at: std::collections::HashMap<usize, u32>,
+    /// lanes run inside a lane made of two
+    pub inl: Vec<usize>,
+    /// The s files the program was built from, with their hashes.
+    pub pulled: Vec<(String, u64)>,
+    /// The s3 that built it and the main file, to build it again when one of them changes.
+    pub again: Option<(String, String)>,
     funs: &'a [Option<&'a Fun>],
     tys: Vec<Ty>,
     /// each function's output types, number lists marked
@@ -54,6 +66,14 @@ fn rty(t: Ty) -> &'static str {
         Ty::N => "LN",
     }
 }
+fn has_var(e: &Ex) -> bool {
+    match e {
+        Ex::Var(_) => true,
+        Ex::App(_, xs) => xs.iter().any(has_var),
+        _ => false,
+    }
+}
+
 fn copy(t: Ty) -> bool {
     matches!(t, Ty::F | Ty::B)
 }
@@ -93,7 +113,7 @@ fn tail_of(stmts: &[Stmt], end: &End) -> bool {
 
 impl<'a> EmitRs<'a> {
     pub fn new(funs: &'a [Option<&'a Fun>], tys: &'a [Ty], keysets: &'a [Vec<String>]) -> EmitRs<'a> {
-        EmitRs { lmaps: Vec::new(), funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
+        EmitRs { lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
     }
 
     fn block_io(&self, b: &Block) -> bool {
@@ -125,6 +145,67 @@ impl<'a> EmitRs<'a> {
             }
         }
     }
+    /// The lanes a lane's text calls, by number.
+    fn callees(body: &str) -> Vec<usize> {
+        let mut out = Vec::new();
+        let b = body.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'f' && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+                let d = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+                if d > 0 && b.get(i + 1 + d) == Some(&b'(') {
+                    out.push(body[i + 1..i + 1 + d].parse().unwrap());
+                }
+                i += 1 + d;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+    /// A lane taking a remainder runs its exact-for-whole-numbers form in vectors, and the column
+    /// again exactly when any input was not a whole number below 2^53: the `_v` forms of the lane
+    /// and the lanes it calls, when one of them takes a remainder and none touches io.
+    fn vtexts(&self, f: usize) -> Option<String> {
+        let mut seen = vec![f];
+        let mut i = 0;
+        let mut rem = false;
+        while i < seen.len() {
+            let (_, _, body) = self.ftexts.get(&seen[i])?;
+            if body.contains("io.") {
+                return None;
+            }
+            rem |= body.contains("srem(");
+            for c in Self::callees(body) {
+                if !seen.contains(&c) {
+                    seen.push(c);
+                }
+            }
+            i += 1;
+        }
+        if !rem {
+            return None;
+        }
+        // the lanes it calls as items inside it, so each kernel's piece holds one vector form
+        let vform = |g: usize| -> (String, String, String) {
+            let (fps, frt, body) = self.ftexts[&g].clone();
+            let mut body = body.replace("srem(", "sremv(bad, ");
+            for c in Self::callees(&body) {
+                body = body.replace(&format!("f{}(", c), &format!("lv{}(bad, ", c));
+            }
+            let vps = if fps.is_empty() { "bad: &mut bool".to_string() } else { format!("bad: &mut bool, {}", fps) };
+            (vps, frt, body)
+        };
+        let mut inner = String::new();
+        for g in &seen[1..] {
+            let (vps, frt, body) = vform(*g);
+            let _ = writeln!(inner, "#[inline(always)]\nfn lv{g}({vps}){frt} {{\n{body}\n}}", g = g, vps = vps, frt = frt, body = body);
+        }
+        let (vps, frt, body) = vform(f);
+        let mut d = String::new();
+        let _ = writeln!(d, "#[inline(always)]\nfn f{f}_v({vps}){frt} {{\n{inner}{body}\n}}", f = f, vps = vps, frt = frt, inner = inner, body = body);
+        Some(d)
+    }
     fn kept(&self, f: usize, j: usize) -> bool {
         self.used.get(f).and_then(|u| u.get(j)).copied().unwrap_or(true)
     }
@@ -137,11 +218,11 @@ impl<'a> EmitRs<'a> {
             Ex::Bool(_) => Ty::B,
             Ex::Strs(_) => Ty::L,
             Ex::App(p, a) => match p {
-                P::Add | P::Sub | P::Mul | P::Div | P::Pow | P::Mod | P::Parse | P::VNum | P::SLen | P::LLen | P::ShRc => Ty::F,
+                P::Add | P::Sub | P::Mul | P::Div | P::Pow | P::Mod | P::Parse | P::VNum | P::SLen | P::LLen | P::ShRc | P::PxC | P::PxW => Ty::F,
                 P::Lt | P::Gt | P::Le | P::Ge | P::NEq | P::Not | P::And | P::VEq | P::SEq | P::IsX | P::LHas | P::Runs | P::FxOk => Ty::B,
-                P::Fmt | P::VText | P::Cat | P::Join | P::FxVal | P::ShOut => Ty::S,
-                P::VN | P::VOf | P::VT | P::VX | P::LLast | P::LGet => Ty::V,
-                P::LNew | P::LPush | P::LPop | P::LSet | P::LCat | P::LTake | P::LDrop | P::SplitWs | P::SplitChars | P::SplitBy | P::LNamed => Ty::L,
+                P::Fmt | P::VText | P::Msg | P::Cat | P::Join | P::FxVal | P::ShOut | P::Pack | P::PxK => Ty::S,
+                P::VN | P::VOf | P::VT | P::VX | P::LLast | P::LGet | P::LSpillC => Ty::V,
+                P::LNew | P::LPush | P::LPop | P::LSet | P::LCat | P::LRevCat | P::LSpill | P::LTake | P::LDrop | P::SplitWs | P::SplitChars | P::SplitBy | P::LNamed => Ty::L,
                 P::If => {
                     let (x, y) = (self.ty_of(&a[1]), self.ty_of(&a[2]));
                     // a number where a value is wanted on one side: the choice is a value
@@ -210,7 +291,8 @@ impl<'a> EmitRs<'a> {
                 self.lits.len() - 1
             }
         };
-        format!("lit({})", i)
+        let _ = i;
+        format!("lit!({:?})", s)
     }
 
     /// An expression, read backward: `live` holds what is read after it, and gains what it reads.
@@ -239,7 +321,7 @@ impl<'a> EmitRs<'a> {
             }
             Ex::Strs(xs) => {
                 let items: Vec<String> = xs.iter().map(|x| format!("vof(rs({:?}))", x)).collect();
-                format!("Arc::new(vec![{}])", items.join(", "))
+                format!("{{ static C: std::sync::OnceLock<L> = std::sync::OnceLock::new(); C.get_or_init(|| Arc::new(vec![{}])).clone() }}", items.join(", "))
             }
             Ex::App(p, a) => self.app(*p, a, live),
         };
@@ -328,6 +410,11 @@ impl<'a> EmitRs<'a> {
                         _ => self.ex(x, Val, live),
                     })
                     .collect();
+                // a list known whole is made once, where it is written; each use takes it as it is
+                if items.iter().all(|x| !has_var(x)) {
+                    let ty = if nl { "LN" } else { "L" };
+                    return format!("{{ static C: std::sync::OnceLock<{}> = std::sync::OnceLock::new(); C.get_or_init(|| Arc::new(vec![{}])).clone() }}", ty, xs.join(", "));
+                }
                 format!("Arc::new(vec![{}])", xs.join(", "))
             }
             P::LPush | P::LSet if self.nlexpr(&Ex::App(p, a.to_vec())) => {
@@ -375,6 +462,24 @@ impl<'a> EmitRs<'a> {
                 let l = self.ex_to(&a[0], false, live);
                 format!("ldrop({}, {})", l, n)
             }
+            P::LRevCat if a.len() == 3 => {
+                let x = self.args(a, &[Val, Val, Ref], live);
+                format!("lrevcat_or(({}).into_l(), ({}).into_l(), {})", x[0], x[1], x[2])
+            }
+            P::LSpill => {
+                let x = self.args(a, &[Val, Ref, Val, Val, Ref, Ref], live);
+                format!("lspill(({}).into_l(), {}, &({}).into_l(), {}, {}, {})", x[0], x[1], x[2], x[3], x[4], x[5])
+            }
+            P::LSpillC => {
+                let x = self.args(a, &[Val, Val, Val, Ref], live);
+                format!("lspill_c({}, &({}).into_l(), {}, {})", x[0], x[1], x[2], x[3])
+            }
+            P::LRevCat => {
+                let n = self.nlexpr(&a[0]) && self.nlexpr(&a[1]);
+                let x = self.ex_to(&a[0], n, live);
+                let y = self.ex_to(&a[1], n, live);
+                format!("lrevcat({}, {})", x, y)
+            }
             P::LCat => {
                 let x = self.ex_to(&a[0], false, live);
                 let y = self.ex_to(&a[1], false, live);
@@ -385,6 +490,18 @@ impl<'a> EmitRs<'a> {
             P::LGet if self.nlexpr(&a[0]) => call(self, "lget_n", &[Ref, Val], live),
             P::LGet => call(self, "lget", &[Ref, Val], live),
             P::LHas => call(self, "lhas", &[Ref, Val], live),
+            P::Msg => {
+                let (ks, ms) = match (&a[1], &a[2]) {
+                    (Ex::Strs(k), Ex::Strs(m)) => (k.clone(), m.clone()),
+                    _ => unreachable!(),
+                };
+                let mut pairs: Vec<(String, String)> = ks.iter().cloned().zip(ms.iter().cloned()).collect();
+                pairs.sort();
+                let tab: Vec<String> = pairs.iter().map(|(k, m)| format!("({:?}, {:?})", k, m)).collect();
+                let d = self.ex(&a[3], Val, live);
+                let t = self.ex(&a[0], Ref, live);
+                format!("dmsg({}, &[{}], {})", t, tab.join(", "), d)
+            }
             P::LLen => call(self, "llen", &[Ref], live),
             P::SplitWs => call(self, "splitws", &[Ref], live),
             P::SplitChars => call(self, "splitchars", &[Ref], live),
@@ -398,13 +515,28 @@ impl<'a> EmitRs<'a> {
                 };
                 // a value read as text to see if it runs: a number runs only where a number is a key
                 if let Ex::App(P::VText, v) = &a[0] {
-                    return format!("runsv{}({})", k, self.ex(&v[0], Ref, live));
+                    return match self.ty_of(&v[0]) {
+                        Ty::S => format!("runs{}({})", k, self.ex(&v[0], Ref, live)),
+                        Ty::F => format!("runsv{}(&V::N({}))", k, self.ex(&v[0], Val, live)),
+                        _ => format!("runsv{}({})", k, self.ex(&v[0], Ref, live)),
+                    };
                 }
                 format!("runs{}({})", k, self.ex(&a[0], Ref, live))
             }
             P::FxOk => call(self, "fx_ok", &[Ref], live),
             P::FxVal => call(self, "fx_val", &[Ref], live),
             P::ShRc => call(self, "sh_rc", &[Ref], live),
+            P::PxC => {
+                let i = self.ex(&a[1], Val, live);
+                let r = self.ex(&a[0], Ref, live);
+                format!("pxc({}, {})", r, i)
+            }
+            P::PxW | P::PxK => {
+                let i = self.ex(&a[1], Val, live);
+                let r = self.ex(&a[0], Ref, live);
+                format!("{}({}, {})", if p == P::PxW { "pxw" } else { "pxk" }, r, i)
+            }
+            P::Pack => unreachable!("the numbers of a pixel word are written with it"),
             P::ShOut => call(self, "sh_out", &[Ref], live),
             P::If => {
                 let whole = Ex::App(p, a.to_vec());
@@ -458,6 +590,7 @@ impl<'a> EmitRs<'a> {
             Ex::App(P::LPush, a) => self.nlexpr(&a[0]) && self.numexpr(&a[1]),
             Ex::App(P::LSet, a) => self.nlexpr(&a[0]) && self.numexpr(&a[2]),
             Ex::App(P::LPop, a) => self.nlexpr(&a[0]),
+            Ex::App(P::LRevCat, a) => a.len() == 2 && self.nlexpr(&a[0]) && self.nlexpr(&a[1]),
             Ex::App(P::If, a) if matches!(self.ty_of(&a[1]), Ty::L | Ty::N) => self.nlexpr(&a[1]) && self.nlexpr(&a[2]),
             _ => false,
         }
@@ -1056,6 +1189,46 @@ impl<'a> EmitRs<'a> {
                 live.remove(b);
                 format!("let mut v{} = args(); let mut v{} = v{}.len() as f64;", a, b, a)
             }
+            // the pixel words, called with their numbers as they are
+            Stmt::Fx("pximg", Ex::App(P::Pack, xs), _, o) if self.fused_img.contains_key(o) => {
+                live.remove(o);
+                let done = self.fused_img[o];
+                let mut w = Vec::new();
+                for c in (0..3).rev() {
+                    if !done[c] {
+                        w.push(format!("io.cv().channel({}, &{}[..]);", c, self.ex_as(&xs[c], Ty::N, live)));
+                    }
+                }
+                w.reverse();
+                w.join(" ")
+            }
+            Stmt::Fx(op @ ("px" | "pxfill" | "pxrect" | "pxget" | "pximg"), Ex::App(P::Pack, xs), _, o) => {
+                live.remove(o);
+                let lists = *op == "pximg";
+                let mut args: Vec<String> = xs
+                    .iter()
+                    .rev()
+                    .map(|x| if lists { format!("&{}[..]", self.ex_as(x, Ty::N, live)) } else { self.ex_as(x, Ty::F, live) })
+                    .collect();
+                args.reverse();
+                let a = args.join(", ");
+                match *op {
+                    "px" => format!("io.cv().set({});", a),
+                    "pxfill" => format!("io.cv().fill({});", a),
+                    "pxrect" => format!("io.cv().rect({});", a),
+                    "pximg" => format!("io.cv().image({});", a),
+                    _ => format!("let mut v{}: S = pxget(io.cv(), {});", o, a),
+                }
+            }
+            Stmt::Fx("pxshow", Ex::App(P::Pack, xs), _, o) => {
+                live.remove(o);
+                let hz = self.ex_as(&xs[0], Ty::F, live);
+                format!("let mut v{}: S = io.pxshow({});", o, hz)
+            }
+            Stmt::Fx("pxblit", _, Ex::Str(t), o) => {
+                live.remove(o);
+                format!("io.cv().blit_text({:?});", &**t)
+            }
             Stmt::Fx(op, a, b, o) => {
                 live.remove(o);
                 let y = self.ex(b, M::Ref, live);
@@ -1158,10 +1331,25 @@ impl<'a> EmitRs<'a> {
                 format!("{}if {} {{\n{}\n}} else {{\n{}\n}};", self.bind(&bound), cc, tc, ec)
             }
             Stmt::Map { f, xs, args, outs } => {
-                let (any, bound) = self.needs(*f, outs, live);
+                // a fork writing the canvas itself: its outputs are needed, and bound to nothing
+                let fuse: Option<Vec<Vec<usize>>> = if outs.iter().any(|o| self.fused.contains_key(&o.0)) {
+                    for j in 0..outs.len() {
+                        if !self.need[*f][j] {
+                            self.need[*f][j] = true;
+                            self.changed = true;
+                        }
+                    }
+                    Some(outs.iter().map(|o| self.fused.get(&o.0).cloned().unwrap_or_default()).collect())
+                } else {
+                    None
+                };
+                let (any, mut bound) = self.needs(*f, outs, live);
+                if fuse.is_some() {
+                    bound.clear();
+                }
                 let fun = self.funs[*f].unwrap();
                 let io = self.io[*f];
-                if !any && !io {
+                if !any && !io && fuse.is_none() {
                     return String::new();
                 }
                 Self::kill(live, outs);
@@ -1193,47 +1381,49 @@ impl<'a> EmitRs<'a> {
                 let _ = write!(o, "{}{{ let xs_: {} = {}; {} ", self.bind(&bound), xty, xsc, pre.join(" "));
                 // a fork over numbers whose lanes give back numbers: one kernel over the column,
                 // for the widest vectors the machine it runs on has, cut across its cores
-                if !io && item_num && k > 0 && num_out.iter().all(|x| *x) && kargs.iter().all(|(_, t)| copy(*t)) {
+                if fuse.is_some() || (!io && item_num && k > 0 && num_out.iter().all(|x| *x) && kargs.iter().all(|(_, t)| copy(*t))) {
                     let id = self.kdefs.len();
-                    let outs_p: Vec<String> = (0..k).map(|i| format!("o{}: &mut [f64]", i)).collect();
+                    let outs_p: Vec<String> = if fuse.is_some() { vec!["cv: &mut [u8]".to_string()] } else { (0..k).map(|i| format!("o{}: &mut [f64]", i)).collect() };
                     let args_p: Vec<String> = kargs.iter().enumerate().map(|(i, (_, t))| format!("a{}: {}", i, rty(*t))).collect();
                     let mut ps = vec!["xs: &[f64]".to_string()];
                     ps.extend(outs_p.iter().cloned());
                     ps.extend(args_p.iter().cloned());
                     let ps = ps.join(", ");
                     let mut an = vec!["xs".to_string()];
-                    an.extend((0..k).map(|i| format!("o{}", i)));
+                    if fuse.is_some() {
+                        an.push("cv".to_string());
+                    } else {
+                        an.extend((0..k).map(|i| format!("o{}", i)));
+                    }
                     an.extend((0..kargs.len()).map(|i| format!("a{}", i)));
                     let an = an.join(", ");
                     let mut call_args: Vec<String> = (0..kargs.len()).map(|i| format!("a{}", i)).collect();
                     call_args.push("xs[i]".to_string());
-                    let sets: Vec<String> = (0..k).map(|i| if k == 1 { "o0[i] = r;".to_string() } else { format!("o{}[i] = r.{};", i, i) }).collect();
-                    let cuts: Vec<String> = (0..k).map(|i| format!("let o{} = &mut o{}[..n];", i, i)).collect();
+                    let (sets, cuts): (Vec<String>, Vec<String>) = match &fuse {
+                        // the colour value's byte, into each channel the output goes to
+                        Some(chs) => (
+                            kept.iter()
+                                .enumerate()
+                                .map(|(i, j)| {
+                                    let el = if k == 1 { "r".to_string() } else { format!("r.{}", i) };
+                                    let w: Vec<String> = chs[*j].iter().map(|c| format!("cv[i * 3 + {}] = b;", c)).collect();
+                                    if w.is_empty() { String::new() } else { format!("{{ let b = pxq({}); {} }}", el, w.join(" ")) }
+                                })
+                                .collect(),
+                            vec!["let cv = &mut cv[..n * 3];".to_string()],
+                        ),
+                        None => (
+                            (0..k).map(|i| if k == 1 { "o0[i] = r;".to_string() } else { format!("o{}[i] = r.{};", i, i) }).collect(),
+                            (0..k).map(|i| format!("let o{} = &mut o{}[..n];", i, i)).collect(),
+                        ),
+                    };
                     let mut d = String::new();
                     // a lane taking a remainder runs its exact-for-whole-numbers form in vectors and
                     // the column again exactly when any input was not a whole number below 2^53
-                    let fast = match self.ftexts.get(f) {
-                        Some((_, _, body)) => body.contains("srem(") && !body.contains("io.") && {
-                            let mut other = false;
-                            let mut rest = body.as_str();
-                            while let Some(k) = rest.find('f') {
-                                let after = &rest[k + 1..];
-                                let digits = after.chars().take_while(|c| c.is_ascii_digit()).count();
-                                let before_ok = k == 0 || !rest[..k].chars().last().map_or(false, |c| c.is_alphanumeric() || c == '_');
-                                if digits > 0 && before_ok && after[digits..].starts_with('(') {
-                                    other = true;
-                                    break;
-                                }
-                                rest = after;
-                            }
-                            !other
-                        },
-                        None => false,
-                    };
-                    if fast {
-                        let (fps, frt, body) = self.ftexts[f].clone();
-                        let vps = if fps.is_empty() { "bad: &mut bool".to_string() } else { format!("bad: &mut bool, {}", fps) };
-                        let _ = writeln!(d, "#[inline(always)]\nfn f{f}_v({vps}){frt} {{\n{body}\n}}", f = f, vps = vps, frt = frt, body = body.replace("srem(", "sremv(bad, "));
+                    // the vector form of the lane and of every lane it calls
+                    let vdefs = self.vtexts(*f);
+                    if let Some(vd) = vdefs {
+                        d.push_str(&vd);
                         let _ = writeln!(d, "#[inline(always)]\nfn kb{id}({ps}) {{ let n = xs.len(); {cuts} let mut bad = false; for i in 0..n {{ let r = f{f}_v(&mut bad, {ca}); {sets} }} if bad {{ for i in 0..n {{ let r = f{f}({ca}); {sets} }} }} }}", id = id, ps = ps, cuts = cuts.join(" "), f = f, ca = call_args.join(", "), sets = sets.join(" "));
                     } else {
                         let _ = writeln!(d, "#[inline(always)]\nfn kb{id}({ps}) {{ let n = xs.len(); {cuts} for i in 0..n {{ let r = f{f}({ca}); {sets} }} }}", id = id, ps = ps, cuts = cuts.join(" "), f = f, ca = call_args.join(", "), sets = sets.join(" "));
@@ -1241,21 +1431,39 @@ impl<'a> EmitRs<'a> {
                     let _ = writeln!(d, "#[cfg(target_arch = \"x86_64\")]\n#[target_feature(enable = \"avx512f\")]\nunsafe fn kz{id}({ps}) {{ kb{id}({an}) }}", id = id, ps = ps, an = an);
                     let _ = writeln!(d, "#[cfg(target_arch = \"x86_64\")]\n#[target_feature(enable = \"avx2\")]\nunsafe fn ky{id}({ps}) {{ kb{id}({an}) }}", id = id, ps = ps, an = an);
                     let _ = writeln!(d, "fn kc{id}({ps}) {{\n    #[cfg(target_arch = \"x86_64\")]\n    {{\n        if std::is_x86_feature_detected!(\"avx512f\") {{ return unsafe {{ kz{id}({an}) }}; }}\n        if std::is_x86_feature_detected!(\"avx2\") {{ return unsafe {{ ky{id}({an}) }}; }}\n    }}\n    kb{id}({an})\n}}", id = id, ps = ps, an = an);
-                    let chunks: Vec<String> = (0..k).map(|i| format!("let mut i{} = o{}.chunks_mut(size);", i, i)).collect();
-                    let nexts: Vec<String> = (0..k).map(|i| format!("let p{} = i{}.next().unwrap();", i, i)).collect();
-                    let mut sub = vec!["c".to_string()];
-                    sub.extend((0..k).map(|i| format!("p{}", i)));
+                    let (chunks, nexts, mut sub): (Vec<String>, Vec<String>, Vec<String>) = if fuse.is_some() {
+                        (vec!["let mut ic = cv.chunks_mut(size * 3);".to_string()], vec!["let pc = ic.next().unwrap();".to_string()], vec!["c".to_string(), "pc".to_string()])
+                    } else {
+                        let mut sub = vec!["c".to_string()];
+                        sub.extend((0..k).map(|i| format!("p{}", i)));
+                        ((0..k).map(|i| format!("let mut i{} = o{}.chunks_mut(size);", i, i)).collect(), (0..k).map(|i| format!("let p{} = i{}.next().unwrap();", i, i)).collect(), sub)
+                    };
                     sub.extend((0..kargs.len()).map(|i| format!("a{}", i)));
-                    let _ = writeln!(d, "fn k{id}({ps}) {{\n    let t0 = std::time::Instant::now();\n    kr{id}({an});\n    if forks_on() {{ eprintln!(\"s-fork\\t{id}\\t{{}} · {{}} lanes · native kernel · {{:.1}} ms\", simd_level(), xs.len(), t0.elapsed().as_secs_f64() * 1000.0); }}\n}}", id = id, ps = ps, an = an);
+                    let (unit, at): (i64, u32) = match self.fork_at.get(&f) { Some(a) => (0, *a), None => (-1, 0) };
+                    let _ = writeln!(d, "fn k{id}({ps}) {{\n    let t0 = std::time::Instant::now();\n    kr{id}({an});\n    if forks_on() {{ eprintln!(\"s-fork\\t{unit}\\t{at}\\t{{}} · native kernel · {{:.1}} ms\\t{{}}\\t\", simd_level(), t0.elapsed().as_secs_f64() * 1000.0, xs.len()); }}\n}}", id = id, ps = ps, an = an, unit = unit, at = at);
                     let _ = writeln!(d, "fn kr{id}({ps}) {{\n    let th = std::thread::available_parallelism().map_or(1, |n| n.get());\n    if th < 2 || xs.len() < (1 << 16) {{ return kc{id}({an}); }}\n    let size = (xs.len() + th - 1) / th;\n    {chunks}\n    std::thread::scope(|s| {{ for c in xs.chunks(size) {{ {nexts} s.spawn(move || kc{id}({sub})); }} }});\n}}", id = id, ps = ps, an = an, chunks = chunks.join(" "), nexts = nexts.join(" "), sub = sub.join(", "));
                     self.kdefs.push(d);
+                    if fuse.is_some() {
+                        // the lanes past the canvas's last pixel write nothing, as px= does
+                        let mut ka = vec!["&xs_[..n]".to_string(), "&mut c.px[..n * 3]".to_string()];
+                        ka.extend(kargs.iter().map(|(t, _)| t.clone()));
+                        let _ = write!(o, "let c = io.cv(); let n = xs_.len().min(c.w * c.h); k{}({}); c.wrote(n); }}", id, ka.join(", "));
+                        return o;
+                    }
+                    // each column into an earlier column of this site that nothing else holds
                     for i in 0..k {
-                        let _ = write!(o, "let mut o{}: Vec<f64> = vec![0.0; xs_.len()]; ", i);
+                        let _ = write!(o, "static C{i}: ColRing = std::sync::Mutex::new(Vec::new()); let mut c{i} = take_col(&C{i}, xs_.len()); ", i = i);
                     }
                     let mut ka = vec!["&xs_".to_string()];
-                    ka.extend((0..k).map(|i| format!("&mut o{}", i)));
+                    ka.extend((0..k).map(|i| format!("Arc::get_mut(&mut c{}).unwrap()", i)));
                     ka.extend(kargs.iter().map(|(t, _)| t.clone()));
                     let _ = write!(o, "k{}({}); ", id, ka.join(", "));
+                    for i in 0..k {
+                        let _ = write!(o, "keep_col(&C{i}, &c{i}); ", i = i);
+                    }
+                    let res: Vec<String> = (0..k).map(|i| format!("c{}", i)).collect();
+                    let _ = write!(o, "{} }};", tuple(&res));
+                    return o;
                 } else {
                     names.push(if item_num { "*x".to_string() } else { "x.clone()".to_string() });
                     let callee = if io { format!("f{}(io, {})", f, names.join(", ")) } else { format!("f{}({})", f, names.join(", ")) };
@@ -1296,10 +1504,117 @@ impl<'a> EmitRs<'a> {
         }
     }
 
+    /// Forks whose outputs only feed a `px=` after them in the same block, with no other canvas
+    /// word between: their kernels write the canvas bytes, and no list is made.
+    fn fuse_scan(&mut self, main: &Block) {
+        fn ex_uses(e: &Ex, n: &mut std::collections::HashMap<u32, usize>) {
+            match e {
+                Ex::Var(v) => *n.entry(*v).or_insert(0) += 1,
+                Ex::App(_, xs) => xs.iter().for_each(|x| ex_uses(x, n)),
+                _ => {}
+            }
+        }
+        fn block_uses(b: &Block, n: &mut std::collections::HashMap<u32, usize>) {
+            for st in &b.stmts {
+                match st {
+                    Stmt::Let(_, _, e) | Stmt::Write(e) => ex_uses(e, n),
+                    // the text form of px= is for Bend; s3 native does not write it
+                    Stmt::Fx("pximg", a, _, _) => ex_uses(a, n),
+                    Stmt::Fx(_, a, b, _) => {
+                        ex_uses(a, n);
+                        ex_uses(b, n);
+                    }
+                    Stmt::Call { args, .. } => args.iter().for_each(|x| ex_uses(x, n)),
+                    Stmt::Map { xs, args, .. } => {
+                        ex_uses(xs, n);
+                        args.iter().for_each(|x| ex_uses(x, n));
+                    }
+                    Stmt::Branch { c, t, e, .. } => {
+                        ex_uses(c, n);
+                        block_uses(t, n);
+                        block_uses(e, n);
+                    }
+                    Stmt::Par { calls } => calls.iter().for_each(|(_, a, _)| a.iter().for_each(|x| ex_uses(x, n))),
+                    Stmt::Spawn { body, .. } => block_uses(body, n),
+                    _ => {}
+                }
+            }
+            match &b.end {
+                End::Yield(xs) => xs.iter().for_each(|x| ex_uses(x, n)),
+                End::Exit(e) | End::Fail(e) => ex_uses(e, n),
+                End::Never => {}
+            }
+        }
+        let mut uses = std::collections::HashMap::new();
+        block_uses(main, &mut uses);
+        let funs: Vec<&Fun> = self.funs.iter().flatten().copied().collect();
+        for f in &funs {
+            block_uses(&f.body, &mut uses);
+        }
+        let mut blocks: Vec<&Block> = vec![main];
+        for f in &funs {
+            blocks.push(&f.body);
+        }
+        while let Some(b) = blocks.pop() {
+            for st in &b.stmts {
+                match st {
+                    Stmt::Branch { t, e, .. } => {
+                        blocks.push(t);
+                        blocks.push(e);
+                    }
+                    Stmt::Spawn { body, .. } => blocks.push(body),
+                    _ => {}
+                }
+            }
+            for (p, st) in b.stmts.iter().enumerate() {
+                let Stmt::Fx("pximg", Ex::App(P::Pack, ls), _, raw) = st else { continue };
+                let vars: Vec<Option<u32>> = ls.iter().map(|e| if let Ex::Var(v) = e { Some(*v) } else { None }).collect();
+                let mut done = [false; 3];
+                for m in (0..p).rev() {
+                    let between_ok = b.stmts[m + 1..p].iter().all(|x| match x {
+                        Stmt::Let(..) => true,
+                        Stmt::Map { f, .. } => !self.io[*f],
+                        _ => false,
+                    });
+                    if !between_ok {
+                        break;
+                    }
+                    let Stmt::Map { f, args, outs, .. } = &b.stmts[m] else { continue };
+                    let fun = self.funs[*f].unwrap();
+                    let np = fun.params.len();
+                    let ok = !self.io[*f]
+                        && self.vt(fun.params[np - 1].0) == Ty::F
+                        && outs.iter().all(|o| self.tys[o.0 as usize] == Ty::N)
+                        && (0..np - 1).all(|j| copy(self.vt(fun.params[j].0)))
+                        && args.len() + 1 == np;
+                    // every output of the fork goes only to this px=
+                    let feeds = ok
+                        && outs.iter().all(|o| {
+                            let here = vars.iter().filter(|v| **v == Some(o.0)).count();
+                            here > 0 && uses.get(&o.0).copied().unwrap_or(0) == here
+                        });
+                    if !feeds {
+                        continue;
+                    }
+                    for o in outs {
+                        let chs: Vec<usize> = (0..3).filter(|c| vars[*c] == Some(o.0)).collect();
+                        for c in &chs {
+                            done[*c] = true;
+                        }
+                        self.fused.insert(o.0, chs);
+                    }
+                }
+                if done.iter().any(|d| *d) {
+                    self.fused_img.insert(*raw, done);
+                }
+            }
+        }
+    }
+
     /// Every function and main written once: what each reads and what of each is read.
-    fn pass(&mut self, main: &Block) -> (String, String) {
+    fn pass(&mut self, main: &Block) -> (Vec<String>, String) {
         self.kdefs.clear();
-        let mut fns = String::new();
+        let mut fv = Vec::new();
         for i in 0..self.funs.len() {
             if let Some(f) = self.funs[i] {
                 self.cur = i;
@@ -1323,8 +1638,9 @@ impl<'a> EmitRs<'a> {
                 }
                 let outs: Vec<Ty> = self.outs_ty[i].iter().enumerate().filter(|(j, _)| self.need[i][*j]).map(|(_, t)| *t).collect();
                 let rt = if outs.is_empty() { String::new() } else { format!(" -> {}", tuple_ty(&outs)) };
+                let mut fns = String::new();
                 let _ = writeln!(fns, "// {}", f.what.replace('\n', " "));
-                if self.maps_all.contains(&i) && !self.io[i] {
+                if (self.maps_all.contains(&i) || self.inl.contains(&i)) && !self.io[i] {
                     let _ = writeln!(fns, "#[inline(always)]");
                 }
                 if self.looped {
@@ -1334,12 +1650,13 @@ impl<'a> EmitRs<'a> {
                     let _ = writeln!(fns, "fn f{}({}){} {{\n{}\n}}\n", i, ps.join(", "), rt, body);
                     self.ftexts.insert(i, (ps.join(", "), rt.clone(), body.clone()));
                 }
+                fv.push(fns);
             }
         }
         self.cur = usize::MAX;
         let mut live = Live::new();
         let mb = self.block(main, true, &[], &[], &mut live);
-        (fns, mb)
+        (fv, mb)
     }
 
     pub fn program(mut self, main: &Block, title: &str) -> String {
@@ -1374,6 +1691,7 @@ impl<'a> EmitRs<'a> {
         }
         self.used = self.funs.iter().map(|f| vec![false; f.map_or(0, |f| f.params.len())]).collect();
         self.need = self.funs.iter().map(|f| vec![false; f.map_or(0, |f| f.outs.len())]).collect();
+        self.fuse_scan(main);
         let (fns, mb) = loop {
             self.changed = false;
             let r = self.pass(main);
@@ -1384,20 +1702,20 @@ impl<'a> EmitRs<'a> {
         // once more with every function's text known, for the kernels that use it
         let _ = (fns, mb);
         let (fns, mb) = self.pass(main);
-        let mut o = String::new();
-        let _ = writeln!(o, "// generated by s3 from {}: the residue of the machine's run at build time\n", title.replace('\n', " "));
-        o.push_str(PRELUDE);
-        o.push('\n');
-        for (i, ks) in self.keysets.iter().enumerate() {
+        let mut items: Vec<String> = Vec::new();
+        for ks in self.keysets.iter() {
+            let i = items.len();
             let mut keys: Vec<String> = ks.clone();
             keys.extend(crate::rt::CMD_WORDS.iter().map(|w| w.to_string()));
             keys.sort();
             keys.dedup();
             let ks: Vec<String> = keys.iter().map(|k| format!("{:?}", k)).collect();
+            let mut o = String::new();
             let _ = writeln!(o, "static KS{}: &[&str] = &[{}];", i, ks.join(", "));
             let _ = writeln!(o, "fn runs{}(t: &str) -> bool {{ oneword(t) && (active(t) || KS{}.binary_search(&t).is_ok()) }}", i, i);
             let numkey = keys.iter().any(|k| crate::rt::canon_num(k).is_some());
             let _ = writeln!(o, "fn runsv{}(v: &V) -> bool {{ match v {{ V::N(x) => {}, V::T(t) => runs{}(t), V::X => runs{}(\"\\u{{1}}\") }} }}", i, if numkey { format!("runs{}(&fmt(*x))", i) } else { "false".to_string() }, i, i);
+            items.push(o);
         }
         let lmaps = std::mem::take(&mut self.lmaps);
         for (i, m) in lmaps.iter().enumerate() {
@@ -1409,20 +1727,25 @@ impl<'a> EmitRs<'a> {
                 }
                 let mut lv = Live::new();
                 let x = self.ex(l, M::Val, &mut lv);
-                let _ = write!(arms, "{:?} => {{ static C{}: OnceLock<L> = OnceLock::new(); C{}.get_or_init(|| {}).clone() }}\n", n, j, j, x);
+                let _ = write!(arms, "{:?} => {{ static C{}: OnceLock<L> = OnceLock::new(); C{}.get_or_init(|| IntoL::into_l({})).clone() }}\n", n, j, j, x);
             }
-            let _ = writeln!(o, "fn ln{}(k: &str) -> L {{ use std::sync::OnceLock; match k {{\n{}_ => lnew() }} }}", i, arms);
+            items.push(format!("fn ln{}(k: &str) -> L {{ use std::sync::OnceLock; match k {{\n{}_ => lnew() }} }}\n", i, arms));
         }
-        let ls: Vec<String> = self.lits.iter().map(|s| format!("{:?}", s)).collect();
-        let _ = writeln!(o, "static LIT_SRC: &[&str] = &[{}];", ls.join(", "));
-        o.push_str("static LITS: std::sync::OnceLock<Vec<S>> = std::sync::OnceLock::new();\nfn lit(i: usize) -> S { LITS.get_or_init(|| LIT_SRC.iter().map(|s| Arc::from(*s)).collect())[i].clone() }\n\n");
-        o.push_str(&fns);
-        for d in &self.kdefs {
-            o.push_str(d);
-            o.push('\n');
-        }
-        let _ = writeln!(o, "fn s_main(io: &mut Io) {{\n{}\n}}\n", mb);
-        o.push_str("fn main() {\n    let h = std::thread::Builder::new().stack_size(1 << 31).spawn(|| { let mut io = Io::new(); s_main(&mut io); io.exit(0.0); }).unwrap();\n    let _ = h.join();\n}\n");
+        items.extend(fns);
+        items.extend(self.kdefs.iter().cloned());
+        items.push(format!("fn s_main(io: &mut Io) {{\n{}\n}}\n", mb));
+        let mut o = String::new();
+        let _ = writeln!(o, "// generated by s3 from {}: the residue of the machine's run at build time\n", title.replace('\n', " "));
+        o.push_str(PRELUDE);
+        o.push('\n');
+        o.push_str(&super::pieces::assemble(&items));
+        let ps: Vec<String> = self.pulled.iter().map(|(p, h)| format!("({:?}, 0x{:016x})", p, h)).collect();
+        let again = match &self.again {
+            Some((a, b)) => format!("Some(({:?}, {:?}))", a, b),
+            None => "None".to_string(),
+        };
+        let _ = writeln!(o, "static PULLED: &[(&str, u64)] = &[{}];\nstatic AGAIN: Option<(&str, &str)> = {};\n", ps.join(", "), again);
+        o.push_str("fn main() {\n    pulled_check(PULLED, AGAIN);\n    let h = std::thread::Builder::new().stack_size(1 << 31).spawn(|| { let mut io = Io::new(); s_main(&mut io); io.exit(0.0); }).unwrap();\n    let _ = h.join();\n}\n");
         o
     }
 }

@@ -1,8 +1,16 @@
-#![allow(dead_code, unused_mut, unused_variables, unused_parens, non_snake_case, unreachable_code, unused_assignments, clippy::all)]
+#![allow(dead_code, unused_mut, unused_variables, unused_parens, non_snake_case, unreachable_code, unused_assignments, unused_imports, non_upper_case_globals, unused_macros, clippy::all)]
 use std::io::{BufRead, Read, Write};
 use std::sync::Arc;
 
 type S = Arc<str>;
+
+/// A text the program holds: made once where it is written, then shared.
+macro_rules! lit {
+    ($s:expr) => {{
+        static C: std::sync::OnceLock<S> = std::sync::OnceLock::new();
+        C.get_or_init(|| Arc::from($s)).clone()
+    }};
+}
 type L = Arc<Vec<V>>;
 type LN = Arc<Vec<f64>>;
 
@@ -17,15 +25,68 @@ fn rs(s: &str) -> S {
     Arc::from(s)
 }
 fn fmt(x: f64) -> S {
-    if x == 0.0 { rs("0") } else { Arc::from(x.to_string().as_str()) }
+    let mut b = String::new();
+    fmt_to(x, &mut b);
+    Arc::from(b.as_str())
+}
+/// A whole number below 2^53 in its digits, written into a buffer on the stack.
+fn whole(x: f64, buf: &mut [u8; 24]) -> Option<&str> {
+    if x.fract() != 0.0 || !(x.abs() < 9007199254740992.0) || x == 0.0 {
+        return None;
+    }
+    let mut n = x.abs() as u64;
+    let mut i = buf.len();
+    while n > 0 {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    if x < 0.0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    std::str::from_utf8(&buf[i..]).ok()
+}
+/// A number's text as the machine writes it, appended to b.
+fn fmt_to(x: f64, b: &mut String) {
+    use std::fmt::Write;
+    if x == 0.0 {
+        b.push('0');
+        return;
+    }
+    let mut buf = [0u8; 24];
+    match whole(x, &mut buf) {
+        Some(t) => b.push_str(t),
+        None => {
+            let _ = write!(b, "{}", x);
+        }
+    }
+}
+/// A word as a value: a number when the number's text is the word.
+fn vof_str(p: &str) -> V {
+    match p.parse::<f64>() {
+        Ok(x) => {
+            let same = if x == 0.0 {
+                p == "0"
+            } else {
+                let mut buf = [0u8; 24];
+                match whole(x, &mut buf) {
+                    Some(t) => t == p,
+                    None => *fmt(x) == *p,
+                }
+            };
+            if same { V::N(x) } else { V::T(rs(p)) }
+        }
+        _ => V::T(rs(p)),
+    }
 }
 fn parse(s: &str) -> f64 {
     s.trim().parse::<f64>().unwrap_or(0.0)
 }
 fn vof(s: S) -> V {
-    match s.parse::<f64>() {
-        Ok(x) if *fmt(x) == *s => V::N(x),
-        _ => V::T(s),
+    match vof_str(&s) {
+        V::T(_) => V::T(s),
+        v => v,
     }
 }
 fn vtext(v: &V) -> S {
@@ -100,6 +161,63 @@ fn lset<T: Clone>(mut l: Arc<Vec<T>>, i: f64, v: T) -> Arc<Vec<T>> {
         Arc::make_mut(&mut l)[k] = v;
     }
     l
+}
+/// b with a's items after it, last to first; a's items moved when nothing else holds a.
+fn lrevcat<T: Clone>(mut b: Arc<Vec<T>>, a: Arc<Vec<T>>) -> Arc<Vec<T>> {
+    let v = Arc::make_mut(&mut b);
+    match Arc::try_unwrap(a) {
+        Ok(a) => v.extend(a.into_iter().rev()),
+        Err(a) => v.extend(a.iter().rev().cloned()),
+    }
+    b
+}
+/// lrevcat with each missing item written as f.
+fn lrevcat_or(mut b: L, a: L, f: &V) -> L {
+    let v = Arc::make_mut(&mut b);
+    let w = |x: V| if isx(&x) { f.clone() } else { x };
+    match Arc::try_unwrap(a) {
+        Ok(a) => v.extend(a.into_iter().rev().map(w)),
+        Err(a) => v.extend(a.iter().rev().cloned().map(w)),
+    }
+    b
+}
+/// The item a walk from i takes from a: a's item there, else c (missing as f).
+fn spill_at(a: &L, i: f64, c: &V, f: &V) -> V {
+    match at(a, i) {
+        Some(k) => a[k].clone(),
+        None => if isx(c) { f.clone() } else { c.clone() },
+    }
+}
+/// A walk over a from i to its end, one step at a time, pushing each item it takes onto b
+/// (missing as p; c read missing as f): at once when i is a whole index into a.
+fn lspill(mut b: L, c: &V, a: &L, mut i: f64, f: &V, p: &V) -> L {
+    let v = Arc::make_mut(&mut b);
+    let n = a.len() as f64;
+    let w = |x: &V| if isx(x) { p.clone() } else { x.clone() };
+    if i >= 0.0 && i.fract() == 0.0 && i < n {
+        v.extend(a[i as usize..].iter().map(w));
+        return b;
+    }
+    let mut c = c.clone();
+    while i < n {
+        let g = spill_at(a, i, &c, f);
+        v.push(w(&g));
+        c = g;
+        i += 1.0;
+    }
+    b
+}
+/// The last item lspill takes, or c when it takes none.
+fn lspill_c(mut c: V, a: &L, mut i: f64, f: &V) -> V {
+    let n = a.len() as f64;
+    if i >= 0.0 && i.fract() == 0.0 && i < n {
+        return a[a.len() - 1].clone();
+    }
+    while i < n {
+        c = spill_at(a, i, &c, f);
+        i += 1.0;
+    }
+    c
 }
 fn lcat(mut a: L, b: &L) -> L {
     Arc::make_mut(&mut a).extend(b.iter().cloned());
@@ -185,15 +303,34 @@ fn llast_n(l: &LN) -> V {
     l.last().map_or_else(|| V::T(rs("404")), |x| V::N(*x))
 }
 fn join_n(l: &LN, sep: &str) -> S {
-    let ts: Vec<S> = l.iter().map(|x| fmt(*x)).collect();
-    let ts: Vec<&str> = ts.iter().map(|t| &**t).collect();
-    Arc::from(ts.join(sep).as_str())
+    let mut b = String::with_capacity(l.len() * 4);
+    for (i, x) in l.iter().enumerate() {
+        if i > 0 {
+            b.push_str(sep);
+        }
+        fmt_to(*x, &mut b);
+    }
+    Arc::from(b.as_str())
+}
+/// A list as values, whichever way it is held.
+trait IntoL {
+    fn into_l(self) -> L;
+}
+impl IntoL for L {
+    fn into_l(self) -> L {
+        self
+    }
+}
+impl IntoL for LN {
+    fn into_l(self) -> L {
+        to_l(&self)
+    }
 }
 fn to_l(l: &LN) -> L {
     Arc::new(l.iter().map(|x| V::N(*x)).collect())
 }
 fn splitws(s: &str) -> L {
-    Arc::new(s.split_whitespace().map(|p| vof(rs(p))).collect())
+    Arc::new(s.split_whitespace().map(vof_str).collect())
 }
 fn splitchars(s: &str) -> L {
     Arc::new(s.chars().map(|c| vof(rs(&c.to_string()))).collect())
@@ -202,12 +339,21 @@ fn splitby(s: &str, sep: &str) -> L {
     if sep.is_empty() {
         return splitchars(s);
     }
-    Arc::new(s.split(sep).map(|p| vof(rs(p))).collect())
+    Arc::new(s.split(sep).map(vof_str).collect())
 }
 fn join(l: &L, sep: &str) -> S {
-    let ts: Vec<S> = l.iter().map(vtext).collect();
-    let ts: Vec<&str> = ts.iter().map(|t| &**t).collect();
-    Arc::from(ts.join(sep).as_str())
+    let mut b = String::with_capacity(l.len() * 4);
+    for (i, x) in l.iter().enumerate() {
+        if i > 0 {
+            b.push_str(sep);
+        }
+        match x {
+            V::N(n) => fmt_to(*n, &mut b),
+            V::T(t) => b.push_str(t),
+            V::X => b.push('\u{1}'),
+        }
+    }
+    Arc::from(b.as_str())
 }
 fn oneword(t: &str) -> bool {
     !t.is_empty() && !t.chars().any(|c| matches!(c, ' ' | '\n' | '\t' | '\r'))
@@ -218,6 +364,13 @@ fn active(t: &str) -> bool {
     }
     let long = t.chars().nth(1).is_some();
     long && (t.starts_with('\\') || t.chars().last().map_or(false, |c| "?!~$`#;:.@".contains(c)))
+}
+/// The message for a word from a table sorted by word, or the default.
+fn dmsg(t: &str, tab: &[(&str, &str)], d: S) -> S {
+    match tab.binary_search_by(|(k, _)| (*k).cmp(t)) {
+        Ok(i) => rs(tab[i].1),
+        Err(_) => d,
+    }
 }
 fn fx_ok(s: &str) -> bool {
     s.starts_with('1')
@@ -316,6 +469,8 @@ impl std::io::Seek for H {
 }
 
 struct Io {
+    cv: Option<Box<Canvas>>,
+    show: Option<Box<Show>>,
     out: std::io::BufWriter<std::io::Stdout>,
     rng: Rng,
     files: std::collections::HashMap<String, FileH>,
@@ -324,10 +479,26 @@ struct Io {
 impl Io {
     fn new() -> Io {
         Io {
+            cv: None,
+            show: None,
             out: std::io::BufWriter::with_capacity(1 << 16, std::io::stdout()),
             rng: Rng::seeded(os_u64(), os_u64().rotate_left(17)),
             files: std::collections::HashMap::new(),
         }
+    }
+    /// The canvas, made at the first pixel word.
+    #[inline]
+    fn cv(&mut self) -> &mut Canvas {
+        self.cv.get_or_insert_with(|| Box::new(Canvas::new()))
+    }
+    /// A frame for the live view, and what the viewer sent.
+    fn pxshow(&mut self, hz: f64) -> S {
+        let _ = self.out.flush();
+        self.cv();
+        let mut sh = self.show.take().unwrap_or_else(|| Box::new(Show::new()));
+        let r = sh.reply(self.cv.as_mut().unwrap(), hz);
+        self.show = Some(sh);
+        Arc::from(r.as_str())
     }
     fn flush(&mut self) {
         let _ = self.out.flush();
@@ -429,6 +600,20 @@ impl Io {
                         self.files.insert(name.to_string(), FileH { f: H::File(f), eof: false });
                         ok("")
                     }
+                    Err(e) => no(e),
+                }
+            }
+            "pxsize" => {
+                let p: Vec<f64> = a.split_whitespace().map(|x| x.parse().unwrap_or(f64::NAN)).collect();
+                match self.cv().size(p[0], p[1]) {
+                    Ok(()) => ok(""),
+                    Err(e) => Arc::from(format!("0{}", e).as_str()),
+                }
+            }
+            "pxfile" => {
+                let bytes = self.cv().file(a);
+                match std::fs::write(a, bytes) {
+                    Ok(()) => ok(""),
                     Err(e) => no(e),
                 }
             }
@@ -566,4 +751,111 @@ fn par_chunks<X: Sync, T: Send, F: Fn(&[X]) -> T + Sync>(xs: &[X], f: F) -> Vec<
         let hs: Vec<_> = xs.chunks(size).map(|c| s.spawn(|| f(c))).collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     })
+}
+
+/// The s files this program was built from: when one has changed since, the program is built
+/// again from them with the s3 that built it, and the new program runs in its place on the same
+/// arguments and input; without that s3 it stops and says which file changed.
+fn pulled_check(files: &[(&str, u64)], s3: Option<(&str, &str)>) {
+    let again = std::env::var_os("S3_REBUILT").is_some();
+    std::env::remove_var("S3_REBUILT");
+    let hash = |p: &str| -> Option<u64> {
+        let b = std::fs::read(p).ok()?;
+        let mut h: u64 = 0xcbf29ce484222325;
+        for x in &b {
+            h ^= *x as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        Some(h)
+    };
+    let changed: Vec<&str> = files.iter().filter(|(p, h)| hash(p) != Some(*h)).map(|(p, _)| *p).collect();
+    if changed.is_empty() {
+        return;
+    }
+    let stop = |why: String| -> ! {
+        eprintln!("s: {}", why);
+        std::process::exit(1)
+    };
+    let me = std::env::current_exe().ok();
+    match (s3, me) {
+        (Some((s3, src)), Some(me)) if !again => {
+            match std::process::Command::new(s3).arg("native").arg(src).arg("-o").arg(&me).status() {
+                Ok(st) if st.success() => {}
+                Ok(st) => std::process::exit(st.code().unwrap_or(1)),
+                Err(e) => stop(format!("{} changed since this program was built, and {} could not build it again: {}", changed.join(", "), s3, e)),
+            }
+            let mut c = std::process::Command::new(&me);
+            c.args(std::env::args_os().skip(1)).env("S3_REBUILT", "1");
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                let e = c.exec();
+                stop(format!("{}: {}", me.display(), e))
+            }
+            #[cfg(not(unix))]
+            match c.status() {
+                Ok(st) => std::process::exit(st.code().unwrap_or(1)),
+                Err(e) => stop(format!("{}: {}", me.display(), e)),
+            }
+        }
+        _ => stop(format!("{} changed since this program was built; build it again", changed.join(", "))),
+    }
+}
+
+/// What `@px` read, three letters, one a colour byte.
+fn pxget(c: &mut Canvas, x: f64, y: f64) -> S {
+    let v = c.get(x, y);
+    let t: String = v.iter().map(|x| char::from((*x - 1.0) as u8)).collect();
+    Arc::from(t.as_str())
+}
+/// One colour value of what `@px` read.
+#[inline]
+fn pxc(s: &str, i: f64) -> f64 {
+    s.chars().nth(i as usize).map_or(1.0, |c| c as u32 as f64 + 1.0)
+}
+impl Canvas {
+    /// Pixels baked when the program was built: "x y w h data".
+    fn blit_text(&mut self, t: &str) {
+        let mut p = t.splitn(5, ' ');
+        let mut n = || p.next().unwrap_or("0").parse::<f64>().unwrap_or(0.0);
+        let (x, y, w, h) = (n(), n(), n(), n());
+        let d = t.splitn(5, ' ').nth(4).unwrap_or("");
+        self.blit(x, y, w, h, d);
+    }
+}
+
+/// A number of what `px>` answered.
+fn pxw(s: &str, i: f64) -> f64 {
+    s.split('\t').next().unwrap_or("").split(' ').nth(i as usize).and_then(|x| x.parse().ok()).unwrap_or(0.0)
+}
+/// The key pressed (0) or the keys held (1), as `px>` answered.
+fn pxk(s: &str, i: f64) -> S {
+    Arc::from(s.split('\t').nth(1 + i as usize).unwrap_or(""))
+}
+
+/// A kernel's output column: allocated and not cleared, since the kernel writes every item
+/// before anything reads one; clearing 8 MB a column cost more than the kernel at 1024².
+#[inline]
+fn lane_out(n: usize) -> Vec<f64> {
+    let mut v: Vec<f64> = Vec::with_capacity(n);
+    unsafe { v.set_len(n) };
+    v
+}
+
+/// The columns a kernel site wrote last; one nothing else holds any more is written again in
+/// place of a new allocation.
+type ColRing = std::sync::Mutex<Vec<LN>>;
+fn take_col(r: &ColRing, n: usize) -> LN {
+    let mut g = r.lock().unwrap();
+    if let Some(i) = g.iter().position(|c| Arc::strong_count(c) == 1 && c.len() == n) {
+        return g.swap_remove(i);
+    }
+    Arc::new(lane_out(n))
+}
+fn keep_col(r: &ColRing, c: &LN) {
+    let mut g = r.lock().unwrap();
+    g.push(c.clone());
+    if g.len() > 3 {
+        g.remove(0);
+    }
 }

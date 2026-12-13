@@ -508,6 +508,25 @@ type ST is Data:
     case SCon{+c, +t}:
       V.of(t)
 
+# The message for a word from a table known at build time, or the default.
+@unsafe def S.dmsg(+t: String, ks: List<&2, String>, vs: List<&2, String>, +d: String) -> String:
+  match ks:
+    case Nil{}:
+      d
+    case Con{+k, kr}:
+      match vs:
+        case Nil{}:
+          d
+        case Con{+v, vr}:
+          S.dmsg.go(String.eq(t, k), v, t, kr, vr, d)
+
+@unsafe def S.dmsg.go(ok: Bool, +v: String, +t: String, kr: List<&2, String>, vr: List<&2, String>, +d: String) -> String:
+  match ok:
+    case True{}:
+      v
+    case False{}:
+      S.dmsg(t, kr, vr, d)
+
 # Whether text is one word the machine runs: a command, a form with a suffix, an escape, or a
 # replacement in ks.
 @unsafe def S.member(+t: String, ks: List<&2, String>) -> Bool:

@@ -9,5 +9,6 @@ path = "src/main.rs"
 
 [dependencies]
 s3-core = { path = "../core" }
-salvo = { version = "=1.0.1", default-features = false, features = ["server", "http1", "serve-static"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+salvo = { version = "=1.0.1", default-features = false, features = ["server", "http1", "serve-static", "websocket"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+flate2 = "1"

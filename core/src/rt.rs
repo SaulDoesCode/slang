@@ -288,6 +288,9 @@ cmds! {
     "><" => Replace, "//" => Comment, "<-" => Ret, "<--" => Exit,
     "(" => Open1, ")" => Close1, "~" => Eval, "##" => Depth,
     "tcp" => Tcp,
+    "#px" => PxSize, "px*" => PxFill, "px" => Px, "px[]" => PxRect, "@px" => PxGet,
+    "px=" => PxImage, ">px" => PxFile, "px>" => PxShow,
+    "@@" => NamesGet, "@=" => NamesSet,
 }
 
 impl Cmd {
@@ -297,7 +300,7 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | PrngN | PrngS
+            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
     pub fn runs_code(self) -> bool {
@@ -1047,6 +1050,10 @@ pub struct Rt {
     pub fold_top: u32,
     /// The texts of the files a compiled program carries, read in place of the disk.
     pub file_texts: Option<FxMap<String, String>>,
+    /// The canvas the pixel words draw on, made at the first of them.
+    pub canvas: Option<Box<crate::pix::Canvas>>,
+    /// The live view `px>` shows frames in.
+    pub show: Option<Box<crate::pix::Show>>,
 }
 
 impl Rt {
@@ -1112,6 +1119,8 @@ impl Rt {
             fold_hit: None,
             fold_top: 0,
             file_texts: None,
+            canvas: None,
+            show: None,
         };
         for &(name, f) in lanes::WORDS {
             rt.add_native(name, f);
@@ -1465,6 +1474,9 @@ impl Rt {
         }
     }
 
+    fn canvas(&mut self) -> &mut crate::pix::Canvas {
+        self.canvas.get_or_insert_with(|| Box::new(crate::pix::Canvas::new()))
+    }
     fn need(&mut self, n: usize, c: Cmd) {
         if self.args.len() < n {
             let m = format!("{}: needs {} args, stack has {}", c.word(), n, self.args.len());
@@ -2749,6 +2761,117 @@ impl Rt {
                         let m = format!("@f: {}: {}", self.name(k), e);
                         self.fail(m)
                     }
+                }
+            }
+            PxSize => {
+                self.need(2, c);
+                let (w, h) = (self.x(0), self.x(1));
+                if let Err(e) = self.canvas().size(w, h) {
+                    self.fail(e)
+                }
+            }
+            PxFill => {
+                self.need(3, c);
+                let (r, g, b) = (self.x(0), self.x(1), self.x(2));
+                self.canvas().fill(r, g, b);
+            }
+            Px => {
+                self.need(5, c);
+                let (x, y, r, g, b) = (self.x(0), self.x(1), self.x(2), self.x(3), self.x(4));
+                self.canvas().set(x, y, r, g, b);
+            }
+            PxRect => {
+                self.need(7, c);
+                let a: Vec<f64> = (0..7).map(|i| self.x(i)).collect();
+                self.canvas().rect(a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+            }
+            PxGet => {
+                self.need(5, c);
+                let (x, y) = (self.x(0), self.x(1));
+                let ks = [self.arg_sym(2), self.arg_sym(3), self.arg_sym(4)];
+                let v = self.canvas().get(x, y);
+                for (k, x) in ks.iter().zip(v.iter()) {
+                    self.nset(*k, *x);
+                }
+            }
+            PxImage => {
+                self.need(3, c);
+                let ks = [self.arg_sym(0), self.arg_sym(1), self.arg_sym(2)];
+                let mut ch: Vec<Vec<f64>> = Vec::new();
+                for k in ks {
+                    self.guard_r(k);
+                    ch.push(match self.lists.get(k.0 as usize).and_then(|l| l.as_ref()) {
+                        Some(List::N(v)) => v.to_vec(),
+                        Some(List::V(v)) => v.iter().map(|x| x.num()).collect(),
+                        None => Vec::new(),
+                    });
+                }
+                self.canvas().image(&ch[0], &ch[1], &ch[2]);
+            }
+            // names spelled with one prefix and a number, read and written as a list together
+            NamesGet => {
+                self.need(1, c);
+                let n = self.args.len();
+                let prefix = self.t(0);
+                let (from, count) = if n >= 3 { (self.x(1).max(0.0) as usize, Some(self.x(2).max(0.0) as usize)) } else { (0, None) };
+                let mut out = Vec::new();
+                let mut i = from;
+                loop {
+                    if let Some(c) = count {
+                        if i >= from + c {
+                            break;
+                        }
+                    }
+                    let k = self.it.sym(&format!("{}{}", prefix, i));
+                    let k = self.l(k);
+                    let set = matches!(self.mem.get(k.0 as usize), Some(Some(_))) || matches!(self.nums.get(k.0 as usize), Some(Some(_)));
+                    if !set && count.is_none() {
+                        break;
+                    }
+                    out.push(self.get_val(k));
+                    i += 1;
+                }
+                self.args.clear();
+                self.args.extend(out);
+                return false;
+            }
+            NamesSet => {
+                self.need(1, c);
+                let n = self.args.len();
+                let prefix = self.t(n - 1);
+                let vals: Vec<Val> = self.args[..n - 1].to_vec();
+                for (i, v) in vals.into_iter().enumerate() {
+                    let k = self.it.sym(&format!("{}{}", prefix, i));
+                    let k = self.l(k);
+                    match v {
+                        Val::N(x) => self.nset(k, x),
+                        v => self.mset(k, v),
+                    }
+                }
+            }
+            PxShow => {
+                let hz = if self.args.is_empty() { 60.0 } else { self.x(0) };
+                self.canvas();
+                self.flush();
+                let mut sh = self.show.take().unwrap_or_else(|| Box::new(crate::pix::Show::new()));
+                let (on, tick, sec) = sh.show(self.canvas.as_mut().unwrap(), hz);
+                self.ow = on;
+                for (n, x) in [("tick", tick), ("sec", sec), ("mx", sh.mx), ("my", sh.my), ("mb", sh.mb)] {
+                    let k = self.it.sym(n);
+                    self.nset(k, x);
+                }
+                for (n, t) in [("key", sh.key.clone()), ("keys", sh.keys.clone())] {
+                    let k = self.it.sym(n);
+                    self.mset(k, Val::of(t));
+                }
+                self.show = Some(sh);
+            }
+            PxFile => {
+                self.need(1, c);
+                let p = self.t(0);
+                let bytes = self.canvas().file(&p);
+                if let Err(e) = fs::write(&p, bytes) {
+                    self.fail(format!(">px: {}: {}", p, e))
                 }
             }
             Tcp => {

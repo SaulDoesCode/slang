@@ -14,8 +14,13 @@
   <div id="tabs"></div>
   <span class="sep"></span>
   <button id="run" title="Run on the machine (Ctrl+Enter)">run</button>
-  <button id="build" title="Compile to Rust, build, run the binary (Ctrl+Shift+Enter)">build</button>
-  <label title="A build does at build time what the program does before it reaches outside (input, files, shell, threads, network, randomness, the arguments); the binary starts there"><input type="checkbox" id="fold"> fold</label>
+  <button id="build" title="Build with the way chosen beside it and run the binary (Ctrl+Shift+Enter)">build</button>
+  <select id="way" title="How a build is made (Alt+B steps through them)">
+    <option value="machine" title="Rust with the machine in it: everything s runs">s3 build</option>
+    <option value="native" title="Rust with no machine: SIMD kernels, built in pieces">s3 native</option>
+    <option value="bend" title="Bend, compiled to C">s3 bend</option>
+  </select>
+  <label id="foldl" title="s3 build does at build time what the program does before it reaches outside (input, files, shell, threads, network, randomness, the arguments); the binary starts there. s3 native and s3 bend always run what they know at build time"><input type="checkbox" id="fold"> fold</label>
   <label title="Run on the machine a moment after each edit"><input type="checkbox" id="live"> live</label>
   <span class="sep"></span>
   <button id="pal" title="The words to click into the text (F2)">palette</button>
@@ -50,7 +55,8 @@
   <section id="right">
     <nav id="rtabs">
       <button data-tab="out" class="on">output</button>
-      <button data-tab="rust">rust</button>
+      <button data-tab="pics" id="picstab">pictures</button>
+      <button data-tab="rust">code</button>
       <button data-tab="found">found</button>
       <button data-tab="input">input</button>
       <span id="stats"></span>
@@ -60,7 +66,30 @@
       <div id="forks"></div>
       <div id="console"><span>›</span><input id="cmd" spellcheck="false" autocomplete="off" placeholder="s with this file's definitions · ↑ ↓ history"></div>
     </div>
-    <div id="t-rust" class="pane" hidden><div class="tools"><button id="rsget" title="The file compiled to Rust (Ctrl+R)">compile to Rust</button><button id="rscopy">copy</button></div><pre id="rs"></pre></div>
+    <div id="t-pics" class="pane" hidden>
+      <div class="tools" id="ptools">
+        <button id="plive" title="Run the program live: frames from px&gt; as they come, input back (Ctrl+Alt+Enter)">▶ live</button>
+        <select id="liveway" title="What runs live">
+          <option value="native">s3 native</option>
+          <option value="machine">s3 build</option>
+          <option value="run">s3 run</option>
+        </select>
+        <button id="ppause" title="Pause or go on" hidden>❚❚</button>
+        <button id="pstep" title="One step, paused" hidden>step</button>
+        <label title="Start the live run again on each save (Ctrl+S)"><input type="checkbox" id="prestart"> on save</label>
+        <span class="sep"></span>
+        <button id="pfit" title="The largest whole zoom that fits (0)">fit</button>
+        <button id="pout" title="Zoom out (−)">−</button>
+        <span id="pzoom"></span>
+        <button id="pin" title="Zoom in (+)">+</button>
+        <label title="Lines between pixels at 6× and more (G)"><input type="checkbox" id="pgrid"> grid</label>
+        <span id="pat"></span>
+        <a id="psave" download title="Save the picture">save</a>
+      </div>
+      <div id="pview"><canvas id="pcv"></canvas><span id="plstat"></span><p id="pnone">A run or a build that writes a picture with <code>path &gt;px</code> shows it here. A run on the machine shows the canvas even when nothing wrote it. <b>▶ live</b> runs the program with its frames shown as <code>px&gt;</code> sends them.</p></div>
+      <div id="pstrip"></div>
+    </div>
+    <div id="t-rust" class="pane" hidden><div class="tools"><button id="rsget" title="The file compiled the way the build menu says (Ctrl+R)">compile</button><span id="rsway"></span><button id="rscopy">copy</button></div><pre id="rs"></pre></div>
     <div id="t-found" class="pane" hidden><div class="tools" id="fhead"></div><div id="flist"></div></div>
     <div id="t-input" class="pane" hidden>
       <label>arguments <span>(args, argc; quote with ' ' to keep spaces)</span></label>
@@ -82,7 +111,7 @@
     <h4>files</h4>
     <p><b>Ctrl+P</b> the files: type to filter, Enter opens, a new <code>name.s</code> and Enter makes it · <b>Ctrl+S</b> save · <b>Alt+W</b> close the tab · <b>Alt+PageUp</b> / <b>Alt+PageDown</b> the tab before or after · a file changed on disk comes back when the tab has nothing unsaved</p>
     <h4>running</h4>
-    <p><b>Ctrl+Enter</b> run on the machine: what each line prints stands at its left, a failed check in red, an error marked at its word · <b>Ctrl+Shift+Enter</b> compile to Rust, build and run the binary; with <b>fold</b> on, what the program does before it first reaches outside (input, files, the shell, threads, the network, randomness, the arguments) is done at build time, and the output says how far · <b>live</b> runs after each edit · <b>input</b> has the arguments and stdin · <b>Ctrl+R</b> the Rust · <b>Ctrl+`</b> the console: s with the file's definitions</p>
+    <p><b>Ctrl+Enter</b> run on the machine: what each line prints stands at its left, a failed check in red, an error marked at its word · <b>Ctrl+Shift+Enter</b> compile to Rust, build and run the binary; with <b>fold</b> on, what the program does before it first reaches outside (input, files, the shell, threads, the network, randomness, the arguments) is done at build time, and the output says how far · <b>live</b> runs after each edit · the menu beside <b>build</b> picks the way: <b>s3 build</b> carries the machine, <b>s3 native</b> writes Rust with no machine (SIMD kernels for forks over numbers, built in pieces so a rebuild compiles what changed), <b>s3 bend</b> writes Bend; <b>Alt+B</b> steps through them · <b>pictures</b> shows what <code>&gt;px</code> wrote, and <b>▶ live</b> (<b>Ctrl+Alt+Enter</b>) runs the program with each <code>px&gt;</code> shown as a frame; while it runs, the pointer and the keys over the picture go to the program (tick sec mx my mb key keys), ❚❚ pauses and step steps; otherwise wheel or <b>+ − 0</b> zoom, drag to pan, hover reads x y and the colour as 1..256, <b>G</b> the grid, and each picture says whether the other ways wrote the same bytes · <b>input</b> has the arguments and stdin · <b>Ctrl+R</b> the code the build way writes (Rust, or Bend) · <b>Ctrl+`</b> the console: s with the file's definitions</p>
     <h4>moving</h4>
     <p><b>F12</b> or <b>Ctrl+click</b> the definition of the word at the caret: in the file, in a file it loads (<code>name.s.</code>), or in std (read-only) · <b>Alt+←</b> back · <b>Shift+F12</b> the uses · <b>Ctrl+Shift+O</b> the definitions of the file · <b>Ctrl+G</b> a line</p>
     <h4>finding</h4>

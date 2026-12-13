@@ -12,6 +12,9 @@ for t in $names; do
   if ! "$S3" native "$t.s" -o "$out/$t" > "$out/$t.log" 2>&1; then
     echo "BUILD $t"; tail -3 "$out/$t.log"; fail=$((fail+1)); continue
   fi
+  if grep -q "built with the machine" "$out/$t.log"; then
+    echo "MACHINE $t"; grep "built with the machine" "$out/$t.log" | head -2; fail=$((fail+1)); continue
+  fi
   "$S3" run "$t.s" $a < "$in" > "$out/$t.m" 2>&1; echo "rc $?" >> "$out/$t.m"
   "$out/$t" $a < "$in" > "$out/$t.b" 2>&1; echo "rc $?" >> "$out/$t.b"
   if cmp -s "$out/$t.m" "$out/$t.b"; then echo "ok $t"; pass=$((pass+1)); else echo "DIFF $t"; diff "$out/$t.m" "$out/$t.b" | head -8; fail=$((fail+1)); fi

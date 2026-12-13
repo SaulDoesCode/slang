@@ -48,7 +48,32 @@ fn a_fork_over_numbers_is_a_vector_kernel() {
     let st = Command::new(s3()).args(["native", &format!("{}/tests/bend/lanes_num.s", here), "-o"]).arg(&out).status().unwrap();
     assert!(st.success());
     let rs = std::fs::read_to_string(&out).unwrap();
-    assert!(rs.contains("fn kb0(xs: &[f64]"), "the fork is a kernel over a column of numbers");
+    assert!(rs.contains("fn kb_") && rs.contains("(xs: &[f64]"), "the fork is a kernel over a column of numbers");
     assert!(rs.contains("#[target_feature(enable = \"avx512f\")]"));
     assert!(rs.contains("is_x86_feature_detected!(\"avx2\")"));
+}
+
+#[test]
+fn a_piece_that_did_not_change_keeps_its_name() {
+    if !std::path::Path::new(&s3()).exists() {
+        eprintln!("skipped: needs a release build of s3");
+        return;
+    }
+    let here = env!("CARGO_MANIFEST_DIR");
+    let src = std::fs::read_to_string(format!("{}/tests/bend/lanes_code.s", here)).unwrap();
+    let dir = std::env::temp_dir().join("s3-native-pieces");
+    let _ = std::fs::create_dir_all(&dir);
+    let mods = |text: &str, name: &str| -> Vec<String> {
+        let s = dir.join(name);
+        std::fs::write(&s, text).unwrap();
+        let out = dir.join(format!("{}.rs", name));
+        assert!(Command::new(s3()).arg("native").arg(&s).arg("-o").arg(&out).status().unwrap().success());
+        std::fs::read_to_string(&out).unwrap().lines().filter(|l| l.starts_with("mod m_")).map(|l| l.to_string()).collect()
+    };
+    let a = mods(&src, "a.s");
+    let b = mods(&src.replace("a~ 4 * =~", "a~ 5 * =~"), "b.s");
+    assert_eq!(a.len(), b.len());
+    let changed: Vec<&String> = b.iter().filter(|m| !a.contains(m)).collect();
+    // the lane that changed and the main that calls it
+    assert_eq!(changed.len(), 2, "{:?}", changed);
 }

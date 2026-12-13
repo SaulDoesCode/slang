@@ -4,6 +4,10 @@ pub mod emit_rs;
 pub mod ir;
 pub mod opt;
 pub mod pe;
+pub mod pieces;
+pub mod pixfold;
+pub mod forkfuse;
+pub mod drains;
 
 /// The Bend program for an s program, and the effect files it imports, as (name, text).
 pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'static str)>), String> {
@@ -14,18 +18,29 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
         .spawn(move || -> Result<String, String> {
             let lib: Vec<(String, String)> = crate::LIB.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
             let mut pe = pe::Pe::new(lib, &src);
+            if std::path::Path::new(&title).is_file() {
+                pe.pull(&title, src.as_bytes());
+            }
             let main = pe.run_main(&src)?;
             let mut main = main;
             let mut owned: Vec<Option<ir::Fun>> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
             let mut tys = pe.tys.clone();
             if std::env::var("S3_NO_FOLD").is_err() {
                 opt::run(&mut owned, &mut main, &mut tys);
+                pixfold::run(&mut main, &mut owned);
             }
             // Bend runs IO on one thread: each worker's block is written where it was sent
             for f in owned.iter_mut().flatten() {
                 f.body.stmts = ir::inline_spawns(&f.body.stmts);
             }
             main.stmts = ir::inline_spawns(&main.stmts);
+            // the files it was built from, checked before anything runs
+            if !pe.pulled.is_empty() {
+                let list: Vec<String> = pe.pulled.iter().map(|(p, h)| format!("{}\t{:016x}", p, h)).collect();
+                let raw = tys.len() as u32;
+                tys.push(ir::Ty::S);
+                main.stmts.insert(0, ir::Stmt::Fx("pulled", ir::Ex::Str(std::rc::Rc::from(list.join("\n").as_str())), ir::Ex::Str(std::rc::Rc::from("")), raw));
+            }
             let funs: Vec<Option<&ir::Fun>> = owned.iter().map(|f| f.as_ref()).collect();
             let mut e = emit::Emit::new(&funs, &tys, &pe.keysets);
             e.lmaps = pe.lmaps.iter().map(|m| m.1.clone()).collect();
@@ -37,7 +52,9 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
 }
 
 /// The Rust program for an s program: the same residue, with no machine in it.
-pub fn build_rs(src: &str, title: &str) -> Result<String, String> {
+/// `again`: the s3 to build it again with when a file it was built from changes; the program
+/// stops and says so when there is none.
+pub fn build_rs(src: &str, title: &str, again: Option<String>) -> Result<String, String> {
     let src = src.to_string();
     let title = title.to_string();
     let h = std::thread::Builder::new()
@@ -45,16 +62,39 @@ pub fn build_rs(src: &str, title: &str) -> Result<String, String> {
         .spawn(move || -> Result<String, String> {
             let lib: Vec<(String, String)> = crate::LIB.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
             let mut pe = pe::Pe::new(lib, &src);
+            if std::path::Path::new(&title).is_file() {
+                pe.pull(&title, src.as_bytes());
+            }
             let main = pe.run_main(&src)?;
             let mut main = main;
             let mut owned: Vec<Option<ir::Fun>> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
             let mut tys = pe.tys.clone();
+            let mut made = Vec::new();
             if std::env::var("S3_NO_FOLD").is_err() {
                 opt::run(&mut owned, &mut main, &mut tys);
+                if std::env::var("S3_NO_DRAINS").is_err() {
+                    drains::run(&mut owned, &mut tys);
+                }
+                if std::env::var("S3_NO_FORKFUSE").is_err() {
+                    made = forkfuse::run(&mut main, &mut owned, &mut tys);
+                }
+                pixfold::run(&mut main, &mut owned);
             }
             let funs: Vec<Option<&ir::Fun>> = owned.iter().map(|f| f.as_ref()).collect();
             let mut e = emit_rs::EmitRs::new(&funs, &tys, &pe.keysets);
             e.lmaps = pe.lmaps.iter().map(|m| m.1.clone()).collect();
+            e.fork_at = pe.fork_at.clone();
+            for (c, a, b) in made {
+                if let Some(at) = e.fork_at.get(&b).copied() {
+                    e.fork_at.insert(c, at);
+                }
+                e.inl.extend([a, b]);
+            }
+            e.pulled = pe.pulled.clone();
+            e.again = match (again, std::fs::canonicalize(&title)) {
+                (Some(s3), Ok(main)) => Some((s3, main.to_string_lossy().into_owned())),
+                _ => None,
+            };
             Ok(e.program(&main, &title))
         })
         .map_err(|e| e.to_string())?;

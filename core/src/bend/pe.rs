@@ -234,11 +234,13 @@ enum HB {
     Rep(Nm, bool),
 }
 
+#[derive(Clone)]
 enum HK {
     Inline,
     Fun(usize),
 }
 
+#[derive(Clone)]
 struct Head {
     id: u64,
     key: Key,
@@ -256,6 +258,7 @@ struct Head {
     nf: usize,
 }
 
+#[derive(Clone)]
 pub struct FunInfo {
     pub key: String,
     g: St,
@@ -267,6 +270,9 @@ pub struct FunInfo {
     provisional: bool,
 }
 
+/// Steps the paths of one word from input may take to build, and one such path.
+const TABLE_STEPS: u64 = 4_000_000;
+const PATH_STEPS: u64 = 400_000;
 /// Static work a loop may do before it is made a function.
 const LOOP_STEPS: u64 = 2_000_000;
 /// Calls of one script nested at build time before it is made a function.
@@ -284,6 +290,10 @@ pub struct Pe {
     pub tys: Vec<Ty>,
     pub funs: Vec<FunInfo>,
     memo: FxMap<String, usize>,
+    /// a depth taken over a line from input: its var, the line's list and the words above it
+    lens: FxMap<u32, (u32, usize)>,
+    /// a yes-flag saying a line from input is empty: the line's list and the flag's value then
+    empties: FxMap<u32, (u32, bool)>,
     /// the parts of each text built by `~name~` from input: a reply run as code is run from them
     texts: FxMap<u32, Vec<A>>,
     heads: Vec<Head>,
@@ -292,12 +302,36 @@ pub struct Pe {
     dyn_ev: u64,
     steps: u64,
     pruned: bool,
+    /// Every s file read from disk while building, with the hash of what was read.
+    pub pulled: Vec<(String, u64)>,
     pub lib: Vec<(String, String)>,
     pub site: (Rc<str>, u32),
     pub main_src: Rc<str>,
+    /// Where each fork mapped as a lane function stands in the program's own text, in characters.
+    pub fork_at: std::collections::HashMap<usize, u32>,
     pub keysets: Vec<Vec<String>>,
     pub lmaps: Vec<(String, Vec<(String, Ex)>)>,
     doms: Vec<Rc<Vec<Val>>>,
+    /// The rest of the frame of the op running now, for paths that go on to its end apart.
+    at: Option<(Rc<Code>, usize)>,
+    /// Tables of words from input being built inside one another's paths.
+    tables: u32,
+    /// The step past which a path being tried stops building.
+    budget: u64,
+}
+
+/// The build's own state, kept before a path that may not build and put back when it does not.
+struct Snap {
+    memo: FxMap<String, usize>,
+    texts: FxMap<u32, Vec<A>>,
+    funs: Vec<FunInfo>,
+    tys: usize,
+    heads: Vec<Head>,
+    fun_stack: Vec<usize>,
+    next_head: u64,
+    keysets: usize,
+    lmaps: usize,
+    doms: usize,
 }
 
 fn same_val(a: &Val, b: &Val) -> bool {
@@ -361,6 +395,8 @@ impl Pe {
             tys: Vec::new(),
             funs: Vec::new(),
             memo: FxMap::default(),
+            lens: FxMap::default(),
+            empties: FxMap::default(),
             texts: FxMap::default(),
             heads: Vec::new(),
             fun_stack: Vec::new(),
@@ -368,12 +404,17 @@ impl Pe {
             dyn_ev: 0,
             steps: 0,
             pruned: false,
+            pulled: Vec::new(),
             lib,
             site: (Rc::from(main_src), 0),
             main_src: Rc::from(main_src),
+            fork_at: std::collections::HashMap::new(),
             keysets: Vec::new(),
             lmaps: Vec::new(),
             doms: vec![Rc::new(Vec::new())],
+            at: None,
+            tables: 0,
+            budget: u64::MAX,
         }
     }
 
@@ -725,8 +766,10 @@ impl Pe {
         self.units.insert(src.to_string(), u.clone());
         Ok(u)
     }
-    fn file_src(&self, path: &str) -> Option<String> {
-        if let Ok(b) = std::fs::read(code_path(path)) {
+    fn file_src(&mut self, path: &str) -> Option<String> {
+        let at = code_path(path);
+        if let Ok(b) = std::fs::read(&at) {
+            self.pull(&at, &b);
             return Some(String::from_utf8_lossy(&b).into_owned());
         }
         self.lib.iter().find(|(p, _)| p == path).map(|(_, s)| s.clone())
@@ -987,6 +1030,24 @@ impl Pe {
     /// The two paths of a choice joined into one, the choice written out as a branch.
     fn join(&mut self, base: Buf, c: u32, a: Result<St, St>, b: Result<St, St>) -> R<St> {
         let dead_block = |s: &St| Block { stmts: s.code.to_vec(), end: s.end.clone().unwrap() };
+        // one path goes on and has code of its own: the choice ends the dead path, and the live
+        // path's code follows it where its values stay in reach
+        let flat = |live: &St, dead: &St, live_on_t: bool| {
+            let mut m = live.clone();
+            m.code = base.clone();
+            let none = Block { stmts: Vec::new(), end: End::Yield(Vec::new()) };
+            let (t, e) = if live_on_t { (none, dead_block(dead)) } else { (dead_block(dead), none) };
+            m.emit(Stmt::Branch { c: Ex::Var(c), t, e, outs: vec![] });
+            for x in live.code.to_vec() {
+                m.emit(x);
+            }
+            m
+        };
+        match (&a, &b) {
+            (Ok(x), Err(y)) if x.code.0.is_some() => return Ok(flat(x, y, true)),
+            (Err(x), Ok(y)) if y.code.0.is_some() => return Ok(flat(y, x, false)),
+            _ => {}
+        }
         let (t, e, z) = match (&a, &b) {
             (Ok(a), Ok(b)) => {
                 let z = match self.zip(&[a, b], None, Mode::Merge) {
@@ -1107,6 +1168,9 @@ impl Pe {
         while pc < n {
             self.site = (code.src.clone(), code.spans[pc]);
             self.steps += 1;
+            if self.steps > self.budget {
+                return self.no("its paths take too long to build");
+            }
             let op = &code.ops[pc];
             pc += 1;
             let tail = pc == n;
@@ -1121,6 +1185,7 @@ impl Pe {
                     }
                 }
             }
+            self.at = Some((code.clone(), pc));
             let (s, fl) = self.step(st, op, tail, bound)?;
             st = s;
             match fl {
@@ -1142,6 +1207,14 @@ impl Pe {
         let mut off = st;
         off.ow = AB::K(!t);
         off.code = Buf::default();
+        // on the path where the flag says the line from input is empty, the line is empty
+        if let Some((lv, when)) = self.empties.get(&c).copied() {
+            let s = if when == t { &mut on } else { &mut off };
+            if s.low == Some(lv) && s.args.is_empty() {
+                s.low = None;
+            }
+        }
+        self.at = Some((code.clone(), pc));
         let r_on = self.step(on, inner, tail, bound);
         let (on, fl) = match r_on {
             Ok((s, fl)) => (Ok(s), fl),
@@ -1507,16 +1580,39 @@ impl Pe {
                         let ki = match self.keysets.iter().position(|s| *s == keys) {
                             Some(i) => i,
                             None => {
-                                self.keysets.push(keys);
+                                self.keysets.push(keys.clone());
                                 self.keysets.len() - 1
                             }
                         };
                         let te = self.ex_text(&A::D(d));
                         let c = self.bind(&mut st, Ty::B, Ex::App(P::Runs, vec![te.clone(), Ex::Num(ki as f64)]));
-                        let st2 = st.clone();
-                        let msg = Ex::App(P::Cat, vec![Ex::Str(Rc::from("'")), te, Ex::Str(Rc::from("' runs as code here; a build without the machine cannot run a word it learns as the program runs, s3 build can"))]);
+                        // the words that run are known when the program is built: the program's
+                        // own definitions and the machine's commands, each a path built here
+                        let at = self.at.take();
+                        let mut words: Vec<Rc<str>> = keys.iter().map(|k| Rc::from(k.as_str())).collect();
+                        words.extend(crate::rt::CMD_WORDS.iter().map(|w| Rc::from(*w)));
+                        let mut seen = std::collections::BTreeSet::new();
+                        words.retain(|w| seen.insert(w.clone()) && self.runs_static(&st, &Val::R(w.clone()), bound));
+                        // a table is built once, not inside the paths of another, and not in a
+                        // lane, whose paths run on cores of their own
+                        if self.tables == 0 && st.lane_at.is_none() {
+                            let whole = self.snap();
+                            let outer = self.budget;
+                            self.budget = outer.min(self.steps.saturating_add(TABLE_STEPS));
+                            self.tables += 1;
+                            let r = self.word_table(&st, d.clone(), c, &te, &words, at, bound);
+                            self.tables -= 1;
+                            self.budget = outer;
+                            match r {
+                                Ok(r) => return Ok(r),
+                                Err(Stop::Build(_)) => self.restore(whole),
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        // the table cannot be built here: a word from input that runs stops
+                        let msg = Ex::App(P::Cat, vec![Ex::Str(Rc::from("'")), te, Ex::Str(Rc::from("' runs as code here, where the paths of the words that run cannot be built; s3 build runs it"))]);
                         let base = st.code.clone();
-                        let mut dead = st2;
+                        let mut dead = st.clone();
                         dead.code = Buf::default();
                         dead.end = Some(End::Fail(msg));
                         let mut live = st;
@@ -1596,6 +1692,181 @@ impl Pe {
                 let t = v.text();
                 !t.is_empty() && !t.chars().any(is_ws) && (cmd_of(&t).is_some() || active_form(&t) || t.starts_with('⟨') || self.visible(st, &t, bound).is_some())
             }
+        }
+    }
+    /// The words from input that run, as a table of paths after the choice `c` on whether the
+    /// word runs: each path built in a snapshot of the build, one that does not build a stop.
+    fn word_table(&mut self, st: &St, d: D, c: u32, te: &Ex, words: &[Rc<str>], at: Option<(Rc<Code>, usize)>, bound: u64) -> R<(St, Fl)> {
+        let mut run = st.clone();
+        run.code = Buf::default();
+        let stop = |why: &str| format!("' runs as code here: {}; s3 build runs it", why);
+        let mut paths = Vec::new();
+        for w in words {
+            let mut a = run.clone();
+            a.code = Buf::default();
+            let sn = self.snap();
+            paths.push(match self.dispatch(a, A::K(Val::R(w.clone())), bound) {
+                Ok((_, Fl::Done)) => {
+                    self.restore(sn);
+                    Err(stop("it returns from the frame it was read in"))
+                }
+                Ok((s, Fl::End)) => Ok(Ok(s)),
+                Ok((_, _)) => {
+                    self.restore(sn);
+                    Err(stop("it leaves the frame it was read in"))
+                }
+                Err(Stop::Dead(s)) => Ok(Err(*s)),
+                Err(Stop::Build(m)) => {
+                    self.restore(sn);
+                    Err(stop(&m))
+                }
+                Err(e) => return Err(e),
+            });
+        }
+        let mut live = st.clone();
+        live.code = Buf::default();
+        live.args.push(A::D(d));
+        // paths that leave the line in one shape join right after; else the program's own
+        // words go on each to the end of the frame, and a command that leaves another shape
+        // stops, so the paths stay as many as the program has words
+        let joins = |me: &mut Self, s: &St| same_lines(s, &live) && me.zip(&[s, &live], None, Mode::Merge).is_ok();
+        let own: Vec<bool> = words.iter().map(|w| self.visible(st, w, bound).is_some()).collect();
+        for (i, p) in paths.iter_mut().enumerate() {
+            let keep = match p {
+                Ok(Ok(s)) => own[i] || joins(self, s),
+                _ => true,
+            };
+            if !keep {
+                *p = Err(stop("it changes the line in a way the other paths here do not"));
+            }
+        }
+        let apart = at.is_some() && paths.iter().any(|p| matches!(p, Ok(Ok(s)) if !joins(self, s)));
+        if !apart {
+            for p in paths.iter_mut() {
+                if matches!(p, Ok(Ok(s)) if !joins(self, s)) {
+                    *p = Err(stop("it changes the line in a way the other paths here do not"));
+                }
+            }
+        }
+        let rest = |me: &mut Self, s: St| -> R<Result<St, St>> {
+            match &at {
+                Some((code, pc)) if apart => {
+                    let outer = me.budget;
+                    me.budget = outer.min(me.steps.saturating_add(PATH_STEPS));
+                    let r = me.finish(s, Fl::End, code, *pc, bound);
+                    me.budget = outer;
+                    me.path_result(r)
+                }
+                _ => Ok(Ok(s)),
+            }
+        };
+        let mut finished = Vec::new();
+        for p in paths {
+            finished.push(match p {
+                Ok(Ok(s)) => {
+                    let sn = self.snap();
+                    match rest(self, s) {
+                        Ok(r) => Ok(r),
+                        Err(Stop::Build(m)) => {
+                            self.restore(sn);
+                            Err(stop(&m))
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(Err(s)) => Ok(Err(s)),
+                Err(m) => Err(m),
+            });
+        }
+        // a word whose path fails at once with a message known here is one entry of a table
+        let mut ks = Vec::new();
+        let mut ms = Vec::new();
+        let mut ws = Vec::new();
+        let mut ps = Vec::new();
+        for (w, p) in words.iter().zip(finished.into_iter()) {
+            let m = match &p {
+                Ok(Err(s)) if s.code.0.is_none() => match &s.end {
+                    Some(End::Fail(Ex::Str(m))) => Some(m.to_string()),
+                    _ => None,
+                },
+                Err(why) => Some(format!("'{}{}", w, why)),
+                _ => None,
+            };
+            match m {
+                Some(m) => {
+                    ks.push(w.to_string());
+                    ms.push(m);
+                }
+                None => {
+                    ws.push(w.clone());
+                    ps.push(p);
+                }
+            }
+        }
+        let base = st.code.clone();
+        let ra = self.word_paths(run, te, &ws, ps, 0, &(Rc::new(ks), Rc::new(ms)))?;
+        let rb = rest(self, live)?;
+        let m = self.join(base, c, ra, rb)?;
+        Ok((m, if apart { Fl::Exited } else { Fl::End }))
+    }
+    fn snap(&self) -> Snap {
+        Snap { memo: self.memo.clone(), texts: self.texts.clone(), funs: self.funs.clone(), tys: self.tys.len(), heads: self.heads.clone(), fun_stack: self.fun_stack.clone(), next_head: self.next_head, keysets: self.keysets.len(), lmaps: self.lmaps.len(), doms: self.doms.len() }
+    }
+    fn restore(&mut self, s: Snap) {
+        self.memo = s.memo;
+        self.texts = s.texts;
+        self.funs = s.funs;
+        self.tys.truncate(s.tys);
+        self.heads = s.heads;
+        self.fun_stack = s.fun_stack;
+        self.next_head = s.next_head;
+        self.keysets.truncate(s.keysets);
+        self.lmaps.truncate(s.lmaps);
+        self.doms.truncate(s.doms);
+    }
+    /// A word from input that runs: one path per word that can run here, tried in order, each
+    /// built already (`paths`); a word whose path cannot be built at this point, or a name with
+    /// a sign (`x~`, `f.`), stops the program saying so.
+    fn word_paths(&mut self, mut st: St, te: &Ex, words: &[Rc<str>], mut paths: Vec<Result<Result<St, St>, String>>, i: usize, tab: &(Rc<Vec<String>>, Rc<Vec<String>>)) -> R<Result<St, St>> {
+        let dead = |s: &St, why: &str| {
+            let mut x = s.clone();
+            x.code = Buf::default();
+            x.end = Some(End::Fail(Ex::App(P::Cat, vec![Ex::Str(Rc::from("'")), te.clone(), Ex::Str(Rc::from(why))])));
+            x
+        };
+        if i == words.len() {
+            let mut x = dead(&st, "' runs as code here: a word made of a name and a sign, read from input, needs the machine; s3 build has it");
+            if !tab.0.is_empty() {
+                let d = match x.end.take() {
+                    Some(End::Fail(m)) => m,
+                    _ => unreachable!(),
+                };
+                x.end = Some(End::Fail(Ex::App(P::Msg, vec![te.clone(), Ex::Strs(tab.0.clone()), Ex::Strs(tab.1.clone()), d])));
+            }
+            return Ok(Err(x));
+        }
+        let c = self.bind(&mut st, Ty::B, Ex::App(P::SEq, vec![te.clone(), Ex::Str(words[i].clone())]));
+        let base = st.code.clone();
+        let mut b = st;
+        b.code = Buf::default();
+        let p = std::mem::replace(&mut paths[i], Err(String::new()));
+        let ra = match p {
+            Ok(r) => r,
+            Err(m) => Err(dead(&b, &m)),
+        };
+        let rb = self.word_paths(b.clone(), te, words, paths, i + 1, tab)?;
+        match self.join(base.clone(), c, ra.clone(), rb.clone()) {
+            Ok(m) => Ok(Ok(m)),
+            Err(Stop::Dead(m)) => Ok(Err(*m)),
+            Err(Stop::Build(m)) if ra.is_ok() => {
+                let why = format!("' runs as code here: {}; s3 build runs it", m);
+                match self.join(base, c, Err(dead(&b, &why)), rb) {
+                    Ok(m) => Ok(Ok(m)),
+                    Err(Stop::Dead(m)) => Ok(Err(*m)),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
         }
     }
     /// A looked-up value from a known set: each value that runs is a path of its own.
@@ -1730,6 +2001,25 @@ impl Pe {
         };
         let v = self.bind(st, Ty::B, e);
         st.ow = AB::D(v);
+        // a depth over a line from input against 0 says when that line is empty
+        let zero = |x: &A| matches!(x, A::K(k) if k.num() == 0.0);
+        let len = |x: &A, s: &Pe| if let A::D(d) = x { s.lens.get(&d.v).copied().filter(|l| l.1 == 0).map(|l| l.0) } else { None };
+        let fact = match (len(&a, self), len(&b, self)) {
+            (Some(l), None) if zero(&b) => match c {
+                Cmd::Gt | Cmd::Ne => Some((l, false)),
+                Cmd::Le | Cmd::NumEq | Cmd::Eq => Some((l, true)),
+                _ => None,
+            },
+            (None, Some(l)) if zero(&a) => match c {
+                Cmd::Lt | Cmd::Ne => Some((l, false)),
+                Cmd::Ge | Cmd::NumEq | Cmd::Eq => Some((l, true)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(f) = fact {
+            self.empties.insert(v, f);
+        }
     }
 
     fn write(&mut self, st: &mut St, parts: Vec<Ex>) {
@@ -1743,7 +2033,7 @@ impl Pe {
     /// A command: runs, and the line is empty after it unless it says otherwise.
     fn cmd(&mut self, mut st: St, c: Cmd, bound: u64) -> R<(St, Fl)> {
         use Cmd::*;
-        if c.outside() && !matches!(c, ReadIn | Read | ReadAt | Write | Append | Move | Shell | PrngN | PrngS | Open | FWriteAt | FReadAt | FClose | FWriteLn | FReadLn | Eof | Spawn | Kill | Send | Recv | Par | Tcp) {
+        if c.outside() && !matches!(c, ReadIn | Read | ReadAt | Write | Append | Move | Shell | PrngN | PrngS | Open | FWriteAt | FReadAt | FClose | FWriteLn | FReadLn | Eof | Spawn | Kill | Send | Recv | Par | Tcp | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow) {
             return self.no(&format!("`{}` is not built to Bend yet", c.word()));
         }
         if let Some(lv) = st.low {
@@ -1777,7 +2067,6 @@ impl Pe {
             Spawn => {
                 let paths: Vec<String> = st.args.iter().map(|a| self.static_text(a, "a worker's file")).collect::<R<Vec<_>>>()?;
                 for p in paths {
-                    st = self.watch_file(st, "t", &p)?;
                     let src = match self.file_src(&p) {
                         Some(s) => s,
                         None => return self.no(&format!("t: {} is not there at build time", p)),
@@ -1795,6 +2084,91 @@ impl Pe {
                     let k = (st.workers.len() - 1) as f64;
                     self.nset(&mut st, (S_THREADS, GL), A::K(Val::N(k)));
                 }
+            }
+            PxSize | PxFile => {
+                let n = if c == PxSize { 2 } else { 1 };
+                self.need(&st, n, c)?;
+                let xs: Vec<A> = st.args[..n].to_vec();
+                let a = if c == PxSize {
+                    Ex::App(P::Cat, vec![self.ex_text(&xs[0]), Ex::Str(Rc::from(" ")), self.ex_text(&xs[1])])
+                } else {
+                    self.ex_text(&xs[0])
+                };
+                let (op, pre) = if c == PxSize { ("pxsize", Ex::Str(Rc::from(""))) } else { ("pxfile", Ex::App(P::Cat, vec![Ex::Str(Rc::from(">px: ")), a.clone(), Ex::Str(Rc::from(": "))])) };
+                let (s2, _) = self.fx(st, op, a, Ex::Str(Rc::from("")), pre)?;
+                st = s2;
+            }
+            PxFill | Px | PxRect | PxGet => {
+                let (n, op) = match c {
+                    PxFill => (3, "pxfill"),
+                    Px => (5, "px"),
+                    PxRect => (7, "pxrect"),
+                    _ => (2, "pxget"),
+                };
+                self.need(&st, if c == PxGet { 5 } else { n }, c)?;
+                let xs: Vec<A> = st.args[..n].to_vec();
+                let nums: Vec<Ex> = xs.iter().map(|x| self.ex_num(x)).collect();
+                // the same numbers as text, for a build whose effects take text
+                let mut parts = Vec::new();
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 {
+                        parts.push(Ex::Str(Rc::from(" ")));
+                    }
+                    parts.push(match x {
+                        A::K(v) => Ex::Str(Rc::from(crate::rt::fmt_num(v.num()).as_str())),
+                        _ => Ex::App(P::Fmt, vec![self.ex_num(x)]),
+                    });
+                }
+                let ks = if c == PxGet { vec![self.arg_sym(&st, 2)?, self.arg_sym(&st, 3)?, self.arg_sym(&st, 4)?] } else { vec![] };
+                let raw = self.var(Ty::S);
+                // a write whose numbers are all known lets a loop around it run on when the
+                // program is built: such writes are baked into one write after
+                let known = c != PxGet && st.lane_at.is_none() && xs.iter().all(|x| matches!(x, A::K(_)));
+                st.emit(Stmt::Fx(op, Ex::App(P::Pack, nums), cat(parts), raw));
+                if !known {
+                    self.dyn_ev += 1;
+                }
+                for (i, k) in ks.into_iter().enumerate() {
+                    let v = self.bind_a(&mut st, Kind::Num, Ex::App(P::PxC, vec![Ex::Var(raw), Ex::Num(i as f64)]));
+                    self.nset(&mut st, k, v);
+                }
+            }
+            PxShow => {
+                let hz = st.args.first().cloned().unwrap_or(A::K(Val::N(60.0)));
+                let raw = self.var(Ty::S);
+                let text = self.ex_text(&hz);
+                st.emit(Stmt::Fx("pxshow", Ex::App(P::Pack, vec![self.ex_num(&hz)]), text, raw));
+                self.dyn_ev += 1;
+                let on = self.bind(&mut st, Ty::B, Ex::App(P::NEq, vec![Ex::App(P::PxW, vec![Ex::Var(raw), Ex::Num(0.0)]), Ex::Num(1.0)]));
+                st.ow = AB::D(on);
+                for (i, n) in ["tick", "sec", "mx", "my", "mb"].iter().enumerate() {
+                    let v = self.bind_a(&mut st, Kind::Num, Ex::App(P::PxW, vec![Ex::Var(raw), Ex::Num(i as f64 + 1.0)]));
+                    let k = (self.it.sym(n), GL);
+                    self.nset(&mut st, k, v);
+                }
+                for (i, n) in ["key", "keys"].iter().enumerate() {
+                    let v = self.bind_a(&mut st, Kind::Str, Ex::App(P::PxK, vec![Ex::Var(raw), Ex::Num(i as f64)]));
+                    let k = (self.it.sym(n), GL);
+                    self.mset(&mut st, k, v);
+                }
+            }
+            PxImage => {
+                self.need(&st, 3, c)?;
+                let mut ls = Vec::new();
+                let mut parts = Vec::new();
+                for i in 0..3 {
+                    let k = self.arg_sym(&st, i)?;
+                    let l = self.list_of(&st, k);
+                    let e = self.ex_list(&l);
+                    if i > 0 {
+                        parts.push(Ex::Str(Rc::from("\n")));
+                    }
+                    parts.push(Ex::App(P::Join, vec![e.clone(), Ex::Str(Rc::from(" "))]));
+                    ls.push(e);
+                }
+                let raw = self.var(Ty::S);
+                st.emit(Stmt::Fx("pximg", Ex::App(P::Pack, ls), cat(parts), raw));
+                self.dyn_ev += 1;
             }
             Tcp => {
                 self.need(&st, 3, c)?;
@@ -1953,7 +2327,6 @@ impl Pe {
                 st.args.clear();
                 let mut codes = Vec::new();
                 for p in paths {
-                    st = self.watch_file(st, "***", &p)?;
                     let src = match self.file_src(&p) {
                         Some(s) => s,
                         None => return self.no(&format!("***: {} is not there at build time", p)),
@@ -2545,11 +2918,73 @@ impl Pe {
                 let st = self.frame_src(st, &t)?;
                 return Ok((st, Fl::End));
             }
+            // names spelled with one prefix and a number: read as a list up to the first with no
+            // value, or a block of them; written from the line in order
+            NamesGet => {
+                self.need(&st, 1, c)?;
+                let prefix = self.static_text(&st.args[0].clone(), "the prefix of @@")?;
+                let block = if st.args.len() >= 3 {
+                    let num = |a: &A| match a {
+                        A::K(v) => Some(v.num().max(0.0) as usize),
+                        _ => None,
+                    };
+                    match (num(&st.args[1]), num(&st.args[2])) {
+                        (Some(a), Some(b)) => Some((a, b)),
+                        _ => return self.no("`@@` with a start or a count known only while the program runs"),
+                    }
+                } else {
+                    None
+                };
+                let (from, count) = block.unwrap_or((0, usize::MAX));
+                let mut out = Vec::new();
+                let mut i = from;
+                while i < from.saturating_add(count) {
+                    let sym = self.it.sym(&format!("{}{}", prefix, i));
+                    let nm = self.l(&st, sym)?;
+                    if block.is_none() {
+                        let held = |m: Option<&A>| matches!(m, Some(a) if !matches!(a, A::K(Val::L(t)) if *t == ABSENT));
+                        let set = (held(st.mem.get(&nm)) && !st.maybe.contains(&(nm, 0))) || (held(st.nums.get(&nm)) && !st.maybe.contains(&(nm, 1)));
+                        let maybe = st.maybe.contains(&(nm, 0)) || st.maybe.contains(&(nm, 1));
+                        if !set {
+                            if maybe {
+                                return self.no("`@@` over names that have values on some paths only");
+                            }
+                            break;
+                        }
+                    }
+                    let v = self.get_val(&mut st, nm)?;
+                    out.push(v);
+                    i += 1;
+                }
+                st.args = out;
+                return Ok((st, Fl::End));
+            }
+            NamesSet => {
+                self.need(&st, 1, c)?;
+                let n = st.args.len();
+                let prefix = self.static_text(&st.args[n - 1].clone(), "the prefix of @=")?;
+                let vals: Vec<A> = st.args[..n - 1].to_vec();
+                for (i, v) in vals.into_iter().enumerate() {
+                    let sym = self.it.sym(&format!("{}{}", prefix, i));
+                    let nm = self.l(&st, sym)?;
+                    if kind_of(&v) == Kind::Num {
+                        self.nset(&mut st, nm, v);
+                    } else {
+                        self.mset(&mut st, nm, v);
+                    }
+                }
+            }
             Depth => {
                 let n = st.args.len() as f64;
                 let d = match st.low {
                     None => A::K(Val::N(n)),
-                    Some(lv) => self.bind_a(&mut st, Kind::Num, Ex::App(P::Add, vec![Ex::App(P::LLen, vec![Ex::Var(lv)]), Ex::Num(n)])),
+                    Some(lv) => {
+                        let d = self.bind_a(&mut st, Kind::Num, Ex::App(P::Add, vec![Ex::App(P::LLen, vec![Ex::Var(lv)]), Ex::Num(n)]));
+                        if let A::D(x) = &d {
+                            self.lens.insert(x.v, (lv, n as usize));
+                        }
+                        d
+                    }
                 };
                 st.args.push(d);
                 return Ok((st, Fl::End));
@@ -2986,6 +3421,9 @@ impl Pe {
             provisional: false,
         });
         let outs: Vec<(u32, Ty)> = (0..vals.len()).map(|_| (self.var(Ty::L), Ty::L)).collect();
+        if Rc::ptr_eq(&f.src, &self.main_src) || *f.src == *self.main_src {
+            self.fork_at.insert(fid, f.at);
+        }
         st.emit(Stmt::Map { f: fid, xs: Ex::Var(lv), args: z.vals[0].clone(), outs: outs.clone() });
         self.dyn_ev += 1;
         let n = self.bind_a(&mut st, Kind::Num, Ex::App(P::LLen, vec![Ex::Var(lv)]));
@@ -3024,19 +3462,19 @@ impl Pe {
     }
     /// A worker file is built in: when the program runs, it stops if the file on disk is no
     /// longer the one it was built from, where the machine would run the new one.
-    fn watch_file(&mut self, st: St, who: &str, p: &str) -> R<St> {
-        let bytes = match std::fs::read(code_path(p)) {
-            Ok(b) => b,
-            Err(_) => return Ok(st),
-        };
+    /// A file the program pulls in, kept with the hash of what was read, so the built program
+    /// knows when it was built from something that has since changed.
+    pub fn pull(&mut self, at: &str, bytes: &[u8]) {
+        let p = std::fs::canonicalize(at).map_or(at.to_string(), |p| p.to_string_lossy().into_owned());
+        if self.pulled.iter().any(|(q, _)| *q == p) {
+            return;
+        }
         let mut h: u64 = 0xcbf29ce484222325;
-        for b in &bytes {
+        for b in bytes {
             h ^= *b as u64;
             h = h.wrapping_mul(0x100000001b3);
         }
-        let pre = Ex::Str(Rc::from(format!("{}: {}: ", who, p).as_str()));
-        let (s2, _) = self.fx(st, "chk", Ex::Str(Rc::from(p)), Ex::Str(Rc::from(format!("{:016x}", h).as_str())), pre)?;
-        Ok(s2)
+        self.pulled.push((p, h));
     }
     fn joined_or(&mut self, st: &St, who: &str) -> R<Rc<Vec<Row>>> {
         if st.gone {
