@@ -1,0 +1,79 @@
+# Data words
+
+These 21 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON and UTF-8 conversion. The Bend target does not implement these commands.
+
+The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
+
+## JSON
+
+```
+'{"ships":[{"hp":404,"cargo":[]}],"dock":null}' save@
+save~ /ships/0/hp hp json_get    hp~ >?
+save~ /dock dock json_type       dock~ >?
+save~ /unknown value json_get    value~ >!
+save~ /ships/0/cargo/- '"ore"' next json_set
+next~ /ships/0/cargo/0 item json_text  item~ >
+```
+
+This prints `404`, `null`, `missing` and `ore`. The original save is unchanged.
+
+| Line | Result |
+| --- | --- |
+| `text dest json_quote` | JSON string, including quotes and escapes |
+| `doc path dest json_get` | Compact JSON value. A string keeps its quotes |
+| `doc path dest json_text` | Decoded string, or an error for any other type |
+| `doc path dest json_type` | `null`, `boolean`, `number`, `string`, `object` or `array` |
+| `doc path dest json_keys` | Sorted JSON array of an object's keys |
+| `doc path value dest json_set` | New document with one JSON value inserted or replaced |
+
+Paths use JSON Pointer. An empty text `{}` selects the root. The path `/a/0` selects array element zero under key a. Write `~0` for a literal tilde and `~1` for slash. Use single quotes around pointers with tildes to suppress s interpolation. A final `/-` appends to an existing array. Parents must exist. The final object key may be new.
+
+Object keys are sorted by Unicode scalar value. The last occurrence of a duplicate key wins. Numbers use finite f64. Quote large identifiers to preserve digits beyond the integer precision of f64. JSON words use a stricter parser than the legacy world loader. See [the shared corpus fixture](core/tests/cases/json.s).
+
+## UDP
+
+Run `target/release/s3 run examples/datagram.s` to exchange binary and empty packets over loopback. Both endpoints ask the OS for a free port.
+
+| Line | Result |
+| --- | --- |
+| `addr socket dest udp_bind` | Bound local address including the port |
+| `socket addr hex dest udp_send` | Number of bytes sent in one datagram |
+| `socket ms dest udp_recv` | One JSON object with `peer`, `len` in bytes and `hex`, or `timeout` with ow clear |
+| `socket dest udp_close` | Close the named socket |
+| `text dest to_hex` | Lowercase hex of UTF-8 bytes |
+| `hex dest from_hex` | UTF-8 text, or a diagnostic for bad hex or invalid UTF-8 |
+
+Timeouts are positive whole milliseconds. Receive waits on the calling thread. A zero-length packet succeeds. Hex keeps arbitrary bytes intact, including NUL and invalid UTF-8. Address examples are `127.0.0.1:0` and `[::1]:9000`. A bind address with port zero returns the actual address for sending. Each machine owns its socket handles.
+
+## Text snapshots
+
+[The save example](examples/save.s) reads one player name on stdin and writes two keys together. Run it in a scratch folder. Each successful run updates `game.s3db`.
+
+| Line | Operation |
+| --- | --- |
+| `path store dest db_open` | Open a snapshot or create an empty one |
+| `store key dest db_get` | Read text, including a stored empty string. Missing clears ow |
+| `store key value dest db_put` | Write text |
+| `store key dest db_del` | Remove an existing key |
+| `store dest db_keys` | Sorted keys as a JSON array |
+| `store dest db_begin` | Stage a batch. Reads on this handle see staged writes |
+| `store dest db_commit` | Publish the batch |
+| `store dest db_rollback` | Discard the batch |
+| `store dest db_close` | Close the handle and discard uncommitted writes |
+
+Use a new `.s3db` path. The first line is `s3-snapshot-v1` and the remaining text is a JSON object of strings. This is an experimental implementation of the documented FlatsDB words. The original engine and file format remain unknown. No migration is attempted. Unrecognised files are refused.
+
+Each open handle keeps its own snapshot. Writes outside a transaction commit immediately. A commit checks the on-disk contents against the base snapshot. On `store changed`, close, reopen and reconcile the changes. Successful mutations return empty text. An unsuccessful commit leaves the transaction available for rollback.
+
+This design suits small saves. It rewrites the whole map to a sibling `.pending` file, syncs it and renames it into place. A leftover sidecar blocks publication. Preserve both files and check for an active writer before recovering a stale sidecar. There is no journal, directory sync, independent access policy or guarantee against power loss. File access uses the host process's permissions.
+
+## Checks
+
+```sh
+cargo build --release --locked
+cargo test --release --locked -p s3-core --test data
+python3 tools/check_data.py
+node studio/web/test/corpus.mjs
+```
+
+The Python check compares expected output in separate temporary folders for all three execution modes. It rejects native fallback and checks that compilation did not create a store. Rust tests cover malformed JSON, pointer escapes, packet bounds, stale writers, rollback and unknown files.

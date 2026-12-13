@@ -4,6 +4,8 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md)
 
+[JSON, UDP and transactional saves](DATA.md) · [An LLVM lane compiler written in s](tools/llvm/README.md)
+
 ## The line
 
 A line of s is a sentence built and then consumed by a command. Words push onto the line from left to right: a number, a text in braces, a name, the value of a name (`x~`). A command consumes the whole line as its arguments, in order, and the line is empty after it.

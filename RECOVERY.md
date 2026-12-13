@@ -2,13 +2,19 @@
 
 Start with a program that the machine can run. Keep its line, names, flags, effects and output observable while changing how it runs. For arithmetic, compare the resulting values before comparing the instructions.
 
-## What survived
+## Rebuilt since the import
+
+- [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB format is still unknown.
+- [The LLVM experiment](tools/llvm/README.md) now compiles a restricted numeric lane body directly from s. The emitter produces identical IR interpreted and compiled.
+- The corpus now has 27 output fixtures, of which 25 run on the page machine. The counts below describe the original import.
+
+## What survived at import
 
 The import starts at GitHub `83748db` and applies the tracked source from archive tip `47b6d9ce4c4d9037bfe1324eae63216d3a3ab473`. The archive has 80 reachable commits. The last core change is `0bd9d77` on 10 November 2026. The 9 December commit updates the site and generated page assets. Four unreferenced commits contain earlier edits to the compiler and a bead test, including a work-in-progress implementation of input-word dispatch.
 
 The import keeps the repository licence, its esbuild 0.28.1 manifests, generated test pages and ignore rules. Original commit metadata and the private Git directory stay in the archive. Its SHA-256 is `9c4f11a15b3c75b8022f21928ae2f74b280a518f7b155c440b116a6da7dd55db`. Keep that archive for history. For any later snapshot, compare its tracked tree with the archive tip first. Look for client programs and fixtures as well as implementations, especially database files and examples of the missing words.
 
-| Area | Evidence in this tree | Gap |
+| Area | Evidence at import | Gap at import |
 | --- | --- | --- |
 | JSON | [J, parser and writer](core/src/json.rs), world text conversion, Studio messages | A general s API for JSON values and paths |
 | TCP | [Client, listener, accept and EOF fixture](core/tests/cases/rs_tcp.s), [runtime](core/src/rt.rs), [native I/O](core/src/bend/prelude.rs) | Additional socket operations and UDP datagrams |
@@ -64,7 +70,7 @@ Two Linux x86-64 runs with rustc 1.100.1 showed the same jump. Here are median m
 
 For the single-CPU control, prefix the same command with `taskset -c 0` on Linux, using a CPU available to the process. At 65,536 elements the native kernel starts splitting over cores. Pinning removes the large jump. Test worker reuse first, then an in-place path for a uniquely held input with one output and no cross-lane reads. Measure each change separately. Keep a test where a second name still reads the old list. Check negative remainder, signed zero, NaN and rounding independently before changing floating-point operations.
 
-## Rebuild order
+## Original rebuild order
 
 These are proposed milestones. Only the surviving fixtures and documented names are evidence of the earlier interface.
 
