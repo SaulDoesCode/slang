@@ -2,6 +2,8 @@
 
 s is a right-aligned postfix language. Its one idea is the lane: a line of s splits into lanes, each lane runs the same words on its own line and its own copy of the names, and the lanes come back together at a join, filed by index. This repository is the s machine (Rust, and JavaScript for the page), its compiler to Rust, its standard library, the editors that draw lanes, and the places lanes are used.
 
+[Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md)
+
 ## The line
 
 A line of s is a sentence built and then consumed by a command. Words push onto the line from left to right: a number, a text in braces, a name, the value of a name (`x~`). A command consumes the whole line as its arguments, in order, and the line is empty after it.
