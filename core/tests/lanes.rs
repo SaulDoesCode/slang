@@ -171,7 +171,7 @@ fn rustc() -> std::process::Command {
     c
 }
 
-/// The vector levels this machine has, widest first, as S_SIMD names them.
+/// Requested ceilings, including levels the CPU may have to narrow.
 const LEVELS: &[&str] = if cfg!(target_arch = "aarch64") { &["neon", "scalar"] } else { &["avx512", "avx", "sse2", "scalar"] };
 
 #[test]
@@ -186,7 +186,19 @@ fn vector_programs_with_masks() {
         assert_eq!(a, b, "{}", p);
         assert!(!a.contains('!'), "{}: {}", p, a);
         if let (Some(l), true) = (&want_level, *vec) {
-            let label = match l.as_str() { "avx512" => "f64×8 avx-512", "avx" => "f64×4 avx", "sse2" => "f64×2 sse2", "neon" => "f64×2 neon", _ => "f64×1" };
+            let label = match l.as_str() {
+                "scalar" => "f64×1",
+                #[cfg(target_arch = "x86_64")]
+                "avx512" if is_x86_feature_detected!("avx512f") => "f64×8 avx-512",
+                #[cfg(target_arch = "x86_64")]
+                "avx512" | "avx" if is_x86_feature_detected!("avx") => "f64×4 avx",
+                #[cfg(target_arch = "x86_64")]
+                "avx512" | "avx" | "sse2" => "f64×2 sse2",
+                #[cfg(target_arch = "aarch64")]
+                _ => "f64×2 neon",
+                #[cfg(not(target_arch = "aarch64"))]
+                _ => "f64×1",
+            };
             assert!(last.starts_with(label), "{} at {}: {}", p, l, last);
         }
     }
