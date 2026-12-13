@@ -20,7 +20,7 @@ def run(*cmd):
     return subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
 
 
-def build():
+def build(llvm):
     OUT.mkdir(parents=True, exist_ok=True)
     generated = OUT / "native.rs"
     emit = subprocess.run([S3, "native", SOURCE, "-o", generated], cwd=ROOT,
@@ -29,7 +29,15 @@ def build():
         raise SystemExit("Expected a native SIMD kernel. " + emit.stderr)
     for source in (generated, HERE / "hand.rs"):
         run("rustc", source, *FLAGS, "--emit=link,asm,llvm-ir", "--out-dir", OUT)
-    return {name: OUT / (name + EXT) for name in ("native", "hand")}
+    bins = {name: OUT / (name + EXT) for name in ("native", "hand")}
+    if llvm:
+        bins["llvm"] = OUT / ("hybrid" + EXT)
+        run(S3, "llvm", SOURCE, "-o", bins["llvm"], "--keep")
+        trace = subprocess.run([bins["llvm"], "17", "3", "sample"], cwd=ROOT, check=True,
+                               env={**os.environ, "S_FORKS": "1"}, capture_output=True)
+        if trace.stderr.count(b"LLVM kernel") != 3 or trace.stderr.count(b"in-place") != 3:
+            raise SystemExit(f"Expected three in-place LLVM passes, got {trace.stderr!r}")
+    return bins
 
 
 def check(bins):
@@ -47,7 +55,7 @@ def check(bins):
 def measure(bins, count, rounds, repeats):
     args = [str(count), str(rounds), "sample"]
     expected = run(bins["hand"], *args)
-    if run(bins["native"], *args) != expected:
+    if any(run(binary, *args) != expected for binary in bins.values()):
         raise SystemExit("Warm-up samples disagree")
     times = {name: [] for name in bins}
     for i in range(repeats):
@@ -67,10 +75,10 @@ def measure(bins, count, rounds, repeats):
     return dict(lanes=count, rounds=rounds, process_ms=times, median_ms=medians, ratio=ratio)
 
 
-def compare(counts, rounds, repeats):
+def compare(counts, rounds, repeats, llvm):
     if os.environ.get("S_FORKS") is not None:
         raise SystemExit("Unset S_FORKS to avoid timing trace output")
-    bins = build()
+    bins = build(llvm)
     check(bins)
     cpus = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
     result = dict(flags=FLAGS, rustc=run("rustc", "-Vv").decode(), affinity=cpus,
@@ -84,7 +92,8 @@ if __name__ == "__main__":
     parser.add_argument("--lanes", type=int, nargs="+", default=[1_000_000])
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--repeats", type=int, default=7)
+    parser.add_argument("--llvm", action="store_true", help="also compile and time s3 llvm")
     opts = parser.parse_args()
     if min(opts.lanes) < 6 or min(opts.rounds, opts.repeats) < 1:
         parser.error("need at least six lanes, one round and one repeat")
-    compare(opts.lanes, opts.rounds, opts.repeats)
+    compare(opts.lanes, opts.rounds, opts.repeats, opts.llvm)

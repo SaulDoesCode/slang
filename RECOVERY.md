@@ -5,7 +5,7 @@ Start with a program that the machine can run. Keep its line, names, flags, effe
 ## Rebuilt since the import
 
 - [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB format is still unknown.
-- [The LLVM experiment](tools/llvm/README.md) now compiles a restricted numeric lane body directly from s. The emitter produces identical IR interpreted and compiled.
+- [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. An s program writes LLVM IR and the Rust host links the compiled loops. The emitter runs interpreted and compiled.
 - The corpus now has 27 output fixtures, of which 25 run on the page machine. The counts below describe the original import.
 
 ## What survived at import
@@ -69,6 +69,22 @@ Two Linux x86-64 runs with rustc 1.100.1 showed the same jump. Here are median m
 | 1,000,000 | 244.55 | 58.02 | 55.87 | 27.21 |
 
 For the single-CPU control, prefix the same command with `taskset -c 0` on Linux, using a CPU available to the process. At 65,536 elements the native kernel starts splitting over cores. Pinning removes the large jump. Test worker reuse first, then an in-place path for a uniquely held input with one output and no cross-lane reads. Measure each change separately. Keep a test where a second name still reads the old list. Check negative remainder, signed zero, NaN and rounding independently before changing floating-point operations.
+
+## The linked LLVM loop
+
+Run `python3 tools/parity/compare.py --llvm --lanes 65535 65536 1000000 --rounds 32` after [setting up the object writer](tools/llvm/README.md). These medians come from seven processes per cell on a shared Linux x86-64 host with llvmlite 0.50.0, LLVM 22 and rustc 1.100.1. All three executables passed the eight complete output comparisons. Times include startup and list construction.
+
+| Lanes | s native (ms) | s llvm (ms) | Hand-written Rust (ms) |
+| ---: | ---: | ---: | ---: |
+| 65,535 | 17.15 | 14.39 | 7.82 |
+| 65,536 | 188.20 | 8.07 | 6.61 |
+| 1,000,000 | 242.08 | 44.56 | 37.58 |
+
+The linked loop processed four doubles per vector instruction with a scalar tail. It used one thread and updated the unique column in place every round. The large jump at the worker threshold disappeared in this run. Several changes contribute, including thread scheduling, allocation and code generation. Shared-host timings varied substantially. At one million elements individual LLVM runs took 24–97 ms. Measure again on the target CPU before drawing conclusions about parity.
+
+[The mixed test](tools/llvm/mixed.s) caught a separate rounding difference. For a constant exponent of 0.5, rustc emitted square-root instructions while the interpreter evaluated a runtime power. On this host they differed by one representable step at 2921 and 3541. The Rust writer now keeps that literal opaque to the optimiser at the power call. This trades the square-root shortcut for agreement with the machine on the fixture. Other math libraries and floating-point optimisations still need independent checks.
+
+The next comparison should isolate scheduling from buffer reuse by running the same Rust kernel on a single thread with shared and unique columns. For self-hosting, move the numeric expression lowering into s next and compare its instruction records with the Rust implementation before switching over.
 
 ## Original rebuild order
 

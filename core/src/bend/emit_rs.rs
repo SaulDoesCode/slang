@@ -48,6 +48,7 @@ pub struct EmitRs<'a> {
     nv: BTreeSet<u32>,
     /// kernels for forks over lists of numbers
     kdefs: Vec<String>,
+    llvm: Option<super::llvm::Kernels>,
     /// each function's body, header to end, as written this pass
     ftexts: std::collections::HashMap<usize, (String, String, String)>,
     maps_all: Vec<usize>,
@@ -114,7 +115,7 @@ fn tail_of(stmts: &[Stmt], end: &End) -> bool {
 
 impl<'a> EmitRs<'a> {
     pub fn new(funs: &'a [Option<&'a Fun>], tys: &'a [Ty], keysets: &'a [Vec<String>]) -> EmitRs<'a> {
-        EmitRs { lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
+        EmitRs { llvm: None, lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
     }
 
     fn block_io(&self, b: &Block) -> bool {
@@ -365,7 +366,13 @@ impl<'a> EmitRs<'a> {
             P::And => bin(self, "&&", live),
             P::Pow => {
                 let x = self.args(a, &[Val, Val], live);
-                format!("{}.powf({})", x[0], x[1])
+                // A literal half lets rustc replace pow with sqrt. They can round
+                // differently (e.g. 2921 on x86-64 glibc). Keep the machine's pow.
+                if matches!(&a[1], Ex::Num(n) if *n == 0.5) {
+                    format!("{}.powf(std::hint::black_box({}))", x[0], x[1])
+                } else {
+                    format!("{}.powf({})", x[0], x[1])
+                }
             }
             P::Mod => {
                 let x = self.args(a, &[Val, Val], live);
@@ -1387,6 +1394,34 @@ impl<'a> EmitRs<'a> {
                 let xty = if item_num { "LN" } else { "L" };
                 let mut o = String::new();
                 let _ = write!(o, "{}{{ let xs_: {} = {}; {} ", self.bind(&bound), xty, xsc, pre.join(" "));
+                if self.llvm.is_some() {
+                    let eligible = fuse.is_none() && !io && item_num && k == 1 && num_out[0] && kargs.iter().all(|(_, t)| *t == Ty::F);
+                    if eligible {
+                        let captures: Vec<_> = (0..np-1).filter(|&j| j < args.len() && self.kept(*f, j)).map(|j| fun.params[j].0).collect();
+                        if let Some(name) = self.llvm.as_mut().unwrap().lower(self.funs, *f, kept[0], &captures) {
+                            let (unit, at) = self.fork_at.get(f).map_or((-1, 0), |a| (0, *a));
+                            let decl: String = (0..kargs.len()).map(|i| format!(", a{i}: f64")).collect();
+                            let args: String = kargs.iter().map(|(t, _)| format!(", {t}")).collect();
+                            // make_mut keeps aliases intact. The kernel may only touch the n
+                            // initialized doubles and never retains the exclusive pointer.
+                            let _ = write!(o, r#"
+    extern "C" {{ fn {name}(xs: *mut f64, n: u64{decl}); }}
+    let mut col = xs_;
+    let n = col.len() as u64;
+    let trace = forks_on().then(|| (std::time::Instant::now(), Arc::strong_count(&col) > 1));
+    let ptr = Arc::make_mut(&mut col).as_mut_ptr();
+    unsafe {{ {name}(ptr, n{args}); }}
+    if let Some((start, shared)) = trace {{
+        eprintln!("s-fork\t{unit}\t{at}\tLLVM kernel · {{}} · {{:.1}} ms\t{{}}\t", if shared {{ "copy" }} else {{ "in-place" }}, start.elapsed().as_secs_f64() * 1000.0, n);
+    }}
+    col
+}};"#);
+                            return o;
+                        }
+                    } else {
+                        self.llvm.as_mut().unwrap().skipped.push(format!("f{f}: requires a pure numeric map with one live output and numeric captures"));
+                    }
+                }
                 // a fork over numbers whose lanes give back numbers: one kernel over the column,
                 // for the widest vectors the machine it runs on has, cut across its cores
                 if fuse.is_some() || (!io && item_num && k > 0 && num_out.iter().all(|x| *x) && kargs.iter().all(|(_, t)| copy(*t))) {
@@ -1667,7 +1702,11 @@ impl<'a> EmitRs<'a> {
         (fv, mb)
     }
 
-    pub fn program(mut self, main: &Block, title: &str) -> String {
+    pub fn program(self, main: &Block, title: &str) -> String {
+        self.program_with_llvm(main, title, false).0
+    }
+
+    pub(super) fn program_with_llvm(mut self, main: &Block, title: &str, llvm: bool) -> (String, super::llvm::Kernels) {
         self.analyse();
         fn maps_in(b: &Block, out: &mut Vec<usize>) {
             for s in &b.stmts {
@@ -1709,6 +1748,8 @@ impl<'a> EmitRs<'a> {
         };
         // once more with every function's text known, for the kernels that use it
         let _ = (fns, mb);
+        // Collect kernels only on the final pass, once liveness has settled.
+        self.llvm = llvm.then(Default::default);
         let (fns, mb) = self.pass(main);
         let mut items: Vec<String> = Vec::new();
         for ks in self.keysets.iter() {
@@ -1769,6 +1810,6 @@ fn data_reply(r: Result<String, String>) -> S {
         };
         let _ = writeln!(o, "static PULLED: &[(&str, u64)] = &[{}];\nstatic AGAIN: Option<(&str, &str)> = {};\n", ps.join(", "), again);
         o.push_str("fn main() {\n    pulled_check(PULLED, AGAIN);\n    let h = std::thread::Builder::new().stack_size(1 << 31).spawn(|| { let mut io = Io::new(); s_main(&mut io); io.exit(0.0); }).unwrap();\n    let _ = h.join();\n}\n");
-        o
+        (o, self.llvm.unwrap_or_default())
     }
 }

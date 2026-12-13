@@ -1,0 +1,112 @@
+use super::{die, read, stem, Opts};
+use std::{env, fs, io, process::Command};
+
+fn compile_object(ir: &str, object: &str) {
+    let clang = env::var_os("S3_CLANG");
+    let mut cmd = Command::new(clang.as_deref().unwrap_or("clang".as_ref()));
+    match cmd
+        .args([
+            "-O3",
+            "-march=native",
+            "-fPIC",
+            "-c",
+            "-x",
+            "ir",
+            ir,
+            "-o",
+            object,
+        ])
+        .status()
+    {
+        Ok(s) if s.success() => return,
+        Ok(_) => die("clang could not compile the LLVM module"),
+        Err(e) if clang.is_none() && e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => die(&format!("clang: {e}")),
+    }
+    let py = env::var_os("S3_PYTHON").unwrap_or_else(|| "python3".into());
+    let ok = Command::new(py)
+        .args(["-c", include_str!("llvm.py"), ir, object])
+        .status();
+    if !matches!(ok, Ok(s) if s.success()) {
+        die("LLVM object generation failed. Install clang or Python with llvmlite.")
+    }
+}
+
+pub fn build(o: Opts) {
+    if o.native.is_some() || !o.embeds.is_empty() || !o.fold || o.file.ends_with(".json") {
+        die("expected s3 llvm program.s [-o binary|module.ll] [--keep]")
+    }
+    let out = o.out.unwrap_or_else(|| stem(&o.file));
+    let emit_only = out.ends_with(".ll");
+    let ll = if emit_only {
+        out.clone()
+    } else {
+        format!("{out}.ll")
+    };
+    // Do not overwrite or remove an existing .rs or .o beside the requested binary.
+    let staging = format!("{out}.s3-{}", std::process::id());
+    let base = if o.keep {
+        out.clone()
+    } else {
+        format!("{staging}/host")
+    };
+    let rs = format!("{base}.rs");
+    let obj = format!("{base}.o");
+    let source = fs::canonicalize(&o.file).unwrap_or_else(|e| die(&format!("{}: {e}", o.file)));
+    for path in [&out, &ll, &rs, &obj] {
+        if fs::canonicalize(path).ok().as_ref() == Some(&source) {
+            die("output would overwrite the input program");
+        }
+    }
+    let (host, kernels) =
+        s3_core::bend::build_llvm(&read(&o.file), &o.file).unwrap_or_else(|e| die(&e));
+    eprintln!(
+        "s3 llvm: {} LLVM kernels, {} Rust maps",
+        kernels.count,
+        kernels.skipped.len()
+    );
+    for reason in kernels.skipped {
+        eprintln!("  Rust map {reason}");
+    }
+    if kernels.count == 0 && emit_only {
+        die("no eligible numeric maps to emit");
+    }
+    if !emit_only && !o.keep {
+        fs::create_dir(&staging).unwrap_or_else(|e| die(&format!("{staging}: {e}")));
+    }
+    let mut rustc = Command::new(env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into()));
+    if kernels.count > 0 {
+        fs::write(&ll, kernels.ir).unwrap_or_else(|e| die(&format!("{ll}: {e}")));
+        if emit_only {
+            return;
+        }
+        compile_object(&ll, &obj);
+        let path = fs::canonicalize(&obj).unwrap_or_else(|e| die(&format!("{obj}: {e}")));
+        rustc.arg("-C").arg(format!("link-arg={}", path.display()));
+    }
+    fs::write(&rs, host).unwrap_or_else(|e| die(&format!("{rs}: {e}")));
+    let status = rustc
+        .args([
+            "--edition",
+            "2021",
+            "--crate-name",
+            "s_llvm",
+            "-O",
+            "-Cpanic=abort",
+            "-o",
+            &out,
+            &rs,
+        ])
+        .status()
+        .unwrap_or_else(|e| die(&format!("rustc: {e}")));
+    if !status.success() {
+        die("could not link the LLVM program");
+    }
+    if !o.keep {
+        let _ = fs::remove_file(rs);
+        if kernels.count > 0 {
+            let _ = fs::remove_file(obj);
+        }
+        let _ = fs::remove_dir(staging);
+    }
+}

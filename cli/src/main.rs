@@ -1,3 +1,4 @@
+mod llvm;
 use s3_core::build::build;
 use s3_core::compile::{compile_spec, compile_with};
 use s3_core::json::J;
@@ -24,6 +25,9 @@ const USAGE: &str = "usage:
                                           done at build time, unless --no-fold
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
+  s3 native file.s [-o bin|out.rs]         compile the specialised program with Rust
+  s3 llvm file.s [-o bin|kernels.ll] [--keep]
+                                          compile numeric forks with LLVM or emit their IR
   s3 import file.s [-o world.json]        an s program as a world
   s3 text world.json [-o w.world.s]       the whole world as s text (plates, spheres, devices,
                                           wires, zones, assemblies); runs and builds as a world
@@ -241,6 +245,7 @@ fn main() {
                 }
             }
         }
+        Some("llvm") => llvm::build(opts(&a[1..])),
         Some("native") => {
             let o = opts(&a[1..]);
             // what the machine-free build cannot write is built with the machine in it, as

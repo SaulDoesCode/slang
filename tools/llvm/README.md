@@ -1,4 +1,47 @@
-# Compiling a numeric lane in s
+# Compiling numeric forks with LLVM
+
+`s3 llvm` takes a regular s file. The existing partial evaluator specialises it, the s [LLVM writer](../../core/src/bend/llvm.s) emits numeric loops, and rustc links those loops into the Rust host. The default `s3 native` path stays independent of LLVM tools.
+
+```sh
+cargo build --release --locked
+target/release/s3 llvm tools/parity/lanes.s -o target/lanes.ll
+target/release/s3 llvm tools/parity/lanes.s -o target/lanes --keep
+S_FORKS=1 target/lanes 17 3 dump
+```
+
+An output ending in `.ll` requests just the kernel module. This works with s3 alone and fails if there are no eligible maps. A binary build writes the module beside the executable when it has kernels. Use `--keep` to keep the generated Rust and object file too. On Linux, inspect the actual loop with `objdump -d target/lanes.o`.
+
+For a binary, install rustc and a clang that accepts opaque pointers. When clang is absent, the CLI tries Python 3 with llvmlite (tested with 0.50.0 and LLVM 22 on Linux x86-64). Override the executables with `S3_RUSTC`, `S3_CLANG` and `S3_PYTHON`. Both object writers target the build CPU. Rebuild for a different CPU or after editing an input file. There is no automatic rebuild for this backend.
+
+## Boundary between Rust and s
+
+The [lowerer](../../core/src/bend/llvm.rs) works on the same optimised functions as the Rust writer. Once output liveness and numeric types settle, each pure numeric map with one live result can become a kernel. It accepts f64 arguments, exact bit-pattern constants, arithmetic, Euclidean remainder, ordered comparisons, boolean operations and selection. Both paths of a branch must be pure. Small helper calls, including fused lanes, can be inlined. There are no fast-math flags.
+
+The internal stream starts with the generated function name, capture count and instruction count. Each instruction binds one new value. The final line names the value to store. For example, this computes the smaller of a scaled input and a ceiling for ordinary finite values.
+
+```text
+s3_map_0 2 3
+mul %v1 %v0 %a0
+lt %v2 %v1 %a1
+pick %v3 %v2 %v1 %a1
+%v3
+```
+
+The s writer consumes trusted compiler output. It writes a loop over a mutable column with a zero-length guard, one load and one store per lane. Rust passes the pointer, a 64-bit element count and each captured double by value. `Arc::make_mut` reuses a unique column and copies a shared one. The host keeps ownership. Each kernel runs serially and LLVM can vectorise it.
+
+The build reports kernel counts and reasons for Rust maps. These counts cover specialised sites, including alternative paths through a program. Set `S_FORKS=1` to see which kernels actually ran. Unsupported maps such as powers, text, multiple live results, canvas writes and effects keep their existing Rust implementation. A binary can have zero LLVM kernels. Programs requiring the interpreter fail to build in this mode. The parser, partial evaluator, numeric analysis, host and linker still depend on Rust.
+
+## Reproduce linked checks
+
+```sh
+cargo test --release --locked -p s3-cli --test llvm
+python3 tools/llvm/integration.py
+python3 tools/parity/compare.py --llvm --lanes 65535 65536 1000000 --rounds 32
+```
+
+The [integration check](integration.py) compares the interpreted and compiled s writer, exercises shared columns, captures, empty inputs, negative and zero divisors, signed zero via reciprocals, mixed backends and the full 48,000-sample triangle. The [parity harness](../parity/compare.py) checks all output values at eight sizes against the interpreter and hand-written Rust before timing. See [recovery notes](../../RECOVERY.md) for measurements.
+
+## Original standalone compiler
 
 [kernel.s](kernel.s) reads the arithmetic body between a spread fork and its join. The initial value is the current element. Each group of three words consumes a constant, applies an operation and reads the result back onto the line.
 
@@ -9,11 +52,11 @@ echo '2 * =~ 1 + =~ 3 / =~' | target/release/s3 run tools/llvm/kernel.s > target
 
 The output defines `void s_map(double *xs, uint64_t n)`. It updates the first n elements in place. When n is zero it touches no memory. For a positive count, supply a writable array of n doubles aligned to eight bytes.
 
-The accepted subset is one nonempty line of triples `integer op =~`. Use canonical decimal whole numbers between −9007199254740991 and 9007199254740991 and the operations `+`, `-`, `*` and `/`. The compiler checks the line before printing IR. Unsupported input exits with status 2. There are no fast-math flags. The prototype assumes sole ownership of its column and has no other readers or effects. Integrating it into the general compiler requires proving that assumption or selecting a separate destination.
+The accepted subset is one nonempty line of triples `integer op =~`. Use canonical decimal whole numbers between −9007199254740991 and 9007199254740991 and the operations `+`, `-`, `*` and `/`. The compiler checks the line before printing IR. Unsupported input exits with status 2. There are no fast-math flags. The prototype assumes sole ownership of its column and has no other readers or effects. The integrated writer above uses the host’s copy-on-write check.
 
-## Execute and inspect
+### Execute and inspect
 
-[check.py](check.py) uses llvmlite for LLVM verification, optimisation, assembly and JIT execution. It was tested with llvmlite 0.50.0. Only this optional check needs that Python dependency.
+[check.py](check.py) uses llvmlite for LLVM verification, optimisation, assembly and JIT execution. It was tested with llvmlite 0.50.0. This check always needs llvmlite.
 
 ```sh
 python3 -m pip install llvmlite==0.50.0
@@ -23,5 +66,3 @@ python3 tools/llvm/check.py
 The checker first compares the IR produced by the interpreted and native builds of the s emitter. It then executes the generated code and checks all 71,704 output elements across six vector sizes against the original [s loop](../parity/lanes.s), its native executable and [hand-written Rust](../parity/hand.rs). It also checks an empty column, another arithmetic expression and rejected inputs.
 
 Inspect `target/llvm/map.ll`, `map.opt.ll` and `map.asm`. On the test host LLVM 22 generated four f64 operations per vector instruction and a scalar tail. Doubling used a vector add of the register to itself. The loop loaded and stored the same address, with no per-round allocation or thread creation.
-
-This is an independent kernel experiment. A full compiler still needs to translate the shared typed residue, support general control flow and effects, and bootstrap itself. No speedup claim follows from inspecting one kernel.

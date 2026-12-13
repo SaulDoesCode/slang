@@ -4,7 +4,7 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md)
 
-[JSON, UDP and transactional saves](DATA.md) · [An LLVM lane compiler written in s](tools/llvm/README.md)
+[JSON, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
 ## The line
 

@@ -2,6 +2,7 @@
 pub mod emit;
 pub mod emit_rs;
 pub mod ir;
+pub mod llvm;
 pub mod opt;
 pub mod pe;
 pub mod pieces;
@@ -55,11 +56,20 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
 /// `again`: the s3 to build it again with when a file it was built from changes; the program
 /// stops and says so when there is none.
 pub fn build_rs(src: &str, title: &str, again: Option<String>) -> Result<String, String> {
+    build_host(src, title, again, false).map(|(host, _)| host)
+}
+
+/// A Rust host and an LLVM module for eligible numeric forks.
+pub fn build_llvm(src: &str, title: &str) -> Result<(String, llvm::Kernels), String> {
+    build_host(src, title, None, true)
+}
+
+fn build_host(src: &str, title: &str, again: Option<String>, llvm: bool) -> Result<(String, llvm::Kernels), String> {
     let src = src.to_string();
     let title = title.to_string();
     let h = std::thread::Builder::new()
         .stack_size(1 << 30)
-        .spawn(move || -> Result<String, String> {
+        .spawn(move || -> Result<(String, llvm::Kernels), String> {
             let lib: Vec<(String, String)> = crate::LIB.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
             let mut pe = pe::Pe::new(lib, &src);
             pe.native = true;
@@ -96,7 +106,11 @@ pub fn build_rs(src: &str, title: &str, again: Option<String>) -> Result<String,
                 (Some(s3), Ok(main)) => Some((s3, main.to_string_lossy().into_owned())),
                 _ => None,
             };
-            Ok(e.program(&main, &title))
+            let (host, mut kernels) = e.program_with_llvm(&main, &title, llvm);
+            if let Some(err) = kernels.error.take() {
+                return Err(format!("LLVM writer failed: {err}"));
+            }
+            Ok((host, kernels))
         })
         .map_err(|e| e.to_string())?;
     h.join().map_err(|_| "s3 native: the build-time run failed".to_string())?
