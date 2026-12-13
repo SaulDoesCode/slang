@@ -1,0 +1,12 @@
+
+ yes 404
+ yes null
+ no missing
+ yes <>
+ λ
+ ["a/b","units","z"]
+ ["orb"]
+ array
+ "a \"b\""
+ no invalid JSON
+ e6989f 星

@@ -62,6 +62,7 @@ pub fn build_rs(src: &str, title: &str, again: Option<String>) -> Result<String,
         .spawn(move || -> Result<String, String> {
             let lib: Vec<(String, String)> = crate::LIB.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
             let mut pe = pe::Pe::new(lib, &src);
+            pe.native = true;
             if std::path::Path::new(&title).is_file() {
                 pe.pull(&title, src.as_bytes());
             }

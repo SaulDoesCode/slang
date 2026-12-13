@@ -291,16 +291,46 @@ cmds! {
     "#px" => PxSize, "px*" => PxFill, "px" => Px, "px[]" => PxRect, "@px" => PxGet,
     "px=" => PxImage, ">px" => PxFile, "px>" => PxShow,
     "@@" => NamesGet, "@=" => NamesSet,
+    "json_quote" => JsonQuote,
+    "json_get" => JsonGet,
+    "json_text" => JsonText,
+    "json_type" => JsonType,
+    "json_keys" => JsonKeys,
+    "json_set" => JsonSet,
+    "to_hex" => ToHex,
+    "from_hex" => FromHex,
+    "udp_bind" => UdpBind,
+    "udp_send" => UdpSend,
+    "udp_recv" => UdpRecv,
+    "udp_close" => UdpClose,
+    "db_open" => DbOpen,
+    "db_get" => DbGet,
+    "db_put" => DbPut,
+    "db_del" => DbDel,
+    "db_keys" => DbKeys,
+    "db_begin" => DbBegin,
+    "db_commit" => DbCommit,
+    "db_rollback" => DbRollback,
+    "db_close" => DbClose,
 }
 
 impl Cmd {
+    pub fn data_arity(self) -> Option<usize> {
+        use Cmd::*;
+        match self {
+            JsonQuote | ToHex | FromHex | UdpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
+            JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | DbOpen | DbGet | DbDel => Some(2),
+            JsonSet | UdpSend | DbPut => Some(3),
+            _ => None,
+        }
+    }
     /// Commands that reach outside the machine: the shell, stdin, files, threads, the
     /// network, and random numbers. A folding run stops at them.
     pub fn outside(self) -> bool {
         use Cmd::*;
         matches!(
             self,
-            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
+            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
     pub fn runs_code(self) -> bool {
@@ -1005,6 +1035,7 @@ pub struct Rt {
     pub quiet: Vec<u64>,
     pub quiet_cmd: Vec<u64>,
     pub quiet_site: Vec<u64>,
+    data: crate::data::Data,
     pub files: HashMap<u32, FileH>,
     pub workers: Vec<Option<Worker>>,
     pub units: FxMap<String, Rc<Code>>,
@@ -1086,6 +1117,7 @@ impl Rt {
             quiet: Vec::new(),
             quiet_cmd: vec![0; CMD_WORDS.len()],
             quiet_site: Vec::new(),
+            data: Default::default(),
             files: HashMap::new(),
             workers: Vec::new(),
             units: FxMap::default(),
@@ -2873,6 +2905,19 @@ impl Rt {
                 if let Err(e) = fs::write(&p, bytes) {
                     self.fail(format!(">px: {}: {}", p, e))
                 }
+            }
+            JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
+                let n = c.data_arity().unwrap();
+                self.need(n + 1, c);
+                if self.args.len() != n + 1 {
+                    self.fail(format!("{}: expected {} args", c.word(), n + 1))
+                }
+                let dest = self.arg_sym(n);
+                let values: Vec<_> = self.args[..n].iter().map(Val::text).collect();
+                let args: Vec<&str> = values.iter().map(|s| s.as_ref()).collect();
+                let reply = self.data.call(c.word(), &args);
+                self.ow = reply.is_ok();
+                self.mset(dest, Val::of(reply.unwrap_or_else(|e| e)));
             }
             Tcp => {
                 self.need(3, c);

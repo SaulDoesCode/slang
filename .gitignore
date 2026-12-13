@@ -24,3 +24,7 @@ rustc-ice-*.txt
 #.idea/
 
 node_modules/
+
+# Local s snapshot stores and pending commits
+*.s3db
+*.s3db.pending

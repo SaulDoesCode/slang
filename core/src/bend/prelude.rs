@@ -469,6 +469,7 @@ impl std::io::Seek for H {
 }
 
 struct Io {
+    data: data::Data,
     cv: Option<Box<Canvas>>,
     show: Option<Box<Show>>,
     out: std::io::BufWriter<std::io::Stdout>,
@@ -479,6 +480,7 @@ struct Io {
 impl Io {
     fn new() -> Io {
         Io {
+            data: Default::default(),
             cv: None,
             show: None,
             out: std::io::BufWriter::with_capacity(1 << 16, std::io::stdout()),

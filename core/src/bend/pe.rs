@@ -285,6 +285,7 @@ const KLIST: usize = 256;
 const DOM_MAX: usize = 64;
 
 pub struct Pe {
+    pub native: bool,
     pub it: Interner,
     units: FxMap<String, Rc<Code>>,
     pub tys: Vec<Ty>,
@@ -390,6 +391,7 @@ pub fn build_err<T>(m: String) -> R<T> {
 impl Pe {
     pub fn new(lib: Vec<(String, String)>, main_src: &str) -> Pe {
         Pe {
+            native: false,
             it: Interner::new(),
             units: FxMap::default(),
             tys: Vec::new(),
@@ -2033,7 +2035,7 @@ impl Pe {
     /// A command: runs, and the line is empty after it unless it says otherwise.
     fn cmd(&mut self, mut st: St, c: Cmd, bound: u64) -> R<(St, Fl)> {
         use Cmd::*;
-        if c.outside() && !matches!(c, ReadIn | Read | ReadAt | Write | Append | Move | Shell | PrngN | PrngS | Open | FWriteAt | FReadAt | FClose | FWriteLn | FReadLn | Eof | Spawn | Kill | Send | Recv | Par | Tcp | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow) {
+        if c.outside() && c.data_arity().is_none() && !matches!(c, ReadIn | Read | ReadAt | Write | Append | Move | Shell | PrngN | PrngS | Open | FWriteAt | FReadAt | FClose | FWriteLn | FReadLn | Eof | Spawn | Kill | Send | Recv | Par | Tcp | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow) {
             return self.no(&format!("`{}` is not built to Bend yet", c.word()));
         }
         if let Some(lv) = st.low {
@@ -2169,6 +2171,25 @@ impl Pe {
                 let raw = self.var(Ty::S);
                 st.emit(Stmt::Fx("pximg", Ex::App(P::Pack, ls), cat(parts), raw));
                 self.dyn_ev += 1;
+            }
+            _ if c.data_arity().is_some() => {
+                let n = c.data_arity().unwrap();
+                self.need(&st, n + 1, c)?;
+                if st.args.len() != n + 1 {
+                    return self.fail(st, format!("{}: expected {} args", c.word(), n + 1));
+                }
+                if !self.native {
+                    return self.no(&format!("{} needs s3 native or s3 build", c.word()));
+                }
+                let dest = self.arg_sym(&st, n)?;
+                let args = st.args[..n].iter().map(|a| self.ex_text(a)).collect();
+                let raw = self.var(Ty::S);
+                st.emit(Stmt::Fx("data", Ex::App(P::Pack, args), Ex::Str(Rc::from(c.word())), raw));
+                self.dyn_ev += 1;
+                st.ow = AB::D(self.bind(&mut st, Ty::B, Ex::App(P::FxOk, vec![Ex::Var(raw)])));
+                let text = Ex::App(P::FxVal, vec![Ex::Var(raw)]);
+                let val = self.bind_a(&mut st, Kind::Any, Ex::App(P::VOf, vec![text]));
+                self.mset(&mut st, dest, val);
             }
             Tcp => {
                 self.need(&st, 3, c)?;

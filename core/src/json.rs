@@ -107,7 +107,15 @@ impl J {
     }
 
     pub fn parse(s: &str) -> Result<J, String> {
-        let mut p = P { b: s.as_bytes(), i: 0 };
+        Self::read(s, false)
+    }
+
+    pub fn strict(s: &str) -> Result<J, String> {
+        Self::read(s, true)
+    }
+
+    fn read(s: &str, strict: bool) -> Result<J, String> {
+        let mut p = P { b: s.as_bytes(), i: 0, strict };
         p.ws();
         let v = p.val(0)?;
         p.ws();
@@ -268,6 +276,7 @@ pub fn quote(s: &str, o: &mut String) {
 }
 
 struct P<'a> {
+    strict: bool,
     b: &'a [u8],
     i: usize,
 }
@@ -375,7 +384,13 @@ impl<'a> P<'a> {
                                     if (0xD800..0xDC00).contains(&cp) && self.b.get(self.i) == Some(&b'\\') && self.b.get(self.i + 1) == Some(&b'u') {
                                         self.i += 2;
                                         let lo = self.hex4()?;
+                                        if self.strict && !(0xDC00..0xE000).contains(&lo) {
+                                            return self.err("expected low surrogate");
+                                        }
                                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo.wrapping_sub(0xDC00) & 0x3FF);
+                                    }
+                                    if self.strict && char::from_u32(cp).is_none() {
+                                        return self.err("unpaired surrogate");
                                     }
                                     let ch = char::from_u32(cp).unwrap_or('\u{FFFD}');
                                     let mut buf = [0u8; 4];
@@ -384,6 +399,7 @@ impl<'a> P<'a> {
                                 _ => return self.err("bad escape"),
                             }
                         }
+                        0..=31 if self.strict => return self.err("control character"),
                         c => s.push(c),
                     }
                 }
@@ -408,7 +424,7 @@ impl<'a> P<'a> {
                 }
                 let t = std::str::from_utf8(&self.b[st..self.i]).unwrap_or("");
                 match t.parse::<f64>() {
-                    Ok(x) if !t.is_empty() => Ok(J::Num(x)),
+                    Ok(x) if !t.is_empty() && (!self.strict || (x.is_finite() && number_syntax(t))) => Ok(J::Num(x)),
                     _ => {
                         self.i = st;
                         self.err("unexpected character")
@@ -423,6 +439,25 @@ impl<'a> P<'a> {
         }
         let t = std::str::from_utf8(&self.b[self.i..self.i + 4]).unwrap_or("");
         self.i += 4;
+        if self.strict && !t.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return self.err("bad unicode escape");
+        }
         u32::from_str_radix(t, 16).or_else(|_| self.err("bad \\u"))
     }
+}
+
+fn number_syntax(s: &str) -> bool {
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|x| x.is_ascii_digit());
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let m = match s.split_once(['e', 'E']) {
+        Some((m, e)) if digits(e.strip_prefix(['+', '-']).unwrap_or(e)) => m,
+        Some(_) => return false,
+        None => s,
+    };
+    let n = match m.split_once('.') {
+        Some((n, f)) if digits(f) => n,
+        Some(_) => return false,
+        None => m,
+    };
+    digits(n) && (n == "0" || !n.starts_with('0'))
 }

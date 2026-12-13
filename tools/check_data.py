@@ -1,0 +1,43 @@
+"""Check the data words across the machine and both Rust build paths."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = ".exe" if os.name == "nt" else ""
+S3 = ROOT / "target" / "release" / ("s3" + EXT)
+JSON = ROOT / "core" / "tests" / "cases" / "json.s"
+
+
+def invoke(folder, *cmd, stdin=b""):
+    child = subprocess.run(cmd, cwd=folder, input=stdin, capture_output=True, timeout=180)
+    if child.returncode or b"built with the machine" in child.stderr:
+        raise SystemExit(f"{cmd} failed or fell back\n{child.stderr.decode()}")
+    return child.stdout
+
+
+def check(src, expected, stdin=b""):
+    for mode in ("run", "native", "build"):
+        with TemporaryDirectory() as d:
+            folder = Path(d)
+            program = folder / src.name
+            program.write_bytes(src.read_bytes())
+            if mode == "run":
+                command = [S3, mode, program]
+            else:
+                binary = folder / ("demo" + EXT)
+                invoke(folder, S3, mode, program, "-o", binary)
+                if list(folder.glob("*.s3db*")):
+                    raise SystemExit("Compilation touched a store")
+                command = [binary]
+            output = invoke(folder, *command, stdin=stdin)
+            if output != expected:
+                raise SystemExit(f"{src.name} {mode}: expected {expected!r}, got {output!r}")
+            print(src.name, mode, "ok", flush=True)
+
+
+if __name__ == "__main__":
+    check(JSON, JSON.with_suffix(".out").read_bytes())
+    check(ROOT / "examples/datagram.s", b"\n same peer\n 4 4 00ff0041\n empty packet 0\n timeout")
+    check(ROOT / "examples/save.s", '\n Ada "λ"\n orb\n ["current","slot1"]'.encode(), 'Ada "λ"\n'.encode())
