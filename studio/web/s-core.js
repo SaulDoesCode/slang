@@ -61,7 +61,7 @@ function activeForm(t) {
 
 // ---------- commands ----------
 
-const CMDS = ['>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=']
+const CMDS = ['>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'to_hex', 'from_hex', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 const CMD_WORDS = CMDS
@@ -807,7 +807,124 @@ function prng(rt) {
   return rt.rng
 }
 
+function jsonString(s) {
+  if (/[\uD800-\uDFFF]/u.test(s)) throw new Error('invalid JSON')
+  return JSON.stringify(s).replace(/\\(?:\\|b|f)/g, t => t === '\\b' ? '\\u0008' : t === '\\f' ? '\\u000c' : t)
+}
+
+function jsonNames(obj) {
+  return Object.keys(obj).sort((a, b) => {
+    const x = Array.from(a), y = Array.from(b)
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      const n = x[i].codePointAt(0) - y[i].codePointAt(0)
+      if (n) return n
+    }
+    return x.length - y.length
+  })
+}
+
+function jsonDump(v, depth = 0) {
+  if (depth > 200) throw new Error('invalid JSON')
+  if (v === null || typeof v === 'boolean') return String(v)
+  if (typeof v === 'string') return jsonString(v)
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) throw new Error('invalid JSON')
+    return fmtNum(v)
+  }
+  if (Array.isArray(v)) return '[' + v.map(x => jsonDump(x, depth + 1)).join(',') + ']'
+  return '{' + jsonNames(v).map(k => jsonString(k) + ':' + jsonDump(v[k], depth + 1)).join(',') + '}'
+}
+
+function jsonRead(s) {
+  let value
+  try { value = JSON.parse(s) } catch { throw new Error('invalid JSON') }
+  jsonDump(value)
+  return value
+}
+
+function jsonWord(c, s, path, value) {
+  if (c === 'to_hex') return Array.from(new TextEncoder().encode(s), b => b.toString(16).padStart(2, '0')).join('')
+  if (c === 'from_hex') {
+    if (s.length % 2 || /[^0-9a-f]/i.test(s)) throw new Error('invalid hex')
+    const bytes = Uint8Array.from(s.match(/../g) || [], b => parseInt(b, 16))
+    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) } catch { throw new Error('invalid UTF-8') }
+  }
+  if (c === 'json_quote') return jsonString(s)
+  const root = jsonRead(s)
+  if ((path && !path.startsWith('/')) || /~(?![01])/.test(path)) throw new Error('invalid pointer')
+  const keys = path.split('/').slice(1).map(k => k.replace(/~1/g, '/').replace(/~0/g, '~'))
+  const set = c === 'json_set'
+  const next = set && jsonRead(value)
+  if (set && !keys.length) return jsonDump(next)
+  let v = root
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i], write = set && i === keys.length - 1
+    if (v === null || typeof v !== 'object') throw new Error('missing')
+    if (Array.isArray(v)) {
+      if (write && k === '-') { v.push(next); return jsonDump(root) }
+      if (!/^(0|[1-9][0-9]*)$/.test(k)) throw new Error('invalid index')
+      if (+k >= v.length) throw new Error('missing')
+    }
+    if (write) {
+      Object.defineProperty(v, k, { value: next, enumerable: true, writable: true, configurable: true })
+      return jsonDump(root)
+    }
+    if (!Object.prototype.hasOwnProperty.call(v, k)) throw new Error('missing')
+    v = v[k]
+  }
+  if (c === 'json_type') return v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v
+  if (c === 'json_text') {
+    if (typeof v !== 'string') throw new Error('expected string')
+    return v
+  }
+  if (c === 'json_keys') {
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('expected object')
+    return jsonDump(jsonNames(v))
+  }
+  return jsonDump(v)
+}
+
+function dataWord(c) {
+  const n = c === 'json_set' ? 3 : ['json_quote', 'to_hex', 'from_hex'].includes(c) ? 1 : 2
+  this.need(n + 1, c)
+  if (this.args.length !== n + 1) this.fail(c + ': expected ' + (n + 1) + ' args')
+  const k = this.argSym(n)
+  let reply
+  try {
+    reply = jsonWord(c, this.t(0), this.optT(1), this.optT(2))
+    this.ow = true
+  } catch (e) {
+    reply = e.message
+    this.ow = false
+  }
+  this.mset(k, valOf(reply))
+}
+
+function noStore(c) { this.fail(c + ': disk stores need the native host') }
+
 const CMD = {
+  'json_quote': dataWord,
+  'json_get': dataWord,
+  'json_text': dataWord,
+  'json_type': dataWord,
+  'json_keys': dataWord,
+  'json_set': dataWord,
+  'to_hex': dataWord,
+  'from_hex': dataWord,
+  'udp_bind': noThreads,
+  'udp_send': noThreads,
+  'udp_recv': noThreads,
+  'udp_close': noThreads,
+  'db_open': noStore,
+  'db_get': noStore,
+  'db_put': noStore,
+  'db_del': noStore,
+  'db_keys': noStore,
+  'db_begin': noStore,
+  'db_commit': noStore,
+  'db_rollback': noStore,
+  'db_close': noStore,
+
   '>'() { this.write('\n' + this.args.map((a) => ' ' + text(a)).join('')) },
   '>_'() { this.write(this.args.map(text).join('')) },
   '<'(c) {
