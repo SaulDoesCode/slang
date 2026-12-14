@@ -17,7 +17,7 @@ def eq(name, got, want):
         print(f'--- {name}\n  want: {want!r}\n  got:  {got!r}')
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch()
+    b = pw.chromium.launch(executable_path=os.environ.get("S3_CHROMIUM"))
     pg = b.new_page()
     errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))

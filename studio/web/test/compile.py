@@ -19,7 +19,7 @@ def eq(name, got, want):
 ex = lambda n: open(os.path.join(ROOT, 'examples', n + '.s')).read()
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch()
+    b = pw.chromium.launch(executable_path=os.environ.get("S3_CHROMIUM"))
     cp = b.new_page()
     cp.goto(BASE + 'test/compile.html')
     cp.wait_for_function('window.ready')
@@ -36,6 +36,12 @@ with sync_playwright() as pw:
     pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
     def open_page(name):
         pg.goto(BASE + 'test/out/' + name + '.html')
+
+    control = '0 result# {raw| 2 * =~} {raw#} light proxy { {~result~} p {6 light.set.. light.get.. 10 {>>} check {12 12 {9} {0} match} {0} guard result#} onclick {apply} button } div'
+    build('control', control)
+    open_page('control')
+    pg.click('button')
+    eq('compiled getter, setter, check, guard and match', pg.inner_text('p'), '9')
 
     r = build('first', ex('first'))
     eq('first is plain html', r['dynamic'], False)

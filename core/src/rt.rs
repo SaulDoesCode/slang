@@ -275,6 +275,7 @@ macro_rules! cmds {
 cmds! {
     ">" => Print, ">_" => PrintRaw, "<" => Shell, "<_" => ReadIn,
     "w" => Write, "+w" => Append, "mv" => Move, "r" => Read, "r@" => ReadAt,
+    "check" => Check, "guard" => Guard, "match" => Cases, "proxy" => Proxy,
     "?)" => Match, "&&&" => Repeat, "***" => Par,
     "n" => SetN, "+" => Add, "-" => Sub, "*" => Mul, "/" => Div, "^" => Pow, "%" => Mod,
     "!!" => Not, "=" => Eq, "!=" => Ne, ";" => AndNe, "&" => AndEq,
@@ -333,11 +334,17 @@ impl Cmd {
             Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
+    pub fn fixed(self) -> bool {
+        matches!(self, Cmd::Check | Cmd::Guard | Cmd::Cases | Cmd::Proxy)
+    }
+    pub fn comparison(word: &str) -> Option<Self> {
+        cmd_of(word).filter(|c| matches!(c, Cmd::Eq | Cmd::Ne | Cmd::NumEq | Cmd::Lt | Cmd::Gt | Cmd::Le | Cmd::Ge))
+    }
     pub fn runs_code(self) -> bool {
-        matches!(self, Cmd::Match | Cmd::Par | Cmd::Recv | Cmd::Open | Cmd::FWriteAt | Cmd::FWriteLn | Cmd::Eval | Cmd::Tcp | Cmd::Repeat)
+        matches!(self, Cmd::Guard | Cmd::Cases | Cmd::Match | Cmd::Par | Cmd::Recv | Cmd::Open | Cmd::FWriteAt | Cmd::FWriteLn | Cmd::Eval | Cmd::Tcp | Cmd::Repeat)
     }
     pub fn keeps_stack(self) -> bool {
-        matches!(self, Cmd::Open1 | Cmd::Close1 | Cmd::Eval | Cmd::Depth | Cmd::Ret)
+        matches!(self, Cmd::Check | Cmd::Open1 | Cmd::Close1 | Cmd::Eval | Cmd::Depth | Cmd::Ret)
     }
     /// Commands that may have to wait for something outside the machine.
     pub fn may_wait(self) -> bool {
@@ -399,7 +406,7 @@ pub fn active_form(t: &str) -> bool {
 
 pub fn classify(w: &str, it: &mut Interner) -> Op {
     if let Some(c) = cmd_of(w) {
-        return Op::Cmd(c);
+        return if c.fixed() { Op::Native(c) } else { Op::Cmd(c) };
     }
     if w.len() > 1 && w.starts_with('\\') {
         let rest = &w[1..];
@@ -1610,7 +1617,7 @@ impl Rt {
     }
     #[inline]
     pub fn cmd_site(&mut self, c: Cmd) -> bool {
-        if !self.quiet_cmd(c) && self.try_expand(c.word()) {
+        if !c.fixed() && !self.quiet_cmd(c) && self.try_expand(c.word()) {
             return false;
         }
         self.cmd(c)
@@ -2571,8 +2578,10 @@ impl Rt {
 
     fn cmp(&mut self, c: Cmd) {
         self.need(2, c);
-        let (a, b) = (&self.args[0], &self.args[1]);
-        self.ow = match c {
+        self.ow = self.compare(c, &self.args[0], &self.args[1]);
+    }
+    fn compare(&self, c: Cmd, a: &Val, b: &Val) -> bool {
+        match c {
             Cmd::Eq => val_eq(a, b),
             Cmd::Ne => !val_eq(a, b),
             Cmd::AndNe => self.ow && !val_eq(a, b),
@@ -2583,7 +2592,7 @@ impl Rt {
             Cmd::Le => a.num() <= b.num(),
             Cmd::Ge => a.num() >= b.num(),
             _ => unreachable!(),
-        };
+        }
     }
 
     fn seed_of(&self) -> Option<(u64, u64)> {
@@ -2724,6 +2733,57 @@ impl Rt {
                         self.mset(d, Val::of(s));
                     }
                     Err(e) => self.fail(format!("r@: {}: {}", p, e)),
+                }
+            }
+            Check => {
+                self.need(3, c);
+                let i = self.args.len() - 3;
+                let op = Cmd::comparison(&self.args[i + 2].text())
+                    .unwrap_or_else(|| self.fail("check: expected =, !=, ==, <<, >>, <<= or >>=".into()));
+                let yes = self.compare(op, &self.args[i], &self.args[i + 1]);
+                self.args.truncate(i);
+                self.args.push(Val::N(if yes { 1.0 } else { 0.0 }));
+                return false;
+            }
+            Guard | Cases => {
+                // Decide once, before running any code. Only the selected
+                // quotation enters the normal reference-counted eval cache.
+                let (base, selected) = if c == Guard {
+                    self.need(3, c);
+                    let i = self.args.len() - 3;
+                    (i, if self.x(i) != 0.0 { i + 1 } else { i + 2 })
+                } else {
+                    let n = self.args.len();
+                    if n < 4 || n % 2 != 0 {
+                        self.fail("match: expected subject, key/body pairs and default".into());
+                    }
+                    let hit = (1..n-1).step_by(2).find(|&i| val_eq(&self.args[0], &self.args[i]));
+                    (0, hit.map_or(n-1, |i| i+1))
+                };
+                let body = self.args.swap_remove(selected);
+                self.args.truncate(base);
+                let frame = self.eval_frame(body);
+                self.fs.push(frame);
+                return false;
+            }
+            Proxy => {
+                if self.args.len() != 3 || self.args[2].text().is_empty() {
+                    self.fail("proxy: expected getter, setter and nonempty name".into());
+                }
+                let name = self.t(2);
+                let mut pair = Vec::with_capacity(2);
+                for (i, suffix) in ["get", "set"].iter().enumerate() {
+                    let key = self.it.sym(&format!("{name}.{suffix}"));
+                    let key = self.l(key);
+                    if self.guards { self.guard_w(key); }
+                    let body = self.t(i).replace('|', "~");
+                    let script = self.resolve(&body, None)
+                        .unwrap_or_else(|e| self.fail(format!("{name}.{suffix}$: {e}")));
+                    pair.push((key, script));
+                }
+                for (key, script) in pair {
+                    self.note(key);
+                    *grow(&mut self.scripts, key.0 as usize) = Some((script, self.gen));
                 }
             }
             Match => {

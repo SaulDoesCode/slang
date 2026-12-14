@@ -1796,6 +1796,7 @@ impl Pe {
         if let Some(t) = t {
             if !t.is_empty() && !t.chars().any(is_ws) {
                 if let Some(c) = cmd_of(&t) {
+                    if c.fixed() { return self.cmd(st, c, bound); }
                     if let Some(m) = self.visible(&st, c.word(), bound) {
                         return Ok((self.expand(st, m)?, Fl::End));
                     }
@@ -2092,7 +2093,9 @@ impl Pe {
         }
     }
     fn cmp(&mut self, st: &mut St, c: Cmd) {
-        let (a, b) = (st.args[0].clone(), st.args[1].clone());
+        self.cmp_values(st, c, st.args[0].clone(), st.args[1].clone());
+    }
+    fn cmp_values(&mut self, st: &mut St, c: Cmd, a: A, b: A) {
         if let (A::K(x), A::K(y)) = (&a, &b) {
             let r = match c {
                 Cmd::Eq => val_eq(x, y),
@@ -2700,6 +2703,73 @@ impl Pe {
                     self.mset(&mut st, d, x);
                 }
             }
+            Check => {
+                self.need(&st, 3, c)?;
+                let word = self.static_text(&st.args.pop().unwrap(), "a check operator")?;
+                let Some(op) = Cmd::comparison(&word) else {
+                    return self.fail(st, "check: expected =, !=, ==, <<, >>, <<= or >>=".into());
+                };
+                let right = st.args.pop().unwrap();
+                let left = st.args.pop().unwrap();
+                let saved = st.ow;
+                self.cmp_values(&mut st, op, left, right);
+                let result = match st.ow {
+                    AB::K(b) => A::K(Val::N(if b { 1.0 } else { 0.0 })),
+                    AB::D(v) => self.bind_a(&mut st, Kind::Num, Ex::App(P::If, vec![Ex::Var(v), Ex::Num(1.0), Ex::Num(0.0)])),
+                };
+                st.ow = saved;
+                st.args.push(result);
+                return Ok((st, Fl::End));
+            }
+            Guard => {
+                self.need(&st, 3, c)?;
+                let no = st.args.pop().unwrap();
+                let yes = st.args.pop().unwrap();
+                let flag = st.args.pop().unwrap();
+                if let A::K(v) = flag {
+                    st.args.push(if v.num() != 0.0 { yes } else { no });
+                    return self.cmd(st, Eval, bound);
+                }
+                // An immediately consumed check can branch on its original
+                // boolean. Liveness removes the unused numeric conversion.
+                if let (A::D(d), Some(last)) = (&flag, &st.code.0) {
+                    if let Stmt::Let(id, Ty::F, Ex::App(P::If, args)) = &last.s {
+                        if let [Ex::Var(test), Ex::Num(1.0), Ex::Num(0.0)] = args.as_slice() {
+                            if d.v == *id {
+                                let test = *test;
+                                return self.choice(st, test, yes, no).map(|s| (s, Fl::End));
+                            }
+                        }
+                    }
+                }
+                let zero = Ex::App(P::NEq, vec![self.ex_num(&flag), Ex::Num(0.0)]);
+                let cond = self.bind(&mut st, Ty::B, zero);
+                return self.choice(st, cond, no, yes).map(|s| (s, Fl::End));
+            }
+            Cases => {
+                let n = st.args.len();
+                if n < 4 || n % 2 != 0 {
+                    return self.fail(st, "match: expected subject, key/body pairs and default".into());
+                }
+                let args = std::mem::take(&mut st.args);
+                return self.cases(st, &args[0], &args[1..], 0).map(|s| (s, Fl::End));
+            }
+            Proxy => {
+                if st.args.len() != 3 {
+                    return self.fail(st, "proxy: expected getter, setter and nonempty name".into());
+                }
+                let name = self.static_text(&st.args.pop().unwrap(), "a proxy name")?;
+                if name.is_empty() {
+                    return self.fail(st, "proxy: expected getter, setter and nonempty name".into());
+                }
+                let bodies = std::mem::take(&mut st.args);
+                for (suffix, body) in ["get", "set"].iter().zip(bodies) {
+                    let key = self.it.sym(&format!("{name}.{suffix}"));
+                    st.args.push(body);
+                    st = self.step(st, &Op::Def(key), false, bound)?.0;
+                }
+                return Ok((st, Fl::End));
+            }
             Match => {
                 self.need(&st, 2, c)?;
                 let table = self.static_text(&st.args[0].clone(), "a ?) table")?;
@@ -3284,6 +3354,42 @@ impl Pe {
         let mut m = self.join(base, ok, Err(dead), Ok(live))?;
         let v = self.bind(&mut m, Ty::S, Ex::App(P::FxVal, vec![Ex::Var(raw)]));
         Ok((m, v))
+    }
+
+    fn arm(&mut self, mut st: St, body: A) -> R<St> {
+        st.args.push(body);
+        self.cmd(st, Cmd::Eval, UNBOUND).map(|r| r.0)
+    }
+
+    fn choice(&mut self, mut st: St, cond: u32, yes: A, no: A) -> R<St> {
+        self.dyn_ev += 1;
+        let base = std::mem::take(&mut st.code);
+        let a = self.arm(st.clone(), yes);
+        let a = self.path_result(a)?;
+        let b = self.arm(st, no);
+        let b = self.path_result(b)?;
+        self.join(base, cond, a, b)
+    }
+
+    // Known cases cost no generated branch. Bound only speculative paths.
+    fn cases(&mut self, mut st: St, key: &A, mut arms: &[A], depth: usize) -> R<St> {
+        while let [pattern, body, rest @ ..] = arms {
+            match self.known_eq(key, pattern) {
+                Some(true) => return self.arm(st, body.clone()),
+                Some(false) => { arms = rest; continue; }
+                None => {}
+            }
+            if depth >= DOM_MAX { return self.no("too many dynamic match arms"); }
+            let cond = self.bind(&mut st, Ty::B, self.eq_ex(key, pattern));
+            self.dyn_ev += 1;
+            let base = std::mem::take(&mut st.code);
+            let a = self.arm(st.clone(), body.clone());
+            let a = self.path_result(a)?;
+            let b = self.cases(st, key, rest, depth + 1);
+            let b = self.path_result(b)?;
+            return self.join(base, cond, a, b);
+        }
+        self.arm(st, arms[0].clone())
     }
 
     /// `?)` on a key from input: one path per entry of the table, tried in order.

@@ -187,9 +187,10 @@ export async function compilePage(src, opts) {
     repl, gen: rt.gen, replNum: rt.replNum, ow: rt.ow, files: [...files],
   }
   // code that can run a text made as the page runs needs the machine's one-word reader
-  const interp = /\b(?:R|rt)\.(?:lookup|dispatch)\b/.test(table.join('')) || cmds.has('~') || cmds.has('?)')
+  const executes = ['~', '?)', 'guard', 'match', 'proxy'].some(c => cmds.has(c))
+  const interp = /\b(?:R|rt)\.(?:lookup|dispatch)\b/.test(table.join('')) || executes
   // code that runs a text it may have built as it ran (~, ?), ><) carries the reader too
-  const reads = !!opts.parts && (cmds.has('~') || cmds.has('?)') || cmds.has('><'))
+  const reads = !!opts.parts && (executes || cmds.has('><'))
   const js = `(()=>{
 const {Rt,attachDom,classify,parse}=sCore()
 const K=${JSON.stringify(K)}

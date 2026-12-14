@@ -345,6 +345,9 @@ def check(reference):
     for word, reference_name in [("lane-word", "named-param"), ("lane-words", "lane-affine")]:
         if (OUT / (word + ".ll")).read_bytes() != (OUT / (reference_name + ".ll")).read_bytes():
             raise SystemExit(f"{word} differs from {reference_name}")
+    compare("tools/llvm/control.s", [()], [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/control-match.s", [(x,) for x in ("quiet", "normal", "loud", "other")],
+            [], mode="native")
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 
