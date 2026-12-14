@@ -124,3 +124,18 @@ fn transactions_conflicts_and_format_guard() {
     assert_eq!(std::fs::read(&path).unwrap(), b"other-format");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn low_latency_tcp_preserves_peer_and_error_scripts() {
+    let src = r#"
+        127.0.0.1:0 server s tcp
+        {127.0.0.1:~port~} client cn tcp
+        server conn an tcp
+        {~peer~} {} != {peer present} >?
+        client ping f_ conn request _f request~ >
+        conn pong f_ client reply _f reply~ >
+        conn f- client f- server f-
+        server gone an {{closed listener} >} tcp
+    "#;
+    assert_eq!(run(src), "\n peer present\n ping\n pong\n closed listener");
+}

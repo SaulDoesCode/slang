@@ -13,7 +13,12 @@ args 0 trace [l] {~trace~} inputs /l
 {args 1 mode [l] {~mode~} {duo} {=} check {args 2 rivalLog [l] pair..} {openstore..} guard} three$
 {args 3 rivalLog [l] pair.. openstore..} four$
 {args 1 mode [l] {~mode~} arcade != fail.? // 21 width#} arcadegame$
-argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} {fail..} match
+{args 1 role [l] args 2 file [l] args 3 endpoint [l] args 4 loss [l]
+ {~role~} host {1 hosting#} join {0 hosting#} {fail..} match
+ {~loss~} clean {0 drop#} test {1 drop#} {fail..} match
+ 1 duo# 21 width# {network} mode`
+ file~ store status db_open fail.! //} networkgame$
+argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} 5 {networkgame..} {fail..} match
 {state~ /12 kind json_type fail.? //
  state~ /9 kind json_type fail.! // kind~ number != fail.? //
  state~ /9 field json_get fail.! // field~ 0 + =~ rival#
@@ -25,8 +30,7 @@ argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} {fail..} match
  returns~ 0 << fail.? // faults~ 0 << fail.? //
  returns~ 1 % =~ 0 != fail.? // faults~ 1 % =~ 0 != fail.? //
  returns~ faults~ + =~ tick~ >> fail.? //} restorepair$
-{store court state db_get fail.! //
- state~ {} kind json_type fail.! // kind~ array != fail.? //
+{state~ {} kind json_type fail.! // kind~ array != fail.? //
  state~ /0 kind json_type fail.! // kind~ number != fail.? //
  state~ /0 field json_get fail.! //
  duo~ {field~ 2 != fail.? //} {field~ 1 != fail.? // state~ /9 kind json_type fail.? //} guard
@@ -55,7 +59,8 @@ argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} {fail..} match
  x~ 1 % =~ 0 != fail.? // y~ 1 % =~ 0 != fail.? // paddle~ 1 % =~ 0 != fail.? //
  x~ dx~ + =~ nextx# nextx~ 0 << fail.? // nextx~ width~ >> fail.? //
  y~ dy~ + =~ nexty# nexty~ 0 << fail.? // nexty~ 16 >> fail.? //
- duo~ {restorepair..} {} guard
+ duo~ {restorepair..} {} guard} decode$
+{store court state db_get fail.! // decode..
  {~mode~} load {=} check {store status db_close fail.! //} {} guard} restore$
 {~mode~} load = restore.? //
 {~mode~} sync = restore.? //
@@ -67,26 +72,69 @@ argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} {fail..} match
  y~ low~ {<<} check y~ high~ {>>} check + =~ outside#
  outside~ {misses; {~event~ miss} event`} {hits; {~event~ hit} event`} guard
  1 dx#} contact$
-{other n~ action [l]
- {~action~} 1 {rival~ 2 {>>} check {rival:} {} guard} 2 {rival~ 14 {<<} check {rival;} {} guard} 3 {8 rival#} {} match} moveother$
+{{~action~} 1 {rival~ 2 {>>} check {rival:} {} guard} 2 {rival~ 14 {<<} check {rival;} {} guard} 3 {8 rival#} {} match} moveother$
 {rival~ 2 - =~ low# rival~ 2 + =~ high#
  y~ low~ {<<} check y~ high~ {>>} check + =~ outside#
  outside~ {faults; {~event~ miss} event`} {returns; {~event~ hit} event`} guard} returnball$
 {tick; {move} event`
- inputs n~ key [l] {~key~} 1 {up..} 2 {down..} 3 {8 paddle#} {} match
+ {~key~} 1 {up..} 2 {down..} 3 {8 paddle#} {} match
  duo~ {moveother..} {} guard
  x~ dx~ + =~ x# y~ dy~ + =~ y#
  y~ 0 {=} check y~ 16 {=} check + =~ {wall..} {} guard
  x~ width~ {=} check {rightwall.. duo~ {returnball..} {} guard} {} guard
  x~ 0 {=} check {contact..} {} guard
  duo~ {tick~ x~ y~ dx~ dy~ paddle~ hits~ misses~ rival~ returns~ faults~ {~event~} >}
- {tick~ x~ y~ dx~ dy~ paddle~ hits~ misses~ {~event~} >} guard} step$
-inputs #l =~ step &&&
-{store status db_begin fail.! //
- duo~ {{[2,~tick~,~x~,~y~,~dx~,~dy~,~paddle~,~hits~,~misses~,~rival~,~returns~,~faults~]} payload`}
- {{[1,~tick~,~x~,~y~,~dx~,~dy~,~paddle~,~hits~,~misses~]} payload`} guard
+ {tick~ x~ y~ dx~ dy~ paddle~ hits~ misses~ {~event~} >} guard} advance$
+{inputs n~ key [l] duo~ {other n~ action [l]} {} guard advance..} step$
+{~mode~} network {!=} check {inputs #l =~ step &&&} {} guard
+{duo~ {{[2,~tick~,~x~,~y~,~dx~,~dy~,~paddle~,~hits~,~misses~,~rival~,~returns~,~faults~]} payload`}
+ {{[1,~tick~,~x~,~y~,~dx~,~dy~,~paddle~,~hits~,~misses~]} payload`} guard} encode$
+{store status db_begin fail.! // encode..
  store court payload~ status db_put fail.! //
  store status db_commit fail.! //
  store status db_close fail.! //} snapshot$
 {~mode~} save = snapshot.? //
 {~mode~} sync = snapshot.? //
+
+{Persistent loopback peers. Only the host needs an existing v2 slot.} //
+{peer-error > 3 <--} abortpeer$
+{link line _f link ?eof eof~ 0 != abortpeer.? //} readpeer$
+{restore.. 127.0.0.1:0 listener s tcp endpoint~ port~ w
+ listener link an tcp listener f-
+ link state~ f_} listenpeer$
+{{127.0.0.1:~endpoint~} link cn tcp readpeer.. {~line~} state` decode..} joinpeer$
+{link local~ f_ readpeer.. {~line~} remote`
+ link {court2 ~count~ ~tick~} f_ readpeer..
+ {~line~} {court2 ~count~ ~tick~} != abortpeer.? //} hello$
+{message~ tohex to_hex abortpeer.! //
+ sock remote~ tohex~ sent udp_send abortpeer.! //} transmit$
+{1 valid# {~incoming~} {~turn~:0} {{0} theirs`} {~turn~:1} {{1} theirs`}
+ {~turn~:2} {{2} theirs`} {~turn~:3} {{3} theirs`} {0 valid#} match} unpack$
+{unpack.. valid~ {{ok} request` 0 waiting#} {} guard} parsepacket$
+{packet~ /peer sender json_text abortpeer.! //
+ {~sender~} {~remote~} {=} check {
+ packet~ /hex encoded json_text abortpeer.! //
+ encoded~ incoming from_hex parsepacket.? //} {} guard} received$
+{sock 4 packet udp_recv received.? //
+ {~packet~} timeout {=} check {0 waiting#} {} guard} pollpeer$
+{waiting~ {pollpeer..} {} guard} attempt$
+{link request~ f_ readpeer..
+ {~line~} retry {link message~ f_} ok {} {abortpeer..} match
+ {~request~} retry {=} check {readpeer.. {~line~} incoming` unpack.. valid~ 0 = abortpeer.? // repairs;} {} guard} repair$
+{inputs n~ mine [l]
+ {~mine~} 0 {} 1 {} 2 {} 3 {} {abortpeer..} match
+ tick~ 1 + =~ turn# {~turn~:~mine~} message`
+ drop~ {turn~ 7 % =~ rem# rem~ 0 {!=} check {
+ transmit.. turn~ 5 % =~ rem# rem~ 0 {=} check {transmit..} {} guard} {} guard} {transmit..} guard
+ {retry} request` 1 waiting# 4 attempt &&&
+ repair..
+ hosting~ {{~mine~} key` {~theirs~} action`} {{~theirs~} key` {~mine~} action`} guard
+ advance..} playturn$
+{127.0.0.1:0 sock local udp_bind abortpeer.! //
+ inputs #l =~ count# 0 repairs#
+ hosting~ {listenpeer..} {joinpeer..} guard
+ hello.. count~ playturn &&&
+ encode.. link payload~ f_ readpeer.. {~line~} {~payload~} != abortpeer.? //
+ link f- sock status udp_close abortpeer.! //
+ snapshot.. {repairs ~repairs~} >} session$
+{~mode~} network = session.? //

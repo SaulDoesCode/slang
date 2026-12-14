@@ -2347,14 +2347,14 @@ impl Pe {
                 self.note(&mut st, k);
                 let h = Ex::Str(Rc::from(self.handle(k).as_str()));
                 let (op, a): (&'static str, Ex) = match mode.as_str() {
-                    "c" => ("tc", self.ex_text(&addr)),
+                    "c" | "cn" => (if mode == "cn" { "tcn" } else { "tc" }, self.ex_text(&addr)),
                     "s" => ("tl", self.ex_text(&addr)),
-                    "a" => {
+                    "a" | "an" => {
                         let lk = self.arg_sym(&st, 0)?;
-                        ("ta", Ex::Str(Rc::from(self.handle(lk).as_str())))
+                        (if mode == "an" { "tan" } else { "ta" }, Ex::Str(Rc::from(self.handle(lk).as_str())))
                     }
                     _ => {
-                        let m = format!("tcp: bad mode '{}', use c, s or a", mode);
+                        let m = format!("tcp: bad mode '{}', use c, cn, s, a or an", mode);
                         return self.fail(st, m);
                     }
                 };
@@ -2368,7 +2368,7 @@ impl Pe {
                         let p = self.bind_a(&mut s2, Kind::Num, Ex::App(P::Parse, vec![val]));
                         self.nset(&mut s2, (ps, GL), p);
                     }
-                    "a" => {
+                    "a" | "an" => {
                         let ps = self.it.sym("peer");
                         let p = self.bind_a(&mut s2, Kind::Any, Ex::App(P::VOf, vec![val]));
                         self.mset(&mut s2, (ps, GL), p);

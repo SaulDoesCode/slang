@@ -37,11 +37,36 @@ python3 -B tools/check_peers.py
 
 A right log selects version 2 for save, load and sync. The array contains `[2,tick,x,y,dx,dy,paddle,hits,misses,rival,returns,faults]`. A slot must match the selected mode. Use `load` for read-only replay or `sync` to load and commit the next batch. Check the exit status before treating printed rows as committed.
 
-The [loopback check](tools/check_peers.py) uses a Python driver for transport and two Slang backends for simulation. Strict native sends the tick 300 snapshot to the interpreter. Each side has its own store. The driver opens fresh sockets and transfers the latest checkpoint again at tick 450.
+The first [loopback check](tools/check_peers.py) uses a Python driver for transport and two Slang backends for simulation. Strict native sends the tick 300 snapshot to the interpreter. Each side has its own store. The driver opens fresh sockets and transfers the latest checkpoint again at tick 450.
 
 TCP frames start with a big-endian 32-bit byte count capped at 4,096 bytes. The driver rejects truncated and oversized frames. Each UDP packet contains a big-endian 32-bit tick and a one-byte key. The driver sends 30 ticks in reverse order, omits multiples of seven, repeats delivered multiples of five and inserts a stale packet. Each receiver reads up to 64 packets for up to 40 ms, ignores invalid or stale packets, accepts identical repeats and rejects conflicting keys. It requests missing zero-based offsets over TCP and receives keys in request order.
 
 Both sides wait for repairs before advancing. The test compares every tick against an independent simulation, compares the stores byte for byte after each batch, then replays the recovered logs offline from tick 300. This is a local batch test. Live play across machines still needs persistent peers, latency handling and independent clocks.
+
+## Persistent Slang peers
+
+Run two processes from the same directory. Use fresh disposable paths for the two saves and the port file. The host publishes a port number and waits. The joining process takes its initial state from the host and replaces its own slot on success.
+
+```sh
+# Terminal 1
+target/release/s3 run examples/echo-court.s "0" save host.s3db "0"
+target/release/s3 run examples/echo-court.s "1 1 0 2 2 0" host host.s3db court.port clean
+```
+
+```sh
+# Terminal 2, once court.port contains the new port
+target/release/s3 run examples/echo-court.s "2 0 2 0 1 1" join guest.s3db "$(cat court.port)" clean
+```
+
+The host controls the left paddle. Each process receives only its own recorded keys. Slang keeps a TCP connection and a UDP socket open throughout the simulation. TCP lines carry the version 2 state, UDP endpoints and a handshake that checks log length and tick. Each peer sends a UDP packet containing the decimal tick and key separated by a colon. A receiver checks the sender, tick and key, trying up to four packets with a 4 ms receive timeout. Both peers send `ok` or `retry` over TCP. A retry requests that tick's packet over TCP before either side can use the missing input.
+
+Replace `clean` with `test` on either side to skip every seventh tick's packet and duplicate every fifth transmitted tick by tick number. Both peers compare the final state before committing separately. Check both exit codes. The two saves do not form one atomic transaction.
+
+The [test driver](tools/check_peers.py) launches a strict native process and an interpreter, swaps their roles, checks every output row and compares the resulting files. It also checks mismatched input counts and a peer exiting after two ticks. Only use trusted local peers. TCP line reads and accept still block without a built-in deadline, so the driver imposes process timeouts. This mode runs recorded input as fast as the peers agree. Interactive keyboard play remains local to the browser.
+
+### Small TCP writes
+
+On one Linux loopback host, the median time for ticks 301–600 with an interpreted host in `clean` mode and a native guest in `test` mode was 0.364 s with [TCP_NODELAY](DATA.md#tcp-for-small-messages) and 4.704 s with system defaults. Each configuration ran three times with the same compiler and inputs. Timing includes process startup and saving, excluding compilation. The fast runs repaired 43 inputs. Default runs repaired 141, including additional timeouts. To repeat the comparison, change only the example's `cn` and `an` modes to `c` and `a` in a second copy and compare the asymmetric session lines from the driver. These numbers measure the whole local protocol, including its timeout behavior.
 
 ## Play offline
 

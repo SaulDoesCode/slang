@@ -633,8 +633,9 @@ impl Io {
                 }
                 Err(e) => no(e),
             },
-            "tc" => match std::net::TcpStream::connect(a) {
+            "tc" | "tcn" => match std::net::TcpStream::connect(a) {
                 Ok(c) => {
+                    if op == "tcn" { if let Err(e) = c.set_nodelay(true) { return no(e); } }
                     self.files.insert(b.to_string(), FileH { f: H::Net(std::io::BufReader::new(c)), eof: false });
                     ok("")
                 }
@@ -648,13 +649,14 @@ impl Io {
                 }
                 Err(e) => no(e),
             },
-            "ta" => {
+            "ta" | "tan" => {
                 let r = match self.files.get(a).map(|h| &h.f) {
                     Some(H::Listen(l)) => l.accept(),
                     _ => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no listener with that name")),
                 };
                 match r {
                     Ok((c, peer)) => {
+                        if op == "tan" { if let Err(e) = c.set_nodelay(true) { return no(e); } }
                         self.files.insert(b.to_string(), FileH { f: H::Net(std::io::BufReader::new(c)), eof: false });
                         ok(&peer.to_string())
                     }

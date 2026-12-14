@@ -20,7 +20,7 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("file", "_f", "name dest _f", "mem[dest] = next line; eof flag when no line was read."),
     ("file", "?eof", "name ?eof", "mem[eof] = 1 when the handle is at end (or missing), else 0."),
     ("file", "f-", "name f-", "Close a handle."),
-    ("file", "tcp", "addr name mode [err] tcp", "Network handle. Mode c connects to host:port, s listens (numbers[port] = the port), a accepts on the listener named addr (mem[peer] = the other side)."),
+    ("file", "tcp", "addr name mode [err] tcp", "Network handle. Mode c connects to host:port, s listens (numbers[port] = the port), a accepts on the listener named addr (mem[peer] = the other side). Use cn or an to enable TCP_NODELAY on connect or accept."),
     ("json", "json_quote", "text dest json_quote", "Quote text as a JSON string. ow marks success. On failure dest holds the reason."),
     ("json", "json_get", "doc path dest json_get", "Read a JSON value by pointer, keeping quotes on strings. ow marks success. On failure dest holds the reason."),
     ("json", "json_text", "doc path dest json_text", "Read a JSON string as plain text. ow marks success. On failure dest holds the reason."),

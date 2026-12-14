@@ -30,6 +30,12 @@ Paths use JSON Pointer. An empty text `{}` selects the root. The path `/a/0` sel
 
 Object keys are sorted by Unicode scalar value. The last occurrence of a duplicate key wins. Numbers use finite f64. Quote large identifiers to preserve digits beyond the integer precision of f64. JSON words use a stricter parser than the legacy world loader. See [the shared corpus fixture](core/tests/cases/json.s).
 
+## TCP for small messages
+
+The existing `tcp` word accepts two additional modes on the machine and Rust targets. Use `addr link cn tcp` to connect or `listener link an tcp` to accept with `TCP_NODELAY`. Both request immediate transmission of small writes. The existing `c` and `a` modes retain system defaults. The listener still uses `s`. The accepted peer address and optional error script work as before.
+
+Use these modes for short exchanges where each side waits for a reply. Bulk traffic may benefit from grouping writes. See [persistent Echo Court peers](ECHO.md#persistent-slang-peers).
+
 ## UDP
 
 Run `target/release/s3 run examples/datagram.s` to exchange binary and empty packets over loopback. Both endpoints ask the OS for a free port.

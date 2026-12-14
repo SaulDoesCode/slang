@@ -3137,22 +3137,29 @@ impl Rt {
                 let (addr, mode) = (self.t(0), self.t(2));
                 let k = self.arg_sym(1);
                 let r: io::Result<Handle> = match mode.as_str() {
-                    "c" => TcpStream::connect(addr.as_str()).map(|s| Handle::Net(BufReader::new(s))),
+                    "c" | "cn" => TcpStream::connect(addr.as_str()).and_then(|s| {
+                        if mode == "cn" {
+                            s.set_nodelay(true)?;
+                        }
+                        Ok(Handle::Net(BufReader::new(s)))
+                    }),
                     "s" => TcpListener::bind(addr.as_str()).map(Handle::Listen),
-                    "a" => {
+                    "a" | "an" => {
                         let lk = self.arg_sym(0);
                         match self.files.get(&lk.0).map(|h| &h.h) {
                             Some(Handle::Listen(l)) => l
                                 .accept()
-                                .map(|(s, peer)| (Handle::Net(BufReader::new(s)), peer))
-                                .map(|(h, peer)| {
+                                .and_then(|(s, peer)| {
+                                    if mode == "an" {
+                                        s.set_nodelay(true)?;
+                                    }
                                     self.peer = peer.to_string();
-                                    h
+                                    Ok(Handle::Net(BufReader::new(s)))
                                 }),
                             _ => Err(io::Error::new(io::ErrorKind::NotFound, "no listener with that name")),
                         }
                     }
-                    _ => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad mode '{}', use c, s or a", mode))),
+                    _ => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("bad mode '{}', use c, cn, s, a or an", mode))),
                 };
                 match r {
                     Ok(h) => {
@@ -3161,7 +3168,7 @@ impl Rt {
                             Handle::Net(n) => n.get_ref().local_addr().map(|a| a.port()).ok(),
                             _ => None,
                         };
-                        if mode == "a" {
+                        if mode == "a" || mode == "an" {
                             let peer = std::mem::take(&mut self.peer);
                             let ps = self.it.sym("peer");
                             self.mset(ps, Val::of(peer));

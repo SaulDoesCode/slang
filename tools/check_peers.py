@@ -1,6 +1,7 @@
 """Drive two Slang processes over independent loopback sockets and save slots."""
 import socket
 import struct
+import subprocess
 import tempfile
 import time
 from contextlib import ExitStack
@@ -126,6 +127,77 @@ def log(keys):
     return " ".join(map(str, keys))
 
 
+def session(host, guest, a, b, left, right, expected, modes, *, abort=False):
+    """Only launch and observe. Slang owns both ends of every connection."""
+    ready = a.with_suffix(".port")
+    ready.unlink(missing_ok=True)
+    before = a.read_bytes(), b.read_bytes() if b.exists() else None
+    start = time.monotonic()
+    with tempfile.TemporaryFile() as output:
+        server = subprocess.Popen([*host, log(left), "host", a, ready, modes[0]],
+                                  stdout=output, stderr=subprocess.STDOUT)
+        try:
+            while not ready.exists() or not ready.stat().st_size:
+                if server.poll() is not None or time.monotonic() - start > 10:
+                    output.seek(0)
+                    raise AssertionError(f"Listener failed: {output.read()[-300:]}")
+                time.sleep(0.005)
+            port = ready.read_text().strip()
+            client = subprocess.run([*guest, log(right), "join", b, port, modes[1]],
+                                    capture_output=True, timeout=15)
+            server.wait(timeout=5)
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
+        elapsed = time.monotonic() - start
+        output.seek(0)
+        results = [(server.returncode, output.read()), (client.returncode, client.stdout)]
+    if client.stderr:
+        raise AssertionError(client.stderr)
+    if abort:
+        for code, out in results:
+            lines = [row.strip() for row in out.decode().strip().splitlines()]
+            if code != 3 or lines != [*expected, "peer-error"]:
+                raise AssertionError(results)
+        if before != (a.read_bytes(), b.read_bytes()):
+            raise AssertionError("Aborted session changed a slot")
+        return
+    counts = []
+    for (code, out), sender_mode in zip(results, reversed(modes)):
+        lines = [row.strip() for row in out.decode().strip().splitlines()]
+        if code or lines[:-1] != expected or not lines[-1].startswith("repairs "):
+            raise AssertionError(f"Persistent peer failed ({code}): {lines[-3:]}")
+        count = int(lines[-1].split()[1])
+        omitted = sum(int(row.split()[0]) % 7 == 0 for row in expected) if sender_mode == "test" else 0
+        if not omitted <= count < len(expected):
+            raise AssertionError(f"Expected at least {omitted} repairs, got {count}")
+        counts.append(count)
+    if a.read_bytes() != b.read_bytes():
+        raise AssertionError("Persistent peers committed different slots")
+    print(f"Persistent {modes} session matched {len(expected)} ticks in {elapsed:.3f}s, repairs {counts}")
+
+
+def persistent(host, guest, a, b, seed, left, right, rows):
+    a.write_bytes(seed.read_bytes())
+    b.unlink()
+    session(host, guest, a, b, left[300:], right[300:], rows[300:], ("test", "test"))
+    final = a.read_bytes()
+    session(guest, host, a, b, [1, 2], [1], [], ("clean", "clean"), abort=True)
+    # The guest exits on invalid input after two ticks. The host must see EOF.
+    session(guest, host, a, b, [0, 0, 0], [1, 1, 9],
+            list(simulate(left + [0, 0], 21, right + [1, 1]))[-2:], ("clean", "clean"), abort=True)
+    # Restart from the initial host checkpoint. The joiner has a newer local slot.
+    a.write_bytes(seed.read_bytes())
+    session(guest, host, a, b, left[300:], right[300:], rows[300:], ("clean", "test"))
+    if a.read_bytes() != final:
+        raise AssertionError("Swapping backends changed the final checkpoint")
+    a.write_bytes(seed.read_bytes())
+    session(host, guest, a, b, left[300:], right[300:], rows[300:], ("clean", "clean"))
+    if a.read_bytes() != final:
+        raise AssertionError("Packet loss changed the final checkpoint")
+
+
 def main():
     check_frames()
     left = inputs()
@@ -160,6 +232,7 @@ def main():
                     if a.read_bytes() != b.read_bytes():
                         raise AssertionError(f"checkpoint divergence at {end}")
         replay(guest, recorded[0], rows[300:], "load", seed, log(recorded[1]))
+        persistent(host, guest, a, b, seed, left, right, rows)
         if not 86 <= repaired < 600:
             raise AssertionError(f"unexpected repair count {repaired}")
     print(f"Loopback replay passed at tick 600 with {repaired} repaired inputs and one reconnect")
