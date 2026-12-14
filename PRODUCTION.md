@@ -8,7 +8,7 @@ The current 0.3 workspace has a working machine, compiler and Studio. [Recovery 
 
 1. **Backend selection is now observable.** [Backend reports and strict builds](BACKENDS.md) expose emitted map positions, kernel counts, fusion counts, dependencies and reasons for fallback. [CLI tests](cli/tests/report.rs) cover successful compilation, mixed output, embedded execution, strict rejection and automatic rebuilds. The [data](tools/check_data.py) and [LLVM](tools/llvm/integration.py) checks now assert backend decisions directly.
 2. **Automate the baseline.** The [release workflow](.github/workflows/release.yml) defines separate Linux CPU and Chromium jobs for pull requests, pushes to main or the recovery branch, and manual runs. The CPU job builds the compiler at `e774ed7` as its reference, saves reports and logs and deliberately corrupts a fixture to verify that the JS check rejects it. The browser job rebuilds the checked-in bundles and tests interpreted and compiled pages. Keep timing benchmarks separate from correctness tests. Require a successful hosted run before treating this as a release gate.
-3. **Next, make compiler mistakes easy to reproduce.** Generate bounded, seeded s programs from legal words with known stack effects. Compare result, error location, exit status, flags and ordered effects across the machine, compiled Rust, native and eligible LLVM paths. Use the page machine for its supported subset. Reduce each disagreement to a small permanent fixture. Start with nested interpolation, repeated selectors, aliasing, failed branches and empty lists.
+3. **Reproduce compiler mistakes.** [Seeded comparisons](tools/differential.py) run bounded programs through the machine, page runtime under Node, compiled Rust with folding disabled, strict native and strict linked LLVM. The generator combines nested interpolation, repeated selectors, reads of the original list after a map, empty lists, proxy calls, protected decisions and selected or skipped parse errors.
 
 The first item makes a passing comparison meaningful. A compiler that silently routes both sides through the machine can agree with itself. The second prevents regressions from accumulating. The third increases coverage without depending on hand-written examples alone.
 
@@ -20,9 +20,26 @@ From a clean checkout, use Cargo and rustc, Python 3, Node, a POSIX shell and a 
 python3 tools/check_release.py
 ```
 
-Pass `--reference /absolute/path/to/previous/s3` to compare nine established LLVM modules with a prior compiler that supports the LLVM command. [The runner](tools/check_release.py) builds the locked workspace before testing, runs Cargo tests serially, checks the JS corpus, beads, walks, mixture and Studio math, then runs the data, triangle and linked LLVM comparisons. It stops on a failing command. Missing external Bend is reported separately. Performance benchmarks, browser interactions, device playback, physical GPUs and power-loss tests remain outside this baseline.
+Pass `--reference /absolute/path/to/previous/s3` to compare nine established LLVM modules with a prior compiler that supports the LLVM command. [The runner](tools/check_release.py) builds the locked workspace before testing, runs Cargo tests serially, checks the JS corpus, beads, walks, mixture and Studio math, then runs the data, triangle, differential and linked LLVM comparisons. It stops on a failing command. Missing external Bend is reported separately. Performance benchmarks, browser interactions, device playback, physical GPUs and power-loss tests remain outside this baseline.
 
 For each release candidate retain the source commit, lockfile hash, tool versions, OS, CPU features, test counts, exclusions, performance samples and artifact hashes. Use a clean build directory to catch hidden generated inputs. Test an unpacked artifact from outside the checkout with only its documented dependencies.
+
+## Replay a generated program
+
+After a release build, run these commands from the repository root.
+
+```sh
+python3 tools/differential.py --replay 73
+python3 tools/differential.py --seed 0 --seed 42
+```
+
+Replay prints the source and runs all seven inputs for that seed. The default suite runs seeds 73, 1949 and 65537 plus saved regressions. Each generated program prints its results, the original list and the observable flag. The runner compares ordered stdout, exit status and complete stderr including source locations when supplied. The current nested parse error supplies text only. Agreement cannot rule out a mistake shared by all implementations.
+
+On an execution disagreement, look under `target/differential/<seed>/`. The runner keeps the original program, removes independent blocks and tries smaller list lengths while checking the first differing row and exit statuses. Both `original/` and `reduced/` contain `case.s` and `case.json` with arguments, backend and observations. Build failures and timeouts stop the check without reduction. The workflow collects saved cases even on failure.
+
+Use `python3 tools/differential.py --fixture target/differential/73/reduced` to rerun a trusted saved pair after a fix. Review the recorded machine result against the language semantics before copying the pair into `tools/regressions/<name>/` for permanent coverage. The saved source stays reproducible if the generator changes.
+
+**Next compiler experiment** — share a single loop across three or more numeric alternatives as described below.
 
 ## Release sequence and acceptance criteria
 

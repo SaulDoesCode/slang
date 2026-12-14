@@ -67,6 +67,8 @@ jobs:
             target/*.ll
             target/llvm/linked/*.ll
             target/llvm/linked/*.s
+            target/differential/**/*.s
+            target/differential/**/*.json
           if-no-files-found: warn
 
   browser:
