@@ -44,7 +44,7 @@ On an execution disagreement, look under `target/differential/<seed>/`. The runn
 
 Use `python3 tools/differential.py --fixture target/differential/73/reduced` to rerun a trusted saved pair after a fix. Review the recorded machine result against the language semantics before copying the pair into `tools/regressions/<name>/` for permanent coverage. The saved source stays reproducible if the generator changes.
 
-**Next compiler experiment** — measure hot and cold selector distributions and variable list sizes on a second CPU before tuning the [expansion budget](tools/llvm/README.md#multiple-fixed-choices). Include native host size separately from LLVM kernel size.
+**Next compiler experiment** — isolate warm execution and repeat the [selector traces](ECHO.md#changing-script-choices) on a second CPU before tuning the [expansion budget](tools/llvm/README.md#multiple-fixed-choices). Include native host size separately from LLVM kernel size.
 
 ## Release sequence and acceptance criteria
 

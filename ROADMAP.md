@@ -4,17 +4,17 @@
 
 [Recovery](RECOVERY.md) records working code and measurements. [Production](PRODUCTION.md) defines release gates. This plan orders future work. The project name, workloads and targets below are proposals.
 
-## The next three changes
+## First three changes and remaining checks
 
-1. **Measure changing choices inside a running program.** Extend [the selector benchmark](tools/parity/choices.py). Today it picks one arm for an entire process. Feed the same recorded sequence to s and hand-written Rust, switching once per map. Use that trace as the first input format for replay.
-2. **Build a headless game in s.** Start with movement, one collision, a score, a short input log and a state comparison. Run this before spending another round tuning the general compiler. It supplies a real workload for control words, nested scripts, named state and list reuse.
-3. **Save, interrupt and resume.** Add a versioned JSON snapshot using [the current store](DATA.md). Restore into a fresh process, compare every subsequent tick and demonstrate recovery from an interrupted save. Use the same state for the first network exchange.
+1. **Measure changing choices inside a running program.** The [changing-selector benchmark](ECHO.md#changing-script-choices) now complements the [fixed-arm benchmark](tools/parity/choices.py). Repeat on a second CPU and isolate warm execution. Feed the same recorded sequence to s and hand-written Rust, switching once per map. Use that trace as the first input format for replay.
+2. **Build a headless game in s.** [Echo Court](ECHO.md) now checks 600 ticks across four runtimes. Next, schedule the same log at varying display rates and after a delayed frame. It supplies a real workload for control words, nested scripts, named state and list reuse.
+3. **Save, interrupt and resume.** Versioned [snapshots](DATA.md) now resume in a fresh process at tick 300. A blocked write preserves the previous slot. Add process termination tests at the write, sync and rename boundaries. Use the same state for the first network exchange.
 
 Alongside the first change, rehearse restoring a full Git bundle and separate project assets into an empty directory. Record the source revision, required toolchain and checksums. Verify a build and replay there. Keep a second copy independent of GitHub. A recovery drill should have its own result even when hardware or hosted CI is unavailable.
 
 ## One playable project, successive capabilities
 
-**Echo Court** is a proposed one-screen paddle game. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
+**Echo Court** runs headlessly. The following stages extend it into a one-screen paddle game. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
 
 | Order | Feature and optimization | Evidence to keep |
 | --- | --- | --- |

@@ -30,6 +30,8 @@ def check(reference):
         run("node", f"studio/test/{name}.test.mjs")
     run(sys.executable, "tools/check_data.py")
     run(sys.executable, "tools/triangle.py")
+    run(sys.executable, "-B", "tools/check_echo.py")
+    run(sys.executable, "-B", "tools/parity/selector_trace.py")
     run(sys.executable, "-B", "tools/test_differential.py")
     run(sys.executable, "-Bu", "tools/differential.py")
     extra = ["--reference", reference] if reference else []
