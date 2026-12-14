@@ -3,8 +3,12 @@ import { readFileSync } from 'node:fs'
 import { clock, game, tones } from '../court/runtime.js'
 
 const source = name => readFileSync(new URL('../../../examples/' + name + '.s', import.meta.url), 'utf8')
-const { keys, rows } = JSON.parse(readFileSync(0, 'utf8'))
+const { keys, rows, paired } = JSON.parse(readFileSync(0, 'utf8'))
 const court = source('echo-court')
+const duo = game(court, 'duo', '')
+for (const [i, row] of paired.entries()) {
+  assert.equal(duo(keys[i], keys[keys.length - 1 - i]).row, row)
+}
 for (const fps of [30, 60, 144]) {
   for (const delayed of [false, true]) {
     const step = game(court)

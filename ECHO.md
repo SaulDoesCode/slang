@@ -24,6 +24,25 @@ The version 1 JSON array holds the version followed by the eight numeric fields 
 
 Three writer and reader combinations exchange the tick 300 save in separate processes. Before each restore the test places a partial pending file beside the store, attempts a conflicting save and checks that both files survive byte for byte. It also rejects malformed and future slots. This exercises [snapshot publication](DATA.md) with a preexisting sidecar. Actual process termination during a write and power loss remain untested.
 
+## Two players and loopback replay
+
+Use equal-length left and right logs. The right paddle occupies column 21. Each player scores one point per successful return. Duo appends the right paddle center, returns and faults before the events. A right contact emits `right hit` or `right miss`.
+
+```sh
+target/release/s3 run examples/echo-court.s "1 1 0" duo "2 2 0"
+target/release/s3 run examples/echo-court.s "1 1 0" save pair.s3db "2 2 0"
+target/release/s3 run examples/echo-court.s "2 0" sync pair.s3db "1 0"
+python3 -B tools/check_peers.py
+```
+
+A right log selects version 2 for save, load and sync. The array contains `[2,tick,x,y,dx,dy,paddle,hits,misses,rival,returns,faults]`. A slot must match the selected mode. Use `load` for read-only replay or `sync` to load and commit the next batch. Check the exit status before treating printed rows as committed.
+
+The [loopback check](tools/check_peers.py) uses a Python driver for transport and two Slang backends for simulation. Strict native sends the tick 300 snapshot to the interpreter. Each side has its own store. The driver opens fresh sockets and transfers the latest checkpoint again at tick 450.
+
+TCP frames start with a big-endian 32-bit byte count capped at 4,096 bytes. The driver rejects truncated and oversized frames. Each UDP packet contains a big-endian 32-bit tick and a one-byte key. The driver sends 30 ticks in reverse order, omits multiples of seven, repeats delivered multiples of five and inserts a stale packet. Each receiver reads up to 64 packets for up to 40 ms, ignores invalid or stale packets, accepts identical repeats and rejects conflicting keys. It requests missing zero-based offsets over TCP and receives keys in request order.
+
+Both sides wait for repairs before advancing. The test compares every tick against an independent simulation, compares the stores byte for byte after each batch, then replays the recovered logs offline from tick 300. This is a local batch test. Live play across machines still needs persistent peers, latency handling and independent clocks.
+
 ## Play offline
 
 With the web dependencies installed, build the standalone game from the repository root.
@@ -34,7 +53,7 @@ npm ci --prefix studio/web
 node studio/web/court/build.mjs
 ```
 
-Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. Hosted builds are paused. Copy the generated HTML directly to another device.
+Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Click 1P to switch to two players and reset the court. W and S move left, arrow keys move right. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. Hosted builds are paused. Copy the generated HTML directly to another device.
 
 The footer shows which backend prepared the collision ripples. [The programmable pixel effect](WGSL.md) is written in s and compiled to WGSL. Append `#cpu` to the local page address for the exact CPU path.
 

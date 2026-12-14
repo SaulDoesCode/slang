@@ -20,7 +20,7 @@ def run(*cmd, stdin=b""):
 def check(folder):
     keys = inputs()
     rows = list(simulate(keys))
-    payload = json.dumps(dict(keys=keys, rows=rows)).encode()
+    payload = json.dumps(dict(keys=keys, rows=rows, paired=list(simulate(keys, 21, keys[::-1])))).encode()
     page = run("node", "studio/web/test/court.mjs", stdin=payload)
     browser = {line.split()[0]: list(map(int, line.split()[1:])) for line in page.splitlines()}
     source = folder / "echo-tone.s"

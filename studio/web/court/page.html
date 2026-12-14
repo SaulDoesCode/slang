@@ -21,14 +21,14 @@ button:hover{filter:brightness(1.25)}
 button:focus-visible{outline:3px solid white}
 #go{flex:1;color:#11102b;background:#82ffdd;border-color:transparent}
 footer{color:#b4acd5;margin-top:16px;font-size:11px;line-height:1.5}
-@media(max-width:480px){nav{gap:6px}button{padding:10px}small,footer,.score{font-size:10px}}
+@media(max-width:480px){nav{gap:5px;flex-wrap:wrap}button{padding:10px 8px;font-size:13px}small,footer,.score{font-size:10px}}
 </style>
 <main>
 <header><div><small>s³ &nbsp; / &nbsp; Arcade 01</small><h1>Echo <span>Court</span></h1></div>
-<div class="score">Hits<b id="hits">00</b></div><div class="score">Misses<b id="misses">00</b></div></header>
+<div class="score"><span id="left">Hits</span><b id="hits">00</b></div><div class="score"><span id="right">Misses</span><b id="misses">00</b></div></header>
 <canvas width="1050" height="800" aria-label="Paddle court. Return the orange ball with the green paddle on the left."></canvas>
-<nav><button id="go">Start game</button><button id="reset">Reset</button><button id="sound">Sound on</button></nav>
-<footer><span>↑ ↓ or drag to move · Space to pause</span><span><span id="renderer">…</span> · <span id="status">Ready</span></span></footer>
+<nav><button id="mode" aria-label="Two players" aria-pressed="false">1P</button><button id="go">Start game</button><button id="reset">Reset</button><button id="sound">Sound on</button></nav>
+<footer><span id="help">↑ ↓ or drag to move · Space to pause</span><span><span id="renderer">…</span> · <span id="status">Ready</span></span></footer>
 </main>
 <script>/* bundle */</script>
 </html>

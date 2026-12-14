@@ -89,7 +89,7 @@ For nested scripts, keep prediction bounded and preserve the interpreter for unk
 
 ### Data, networking and persistence
 
-[Data words](DATA.md) cover JSON, hex, UDP and a small snapshot store. TCP already has a [loopback fixture](core/tests/cases/rs_tcp.s). Make the next integration fixture a game save exchanged between two local peers.
+[Data words](DATA.md) cover JSON, hex, UDP and a small snapshot store. TCP already has a [loopback fixture](core/tests/cases/rs_tcp.s). The [Echo Court check](ECHO.md#two-players-and-loopback-replay) exchanges game saves over Python loopback sockets. Move the transport into persistent Slang peers next.
 
 - Specify encoding, message framing, partial reads and writes, EOF, timeouts, cancellation, queue bounds and reconnect behavior. Test empty datagrams, binary payloads, truncation and peer disconnect during a frame. Prevent the compiler from performing effects during folding. Check handles close on errors.
 - Preserve missing, null, empty, 404 and large numeric identifiers distinctly. Test duplicate keys, Unicode, size limits and malformed input across supported runtimes. Define a save schema version and a deterministic migration command with a dry run.

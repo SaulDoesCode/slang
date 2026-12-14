@@ -26,6 +26,20 @@ with sync_playwright() as pw:
     page.wait_for_timeout(150)
     page.keyboard.up("ArrowUp")
     assert page.evaluate("document.body.scrollWidth <= innerWidth")
+    page.click("#mode")
+    assert page.text_content("#status") == "Ready"
+    assert page.text_content("#mode") == "2P"
+    page.keyboard.down("w")
+    page.keyboard.down("ArrowDown")
+    page.click("#go")
+    page.wait_for_function("parseInt(document.querySelector('#status').textContent.split(' ')[1]) >= 34")
+    page.keyboard.up("w")
+    page.keyboard.up("ArrowDown")
+    assert int(page.text_content("#misses")) >= 1
+    assert int(page.text_content("#hits")) >= 1
+    page.click("#mode")
+    assert page.text_content("#right") == "Misses"
+    assert page.text_content("#hits") == "00"
     assert not errors, errors
     browser.close()
     print("Offline arcade controls passed")

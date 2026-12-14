@@ -11,6 +11,7 @@ const ripple = ripples(el('renderer'))
 const held = new Set()
 const buffers = new Map()
 let audio, target, frame, view, start, elapsed, state, running, pulse
+let duo = false
 let sound = true
 let audioOrigin = null
 
@@ -28,13 +29,14 @@ const enableAudio = () => {
   audio.resume().catch(() => { el('sound').textContent = 'Audio blocked' })
 }
 
+const movement = (up, down) => held.has(up) ? 1 : held.has(down) ? 2 : 0
 const step = () => {
   const key = target != null
     ? (target < state.paddle ? 1 : target > state.paddle ? 2 : 0)
-    : held.has('ArrowUp') ? 1 : held.has('ArrowDown') ? 2 : 0
-  state = advance(key)
+    : duo ? movement('KeyW', 'KeyS') : movement('ArrowUp', 'ArrowDown')
+  state = advance(key, duo ? movement('ArrowUp', 'ArrowDown') : 0)
   for (const name of state.events) {
-    if (name === 'move') continue
+    if (name === 'move' || (duo && name === 'right')) continue
     pulse = state
     if (sound && audio) {
       const voice = audio.createBufferSource()
@@ -79,11 +81,16 @@ bg.arc(525, 400, 140, 0, Math.PI * 2)
 bg.stroke()
 bg.fillStyle = '#494367'
 for (let i = 50; i < 760; i += 30) bg.fillRect(523, i, 4, 15)
-bg.fillStyle = '#aba2ee'
-bg.fillRect(x(21) - 3, 40, 6, 720)
 
 const draw = () => {
   ctx.drawImage(ground, 0, 0)
+  if (duo) {
+    ctx.fillStyle = '#ff966c'
+    ctx.fillRect(x(21), y(view.rival) - 100, 16, 200)
+  } else {
+    ctx.fillStyle = '#aba2ee'
+    ctx.fillRect(x(21) - 3, 40, 6, 720)
+  }
   if (pulse) {
     const age = (state.tick - pulse.tick + view.alpha) / 14
     if (age < 1) ripple(ctx, x(pulse.x), y(pulse.y), age)
@@ -96,7 +103,7 @@ const draw = () => {
   disc(x(view.x), y(view.y), 8, '#fff5d6')
   ctx.shadowBlur = 0
   for (const name of ['hits', 'misses']) {
-    const label = String(state[name]).padStart(2, '0')
+    const label = String(duo && name === 'misses' ? state.returns : state[name]).padStart(2, '0')
     if (el(name).textContent !== label) el(name).textContent = label
   }
   el('status').textContent = running ? 'Tick ' + state.tick : state.tick ? 'Paused' : 'Ready'
@@ -119,8 +126,8 @@ const pause = () => {
 }
 let schedule
 const reset = () => {
-  advance = game(court, 'arcade')
-  state = { tick: 0, x: 8, y: 0, paddle: 8, hits: 0, misses: 0 }
+  advance = duo ? game(court, 'duo', '') : game(court, 'arcade')
+  state = { tick: 0, x: 8, y: 0, paddle: 8, rival: 8, returns: 0, hits: 0, misses: 0 }
   pulse = null
   elapsed = 0
   schedule = clock(state, step)
@@ -141,6 +148,16 @@ const toggle = () => {
   frame = requestAnimationFrame(loop)
 }
 go.onclick = toggle
+const soloHelp = el('help').textContent
+el('mode').onclick = () => {
+  duo = !duo
+  el('mode').textContent = duo ? '2P' : '1P'
+  el('mode').setAttribute('aria-pressed', String(duo))
+  el('left').textContent = duo ? 'Left' : 'Hits'
+  el('right').textContent = duo ? 'Right' : 'Misses'
+  el('help').textContent = duo ? 'W S left · ↑ ↓ right · Space to pause' : soloHelp
+  reset()
+}
 el('reset').onclick = reset
 el('sound').onclick = () => {
   sound = !sound
@@ -152,13 +169,14 @@ window.onkeydown = e => {
     e.preventDefault()
     if (!e.repeat) toggle()
   }
-  if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+  const arrows = ['ArrowUp', 'ArrowDown'].includes(e.code)
+  if (arrows || (duo && ['KeyW', 'KeyS'].includes(e.code))) {
     e.preventDefault()
-    target = null
-    held.add(e.key)
+    if (!duo || !arrows) target = null
+    held.add(e.code)
   }
 }
-window.onkeyup = e => held.delete(e.key)
+window.onkeyup = e => held.delete(e.code)
 window.onblur = pause
 document.onvisibilitychange = () => { if (document.hidden) pause() }
 const point = e => {
