@@ -21,11 +21,14 @@ def run(*args, stdin=b"", trace=False):
     return result
 
 
-def compare(source, cases, markers, *, single_map=False):
+def compare(source, cases, markers, *, single_map=False, rust_fallback=False):
     host = OUT / (Path(source).stem + EXT)
     native = OUT / (Path(source).stem + "-native" + EXT)
     run(S3, "native", source, "-o", native)
-    run(S3, "llvm", "--stages", STAGES, source, "-o", host)
+    build = run(S3, "llvm", "--stages", STAGES, source, "-o", host)
+    # Generic Rust maps use par_chunks without a kernel trace.
+    if rust_fallback and b"0 LLVM kernels, 1 Rust maps" not in build.stderr:
+        raise SystemExit(f"Expected one unsplit Rust map for {source}: {build.stderr!r}")
     for case in cases:
         args = [str(x) for x in case]
         expected = run(S3, "run", source, *args).stdout
@@ -294,6 +297,14 @@ def check(reference):
     compare("tools/llvm/lane-local.s", [()], [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/lane-capture.s", [(0, 2), (1, 0.5, "add"), (19, -2), (2049, -3.5, "add")],
             [b"LLVM kernel"], single_map=True)
+    pair_cases = [(1,), (1, "scale"), (-1,), (-1, "scale")]
+    for name in ["named-pair", "lane-pair"]:
+        compare(f"tools/llvm/{name}.s", pair_cases, [b"LLVM kernel"], single_map=True)
+    if (OUT / "lane-pair.ll").read_bytes() != (OUT / "named-pair.ll").read_bytes():
+        raise SystemExit("Two fixed choices differ from named kernels")
+    limit_cases = [(a, b, *flags) for a in (1, -1) for b in (1, -1)
+                   for flags in [(), ("scale",)]]
+    compare("tools/llvm/lane-limit.s", limit_cases, [], rust_fallback=True)
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

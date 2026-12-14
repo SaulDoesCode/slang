@@ -194,3 +194,30 @@ fn predicted_bodies_share_dependent_arithmetic_before_the_branch() {
     }
     assert!(after.contains(" * (2.0f64)") && after.contains(" + (2.0f64)"));
 }
+
+#[test]
+fn two_fixed_choices_match_four_named_kernels() {
+    let src = include_str!("../../tools/llvm/lane-pair.s");
+    let named = include_str!("../../tools/llvm/named-pair.s");
+    let (_, reference) = s3_core::bend::build_llvm(named, "named-pair.s").unwrap();
+    assert_eq!(reference.count, 4);
+    // Either one interpolated sequence or two successive evals.
+    let sequential = src.replace("=~ 3 ~second~", "=~} ~ {3 ~second~");
+    assert_ne!(src, sequential);
+    for program in [src, sequential.as_str()] {
+        let (host, kernels) = s3_core::bend::build_llvm(program, "lane-pair.s").unwrap();
+        assert_eq!(kernels.count, 4);
+        assert!(kernels.skipped.is_empty());
+        assert_eq!(kernels.ir, reference.ir);
+        assert!(!host.split("fn s_main(").nth(1).unwrap().contains("seq("));
+    }
+}
+
+#[test]
+fn eight_choices_leave_one_unsplit_rust_map() {
+    let src = include_str!("../../tools/llvm/lane-limit.s");
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-limit.s").unwrap();
+    assert_eq!(kernels.count, 0);
+    assert_eq!(kernels.skipped.len(), 1);
+    assert!(kernels.ir.trim().is_empty());
+}

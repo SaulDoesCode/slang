@@ -179,7 +179,11 @@ The predicted map produced byte-identical LLVM to [two named functions](tools/ll
 
 The native and LLVM backends now [share arithmetic and lift fixed choices](tools/llvm/README.md#choices-inside-a-lane). On the x86-64 test host the lane-choice and named-map examples emitted byte-identical LLVM modules and kernel object files using the repository's llvmlite writer. The comparison covers kernels only. The element-dependent example retained one vectorisable loop with a comparison and select. The numeric capture example matched the interpreter on lists of 0, 1, 19 and 2,049 elements.
 
-Next, extend the proof to multiple fixed selectors with a limit on generated kernels. Check code size and dispatch counts against named functions before expanding the limit.
+### Bounded specialization of multiple choices
+
+[Two fixed operators](tools/llvm/README.md#multiple-fixed-choices) previously left one Rust map with text comparisons inside the loop. The host now selects one of four numeric kernels before iteration. The predicted and explicitly named versions each dispatched once in every case, with byte-identical LLVM IR (1,872 bytes) and kernel objects (2,376 bytes, including 1,226 bytes reported as text by GNU size) on Linux x86-64 using llvmlite 0.50.0. These sizes exclude the host executable. A third independent binary choice exceeds the four-kernel limit and keeps the original Rust map.
+
+Next, identify equivalent arithmetic paths before applying the kernel limit. Compare emitted code size and dispatch counts for correlated selectors, repeated operators and genuinely independent paths. Preserve distinct floating-point bit patterns and operation order.
 
 ## Original rebuild order
 

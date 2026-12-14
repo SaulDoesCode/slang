@@ -45,7 +45,7 @@ For unrestricted source, `s3 native` can fall back to the machine. The machine k
 
 ## Choices inside a lane
 
-The [native optimisation pass](../../core/src/bend/choices.rs) shares matching numeric or boolean assignments at the start of two alternatives. It follows renamed intermediate values and compares floating-point constants by their bits. It stops at the first difference, effect or control transfer. In [shared-prefix.s](shared-prefix.s) the generated host computes `x * 3 + 5` once before choosing the final operation.
+The [native optimization pass](../../core/src/bend/choices.rs) shares matching numeric or boolean assignments at the start of two alternatives. It follows renamed intermediate values and compares floating-point constants by their bits. It stops at the first difference, effect or control transfer. In [shared-prefix.s](shared-prefix.s) the generated host computes `x * 3 + 5` once before choosing the final operation.
 
 [The lane example](lane-choice.s) constructs an arithmetic script inside the map. Its operator is fixed for the entire list. A single text comparison against a captured variable can select between two straight-line numeric kernels when the map has one live result and both paths yield normally. If the host chose between two literals it can reuse the original condition. Otherwise it compares the operator once per map. [Other captured numbers](lane-capture.s) remain kernel arguments. [An element-dependent choice](lane-local.s) stays in the loop.
 
@@ -58,6 +58,26 @@ grep 'select i1' target/lane-local.ll
 ```
 
 The integration check compares the first two modules with the predicted whole-map example, runs both choices and checks dispatch counts with `S_FORKS=1`.
+
+### Multiple fixed choices
+
+[The two-operator script](lane-pair.s) chooses between doubling and adding 2, then between subtracting and adding 3. The host uses the argument count and the sign of the first argument to select one of four loops. Each invocation dispatches once for all 101 values. The compiler accepts both nested choices from one interpolated script and successive evaluations.
+
+Each binary split adds one possible kernel. The compiler plans the complete tree before allocating new functions or variable IDs. The current limit is four kernels per map. Every comparison must use a captured text variable, and each final path must be straight-line numeric or boolean work. If a path fails these checks or the plan exceeds four leaves, the original map stays intact. This separate limit controls generated code after the partial evaluator's 64-combination check.
+
+Compare the generated module with [four named functions](named-pair.s) and inspect the host object sizes using llvmlite and GNU size.
+
+```sh
+for name in lane-pair named-pair; do
+  target/release/s3 llvm tools/llvm/$name.s -o target/$name.ll
+  python3 cli/src/llvm.py target/$name.ll target/$name.o
+done
+cmp target/lane-pair.ll target/named-pair.ll
+cmp target/lane-pair.o target/named-pair.o
+size target/lane-pair.o target/named-pair.o
+```
+
+[The third selector](lane-limit.s) would require eight kernels. The integration test checks that the compiler keeps one Rust map and compares all eight outputs with the interpreter. The generic Rust loop does not produce a kernel trace.
 
 ## Boundary between Rust and s
 

@@ -45,13 +45,33 @@ fn share(t: &mut Block, e: &mut Block, prefix: &mut Vec<Stmt>) {
     }
 }
 
-// Only distribute a single straight-line numeric choice. Both arms must
-// yield normally. No lane work is executed by the host, even for empty maps.
-fn split(lane: &Fun, args: &[Ex], prefix: &[Stmt]) -> Option<(Ex, Block, Block)> {
-    let body = &lane.body;
-    if lane.params.len() != args.len() + 1 || lane.outs.len() != 1 {
-        return None;
+// Each binary split adds exactly one leaf. Spend the budget before cloning
+// either arm. A rejected plan leaves the original map and SSA IDs intact.
+const MAX_KERNELS: usize = 4;
+
+enum Plan {
+    Kernel(Block),
+    Choice(Ex, Box<Plan>, Box<Plan>),
+}
+
+fn plan(body: Block, lane: &Fun, args: &[Ex], prefix: &[Stmt], splits: &mut usize) -> Option<Plan> {
+    if body
+        .stmts
+        .iter()
+        .all(|s| matches!(s, Stmt::Let(_, Ty::F | Ty::B, _)))
+    {
+        return Some(Plan::Kernel(body));
     }
+    *splits = splits.checked_sub(1)?;
+    let (c, yes, no) = split(&body, lane, args, prefix)?;
+    let t = plan(yes, lane, args, prefix, splits)?;
+    let e = plan(no, lane, args, prefix, splits)?;
+    Some(Plan::Choice(c, Box::new(t), Box::new(e)))
+}
+
+// Peel the first fixed choice and splice the continuation into each arm.
+// The next choice can be nested in the arm or follow the original branch.
+fn split(body: &Block, lane: &Fun, args: &[Ex], prefix: &[Stmt]) -> Option<(Ex, Block, Block)> {
     let i = body
         .stmts
         .iter()
@@ -98,12 +118,6 @@ fn split(lane: &Fun, args: &[Ex], prefix: &[Stmt]) -> Option<(Ex, Block, Block)>
                 .map(|(&(x, ty), val)| Stmt::Let(x, ty, val.clone())),
         );
         stmts.extend_from_slice(&body.stmts[i + 1..]);
-        if !stmts
-            .iter()
-            .all(|s| matches!(s, Stmt::Let(_, Ty::F | Ty::B, _)))
-        {
-            return None;
-        }
         let reads = free_vars(&stmts, &body.end);
         if reads.contains(flag) || reads.contains(v) {
             return None;
@@ -165,58 +179,80 @@ impl Pass<'_> {
             return None;
         };
         let lane = self.funs[*f].as_ref()?;
-        let (c, yes, no) = split(lane, args, prefix)?;
-        let params = lane.params.clone();
-        let results = lane.outs.clone();
-        let what = lane.what.clone();
-        let mut emit = |mut body: Block| {
-            let mut names = HashMap::new();
-            let mut defs = params.clone();
-            for (v, t) in &mut defs {
-                let id = self.fresh(*t);
-                names.insert(*v, id);
-                *v = id;
-            }
-            for stmt in &mut body.stmts {
-                let Stmt::Let(v, t, _) = stmt else {
-                    unreachable!()
+        if args.is_empty()
+            || lane.params.len() != args.len() + 1
+            || lane.outs.len() != 1
+            || !lane
+                .body
+                .stmts
+                .iter()
+                .any(|s| matches!(s, Stmt::Branch { .. }))
+        {
+            return None;
+        }
+        let mut splits = MAX_KERNELS - 1;
+        let tree = plan(lane.body.clone(), lane, args, prefix, &mut splits)?;
+        self.lifted = true;
+        Some(self.emit(tree, *f, xs, args, outs.clone()))
+    }
+
+    fn emit(&mut self, tree: Plan, f: usize, xs: &Ex, args: &[Ex], outs: Vec<(u32, Ty)>) -> Stmt {
+        match tree {
+            Plan::Choice(c, yes, no) => {
+                let mut arm = |child| {
+                    let outputs: Vec<_> = outs.iter().map(|&(_, t)| (self.fresh(t), t)).collect();
+                    let end = End::Yield(outputs.iter().map(|o| Ex::Var(o.0)).collect());
+                    Block {
+                        stmts: vec![self.emit(child, f, xs, args, outputs)],
+                        end,
+                    }
                 };
-                let id = self.fresh(*t);
-                names.insert(*v, id);
-                *v = id;
+                Stmt::Branch {
+                    c,
+                    t: arm(*yes),
+                    e: arm(*no),
+                    outs,
+                }
             }
-            rename(&mut body, &names);
-            let id = self.funs.len();
-            self.funs.push(Some(Fun {
-                name: format!("f{id}"),
-                params: defs,
-                outs: results.clone(),
-                body,
-                what: what.clone(),
-            }));
-            if let Some(&at) = self.sites.get(f) {
-                self.sites.insert(id, at);
-            }
-            let outputs: Vec<_> = outs.iter().map(|&(_, t)| (self.fresh(t), t)).collect();
-            let end = End::Yield(outputs.iter().map(|o| Ex::Var(o.0)).collect());
-            Block {
-                stmts: vec![Stmt::Map {
+            Plan::Kernel(mut body) => {
+                let lane = self.funs[f].as_ref().unwrap();
+                let mut defs = lane.params.clone();
+                let results = lane.outs.clone();
+                let what = lane.what.clone();
+                let mut names = HashMap::new();
+                for (v, t) in &mut defs {
+                    let id = self.fresh(*t);
+                    names.insert(*v, id);
+                    *v = id;
+                }
+                for stmt in &mut body.stmts {
+                    let Stmt::Let(v, t, _) = stmt else {
+                        unreachable!()
+                    };
+                    let id = self.fresh(*t);
+                    names.insert(*v, id);
+                    *v = id;
+                }
+                rename(&mut body, &names);
+                let id = self.funs.len();
+                self.funs.push(Some(Fun {
+                    name: format!("f{id}"),
+                    params: defs,
+                    outs: results,
+                    body,
+                    what,
+                }));
+                if let Some(&at) = self.sites.get(&f) {
+                    self.sites.insert(id, at);
+                }
+                Stmt::Map {
                     f: id,
                     xs: xs.clone(),
-                    args: args.clone(),
-                    outs: outputs,
-                }],
-                end,
+                    args: args.to_vec(),
+                    outs,
+                }
             }
-        };
-        let (t, e) = (emit(yes), emit(no));
-        self.lifted = true;
-        Some(Stmt::Branch {
-            c,
-            t,
-            e,
-            outs: outs.clone(),
-        })
+        }
     }
     fn block(&mut self, b: &mut Block) {
         let mut out = Vec::with_capacity(b.stmts.len());
