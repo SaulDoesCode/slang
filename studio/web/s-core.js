@@ -61,7 +61,8 @@ function activeForm(t) {
 
 // ---------- commands ----------
 
-const CMDS = ['>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'to_hex', 'from_hex', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'to_hex', 'from_hex', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 const CMD_WORDS = CMDS
@@ -88,7 +89,7 @@ class Interner {
 
 function classify(w, it) {
   const c = cmdOf(w)
-  if (c) return ['cmd', c]
+  if (c) return [FIXED.has(c) ? 'native' : 'cmd', c]
   const cs = Array.from(w)
   if (cs.length > 1 && cs[0] === '\\') {
     const rest = cs.slice(1).join('')
@@ -283,7 +284,7 @@ class Rt {
     this.args.push({ w: t, k })
   }
   cmdSite(c) {
-    if (this.repl.size && this.tryExpand(c)) return false
+    if (!FIXED.has(c) && this.repl.size && this.tryExpand(c)) return false
     return this.cmd(c)
   }
   popTo(k) {
@@ -796,7 +797,10 @@ function arith(c) {
 function compare(c) {
   this.need(2, c)
   const a = this.args[0], b = this.args[1]
-  this.ow = c === '=' ? valEq(a, b) : c === '!=' ? !valEq(a, b) : c === ';' ? this.ow && !valEq(a, b) : c === '&' ? this.ow && valEq(a, b)
+  this.ow = comparison(c, a, b, this.ow)
+}
+function comparison(c, a, b, prior) {
+  return c === '=' ? valEq(a, b) : c === '!=' ? !valEq(a, b) : c === ';' ? prior && !valEq(a, b) : c === '&' ? prior && valEq(a, b)
     : c === '==' ? num(a) === num(b) : c === '<<' ? num(a) < num(b) : c === '>>' ? num(a) > num(b) : c === '<<=' ? num(a) <= num(b) : num(a) >= num(b)
 }
 function noThreads(c) { this.fail(`${c}: threads and the network are not part of the browser machine`) }
@@ -965,6 +969,40 @@ const CMD = {
     if (s === null) this.fail(`r@: ${p}: No such file or directory (os error 2)`)
     const b = new TextEncoder().encode(s).slice(off, off + len)
     this.mset(d, valOf(new TextDecoder().decode(b)))
+  },
+  'check'(c) {
+    this.need(3, c)
+    const op = text(this.args.pop())
+    if (!['=', '!=', '==', '<<', '>>', '<<=', '>>='].includes(op)) this.fail('check: expected =, !=, ==, <<, >>, <<= or >>=')
+    const b = this.args.pop(), a = this.args.pop()
+    this.args.push(Number(comparison(op, a, b, false)))
+    return false
+  },
+  'guard'(c) {
+    this.need(3, c)
+    const no = this.args.pop(), yes = this.args.pop()
+    this.runSrc(text(num(this.args.pop()) !== 0 ? yes : no))
+    return false
+  },
+  'match'() {
+    const n = this.args.length
+    if (n < 4 || n % 2) this.fail('match: expected subject, key/body pairs and default')
+    let i = 1
+    while (i < n - 1 && !valEq(this.args[0], this.args[i])) i += 2
+    const code = this.t(i === n - 1 ? i : i + 1)
+    this.args = []
+    this.runSrc(code)
+    return false
+  },
+  'proxy'() {
+    if (this.args.length !== 3 || !this.t(2)) this.fail('proxy: expected getter, setter and nonempty name')
+    const pair = ['get', 'set'].map((suffix, i) => {
+      const name = this.t(2) + '.' + suffix
+      const k = this.l(this.it.sym(name))
+      try { return [k, this.codeOf(this.t(i).replace(/\|/g, '~'))] }
+      catch (e) { this.fail(name + '$: ' + e.message) }
+    })
+    for (const [k, u] of pair) this.scripts[k] = { u, b: this.gen }
   },
   '?)'(c) {
     this.need(2, c)
