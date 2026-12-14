@@ -134,7 +134,7 @@ python3 tools/parity/compare.py --llvm --reference target/rust-before --lanes 65
 
 ### When rounds can share workers
 
-The native writer recognises a tail loop whose continuing path increments a counter by one, maps one numeric column and passes that result back as the same column. The bound stays fixed, other parameters pass through unchanged, and the arithmetic lane has no captures. The test must compare the counter against the bound. The optimisation requires whole counters and bounds in the exact unit-increment range of f64. A zero count never enters the loop.
+The native writer recognises a tail loop whose continuing path increments a counter by one, maps one numeric column and passes that result back as the same column. The bound stays fixed and other parameters pass through unchanged. At `4dee1ca` the lane also had to be capture-free. The test must compare the counter against the bound. The optimisation requires whole counters and bounds in the exact unit-increment range of f64. A zero count never enters the loop.
 
 Each index then depends only on its value at the prior round. A worker can take a disjoint slice through every round in order, without waiting for neighbouring slices between rounds. A shared source stays intact. Only the first pass may read a separate input. The remaining passes update the destination directly. There is one scoped group per batch and no persistent process-wide pool.
 
@@ -159,7 +159,15 @@ python3 tools/llvm/integration.py --reference target/before-blocks
 python3 tools/parity/compare.py --llvm --reference target/before-blocks --lanes 65536 1000000 2097155 --rounds 32 --repeats 9
 ```
 
-Next, test loop-invariant scalar captures and compare fixed worker counts before changing the scheduling heuristic. For self-hosting, feed compiler-generated tapes to the standalone pipeline and extend the comparison beyond the parity loop.
+### Compiled stages and invariant captures
+
+Use [the compiled stage commands](tools/llvm/README.md#run-compiled-s-stages) to feed real compiler output to the standalone s programs. Nine complete LLVM modules matched both the embedded path and `4dee1ca` byte for byte. The new s scanner finds plain main-file token boundaries, including nested braces, quotes and angle names. Rust still classifies tokens, parses bead syntax and nested scripts, performs partial evaluation, and builds the host.
+
+The native loop proof now allows numeric literals and f64 parameters passed unchanged through the tail call. The counter and updated list are excluded. The [gain and bias example](tools/parity/invariant.s) reads both scalars at runtime. The [counter example](tools/parity/counter.s) reads a different value each round and must retain separate passes. Worker thresholds are unchanged.
+
+With 524,291 elements, gain 2 and bias 1, the old native trace recorded nine single-round dispatches. The new trace recorded one two-worker dispatch for all nine rounds. Both outputs matched byte for byte and every element matched `512 * (i + 1) - 1` for zero-based index `i`. This measures dispatch count only.
+
+Next, extend the s scanner to nested scripts and compare source offsets and diagnostics against the Rust parser. Keep bead handling in Rust until the mark and literal tests agree. Compare fixed worker counts before changing scheduling.
 
 ## Original rebuild order
 

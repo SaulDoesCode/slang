@@ -95,7 +95,23 @@ def round_checks(bins):
     trace = subprocess.run([native, *args], cwd=ROOT, capture_output=True, env=env, check=True)
     if trace.stdout != run(hand, *args) or trace.stderr.count(b"9 round(s)") != 1:
         raise SystemExit(f"Wrong batched output or trace: {trace.stderr!r}")
-    for name in ("dependent", "observed"):
+    # Keep gain and bias as runtime values. The same executable must handle
+    # different signs and magnitudes without freezing either at compile time.
+    captured = OUT / ("invariant" + EXT)
+    src = HERE / "invariant.s"
+    run(S3, "native", src, "-o", captured)
+    for args in [("17", "9", "0.5", "-2"), ("31", "9", "-2", "1")]:
+        trace = subprocess.run([captured, *args], cwd=ROOT, capture_output=True, env=env, check=True)
+        if trace.stdout != run(S3, "run", src, *args) or trace.stderr.count(b"9 round(s)") != 1:
+            raise SystemExit(f"Invariant capture failed at {args}: {trace.stderr!r}")
+    args = (str(2**19 + 3), "9", "2", "1")
+    trace = subprocess.run([captured, *args], cwd=ROOT, capture_output=True, env=env, check=True)
+    # Repeated x -> 2x + 1 has the exact result 512(x+1)-1 after nine rounds.
+    values = trace.stdout.split()
+    if (trace.stderr.count(b"9 round(s)") != 1 or len(values) != int(args[0])
+            or any(int(value) != 512 * (i + 1) - 1 for i, value in enumerate(values))):
+        raise SystemExit("Captured scalars changed across the split")
+    for name in ("counter", "dependent", "observed"):
         source = HERE / (name + ".s")
         binary = OUT / (name + EXT)
         run(S3, "native", source, "-o", binary)
@@ -103,7 +119,7 @@ def round_checks(bins):
         trace = subprocess.run([binary, *args], cwd=ROOT, capture_output=True, env=env, check=True)
         if trace.stdout != run(S3, "run", source, *args) or b"9 round(s)" in trace.stderr:
             raise SystemExit(f"Loop carried a dependency or effect: {name}")
-    print("Loop counts, an uneven batch, changing captures and visible rounds passed.")
+    print("Loop counts, uneven batches, invariant and changing captures, and visible rounds passed.")
 
 
 def check(bins):

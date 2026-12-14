@@ -32,7 +32,51 @@ fn compile_object(ir: &str, object: &str) {
     }
 }
 
-pub fn build(o: Opts) {
+/// Bootstrap directly from the s sources embedded in this compiler. Executables
+/// are independent of the checkout and never auto-rebuild against another s3.
+pub fn bootstrap(args: &[String]) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let [flag, dir] = args else {
+        die("expected s3 stages -o directory")
+    };
+    if flag != "-o" {
+        die("expected s3 stages -o directory");
+    }
+    fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
+    let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
+    for stage in s3_core::bend::llvm::STAGES {
+        let title = format!("<s3-{}.s>", stage.name);
+        let host = s3_core::bend::build_rs(stage.source, &title, None)
+            .unwrap_or_else(|e| die(&format!("{title}: {e}")));
+        let out =
+            std::path::Path::new(dir).join(format!("{}{}", stage.name, env::consts::EXE_SUFFIX));
+        let mut child = Command::new(&rustc)
+            .args([
+                "--edition=2021",
+                "-O",
+                "-Cpanic=abort",
+                "--crate-name",
+                stage.name,
+                "-o",
+            ])
+            .arg(&out)
+            .arg("-")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| die(&format!("rustc: {e}")));
+        let sent = child.stdin.take().unwrap().write_all(host.as_bytes());
+        let status = child
+            .wait()
+            .unwrap_or_else(|e| die(&format!("{title}: {e}")));
+        if !status.success() || sent.is_err() {
+            die(&format!("could not compile {title}"));
+        }
+        eprintln!("s3 stages: built {}", out.display());
+    }
+}
+
+pub fn build(o: Opts, stages: Option<&str>) {
     if o.native.is_some() || !o.embeds.is_empty() || !o.fold || o.file.ends_with(".json") {
         die("expected s3 llvm program.s [-o binary|module.ll] [--keep]")
     }
@@ -58,8 +102,22 @@ pub fn build(o: Opts) {
             die("output would overwrite the input program");
         }
     }
-    let (host, kernels) =
-        s3_core::bend::build_llvm(&read(&o.file), &o.file).unwrap_or_else(|e| die(&e));
+    let src = read(&o.file);
+    let (host, kernels) = match stages {
+        Some(dir) => {
+            let path = fs::canonicalize(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
+            for stage in s3_core::bend::llvm::STAGES {
+                let file = path.join(format!("{}{}", stage.name, env::consts::EXE_SUFFIX));
+                if !file.is_file() {
+                    die(&format!("missing compiled stage {}", file.display()));
+                }
+            }
+            eprintln!("s3 llvm: using compiled stages from {}", path.display());
+            s3_core::bend::build_llvm_with_stages(&src, &o.file, path)
+        }
+        None => s3_core::bend::build_llvm(&src, &o.file),
+    }
+    .unwrap_or_else(|e| die(&e));
     eprintln!(
         "s3 llvm: {} LLVM kernels, {} Rust maps",
         kernels.count,

@@ -56,15 +56,20 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
 /// `again`: the s3 to build it again with when a file it was built from changes; the program
 /// stops and says so when there is none.
 pub fn build_rs(src: &str, title: &str, again: Option<String>) -> Result<String, String> {
-    build_host(src, title, again, false).map(|(host, _)| host)
+    build_host(src, title, again, None).map(|(host, _)| host)
 }
 
 /// A Rust host and an LLVM module for eligible numeric forks.
 pub fn build_llvm(src: &str, title: &str) -> Result<(String, llvm::Kernels), String> {
-    build_host(src, title, None, true)
+    build_host(src, title, None, Some(llvm::Kernels::default()))
 }
 
-fn build_host(src: &str, title: &str, again: Option<String>, llvm: bool) -> Result<(String, llvm::Kernels), String> {
+/// Use a caller-selected directory of native s stages for this build only.
+pub fn build_llvm_with_stages(src: &str, title: &str, dir: std::path::PathBuf) -> Result<(String, llvm::Kernels), String> {
+    build_host(src, title, None, Some(llvm::Kernels { stages: Some(dir), ..Default::default() }))
+}
+
+fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::Kernels>) -> Result<(String, llvm::Kernels), String> {
     let src = src.to_string();
     let title = title.to_string();
     let h = std::thread::Builder::new()
@@ -73,6 +78,9 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: bool) -> Resu
             let lib: Vec<(String, String)> = crate::LIB.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
             let mut pe = pe::Pe::new(lib, &src);
             pe.native = true;
+            if let Some(dir) = llvm.as_ref().and_then(|k| k.stages.as_deref()) {
+                pe.scan_main(dir, &src)?;
+            }
             if std::path::Path::new(&title).is_file() {
                 pe.pull(&title, src.as_bytes());
             }

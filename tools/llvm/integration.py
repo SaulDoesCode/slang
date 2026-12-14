@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXT = ".exe" if os.name == "nt" else ""
 S3 = ROOT / "target/release" / ("s3" + EXT)
 OUT = ROOT / "target/llvm/linked"
+STAGES = OUT / "stages"
 
 
 def run(*args, stdin=b"", trace=False):
@@ -24,7 +25,7 @@ def compare(source, cases, markers):
     host = OUT / (Path(source).stem + EXT)
     native = OUT / (Path(source).stem + "-native" + EXT)
     run(S3, "native", source, "-o", native)
-    run(S3, "llvm", source, "-o", host)
+    run(S3, "llvm", "--stages", STAGES, source, "-o", host)
     for case in cases:
         args = [str(x) for x in case]
         expected = run(S3, "run", source, *args).stdout
@@ -37,10 +38,54 @@ def compare(source, cases, markers):
     print(f"{source}: {len(cases)} complete outputs matched")
 
 
+def scan_checks():
+    source = "core/src/bend/scan.s"
+    inputs = [
+        ("", []),
+        (" \r\n\t ", []),
+        ("a", ["a"]),
+        (" pre{α {b c}}next'🎵' ⟨a b⟩~\nend", ["pre{α {b c}}", "next'🎵'", "⟨a b⟩~", "end"]),
+        ("{x}{}'x y'z", ["{x}", "{}", "'x y'", "z"]),
+        ("⟨名 字⟩#\ta~\r\n{~i~\n{x}}", ["⟨名 字⟩#", "a~", "{~i~\n{x}}"]),
+    ]
+    for text, words in inputs:
+        expected = []
+        cursor = 0
+        for word in words:
+            start = text.index(word, cursor)
+            cursor = start + len(word)
+            expected.append((start, cursor))
+        data = (" ".join(str(ord(c)) for c in text) + "\n").encode()
+        for cmd in [(S3, "run", source), (STAGES / ("scan" + EXT),)]:
+            rows = run(*cmd, stdin=data).stdout.splitlines()
+            if [tuple(map(int, line.split())) for line in rows if line.strip()] != expected:
+                raise SystemExit(f"Wrong token spans for {cmd} {text!r}: {rows}")
+    # Both directions exceed a typical pipe buffer. Exercise the decoder
+    # and the resulting executable as well as the scanner in isolation.
+    plain = OUT / "plain.s"
+    plain.write_text("0 // " * 6000 + "4 ⟨é name⟩#\n⟨é name⟩~ > '🎵' > {α {β}} >\n", encoding="utf8")
+    host = OUT / ("plain" + EXT)
+    run(S3, "llvm", "--stages", STAGES, plain, "-o", host)
+    if run(host).stdout != run(S3, "run", plain).stdout:
+        raise SystemExit("Compiled Unicode source differs from interpreter")
+    for text in ["abc {bad", "abc 'bad", "⟨bad"]:
+        source_file = OUT / "invalid.s"
+        source_file.write_text(text, encoding="utf8")
+        errors = []
+        for flags in [[], ["--stages", STAGES]]:
+            result = subprocess.run([S3, "llvm", *flags, source_file, "-o", OUT / "invalid.ll"],
+                                    cwd=ROOT, capture_output=True, timeout=10)
+            if result.returncode != 2 or b"unclosed" not in result.stderr:
+                raise SystemExit(f"Missing syntax error: {result}")
+            errors.append(result.stderr.splitlines()[-1])
+        if errors[0] != errors[1]:
+            raise SystemExit(f"Different syntax errors: {errors}")
+    print("Unicode spans, adjacent literals and three unclosed delimiters passed")
+
+
 def block_checks():
     source = "core/src/bend/blocks.s"
-    compiled = OUT / ("blocks" + EXT)
-    run(S3, "native", source, "-o", compiled)
+    compiled = STAGES / ("blocks" + EXT)
     # Row numbers exclude the length header. Repeated calls get fresh scopes.
     cases = [
         ("Leaf F %v0|Call 4|Call 4|Done 0|Bind 7|Read 7|Apply VN 1|Return",
@@ -79,8 +124,7 @@ def block_checks():
 
 def graph_checks():
     source = "core/src/bend/lower.s"
-    lower = OUT / ("lower" + EXT)
-    run(S3, "native", source, "-o", lower)
+    lower = STAGES / ("lower" + EXT)
     # SSA records from the previous Rust lowerer, before the LLVM writer.
     cases = [
         ("F %v0|VN 0|VNum 1", "%v0"),
@@ -119,11 +163,15 @@ def reference_checks(reference):
     programs += ["tools/parity/lanes.s", "examples/triangle.s"]
     for program in programs:
         before, after = OUT / "before.ll", OUT / "after.ll"
-        run(reference, "llvm", program, "-o", before)
+        run(S3, "llvm", "--stages", STAGES, program, "-o", before)
         run(S3, "llvm", program, "-o", after)
         if before.read_bytes() != after.read_bytes():
             raise SystemExit(f"LLVM changed for {program}")
-    print(f"{len(programs)} modules byte-identical to reference compiler")
+        if reference:
+            run(reference, "llvm", program, "-o", before)
+            if before.read_bytes() != after.read_bytes():
+                raise SystemExit(f"Reference compiler differs for {program}")
+    print(f"{len(programs)} modules byte-identical through compiled and embedded stages")
 
 
 def compiled_pipeline():
@@ -142,7 +190,7 @@ Done 0
 """
     # The Rust host normally supplies the two headers between stages.
     def stage(name, data):
-        return run(OUT / (name + EXT), stdin=data).stdout
+        return run(STAGES / (name + EXT), stdin=data).stdout
 
     def rows(data):
         return [line.strip() for line in data.splitlines() if line.strip()]
@@ -162,13 +210,13 @@ Done 0
 
 def check(reference):
     OUT.mkdir(parents=True, exist_ok=True)
+    run(S3, "stages", "-o", STAGES)
+    scan_checks()
     block_checks()
     graph_checks()
-    if reference:
-        reference_checks(reference)
+    reference_checks(reference)
     source = "core/src/bend/llvm.s"
-    writer = OUT / ("writer" + EXT)
-    run(S3, "native", source, "-o", writer)
+    writer = STAGES / ("writer" + EXT)
     records = (b"s3_map_0 2 3\nmul %v1 %v0 %a0\nlt %v2 %v1 %a1\n"
                b"pick %v3 %v2 %v1 %a1\n%v3\n")
     expected = run(S3, "run", source, stdin=records).stdout
@@ -182,6 +230,7 @@ def check(reference):
     compare("tools/llvm/edge.s", [(13, -2), (17, 0), (1025, 1.25)], [b"LLVM kernel"])
     compare("tools/llvm/mixed.s", [(1,), (4097,)], [b"LLVM kernel", b"native kernel"])
     compare("tools/llvm/fused.s", [(257,)], [b"LLVM kernel"])
+    compare("tools/parity/invariant.s", [(17, 9, 0.5, -2), (65, 3, 2, 1)], [b"LLVM kernel"])
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

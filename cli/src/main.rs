@@ -26,7 +26,8 @@ const USAGE: &str = "usage:
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
   s3 native file.s [-o bin|out.rs]         compile the specialised program with Rust
-  s3 llvm file.s [-o bin|kernels.ll] [--keep]
+  s3 stages -o directory                  build the four s compiler stages
+  s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep]
                                           compile numeric forks with LLVM or emit their IR
   s3 import file.s [-o world.json]        an s program as a world
   s3 text world.json [-o w.world.s]       the whole world as s text (plates, spheres, devices,
@@ -245,7 +246,12 @@ fn main() {
                 }
             }
         }
-        Some("llvm") => llvm::build(opts(&a[1..])),
+        Some("stages") => llvm::bootstrap(&a[1..]),
+        Some("llvm") if a.get(1).map(String::as_str) == Some("--stages") => {
+            let dir = a.get(2).unwrap_or_else(|| die("--stages needs a directory"));
+            llvm::build(opts(&a[3..]), Some(dir));
+        }
+        Some("llvm") => llvm::build(opts(&a[1..]), None),
         Some("native") => {
             let o = opts(&a[1..]);
             // what the machine-free build cannot write is built with the machine in it, as

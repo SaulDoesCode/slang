@@ -4,6 +4,7 @@
 use super::ir::*;
 use crate::rt::{Out, Program, Rt, Status};
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -11,6 +12,7 @@ pub struct Kernels {
     pub ir: String,
     pub count: usize,
     pub skipped: Vec<String>,
+    pub(super) stages: Option<PathBuf>,
     pub(super) error: Option<String>,
 }
 
@@ -152,12 +154,87 @@ enum Failure {
     Compiler(String),
 }
 
-fn run_stage(src: &str, input: VecDeque<String>) -> Result<String, Failure> {
+/// Stage names are also the executable names in a compiled stage directory.
+#[derive(Clone, Copy)]
+pub struct Stage {
+    pub name: &'static str,
+    pub source: &'static str,
+}
+const SCAN: Stage = Stage {
+    name: "scan",
+    source: include_str!("scan.s"),
+};
+const BLOCKS: Stage = Stage {
+    name: "blocks",
+    source: include_str!("blocks.s"),
+};
+const LOWER: Stage = Stage {
+    name: "lower",
+    source: include_str!("lower.s"),
+};
+const WRITER: Stage = Stage {
+    name: "writer",
+    source: include_str!("llvm.s"),
+};
+pub const STAGES: [Stage; 4] = [SCAN, BLOCKS, LOWER, WRITER];
+
+fn compiled_stage(dir: &Path, stage: Stage, input: VecDeque<String>) -> Result<String, Failure> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let exe = dir.join(format!("{}{}", stage.name, std::env::consts::EXE_SUFFIX));
+    let problem = |e: std::io::Error| Failure::Compiler(format!("{}: {e}", exe.display()));
+    let mut child = Command::new(&exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(problem)?;
+    let mut pipe = child.stdin.take().unwrap();
+    // A stage can produce more than a pipeful of output before reading
+    // all its input. Drain both output streams while sending the rows.
+    let (sent, output) = std::thread::scope(|scope| {
+        let feeder = scope.spawn(move || -> std::io::Result<()> {
+            let mut buf = std::io::BufWriter::new(&mut pipe);
+            for row in input {
+                writeln!(buf, "{row}")?;
+            }
+            buf.flush()
+        });
+        let result = child.wait_with_output();
+        (feeder.join().unwrap(), result)
+    });
+    let output = output.map_err(problem)?;
+    let text = String::from_utf8(output.stdout)
+        .map_err(|_| Failure::Compiler(format!("{} emitted invalid UTF-8", stage.name)))?;
+    if output.status.success() {
+        sent.map_err(problem)?;
+        return Ok(text);
+    }
+    let reason = text.lines().last().unwrap_or("").trim();
+    if output.status.code() == Some(2)
+        && output.stderr.is_empty()
+        && !reason.is_empty()
+        && stage.name != "writer"
+    {
+        return Err(Failure::Unsupported(reason.to_owned()));
+    }
+    Err(Failure::Compiler(format!(
+        "{} failed ({}): {}",
+        exe.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
+fn run_stage(dir: Option<&Path>, stage: Stage, input: VecDeque<String>) -> Result<String, Failure> {
+    if let Some(dir) = dir {
+        return compiled_stage(dir, stage, input);
+    }
     static PROGRAM: Program = Program::with_lib(&[]);
     let buf = Arc::new(Mutex::new(Vec::new()));
     let mut rt = Rt::with_out(&PROGRAM, Out::Buf(buf.clone()));
     rt.input = Some(input);
-    let status = rt.run_text(src);
+    let status = rt.run_text(stage.source);
     rt.flush();
     let text = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
     match status {
@@ -174,8 +251,35 @@ fn run_stage(src: &str, input: VecDeque<String>) -> Result<String, Failure> {
     }
 }
 
-fn lower_graph(tape: VecDeque<String>) -> Result<VecDeque<String>, Failure> {
-    let graph = run_stage(include_str!("blocks.s"), tape)?;
+/// The compiled scanner sees Unicode scalar numbers, never executable source.
+/// Bead syntax still uses the existing parser, including its mark lookahead.
+pub(super) fn scan_main(
+    dir: &Path,
+    src: &str,
+    it: &mut crate::rt::Interner,
+) -> Result<crate::rt::Code, String> {
+    use std::fmt::Write;
+    let mut line = String::new();
+    for c in src.chars() {
+        write!(line, "{} ", c as u32).unwrap();
+    }
+    let output = run_stage(Some(dir), SCAN, VecDeque::from([line])).map_err(|e| match e {
+        Failure::Compiler(e) => e,
+        Failure::Unsupported(reason) => format!(
+            "parse: {}",
+            match reason.as_str() {
+                "unclosed brace" => "unclosed {",
+                "unclosed angle" => "unclosed ⟨",
+                "unclosed quote" => "unclosed '",
+                _ => &reason,
+            }
+        ),
+    })?;
+    crate::rt::parse_scanned(src, it, &output).map_err(|e| format!("parse: {e}"))
+}
+
+fn lower_graph(dir: Option<&Path>, tape: VecDeque<String>) -> Result<VecDeque<String>, Failure> {
+    let graph = run_stage(dir, BLOCKS, tape)?;
     let mut nodes: VecDeque<_> = graph
         .lines()
         .map(str::trim)
@@ -188,7 +292,7 @@ fn lower_graph(tape: VecDeque<String>) -> Result<VecDeque<String>, Failure> {
         .filter(|&i| i < nodes.len())
         .ok_or_else(|| Failure::Compiler("invalid block result".into()))?;
     nodes.push_front(format!("{} {root}", nodes.len()));
-    let output = run_stage(include_str!("lower.s"), nodes)?;
+    let output = run_stage(dir, LOWER, nodes)?;
     let rows: VecDeque<_> = output
         .lines()
         .map(str::trim)
@@ -216,9 +320,9 @@ impl Kernels {
         let compile = || {
             let tape = Tape::build(fun, funs, captures, output)
                 .map_err(|e| Failure::Unsupported(e.into()))?;
-            let mut rows = lower_graph(tape)?;
+            let mut rows = lower_graph(self.stages.as_deref(), tape)?;
             rows.push_front(format!("{name} {} {}", captures.len(), rows.len() - 1));
-            run_stage(include_str!("llvm.s"), rows)
+            run_stage(self.stages.as_deref(), WRITER, rows)
         };
         match compile() {
             Ok(ir) => {

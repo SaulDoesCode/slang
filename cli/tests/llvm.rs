@@ -95,6 +95,8 @@ fn only_independent_repetitions_are_batched() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for (file, batch) in [
         ("tools/parity/lanes.s", true),
+        ("tools/parity/invariant.s", true),
+        ("tools/parity/counter.s", false),
         ("tools/parity/dependent.s", false),
         ("tools/parity/observed.s", false),
         ("tools/parity/alias.s", false),
@@ -103,4 +105,21 @@ fn only_independent_repetitions_are_batched() {
         let host = s3_core::bend::build_rs(&src, file, None).unwrap();
         assert_eq!(host.contains("map_rounds(v"), batch, "{file}");
     }
+}
+
+#[test]
+fn missing_stage_never_silently_uses_the_interpreter() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("empty-compiler-stages");
+    fs::create_dir_all(&dir).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_s3"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .args(["llvm", "--stages"])
+        .arg(&dir)
+        .args(["tools/parity/lanes.s", "-o"])
+        .arg(dir.join("missing.ll"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing compiled stage"));
+    assert!(!dir.join("missing.ll").exists());
 }

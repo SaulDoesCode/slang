@@ -1689,7 +1689,7 @@ impl<'a> EmitRs<'a> {
 
     /// Prove the whole loop consists of an invariant bound, a unit increment
     /// and one independent map feeding the same column on the tail edge.
-    /// Called only for short, pure, arithmetic kernels. Reject all captures,
+    /// Called only for short, pure, arithmetic kernels. Reject varying captures,
     /// observations between rounds and changes to other loop parameters.
     fn round_batch(&self, site: &Stmt) -> Option<String> {
         use Ex::{App, Num, Var};
@@ -1708,13 +1708,23 @@ impl<'a> EmitRs<'a> {
         let [Stmt::Let(next, _, App(P::Add, inc)),
              Stmt::Map { xs: Var(column), args: captures, outs, .. },
              Stmt::Call { f, args, .. }] = t.stmts.as_slice() else { return None };
-        if !std::ptr::eq(site, &t.stmts[1]) || *f != self.cur || !captures.is_empty() || outs.len() != 1
+        if !std::ptr::eq(site, &t.stmts[1]) || *f != self.cur || outs.len() != 1
             || !matches!(inc.as_slice(), [Var(i), Num(1.0)] if i == counter)
             || self.vt(*limit) != Ty::F || self.vt(*counter) != Ty::F
             || [column, counter, limit].iter().any(|v| !fun.params.iter().any(|p| p.0 == **v))
             || column == counter || counter == limit || column == limit
             || args.len() != fun.params.len() {
             return None;
+        }
+        // The tail-edge check below proves these parameters pass through
+        // unchanged. The induction variable and updated list never qualify.
+        for capture in captures {
+            match capture {
+                Num(_) => {}
+                Var(v) if v != counter && v != column && self.vt(*v) == Ty::F
+                    && fun.params.iter().any(|p| p.0 == *v) => {}
+                _ => return None,
+            }
         }
         for ((v, _), arg) in fun.params.iter().zip(args) {
             let expected = if v == column { outs[0].0 } else if v == counter { *next } else { *v };
@@ -1774,10 +1784,10 @@ impl<'a> EmitRs<'a> {
     }
 
     pub fn program(self, main: &Block, title: &str) -> String {
-        self.program_with_llvm(main, title, false).0
+        self.program_with_llvm(main, title, None).0
     }
 
-    pub(super) fn program_with_llvm(mut self, main: &Block, title: &str, llvm: bool) -> (String, super::llvm::Kernels) {
+    pub(super) fn program_with_llvm(mut self, main: &Block, title: &str, llvm: Option<super::llvm::Kernels>) -> (String, super::llvm::Kernels) {
         self.analyse();
         fn maps_in(b: &Block, out: &mut Vec<usize>) {
             for s in &b.stmts {
@@ -1820,7 +1830,7 @@ impl<'a> EmitRs<'a> {
         // once more with every function's text known, for the kernels that use it
         let _ = (fns, mb);
         // Collect kernels only on the final pass, once liveness has settled.
-        self.llvm = llvm.then(Default::default);
+        self.llvm = llvm;
         let (fns, mb) = self.pass(main);
         let mut items: Vec<String> = Vec::new();
         for ks in self.keysets.iter() {

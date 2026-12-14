@@ -13,6 +13,18 @@ An output ending in `.ll` requests just the kernel module. This works with s3 al
 
 For a binary, install rustc and a clang that accepts opaque pointers. When clang is absent, the CLI tries Python 3 with llvmlite (tested with 0.50.0 and LLVM 22 on Linux x86-64). Override the executables with `S3_RUSTC`, `S3_CLANG` and `S3_PYTHON`. Both object writers target the build CPU. Rebuild for a different CPU or after editing an input file. There is no automatic rebuild for this backend.
 
+## Run compiled s stages
+
+```sh
+target/release/s3 stages -o target/stages
+target/release/s3 llvm --stages target/stages tools/parity/invariant.s -o target/invariant
+target/invariant 17 9 0.5 -2
+```
+
+The first command uses the native backend and rustc to compile four embedded s programs into a directory. Use a trusted directory and rebuild it after changing the compiler. The second command executes those files as child processes during compilation. Put `--stages DIR` before the source path. The resulting binary runs independently of the directory. Without this flag the compiler uses the Rust parser and interprets the three backend programs in process, avoiding subprocess startup.
+
+For a plain main file, [scan.s](../../core/src/bend/scan.s) reads a line of space-separated decimal Unicode scalar values. Each output row gives the start and exclusive end of a token in scalar positions. Rust checks the ranges and gaps, classifies words and decodes interpolation. Files with active bead marks and nested script bodies still use the Rust parser. The backend passes compiler-generated tapes through `blocks`, `lower` and `writer`. An unsupported map can still use Rust. Missing executables and process failures stop the build.
+
 ## Boundary between Rust and s
 
 The [Rust block encoder](../../core/src/bend/llvm.rs) works on the same optimised functions as the Rust writer. Once output liveness and numeric types settle, each pure numeric map with one live result can become a kernel. It accepts f64 arguments, exact bit-pattern constants, arithmetic, Euclidean remainder, ordered comparisons, boolean operations and selection. Both paths of a branch must be pure. Small helper calls, including fused lanes, can be inlined. There are no fast-math flags.
@@ -67,9 +79,9 @@ python3 tools/llvm/integration.py
 python3 tools/parity/compare.py --llvm --lanes 65535 65536 1000000 --rounds 32
 ```
 
-The [integration check](integration.py) checks all three s stages interpreted and compiled, verifies five block tapes, twelve expression graphs and nine rejections, exercises shared columns, captures, empty inputs, negative and zero divisors, signed zero via reciprocals, mixed backends and the full 48,000-sample triangle. The [parity harness](../parity/compare.py) checks all output values at eight sizes against the interpreter and hand-written Rust before timing. See [recovery notes](../../RECOVERY.md) for measurements.
+The [integration check](integration.py) checks the scanner and all three backend stages interpreted and compiled, verifies five block tapes, twelve expression graphs and nine rejections, exercises shared columns, captures, empty inputs, negative and zero divisors, signed zero via reciprocals, mixed backends and the full 48,000-sample triangle. The [parity harness](../parity/compare.py) checks all output values at eight sizes against the interpreter and hand-written Rust before timing. See [recovery notes](../../RECOVERY.md) for measurements.
 
-To compare against a previous compiler, supply `--reference path/to/old/s3` to the integration check. Use a release executable from `9b31471` for the Rust block walker, or `18b344a` for the Rust expression lowerer. The check compares nine complete LLVM modules byte for byte. The parity harness accepts the same option to include the previous native compiler in timing runs.
+To compare against a previous compiler, supply `--reference path/to/old/s3` to the integration check. Use `4dee1ca` for the embedded pipeline, `9b31471` for the Rust block walker, or `18b344a` for the Rust expression lowerer. The check compares nine complete LLVM modules byte for byte. The parity harness accepts the same option to include the previous native compiler in timing runs.
 
 ## Original standalone compiler
 

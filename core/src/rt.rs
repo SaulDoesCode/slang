@@ -548,6 +548,73 @@ pub fn parse(src: &str, it: &mut Interner) -> Result<Code, String> {
     parse_plain(src, it)
 }
 
+/// Decode plain tokens delimited by scan.s. Preserve the scalar offsets
+/// used by the debugger, including after non-ASCII literals.
+pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str) -> Result<Code, String> {
+    let cs: Vec<_> = src.chars().collect();
+    let mut ops = Vec::new();
+    let mut spans = Vec::new();
+    let mut cursor = 0;
+    for row in rows.lines().filter(|r| !r.trim().is_empty()) {
+        let mut fields = row.split_whitespace();
+        let mut index = || {
+            fields
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or("invalid scan index")
+        };
+        let start = index()?;
+        let end = index()?;
+        if fields.next().is_some()
+            || start < cursor
+            || end <= start
+            || end > cs.len()
+            || !cs[cursor..start].iter().copied().all(is_ws)
+            || is_ws(cs[start])
+        {
+            return Err("invalid scan span".into());
+        }
+        let token = &cs[start..end];
+        let op = if token[0] == '⟨' {
+            let close = token.iter().position(|&c| c == '⟩').ok_or("unclosed ⟨")?;
+            classify_angle(
+                &token[1..close].iter().collect::<String>(),
+                &token[close + 1..].iter().collect::<String>(),
+                it,
+            )?
+        } else if let Some(i) = token.iter().position(|&c| c == '{' || c == '\'') {
+            let mut prefix: String = token[..i].iter().collect();
+            if token[i] == '{' {
+                let (parts, j) = brace(token, i, it)?;
+                if j != token.len() {
+                    return Err("invalid brace span".into());
+                }
+                lit_op(prefix, parts)
+            } else {
+                if token.len() < i + 2 || token.last() != Some(&'\'') {
+                    return Err("unclosed '".into());
+                }
+                prefix.extend(&token[i + 1..token.len() - 1]);
+                Op::Push(Val::of(prefix))
+            }
+        } else {
+            classify(&token.iter().collect::<String>(), it)
+        };
+        ops.push(op);
+        spans.push(start as u32);
+        cursor = end;
+    }
+    if !cs[cursor..].iter().copied().all(is_ws) {
+        return Err("truncated scan".into());
+    }
+    Ok(Code {
+        ops,
+        spans,
+        unit: NO_UNIT,
+        src: Rc::from(src),
+    })
+}
+
 /// Text without bead marks.
 pub fn parse_plain(src: &str, it: &mut Interner) -> Result<Code, String> {
     let cs: Vec<char> = src.chars().collect();

@@ -756,6 +756,14 @@ impl Pe {
 
     // ---------- code ----------
 
+    pub(super) fn scan_main(&mut self, dir: &std::path::Path, src: &str) -> Result<(), String> {
+        if !crate::lanes::has_marks(src) {
+            let code = super::llvm::scan_main(dir, src, &mut self.it)?;
+            self.units.insert(src.to_string(), Rc::new(code));
+        }
+        Ok(())
+    }
+
     pub fn code_of(&mut self, src: &str) -> R<Rc<Code>> {
         if let Some(u) = self.units.get(src) {
             return Ok(u.clone());
