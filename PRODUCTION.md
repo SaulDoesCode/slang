@@ -4,6 +4,8 @@
 
 The current 0.3 workspace has a working machine, compiler and Studio. [Recovery notes](RECOVERY.md) record what was reconstructed and measured. This document proposes release criteria. Passing the local checks below covers only part of them.
 
+See the [feature and optimization roadmap](ROADMAP.md) for implementation order and the proposed game that exercises these release gates.
+
 ## First three changes after numeric interpolation
 
 1. **Backend selection is now observable.** [Backend reports and strict builds](BACKENDS.md) expose emitted map positions, kernel counts, fusion counts, dependencies and reasons for fallback. [CLI tests](cli/tests/report.rs) cover successful compilation, mixed output, embedded execution, strict rejection and automatic rebuilds. The [data](tools/check_data.py) and [LLVM](tools/llvm/integration.py) checks now assert backend decisions directly.

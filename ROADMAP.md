@@ -1,0 +1,59 @@
+# Building s³ as a language for play
+
+**Proposed direction from 0.3.** Make it possible to write a small game in right-aligned s, inspect how it compiles, reopen it as a world, and replay a saved session on another machine. Use the same program to expose missing language features and to measure the cost of abstractions. Keep the command-line language independently releasable.
+
+[Recovery](RECOVERY.md) records working code and measurements. [Production](PRODUCTION.md) defines release gates. This plan orders future work. The project name, workloads and targets below are proposals.
+
+## The next three changes
+
+1. **Measure changing choices inside a running program.** Extend [the selector benchmark](tools/parity/choices.py). Today it picks one arm for an entire process. Feed the same recorded sequence to s and hand-written Rust, switching once per map. Use that trace as the first input format for replay.
+2. **Build a headless game in s.** Start with movement, one collision, a score, a short input log and a state comparison. Run this before spending another round tuning the general compiler. It supplies a real workload for control words, nested scripts, named state and list reuse.
+3. **Save, interrupt and resume.** Add a versioned JSON snapshot using [the current store](DATA.md). Restore into a fresh process, compare every subsequent tick and demonstrate recovery from an interrupted save. Use the same state for the first network exchange.
+
+Alongside the first change, rehearse restoring a full Git bundle and separate project assets into an empty directory. Record the source revision, required toolchain and checksums. Verify a build and replay there. Keep a second copy independent of GitHub. A recovery drill should have its own result even when hardware or hosted CI is unavailable.
+
+## One playable project, successive capabilities
+
+**Echo Court** is a proposed one-screen paddle game. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
+
+| Order | Feature and optimization | Evidence to keep |
+| --- | --- | --- |
+| 1. Simulation | Fixed 60 Hz ticks, integer positions, timestamped controls, collision and ordered events. Keep the simulation independent of presentation. | Replay 600 ticks with a fixed seed. Compare state and event order at every tick across the machine, compiled Rust and strict native. Include a missed frame and simultaneous contacts. |
+| 2. Persistence | Store tick, input cursor, random state, score, positions, velocities and pending events atomically. Define which state is derived. | Resume at tick 300. Compare the rest of the run with uninterrupted play. Inject failed writes and stale saves. Preserve the last complete slot and test a schema migration. |
+| 3. Audio | Turn collision events into sample offsets. Add offline PCM/WAV output, oscillators, envelopes, mixing and filtering before device playback. Reuse buffers and retain phase across blocks. | At 48 kHz, each tick spans 800 samples. Compare the same event sequence in 64-, 127- and 512-sample blocks. Check clipping, silence and tails. Record device underruns separately. |
+| 4. Graphics | Render the ripple with CPU lanes. Fuse coordinate generation and color writes where ownership permits. Port one pure numeric kernel to WGSL using the [WebGPU design](WEB.md). | Compare selected frames at odd and even resolutions. Keep an exact CPU path. Track transfer bytes, compilation and frame times. Test device loss and differences near f32 branch boundaries. |
+| 5. Two peers | Exchange a versioned snapshot over framed TCP, then tick-numbered input over UDP. Bound queued input and define late, duplicate and missing packet handling. | Two loopback peers converge after a recorded loss and reorder sequence. Test partial frames and reconnect. Replay the received inputs offline to reproduce a divergence. |
+| 6. Studio | Show the same project as [world text and spatial elements](WORLDS.md). Inspect a lane, a decision and the event that produced a frame. Reload edits at tick boundaries. | Edit a script, undo it, save, reopen and export. The exported project reproduces the replay outside the checkout. Failed edits preserve the last running version. |
+
+Audio, graphics and peer work can proceed independently once the event and snapshot formats settle. Keep the original FlatsDB format an open recovery question. Add range scans, indexes or a journal only after measuring save sizes, update frequency and reopen latency. Require original files and expected reads before claiming compatibility.
+
+## Language features that earn their place
+
+| Need | First implementation | Constraint |
+| --- | --- | --- |
+| Understand an unfamiliar line | A check-only command and editor view showing consumed values, results, effects and source locations through nested expansion | Describe whole-line and suffix consumption separately. Show uncertainty when an overload or dynamic script prevents a proof. |
+| Organize a growing project | Explicit exports, a local module graph and reproducible dependency resolution | Test name generations, cycles, moves and incremental rebuilds. Preserve existing single-file programs. |
+| Express decisions and state | Use [protected control and explicit accessors](CONTROL.md) for collision cases and validated settings. Prototype record-like access through libraries first. | Select one arm, preserve unrelated line values as specified and keep raw name access direct. Never fold away an observable setter effect. |
+| Inspect alternate behavior | Use [mixtures](MIXTURE.md) to compare two collision responses or waveforms from the same input snapshot. Show the selected result and discrepancy in Studio. | A reading cannot mutate the source state. Keep external effects outside speculative evaluation. Preserve distinct bodies even if their current answers agree. |
+| Process continuous data | Prototype block operations on existing lists, then compare packed sample, byte and pixel storage | Specify bounds, conversions, lifetimes and alias behavior before exposing views. Keep a reference implementation in s for each optimized operation. |
+
+Prefer library definitions while semantics are changing. Reserve a new word only when a fixture demonstrates a missing guarantee or an operation that cannot be expressed efficiently with current words.
+
+## Optimization decisions
+
+**First experiment.** Use lengths 0, 1, 7, 8, 31, 64, 1,024 and 4,096. Exercise one fixed arm, alternating arms, equal coverage, a 95% hot arm and bursts with a changing favorite. Rotate which arm is hot. Use equal-cost arithmetic first, then the game trace. Record the seed, selected arm counts, compiler revision, CPU and backend reports. Verify the sequence actually reaches the measured map and compare complete outputs before timing.
+
+Measure cold builds and warm execution separately. Interleave runs, report median and p95, and retain optimized IR, disassembly, kernel text, full executable size, allocations and copies. Compare direct Rust, shared parameters, separate loops and the generic map on identical data. Treat unavailable strategies as exclusions. Keep the [current budget](tools/llvm/README.md#multiple-fixed-choices) until repeatable results on a second CPU justify changing it.
+
+| Finding | Candidate change | Reject the change if |
+| --- | --- | --- |
+| Stable nested scripts still parse or dispatch per element | Fold known bodies, specialize finite sequences at the call site and reuse the chosen body for a block. Explore bounded runtime caching for unknown text only if traces justify it. | Rebinding, changed captures or overloads reuse stale code, a skipped error fires, or cache growth is unbounded. |
+| Repeated maps allocate or copy | Use last-use analysis, copy-on-write and reusable scratch buffers. Fuse adjacent pure passes. | A live alias changes, a reference outlives its owner or error and effect order changes. |
+| Small maps lose time to scheduling | Measure scalar, SIMD and worker crossover points by workload. Reuse workers for large independent blocks. | Uneven tails, cancellation or joins become nondeterministic, or short audio blocks miss deadlines. |
+| One arm dominates and full duplication is expensive | Compare a guarded fast path plus a shared fallback with the existing all-or-nothing plan. Keep profiles optional and versioned. | A stale profile changes results, fallback violates a strict build, or cold-arm latency and binary growth outweigh the measured benefit. |
+
+## Self-hosting and release order
+
+Start a parallel compiler track with a versioned, inspectable typed IR including source spans, effects, ownership and specialization reasons. Use it for Studio diagnostics and cross-stage comparisons. Extend the existing s [scanner](core/src/bend/scan.s), [block traversal](core/src/bend/blocks.s), [lowering](core/src/bend/lower.s) and [LLVM writer](core/src/bend/llvm.s). Move parsing, resolution, typing and partial evaluation one stage at a time. Keep Rust as the bootstrap and independent reference until successive self-built compilers agree on normalized IR, rejected programs and application behavior. Track runtime and linker dependencies separately.
+
+Ship a CPU preview after reproducible build, restore, diagnostics and semantic checks. Promote durable applications after save and peer recovery pass. Promote creative tools only for tested devices and export paths. For each change, retain a runnable example, a failure case and a [backend report](BACKENDS.md) where applicable. Record performance claims with their workload and limitations in [Recovery](RECOVERY.md).
