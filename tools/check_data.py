@@ -1,4 +1,5 @@
 """Check the data words across the machine and both Rust build paths."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,8 +13,8 @@ JSON = ROOT / "core" / "tests" / "cases" / "json.s"
 
 def invoke(folder, *cmd, stdin=b""):
     child = subprocess.run(cmd, cwd=folder, input=stdin, capture_output=True, timeout=180)
-    if child.returncode or b"built with the machine" in child.stderr:
-        raise SystemExit(f"{cmd} failed or fell back\n{child.stderr.decode()}")
+    if child.returncode:
+        raise SystemExit(f"{cmd} failed\n{child.stderr.decode()}")
     return child.stdout
 
 
@@ -27,7 +28,13 @@ def check(src, expected, stdin=b""):
                 command = [S3, mode, program]
             else:
                 binary = folder / ("demo" + EXT)
-                invoke(folder, S3, mode, program, "-o", binary)
+                if mode == "native":
+                    report = json.loads(invoke(folder, S3, mode, "--strict", "--report", program, "-o", binary))
+                    if (report["schema"] != "s3.backend.v1" or report["mode"] != "native"
+                            or not report["accepted"] or "embedded_data" not in report["dependencies"]):
+                        raise SystemExit(f"Expected native data operations: {report}")
+                else:
+                    invoke(folder, S3, mode, program, "-o", binary)
                 if list(folder.glob("*.s3db*")):
                     raise SystemExit("Compilation touched a store")
                 command = [binary]

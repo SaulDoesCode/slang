@@ -13,6 +13,8 @@ An output ending in `.ll` requests just the kernel module. This works with s3 al
 
 For a binary, install rustc and a clang that accepts opaque pointers. When clang is absent, the CLI tries Python 3 with llvmlite (tested with 0.50.0 and LLVM 22 on Linux x86-64). Override the executables with `S3_RUSTC`, `S3_CLANG` and `S3_PYTHON`. Both object writers target the build CPU. Rebuild for a different CPU or after editing an input file. There is no automatic rebuild for this backend.
 
+Use [`--report` and `--strict`](../../BACKENDS.md) to inspect backend selection and require every emitted map to use LLVM. With `--strict`, a program with no eligible kernels also fails. Both switches work with `--stages`.
+
 ## Run compiled s stages
 
 ```sh

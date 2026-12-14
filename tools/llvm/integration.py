@@ -1,5 +1,6 @@
 """Exercise the linked executable, including copy-on-write and mixed backends."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -16,19 +17,37 @@ def run(*args, stdin=b"", trace=False):
     if trace:
         env["S_FORKS"] = "1"
     result = subprocess.run(args, cwd=ROOT, env=env, input=stdin, capture_output=True, timeout=180)
-    if result.returncode or b"built with the machine" in result.stderr:
-        raise SystemExit(f"{args} failed or used the machine\n{result.stderr.decode()}")
+    if result.returncode:
+        raise SystemExit(f"{args} failed\n{result.stderr.decode()}")
     return result
 
 
-def compare(source, cases, markers, *, single_map=False, rust_fallback=False):
+def build_report(backend, source, output, mode):
+    stages = ["--stages", STAGES] if backend == "llvm" else []
+    strict = ["--strict"] if backend == mode else []
+    result = run(S3, backend, "--report", *stages, *strict, source, "-o", output)
+    report = json.loads(result.stdout)
+    if (report["schema"] != "s3.backend.v1" or not report["accepted"]
+            or report["requested"] != backend or report["mode"] != mode
+            or report["strict"] != bool(strict)):
+        raise SystemExit(f"Unexpected backend for {source}: {report}")
+    for key, kind in [("llvm_kernels", "llvm"), ("rust_kernels", "rust_kernel"), ("rust_maps", "rust_map")]:
+        if report[key] != sum(site["backend"] == kind for site in report["maps"]):
+            raise SystemExit(f"Inconsistent map counts for {source}: {report}")
+    return report
+
+
+def compare(source, cases, markers, *, single_map=False, mode="llvm"):
     host = OUT / (Path(source).stem + EXT)
     native = OUT / (Path(source).stem + "-native" + EXT)
-    run(S3, "native", source, "-o", native)
-    build = run(S3, "llvm", "--stages", STAGES, source, "-o", host)
-    # Generic Rust maps use par_chunks without a kernel trace.
-    if rust_fallback and b"0 LLVM kernels, 1 Rust maps" not in build.stderr:
-        raise SystemExit(f"Expected one unsplit Rust map for {source}: {build.stderr!r}")
+    build_report("native", source, native, "native")
+    expected = "native" if mode == "generic" else mode
+    report = build_report("llvm", source, host, expected)
+    if mode == "generic" and (len(report["maps"]) != 1 or report["rust_maps"] != 1
+                              or not report["maps"][0]["fallback"]):
+        raise SystemExit(f"Expected one unsplit Rust map for {source}: {report}")
+    if mode == "native" and report["maps"]:
+        raise SystemExit(f"Expected scalar code for {source}: {report}")
     for case in cases:
         args = [str(x) for x in case]
         expected = run(S3, "run", source, *args).stdout
@@ -286,12 +305,12 @@ def check(reference):
             [b"LLVM kernel", b"copy"])
     # Reciprocal distinguishes -0.0 from +0.0 even when both print as 0.
     compare("tools/llvm/edge.s", [(13, -2), (17, 0), (1025, 1.25)], [b"LLVM kernel"])
-    compare("tools/llvm/mixed.s", [(1,), (4097,)], [b"LLVM kernel", b"native kernel"])
+    compare("tools/llvm/mixed.s", [(1,), (4097,)], [b"LLVM kernel", b"native kernel"], mode="mixed")
     compare("tools/llvm/fused.s", [(257,)], [b"LLVM kernel"])
     compare("tools/parity/invariant.s", [(17, 9, 0.5, -2), (65, 3, 2, 1)], [b"LLVM kernel"])
-    compare("tools/llvm/predict.s", [(7,), (7, "scale"), (-7,), (-7, "scale")], [])
+    compare("tools/llvm/predict.s", [(7,), (7, "scale"), (-7,), (-7, "scale")], [], mode="native")
     compare("tools/llvm/predict-map.s", [(), ("scale",)], [b"LLVM kernel"])
-    compare("tools/llvm/shared-prefix.s", [(7,), (-2, "scale"), (0.25,)], [])
+    compare("tools/llvm/shared-prefix.s", [(7,), (-2, "scale"), (0.25,)], [], mode="native")
     for name in ["named-map", "lane-choice"]:
         compare(f"tools/llvm/{name}.s", [(), ("scale",)], [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/lane-local.s", [()], [b"LLVM kernel"], single_map=True)
@@ -304,7 +323,7 @@ def check(reference):
         raise SystemExit("Two fixed choices differ from named kernels")
     limit_cases = [(a, b, *flags) for a in (1, -1) for b in (1, -1)
                    for flags in [(), ("scale",)]]
-    compare("tools/llvm/lane-limit.s", limit_cases, [], rust_fallback=True)
+    compare("tools/llvm/lane-limit.s", limit_cases, [], mode="generic")
     compare("tools/llvm/lane-alias.s", limit_cases, [b"LLVM kernel"], single_map=True)
     if (OUT / "lane-alias.ll").read_bytes() != (OUT / "named-pair.ll").read_bytes():
         raise SystemExit("Equivalent script paths differ from named kernels")
@@ -322,7 +341,7 @@ def check(reference):
     compare("tools/llvm/lane-words.s", limit_cases, [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/lane-word-many.s", [*word_cases, ("change", "more")],
             [b"LLVM kernel"], single_map=True)
-    compare("tools/llvm/lane-word-text.s", word_cases, [], rust_fallback=True)
+    compare("tools/llvm/lane-word-text.s", word_cases, [], mode="generic")
     for word, reference_name in [("lane-word", "named-param"), ("lane-words", "lane-affine")]:
         if (OUT / (word + ".ll")).read_bytes() != (OUT / (reference_name + ".ll")).read_bytes():
             raise SystemExit(f"{word} differs from {reference_name}")

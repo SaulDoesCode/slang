@@ -199,7 +199,11 @@ Eight combinations of gain, offset and final operator previously kept a generic 
 
 A [captured numeric word](tools/llvm/README.md#numeric-words-inside-a-script) now qualifies for the same host selection as a whole arithmetic script. Previously the Rust writer could emit numeric code while LLVM rejected the formatted text comparison. On Linux x86-64 with llvmlite 0.50.0 the gain fixture matched the direct numeric capture byte for byte (422 bytes of IR, 187 bytes of object text). The two-word fixture matched the whole-script affine version (1,010 bytes of IR, 654 bytes of text). These comparisons exclude the host. The three-way example still uses two kernels and the mixed `05` fixture keeps the original Rust map.
 
-Next, add [execution reports and strict backend selection](PRODUCTION.md#first-three-changes-after-numeric-interpolation) so a fallback cannot silently invalidate parity measurements. Then use those reports to evaluate sharing a single numeric kernel across three or more gains.
+### Checking backend selection
+
+[Backend reports](BACKENDS.md) expose the compiler's final map choices after liveness, specialization and fusion. The strict option prevents native builds from silently embedding the machine and LLVM builds from leaving maps in Rust. The data and linked LLVM tests read the JSON report. Runtime traces still check dispatch counts, copies and repeated rounds.
+
+Next, [automate the release baseline](PRODUCTION.md#first-three-changes-after-numeric-interpolation) on a clean Linux runner, preserving reports and failures for each proposed change. The next compiler experiment is sharing a single numeric kernel across three or more gains. Check the JSON counts and the runtime trace independently.
 
 ## Original rebuild order
 

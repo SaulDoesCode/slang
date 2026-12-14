@@ -13,9 +13,9 @@ out = root / "target" / "triangle"
 out.mkdir(parents=True, exist_ok=True)
 binary = out / ("tone" + ext)
 machine = subprocess.check_output([s3, "run", source], cwd=root)
-build = subprocess.run([s3, "native", source, "-o", binary], cwd=root,
+build = subprocess.run([s3, "native", "--strict", source, "-o", binary], cwd=root,
                        stderr=subprocess.PIPE, text=True)
-if build.returncode or "built with the machine" in build.stderr:
+if build.returncode:
     raise SystemExit(build.stderr)
 if subprocess.check_output([binary], cwd=root) != machine:
     raise SystemExit("Native samples differ from the machine")

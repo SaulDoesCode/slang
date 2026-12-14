@@ -2,7 +2,7 @@
 
 s is a right-aligned postfix language. Its one idea is the lane: a line of s splits into lanes, each lane runs the same words on its own line and its own copy of the names, and the lanes come back together at a join, filed by index. This repository is the s machine (Rust, and JavaScript for the page), its compiler to Rust, its standard library, the editors that draw lanes, and the places lanes are used.
 
-[Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md) · [Production roadmap and release checks](PRODUCTION.md)
+[Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md) · [Production roadmap and release checks](PRODUCTION.md) · [Backend reports and strict builds](BACKENDS.md)
 
 [JSON, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 

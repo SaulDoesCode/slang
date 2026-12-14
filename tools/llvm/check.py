@@ -19,7 +19,7 @@ MAP = ct.CFUNCTYPE(None, ct.POINTER(ct.c_double), ct.c_uint64)
 
 def run(*cmd, stdin=""):
     result = subprocess.run(cmd, cwd=ROOT, input=stdin.encode(), capture_output=True, timeout=180)
-    if result.returncode or b"built with the machine" in result.stderr:
+    if result.returncode:
         raise SystemExit(f"{cmd} failed or fell back\n{result.stderr.decode()}\n{result.stdout[:256]!r}")
     return result.stdout
 
@@ -52,8 +52,8 @@ def check():
     llvm.initialize_native_asmprinter()
     OUT.mkdir(parents=True, exist_ok=True)
     emitter, native, hand = (OUT / (stem + EXT) for stem in ("emit", "native", "hand"))
-    run(S3, "native", EMIT, "-o", emitter)
-    run(S3, "native", LOOP, "-o", native)
+    run(S3, "native", "--strict", EMIT, "-o", emitter)
+    run(S3, "native", "--strict", LOOP, "-o", native)
     run("rustc", "--edition=2021", "-O", "-Ctarget-cpu=native", ROOT / "tools/parity/hand.rs", "-o", hand)
     for body in ("2 ^ =~", "2 *", "bad * =~", "1.5 + =~", "2 + nope"):
         for cmd in ([S3, "run", EMIT], [emitter]):

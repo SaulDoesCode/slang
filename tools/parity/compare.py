@@ -23,10 +23,9 @@ def run(*cmd):
 def build(llvm, reference):
     OUT.mkdir(parents=True, exist_ok=True)
     generated = OUT / "native.rs"
-    emit = subprocess.run([S3, "native", SOURCE, "-o", generated], cwd=ROOT,
-                          stderr=subprocess.PIPE, text=True, check=True)
-    if "built with the machine" in emit.stderr or "fn kb_" not in generated.read_text(encoding="utf8"):
-        raise SystemExit("Expected a native SIMD kernel. " + emit.stderr)
+    report = json.loads(run(S3, "native", "--strict", "--report", SOURCE, "-o", generated))
+    if report["mode"] != "native" or not report["rust_kernels"]:
+        raise SystemExit(f"Expected a native numeric kernel: {report}")
     for source in (generated, HERE / "hand.rs"):
         run("rustc", source, *FLAGS, "--emit=link,asm,llvm-ir", "--out-dir", OUT)
     bins = {name: OUT / (name + EXT) for name in ("native", "hand")}
@@ -39,7 +38,7 @@ def build(llvm, reference):
         run("rustc", old, *FLAGS, "--emit=link,asm,llvm-ir", "--out-dir", OUT)
     if llvm:
         bins["llvm"] = OUT / ("hybrid" + EXT)
-        run(S3, "llvm", SOURCE, "-o", bins["llvm"], "--keep")
+        run(S3, "llvm", "--strict", SOURCE, "-o", bins["llvm"], "--keep")
         trace = subprocess.run([bins["llvm"], "17", "3", "sample"], cwd=ROOT, check=True,
                                env={**os.environ, "S_FORKS": "1"}, capture_output=True)
         if trace.stderr.count(b"LLVM kernel") != 3 or trace.stderr.count(b"in-place") != 3:
@@ -50,7 +49,7 @@ def build(llvm, reference):
 def ownership_checks(native):
     alias = OUT / ("alias" + EXT)
     source = HERE / "alias.s"
-    run(S3, "native", source, "-o", alias)
+    run(S3, "native", "--strict", source, "-o", alias)
     env = {**os.environ, "S_FORKS": "1"}
     for n in (17, 65536, 2**21 + 3):
         # Exercise a partial final chunk and two workers on multicore hosts.
@@ -99,7 +98,7 @@ def round_checks(bins):
     # different signs and magnitudes without freezing either at compile time.
     captured = OUT / ("invariant" + EXT)
     src = HERE / "invariant.s"
-    run(S3, "native", src, "-o", captured)
+    run(S3, "native", "--strict", src, "-o", captured)
     for args in [("17", "9", "0.5", "-2"), ("31", "9", "-2", "1")]:
         trace = subprocess.run([captured, *args], cwd=ROOT, capture_output=True, env=env, check=True)
         if trace.stdout != run(S3, "run", src, *args) or trace.stderr.count(b"9 round(s)") != 1:
@@ -114,7 +113,7 @@ def round_checks(bins):
     for name in ("counter", "dependent", "observed"):
         source = HERE / (name + ".s")
         binary = OUT / (name + EXT)
-        run(S3, "native", source, "-o", binary)
+        run(S3, "native", "--strict", source, "-o", binary)
         args = ("23", "9")
         trace = subprocess.run([binary, *args], cwd=ROOT, capture_output=True, env=env, check=True)
         if trace.stdout != run(S3, "run", source, *args) or b"9 round(s)" in trace.stderr:
