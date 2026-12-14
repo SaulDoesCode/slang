@@ -97,6 +97,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `core` — drop dup swap over rot nip tuck clear depth · add sub mul div mod pow neg inc dec abs min max · lt gt le ge eq ne same differ not yes no · call if when unless test and or dip keep bi · times while until
 - `line` — the line as an array: gather spill show count · map filter fold foldr scan · rev sum product most least iota til take skip sort
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
+- [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
 - `check` — expect expectn assert checked: each check prints ok, or what it got against what it wanted, beside its line in the room
 - `sh` — pipelines over text lines: cat sh grep grepv sed head tail wc uniq nl shout put >file >>file
