@@ -43,6 +43,22 @@ When `~` consumes a finite selection, the partial evaluator follows each distinc
 
 For unrestricted source, `s3 native` can fall back to the machine. The machine keeps up to eight reference-counted eval targets per runtime. It tries the previous body's last successor first, checks source identity or exact content, then uses normal resolution on a miss. Every hit enters a fresh frame with live bindings. This runtime cache reuses a compiled chunk when available or a decoded unit otherwise. It does not generate new machine code at runtime. The LLVM command still requires a representable native host.
 
+## Choices inside a lane
+
+The [native optimisation pass](../../core/src/bend/choices.rs) shares matching numeric or boolean assignments at the start of two alternatives. It follows renamed intermediate values and compares floating-point constants by their bits. It stops at the first difference, effect or control transfer. In [shared-prefix.s](shared-prefix.s) the generated host computes `x * 3 + 5` once before choosing the final operation.
+
+[The lane example](lane-choice.s) constructs an arithmetic script inside the map. Its operator is fixed for the entire list. A single text comparison against a captured variable can select between two straight-line numeric kernels when the map has one live result and both paths yield normally. If the host chose between two literals it can reuse the original condition. Otherwise it compares the operator once per map. [Other captured numbers](lane-capture.s) remain kernel arguments. [An element-dependent choice](lane-local.s) stays in the loop.
+
+```sh
+for name in named-map lane-choice lane-local; do
+  target/release/s3 llvm tools/llvm/$name.s -o target/$name.ll
+done
+cmp target/named-map.ll target/lane-choice.ll
+grep 'select i1' target/lane-local.ll
+```
+
+The integration check compares the first two modules with the predicted whole-map example, runs both choices and checks dispatch counts with `S_FORKS=1`.
+
 ## Boundary between Rust and s
 
 The [Rust block encoder](../../core/src/bend/llvm.rs) works on the same optimised functions as the Rust writer. Once output liveness and numeric types settle, each pure numeric map with one live result can become a kernel. It accepts f64 arguments, exact bit-pattern constants, arithmetic, Euclidean remainder, ordered comparisons, boolean operations and selection. Both paths of a branch must be pure. Small helper calls, including fused lanes, can be inlined. There are no fast-math flags.

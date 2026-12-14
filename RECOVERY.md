@@ -175,7 +175,11 @@ The opt-in s scanner now runs on demand for plain nested bodies. The compiler sh
 
 The predicted map produced byte-identical LLVM to [two named functions](tools/llvm/named-map.s). To isolate runtime target reuse, run `python3 tools/parity/eval.py --reference target/before-nested` with a release binary from `d970348`. The test alternates two bodies 20,000 times, including process startup, over eight interleaved runs per binary. Median time fell from 13.54 to 10.29 ms for short bodies on this host. With 8,192 spaces added to each body it fell from 352.84 to 13.52 ms. The padded case deliberately stresses text lookup. Short-run timings overlapped and neither result estimates general application performance.
 
-Next, share common prefixes of predicted paths and move invariant decisions outside loops when a script is selected inside a lane. Keep per-lane choices local if they depend on the element. Compare the generated IR and dispatches against equivalent named functions.
+### Shared prefixes and choices inside a lane
+
+The native and LLVM backends now [share arithmetic and lift fixed choices](tools/llvm/README.md#choices-inside-a-lane). On the x86-64 test host the lane-choice and named-map examples emitted byte-identical LLVM modules and kernel object files using the repository's llvmlite writer. The comparison covers kernels only. The element-dependent example retained one vectorisable loop with a comparison and select. The numeric capture example matched the interpreter on lists of 0, 1, 19 and 2,049 elements.
+
+Next, extend the proof to multiple fixed selectors with a limit on generated kernels. Check code size and dispatch counts against named functions before expanding the limit.
 
 ## Original rebuild order
 

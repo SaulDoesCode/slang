@@ -21,7 +21,7 @@ def run(*args, stdin=b"", trace=False):
     return result
 
 
-def compare(source, cases, markers):
+def compare(source, cases, markers, *, single_map=False):
     host = OUT / (Path(source).stem + EXT)
     native = OUT / (Path(source).stem + "-native" + EXT)
     run(S3, "native", source, "-o", native)
@@ -30,7 +30,12 @@ def compare(source, cases, markers):
         args = [str(x) for x in case]
         expected = run(S3, "run", source, *args).stdout
         linked = run(host, *args, trace=True)
-        if linked.stdout != expected or run(native, *args).stdout != expected:
+        rust = run(native, *args, trace=single_map)
+        if single_map:
+            for output in [linked, rust]:
+                if output.stderr.count(b"s-fork\t") != 1:
+                    raise SystemExit(f"Expected one dispatch for {source} {args}: {output.stderr!r}")
+        if linked.stdout != expected or rust.stdout != expected:
             raise SystemExit(f"Output mismatch for {source} {args}")
         for marker in markers:
             if marker not in linked.stderr:
@@ -84,10 +89,10 @@ def scan_checks():
 
 
 def nested_checks():
-    for name in ["named-map", "predict-map"]:
+    for name in ["named-map", "predict-map", "lane-choice"]:
         run(S3, "llvm", "--stages", STAGES, f"tools/llvm/{name}.s", "-o", OUT / f"{name}.ll")
-    if (OUT / "named-map.ll").read_bytes() != (OUT / "predict-map.ll").read_bytes():
-        raise SystemExit("Predicted arithmetic differs from named functions")
+        if (OUT / "named-map.ll").read_bytes() != (OUT / f"{name}.ll").read_bytes():
+            raise SystemExit(f"{name} arithmetic differs from named functions")
     # An invalid candidate has a diagnostic only when selected.
     src = OUT / "selected-error.s"
     src.write_text("{⟨é a⟩#} source` {{'bad} source`} bad$ argc~ 1 == bad.? //\n"
@@ -283,6 +288,12 @@ def check(reference):
     compare("tools/parity/invariant.s", [(17, 9, 0.5, -2), (65, 3, 2, 1)], [b"LLVM kernel"])
     compare("tools/llvm/predict.s", [(7,), (7, "scale"), (-7,), (-7, "scale")], [])
     compare("tools/llvm/predict-map.s", [(), ("scale",)], [b"LLVM kernel"])
+    compare("tools/llvm/shared-prefix.s", [(7,), (-2, "scale"), (0.25,)], [])
+    for name in ["named-map", "lane-choice"]:
+        compare(f"tools/llvm/{name}.s", [(), ("scale",)], [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-local.s", [()], [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-capture.s", [(0, 2), (1, 0.5, "add"), (19, -2), (2049, -3.5, "add")],
+            [b"LLVM kernel"], single_map=True)
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

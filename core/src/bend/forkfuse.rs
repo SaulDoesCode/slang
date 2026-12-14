@@ -125,7 +125,7 @@ fn effects(funs: &[Option<Fun>]) -> Vec<bool> {
 }
 
 /// Every expression of a block, its parts first, passed through f.
-fn block_ex(b: &mut Block, f: &mut dyn FnMut(&mut Ex)) {
+pub(super) fn block_ex(b: &mut Block, f: &mut dyn FnMut(&mut Ex)) {
     fn ex(e: &mut Ex, f: &mut dyn FnMut(&mut Ex)) {
         if let Ex::App(_, xs) = e {
             for x in xs.iter_mut() {

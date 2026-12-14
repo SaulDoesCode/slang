@@ -153,3 +153,44 @@ fn repeated_holes_share_a_choice_and_large_products_decline() {
     let unknown = "args 0 src [l] {~src~} ~";
     assert!(compile(unknown).unwrap_err().contains("finite set"));
 }
+
+#[test]
+fn captured_operator_selects_named_kernels_outside_the_lane() {
+    let src = include_str!("../../tools/llvm/lane-choice.s");
+    let named = include_str!("../../tools/llvm/named-map.s");
+    let (host, kernels) = s3_core::bend::build_llvm(src, "lane-choice.s").unwrap();
+    let (_, reference) = s3_core::bend::build_llvm(named, "named-map.s").unwrap();
+    assert_eq!(kernels.count, 2);
+    assert!(kernels.skipped.is_empty());
+    assert_eq!(kernels.ir, reference.ir);
+    let main = host.split("fn s_main(").nth(1).unwrap();
+    assert!(!main.contains("seq(") && !main.contains("lit!(\"*\")"));
+    let native = s3_core::bend::build_rs(src, "lane-choice.s", None).unwrap();
+    assert_eq!(native.matches("arithmetic_map(xs_,").count(), 2);
+}
+
+#[test]
+fn numeric_capture_survives_and_local_choices_remain_per_element() {
+    let src = include_str!("../../tools/llvm/lane-capture.s");
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-capture.s").unwrap();
+    assert_eq!(kernels.count, 2);
+    assert_eq!(kernels.ir.matches("double %a0)").count(), 2);
+    assert!(!kernels.ir.contains("select i1"));
+    let src = include_str!("../../tools/llvm/lane-local.s");
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-local.s").unwrap();
+    assert_eq!(kernels.count, 1);
+    assert!(kernels.ir.contains("fcmp oge") && kernels.ir.contains("select i1"));
+}
+
+#[test]
+fn predicted_bodies_share_dependent_arithmetic_before_the_branch() {
+    let src = include_str!("../../tools/llvm/shared-prefix.s");
+    let host = s3_core::bend::build_rs(src, "shared-prefix.s", None).unwrap();
+    let main = host.split("fn s_main(").nth(1).unwrap();
+    let (before, after) = main.split_once(": f64 = if ").unwrap();
+    for op in [" * (3.0f64)", " + (5.0f64)"] {
+        assert_eq!(before.matches(op).count(), 1);
+        assert!(!after.contains(op));
+    }
+    assert!(after.contains(" * (2.0f64)") && after.contains(" + (2.0f64)"));
+}
