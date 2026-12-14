@@ -227,3 +227,25 @@ For every new word, add an executable example and a failure case, update the com
 Relative to `e1f1022`, the [three-gain program](tools/llvm/lane-word-many.s) went from two kernels to one in strict native and linked LLVM output. On Linux x86-64 with llvmlite 0.50.0, LLVM IR fell from 847 to 422 bytes, the kernel object from 1,336 to 776 bytes and GNU size text from 435 to 187 bytes. Both the three- and four-gain kernel objects matched the direct numeric version byte for byte. These sizes exclude the host.
 
 A local microbenchmark isolated the generated selector using the previous formatting helpers and the new numeric tests, returning the selected gain in both cases. With rustc -O, alternating runs of 600,000 calls cycling through 3, 5 and 7 with black-box inputs and outputs gave median times of about 106 ns and 2 ns per selection across ten runs. Selection runs once per map. This excludes list preparation, kernel dispatch and loop execution. Median wall time for 50 interleaved CLI invocations per version emitting strict LLVM IR was 5.75 ms before and 5.21 ms after, including startup. The middle halves overlapped substantially, so compile-time improvement remains unproven.
+
+### Cost of expanding predicted scripts
+
+The [planner](core/src/bend/choices.rs) first shares compatible arithmetic and removes duplicate bodies. Compared with `cca3298`, it can now specialize five through eight distinct simple kernels under a [2 KiB estimated text budget](tools/llvm/README.md#multiple-fixed-choices). This is a code-size policy. Larger programs can still run faster when specialized.
+
+Calibration on Linux x86-64 used generated alternatives cycling through addition, subtraction and multiplication. The table compares the estimate against GNU size text for llvmlite 0.50.0 objects. The last two rows used an experimental compiler with the eight-kernel cap alone to measure the code that the final policy declines.
+
+| Distinct loops | Operations each | Estimated bytes | Observed bytes | Final plan |
+| ---: | ---: | ---: | ---: | --- |
+| 5 | 1 | 1,240 | 1,230 | Specialized |
+| 8 | 1 | 1,984 | 1,974 | Specialized |
+| 6 | 2 | 1,776 | 1,770 | Specialized |
+| 8 | 3 | 2,752 | 2,686 | Generic |
+| 8 | 6 | 3,904 | 3,450 | Generic |
+
+For eight one-operation choices, 50 rounds on 4,096 elements took median 53.4 ms with the prior generic native build and 2.7 ms with the experimental specialized build over eight interleaved runs including process startup. With 200 rounds on eight elements the medians were 3.3 and 2.7 ms. These are local samples for one selected arm. Startup, scheduling and competing builds affect wall time. The final compiler reproduced the 1,974-byte kernel measurement. Its complete native executable grew by 77,256 bytes relative to the previous build, including dispatch and CPU-specific versions.
+
+To compare against a local release binary from `cca3298`, use the [benchmark](tools/parity/choices.py) with llvmlite and GNU size available. It prints build times, executable sizes, LLVM text where available and median process times. It samples one result per process. The [multiway differential tests](PRODUCTION.md#replay-a-generated-program) check complete outputs separately.
+
+```sh
+python3 tools/parity/choices.py --reference /path/to/previous/s3
+```

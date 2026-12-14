@@ -67,14 +67,16 @@ The integration check compares the first two modules with the predicted whole-ma
 
 The planner follows at most 63 binary splits per map, independently of the partial evaluator's 64-combination limit. Each comparison must use captured text or the printed form of a captured number. Repeating the same test on a path reuses its known answer. Each completed path must be straight-line numeric or boolean work. The planner compares instructions, operand order, types and results, allowing local variable IDs to differ. Captured inputs retain their identities. After coefficient selection, remaining floating-point literals must match bit for bit, including signed zeros and NaN payloads.
 
-Only distinct bodies count toward the four-kernel limit. Identical alternatives collapse. If separate branches still reach the same body, the host computes a small numeric index once before the loop and dispatches to a single copy of that body. Exceeding either budget or encountering an unsupported path leaves the whole map intact. Planning finishes before any new function or variable IDs are allocated.
+Only distinct bodies count toward the expansion budget. Identical alternatives collapse. If separate branches still reach the same body, the host computes a small numeric index once before the loop and dispatches to a single copy of that body. Exceeding either budget or encountering an unsupported path leaves the whole map intact. Planning finishes before any new function or variable IDs are allocated.
+
+Up to four kernels retain the previous specialization rules. For five through eight, the planner estimates 200 bytes of loop code plus 48 bytes per addition, subtraction or multiplication across all distinct kernels. Numeric wrappers and reads are free in this estimate. Other operations, more than eight kernels or a total over 2,048 bytes keep the generic map. The estimate applies after coefficient sharing. It models LLVM kernel text on one x86-64 host and excludes host dispatch, native CPU variants and data. Actual object size can differ.
 
 | Example | Reason | LLVM kernels |
 | --- | --- | ---: |
 | [Alias](lane-alias.s) | Two scripts fold to 3, leaving two independent operator choices | 4 |
 | [Overlap](lane-overlap.s) | Either optional doubling alone gives the same loop | 3 |
 | [Repeated](lane-repeated.s) | One operator selected once and used three times | 2 |
-| [Independent](lane-limit.s) | Eight distinct bodies exceed the limit | 0 |
+| [Independent](lane-limit.s) | Eight three-operation bodies exceed the text budget | 0 |
 
 Compare the generated module with [four named functions](named-pair.s) and inspect the host object sizes using llvmlite and GNU size.
 
@@ -127,7 +129,7 @@ cmp target/lane-word-four.ll target/named-param.ll
 cmp target/lane-words.ll target/lane-affine.ll
 ```
 
-[Three whole scripts](lane-script-many.s) select a multiplier and an offset together, including two alternatives with the same offset. The planner walks consecutive tests of one capture only when each nested decision returns its outputs unchanged. It aligns the arithmetic and the returned values across all arms before committing new parameters. Equal ordered selections share an argument. A failed merge leaves the ordinary split planner available. The limits remain 63 splits, four added parameters and four kernels per map.
+[Three whole scripts](lane-script-many.s) select a multiplier and an offset together, including two alternatives with the same offset. The planner walks consecutive tests of one capture only when each nested decision returns its outputs unchanged. It aligns the arithmetic and the returned values across all arms before committing new parameters. Equal ordered selections share an argument. A failed merge leaves the ordinary split planner available. The planner allows 63 splits, four added parameters and up to eight kernels per map under the [expansion budget](#multiple-fixed-choices).
 
 ## Boundary between Rust and s
 

@@ -31,15 +31,18 @@ After a release build, run these commands from the repository root.
 ```sh
 python3 tools/differential.py --replay 73
 python3 tools/differential.py --seed 0 --seed 42
+python3 tools/differential.py --multiway 88
 ```
 
-Replay prints the source and runs all seven inputs for that seed. The default suite runs seeds 73, 1949 and 65537 plus saved regressions. Each generated program prints its results, the original list and the observable flag. The runner compares ordered stdout, exit status and complete stderr including source locations when supplied. The current nested parse error supplies text only. Agreement cannot rule out a mistake shared by all implementations.
+Replay prints the source and runs all seven inputs for that seed. The default suite includes seeds 73, 1949 and 65537, the multiway cases below and saved regressions. Each of the original programs prints its results, the original list and the observable flag. The runner compares ordered stdout, exit status and complete stderr including source locations when supplied. The current nested parse error supplies text only. Agreement cannot rule out a mistake shared by all implementations.
+
+Multiway replay prints a generated script and exercises every arm, a fallthrough, an empty list and a singleton. Seed 75 shares a loop across six alternatives. Seed 88 emits eight small kernels. Seed 83 keeps one generic map and verifies strict LLVM rejection. The suite checks native and LLVM reports and independently computes the ordered arithmetic and original list using Python integers. Results stay in the exact integer range of an s number. Multiway failures use the directory name `multiway-<seed>`.
 
 On an execution disagreement, look under `target/differential/<seed>/`. The runner keeps the original program, removes independent blocks and tries smaller list lengths while checking the first differing row and exit statuses. Both `original/` and `reduced/` contain `case.s` and `case.json` with arguments, backend and observations. Build failures and timeouts stop the check without reduction. The workflow collects saved cases even on failure.
 
 Use `python3 tools/differential.py --fixture target/differential/73/reduced` to rerun a trusted saved pair after a fix. Review the recorded machine result against the language semantics before copying the pair into `tools/regressions/<name>/` for permanent coverage. The saved source stays reproducible if the generator changes.
 
-**Next compiler experiment** — extend seeded comparisons to generated multiway selectors and measure where specializing larger combinations stops paying off.
+**Next compiler experiment** — measure hot and cold selector distributions and variable list sizes on a second CPU before tuning the [expansion budget](tools/llvm/README.md#multiple-fixed-choices). Include native host size separately from LLVM kernel size.
 
 ## Release sequence and acceptance criteria
 

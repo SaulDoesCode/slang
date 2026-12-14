@@ -1,6 +1,7 @@
 """Generate bounded Slang programs and compare five execution paths."""
 import argparse
 import json
+import operator
 from pathlib import Path
 import random
 import subprocess
@@ -11,6 +12,7 @@ S3 = ROOT / "target/release/s3"
 OUT = ROOT / "target/differential"
 BACKENDS = ("machine", "page", "native", "llvm", "rust")
 SEEDS = (73, 1949, 65537)
+MULTIWAY = (75, 88, 83)
 
 
 def generate(seed):
@@ -58,7 +60,47 @@ saved~ {level.get..} {0} guard >
     return blocks, cases + [["3", "alt", "bad"]]
 
 
-def build(name, source):
+def multiway(seed):
+    """Vary coefficients, operations, or both beyond the expansion budget."""
+    rng = random.Random(seed)
+    family = seed % 3
+    count = rng.randint((3, 5, 7)[family], 8)
+    depth = (2, 1, 3)[family]
+    ops = rng.sample("+-*", 3)
+    gains = [v * rng.choice((-1, 1)) for v in rng.sample(range(3, 19), count)]
+    # Prediction orders spellings lexically. Alternate adjacent operators in
+    # that order so the last two arms cannot share a coefficient by accident.
+    gains.sort(key=lambda n: f"{n} ")
+    arms = [[(gain, ops[(step + (i if family else 0)) % 3]) for step in range(depth)]
+            for i, gain in enumerate(gains)]
+    scripts = [" ".join(f"{n} {op} =~" for n, op in arm) for arm in arms]
+    blocks = ["args 0 count [l]\n{" + scripts[0] + "} action`\n"]
+    for i, script in enumerate(scripts[1:], 1):
+        blocks.append("{{" + script + "} action`} " + f"opt{i}$ argc~ {i+1} == opt{i}.? //\n")
+    blocks.append("""{n~ xs l} fill$ count~ fill &&&
+{{~action~} ~} apply$
+⟪xs…⟫ apply.. ⨝ ys into
+ys result l/ {~result~} >
+xs original l/ {~original~} >
+""")
+    width = rng.choice([7, 15, 31, 65, 101])
+    cases = [[str(width)] + ["alt"] * i for i in range(count + 1)]
+    cases += [["0"], ["1", "alt"]]
+    return blocks, cases, arms, (1, count, 0)[family]
+
+
+def verify_arithmetic(arms, args, result):
+    arm = arms[(len(args) - 1) % len(arms)]
+    values = list(range(int(args[0])))
+    expected = values
+    for n, op in arm:
+        apply = {"+": operator.add, "-": operator.sub, "*": operator.mul}[op]
+        expected = [apply(x, n) for x in expected]
+    if result["stdout"].split() != list(map(str, expected + values)):
+        raise SystemExit(f"Unexpected arithmetic for {args}, {arm}: {result}")
+
+
+def build(name, source, kernels=None):
     if name == "machine":
         return [S3, "run", source]
     if name == "page":
@@ -74,6 +116,10 @@ def build(name, source):
         if not (report["accepted"] and report["strict"] and report["mode"] == name
                 and (name != "llvm" or report["llvm_kernels"] > 0)):
             raise RuntimeError(f"Unexpected backend: {report}")
+        if kernels is not None:
+            key = "llvm_kernels" if name == "llvm" else "rust_kernels"
+            if report[key] != kernels or report["rust_maps"] != int(kernels == 0):
+                raise SystemExit(f"Expected {kernels} kernels for {source}: {report}")
     return [binary]
 
 
@@ -102,9 +148,11 @@ def signature(left, right):
     return left["status"], right["status"], diff
 
 
-def shrink(blocks, args, reproduces):
+def shrink(blocks, args, reproduces, *, many=False):
     # Delete independent units, then try smaller lists with the same selector.
-    for block in blocks.copy():
+    # Multiway cases need their list input, default binding and output map.
+    candidates = blocks[1:-1] if many else blocks.copy()
+    for block in candidates:
         trial = blocks.copy()
         trial.remove(block)
         if trial and reproduces(trial, args):
@@ -117,7 +165,7 @@ def shrink(blocks, args, reproduces):
     return blocks, args
 
 
-def reduce_failure(source, name, blocks, args, expected, actual):
+def reduce_failure(source, name, blocks, args, expected, actual, *, many=False):
     wanted = signature(expected, actual)
 
     compiled = None
@@ -139,7 +187,7 @@ def reduce_failure(source, name, blocks, args, expected, actual):
         pair = observe(build("machine", source), inputs), observe(command, inputs)
         return signature(*pair) == wanted
 
-    small, inputs = shrink(blocks, args, reproduces)
+    small, inputs = shrink(blocks, args, reproduces, many=many)
     if not reproduces(small, inputs):
         raise SystemExit("Mismatch did not repeat. Original program retained.")
     return small, inputs, pair
@@ -152,28 +200,47 @@ def save(folder, blocks, args, name, expected, actual):
     (folder / "case.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
 
 
-def check(seed, replay):
-    blocks, cases = generate(seed)
+def check(seed, replay, *, many=False):
+    arms = kernels = None
+    if many:
+        blocks, cases, arms, kernels = multiway(seed)
+    else:
+        blocks, cases = generate(seed)
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         source = Path(tmp) / "test.s"
         source.write_text("".join(blocks), encoding="utf8")
         if replay:
             print(source.read_text(encoding="utf8"), flush=True)
-        print(f"seed {seed} — python3 tools/differential.py --replay {seed}", flush=True)
+        flag = "--multiway" if many else "--replay"
+        print(f"seed {seed} — python3 tools/differential.py {flag} {seed}", flush=True)
         reference = [observe(build("machine", source), args) for args in cases]
         for args, result in zip(cases, reference):
-            bad = len(args) == 3
+            bad = not many and len(args) == 3
             if result["status"] != int(bad) or (bad and "parse: unclosed '" not in result["stderr"]):
                 raise SystemExit(f"Invalid generated case {args}: {result}")
+            if many:
+                verify_arithmetic(arms, args, result)
         for name in BACKENDS[1:]:
-            command = build(name, source)
+            if name == "llvm" and kernels == 0:
+                proc = subprocess.run([S3, "llvm", "--strict", "--report", source,
+                                       "-o", source.with_suffix(".ll")],
+                                      cwd=ROOT, capture_output=True, timeout=180)
+                report = json.loads(proc.stdout)
+                if not (proc.returncode == 2 and not report["accepted"] and report["strict"]
+                        and report["mode"] == "native" and report["llvm_kernels"] == 0
+                        and report["rust_maps"] == 1):
+                    raise SystemExit(f"Expected strict LLVM rejection: {report}")
+                print("Strict LLVM rejected the generic Rust map as expected")
+                continue
+            command = build(name, source, kernels)
             for args, expected in zip(cases, reference):
                 actual = observe(command, args)
                 if expected != actual:
-                    folder = OUT / str(seed)
+                    folder = OUT / (f"multiway-{seed}" if many else str(seed))
                     save(folder / "original", blocks, args, name, expected, actual)
                     print(f"{name} {args} first difference: {difference(expected, actual)}", flush=True)
-                    small, inputs, pair = reduce_failure(source, name, blocks, args, expected, actual)
+                    small, inputs, pair = reduce_failure(
+                        source, name, blocks, args, expected, actual, many=many)
                     save(folder / "reduced", small, inputs, name, *pair)
                     raise SystemExit(f"Mismatch saved in {folder}")
             print(f"{name}: {len(cases)} inputs matched", flush=True)
@@ -198,12 +265,17 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--seed", type=int, action="append", help="repeat for a custom suite")
     group.add_argument("--replay", type=int, help="show and rerun one generated program")
+    group.add_argument("--multiway", type=int, help="show and run a generated selector chain")
     group.add_argument("--fixture", type=Path, help="check a trusted saved case directory")
     options = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if options.fixture:
         return fixture(options.fixture)
+    if options.multiway is not None:
+        return check(options.multiway, True, many=True)
     if options.seed is None and options.replay is None:
+        for seed in MULTIWAY:
+            check(seed, False, many=True)
         for path in sorted((ROOT / "tools/regressions").glob("*/case.json")):
             fixture(path.parent)
     for seed in ([options.replay] if options.replay is not None else options.seed or SEEDS):

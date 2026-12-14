@@ -13,6 +13,27 @@ class DifferentialTests(unittest.TestCase):
         self.assertEqual(diff.generate(0), diff.generate(0))
         self.assertNotEqual(diff.generate(0), diff.generate(1))
 
+    def test_multiway_coverage(self):
+        for seed, expected in zip(diff.MULTIWAY, (1, 8, 0)):
+            blocks, cases, arms, kernels = diff.multiway(seed)
+            self.assertEqual(kernels, expected)
+            self.assertEqual((blocks, cases, arms, kernels), diff.multiway(seed))
+            self.assertEqual({len(args) for args in cases}, set(range(1, len(arms) + 2)))
+            self.assertEqual({args[0] for args in cases[-2:]}, {"0", "1"})
+
+    def test_multiway_shrinking_keeps_input_and_map(self):
+        blocks, cases, _, _ = diff.multiway(88)
+        kept, args = diff.shrink(blocks, cases[4], lambda rows, _: blocks[4] in rows, many=True)
+        self.assertEqual(kept, [blocks[0], blocks[4], blocks[-1]])
+        self.assertEqual(args, ["0"] + cases[4][1:])
+
+    def test_independent_arithmetic(self):
+        arms = [[(3, "+")], [(-5, "*")]]
+        diff.verify_arithmetic(arms, ["2", "alt"], {"stdout": "0 -5 0 1"})
+        diff.verify_arithmetic(arms, ["2", "alt", "alt"], {"stdout": "3 4 0 1"})
+        with self.assertRaisesRegex(SystemExit, "Unexpected arithmetic"):
+            diff.verify_arithmetic(arms, ["2"], {"stdout": "3 4 3 4"})
+
     def test_failure_and_replay(self):
         observe = diff.observe
 

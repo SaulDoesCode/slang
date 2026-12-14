@@ -46,8 +46,60 @@ fn share(t: &mut Block, e: &mut Block, prefix: &mut Vec<Stmt>) {
 }
 
 // The emitted-code limit and the amount of speculative work are independent.
-const MAX_KERNELS: usize = 4;
+const BASE_KERNELS: usize = 4;
+const MAX_KERNELS: usize = 8;
 const MAX_PATHS: usize = 64;
+
+// Keep the original allowance for complex maps. Beyond it, admit only
+// simple numeric loops under a per-map text estimate calibrated on x86-64.
+// Charge after sharing and deduplication, before committing any SSA IDs.
+fn fits_expansion(kernels: &[Block]) -> bool {
+    const TEXT_BUDGET: usize = 2048;
+    const LOOP: usize = 200;
+    const OP: usize = 48;
+
+    fn cost(expr: &Ex) -> Option<usize> {
+        match expr {
+            Ex::Num(_) | Ex::Var(_) => Some(0),
+            Ex::App(p, args) => {
+                let base = match p {
+                    P::VNum | P::VN => 0,
+                    P::Add | P::Sub | P::Mul => OP,
+                    _ => return None,
+                };
+                args.iter()
+                    .try_fold(base, |sum, arg| Some(sum + cost(arg)?))
+            }
+            _ => None,
+        }
+    }
+
+    if kernels.len() <= BASE_KERNELS {
+        return true;
+    }
+    let mut text = kernels.len() * LOOP;
+    for block in kernels {
+        let End::Yield(results) = &block.end else {
+            return false;
+        };
+        for stmt in &block.stmts {
+            let Stmt::Let(_, Ty::F, expr) = stmt else {
+                return false;
+            };
+            let Some(bytes) = cost(expr) else {
+                return false;
+            };
+            text += bytes;
+        }
+        for expr in results {
+            let Some(bytes) = cost(expr) else {
+                return false;
+            };
+            text += bytes;
+        }
+    }
+    kernels.len() <= MAX_KERNELS && text <= TEXT_BUDGET
+}
 
 // Compare straight-line SSA blocks in execution order. Parameter IDs are
 // shared across paths. Only local definitions may have different names.
@@ -509,6 +561,9 @@ impl Pass<'_> {
             splits: MAX_PATHS - 1,
         };
         let mut tree = planner.plan(lane.body.clone())?;
+        if !fits_expansion(&planner.kernels) {
+            return None;
+        }
         let mut kernels: Vec<_> = planner.kernels.into_iter().map(Some).collect();
         let mut args = args.clone();
         for selection in planner.coefficients.values {
@@ -694,6 +749,27 @@ mod tests {
         assert!(!same_guard(&guard(1, "+"), &guard(2, "+")));
         assert!(!same_guard(&guard(1, "+"), &guard(1, "*")));
     }
+    #[test]
+    fn expansion_prices_nested_arithmetic_and_rejects_unmeasured_ops() {
+        let simple = add(1, Ex::Var(0), Ex::Num(3.0));
+        let nested = add(
+            1,
+            Ex::App(P::Mul, vec![Ex::Var(0), Ex::Num(2.0)]),
+            Ex::Num(3.0),
+        );
+        let unknown = add(
+            1,
+            Ex::App(P::Div, vec![Ex::Var(0), Ex::Num(3.0)]),
+            Ex::Num(3.0),
+        );
+        assert!(fits_expansion(&vec![simple.clone(); 8]));
+        assert!(!fits_expansion(&vec![simple; 9]));
+        assert!(fits_expansion(&vec![nested.clone(); 6]));
+        assert!(!fits_expansion(&vec![nested; 7]));
+        assert!(fits_expansion(&vec![unknown.clone(); 4]));
+        assert!(!fits_expansion(&vec![unknown; 5]));
+    }
+
     #[test]
     fn coefficient_limits_and_reuse_are_transactional() {
         let mut params = Coefficients {
