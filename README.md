@@ -24,6 +24,16 @@ x~ 2 + =~ >
 
 A command word stands for the command wherever it appears. A name that is also a command goes on the line in braces: `5 {r} n` makes the name r hold 5, where `5 r n` runs `r` first.
 
+## Control and accessors
+
+```
+12 10 {>>} check high#
+high~ {{bright}} {{dim}} guard >
+{green} {red} {0} {green} {1} {2} match >
+```
+
+[Protected decisions and proxy accessors](CONTROL.md) let a comparison return a value independently of `ow`, select one quotation and bind a getter and setter to a name.
+
 ## Lanes
 
 A fork is a line with lanes in it: `⟪a¦b¦c⟫ rest ⨝`. Each lane's line is the line at the fork followed by that lane's beads and then the shared beads after `⟫`. `⟪xs…⟫` is a spread fork, one lane per item of the list xs, each lane's line starting with its item.

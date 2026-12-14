@@ -6,7 +6,7 @@ Start with a program that the machine can run. Keep its line, names, flags, effe
 
 - [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB format is still unknown.
 - [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. Three s programs resolve blocks, select numeric instructions and write LLVM IR. The Rust host links the compiled loops. [Repeated map measurements](#repeated-maps-and-block-traversal) cover ownership and worker scheduling.
-- The corpus now has 27 output fixtures, of which 25 run on the page machine. The counts below describe the original import.
+- The corpus now has 28 output fixtures, of which 26 run on the page machine. The counts below describe the original import.
 
 ## What survived at import
 
@@ -203,7 +203,11 @@ A [captured numeric word](tools/llvm/README.md#numeric-words-inside-a-script) no
 
 [Backend reports](BACKENDS.md) expose the compiler's final map choices after liveness, specialization and fusion. The strict option prevents native builds from silently embedding the machine and LLVM builds from leaving maps in Rust. The data and linked LLVM tests read the JSON report. Runtime traces still check dispatch counts, copies and repeated rounds.
 
-Next, [automate the release baseline](PRODUCTION.md#first-three-changes-after-numeric-interpolation) on a clean Linux runner, preserving reports and failures for each proposed change. The next compiler experiment is sharing a single numeric kernel across three or more gains. Check the JSON counts and the runtime trace independently.
+### Independent control and proxy calls
+
+[Control words](CONTROL.md) add protected value comparisons, guards, ordered matches and paired script accessors on the machine, page and compiler paths. The numeric fixture lowers to one LLVM kernel. The input-driven match fixture exercises three choices and a default.
+
+Next, generate seeded differential tests for the language and reduce mismatches to permanent fixtures. Start with nested control, proxy writes, aliases and fallback. The next compiler experiment is sharing a single numeric kernel across three or more gains. Check the JSON counts and runtime trace independently.
 
 ## Original rebuild order
 
