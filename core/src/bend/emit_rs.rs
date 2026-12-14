@@ -48,6 +48,8 @@ pub struct EmitRs<'a> {
     nv: BTreeSet<u32>,
     /// kernels for forks over lists of numbers
     kdefs: Vec<String>,
+    use_llvm: bool,
+    pub strict_rebuild: bool,
     llvm: Option<super::llvm::Kernels>,
     /// each function's body, header to end, as written this pass
     ftexts: std::collections::HashMap<usize, (String, String, String)>,
@@ -134,7 +136,7 @@ fn short_arithmetic(body: &Block) -> bool {
 
 impl<'a> EmitRs<'a> {
     pub fn new(funs: &'a [Option<&'a Fun>], tys: &'a [Ty], keysets: &'a [Vec<String>]) -> EmitRs<'a> {
-        EmitRs { llvm: None, lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
+        EmitRs { use_llvm: false, strict_rebuild: false, llvm: None, lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
     }
 
     fn block_io(&self, b: &Block) -> bool {
@@ -1414,11 +1416,22 @@ impl<'a> EmitRs<'a> {
                 let xty = if item_num { "LN" } else { "L" };
                 let mut o = String::new();
                 let _ = write!(o, "{}{{ let xs_: {} = {}; {} ", self.bind(&bound), xty, xsc, pre.join(" "));
-                if self.llvm.is_some() {
-                    let eligible = fuse.is_none() && !io && item_num && k == 1 && num_out[0] && kargs.iter().all(|(_, t)| *t == Ty::F);
-                    if eligible {
+                if self.use_llvm {
+                    let unsupported = if fuse.is_some() { Some("canvas writes") }
+                        else if io { Some("lane effects") }
+                        else if !item_num { Some("nonnumeric input") }
+                        else if k != 1 { Some("requires one live output") }
+                        else if !num_out[0] { Some("nonnumeric output") }
+                        else if kargs.iter().any(|(_, t)| *t != Ty::F) { Some("nonnumeric captures") }
+                        else { None };
+                    if let Some(reason) = unsupported {
+                        self.llvm.as_mut().unwrap().skipped.push(format!("f{f}: {reason}"));
+                    } else {
                         let captures: Vec<_> = (0..np-1).filter(|&j| j < args.len() && self.kept(*f, j)).map(|j| fun.params[j].0).collect();
                         if let Some(name) = self.llvm.as_mut().unwrap().lower(self.funs, *f, kept[0], &captures) {
+                            self.llvm.as_mut().unwrap().sites.push(super::llvm::MapSite {
+                                function: *f, at: self.fork_at.get(f).copied(), backend: "llvm", fallback: None,
+                            });
                             let (unit, at) = self.fork_at.get(f).map_or((-1, 0), |a| (0, *a));
                             let decl: String = (0..kargs.len()).map(|i| format!(", a{i}: f64")).collect();
                             let args: String = kargs.iter().map(|(t, _)| format!(", {t}")).collect();
@@ -1438,13 +1451,19 @@ impl<'a> EmitRs<'a> {
 }};"#);
                             return o;
                         }
-                    } else {
-                        self.llvm.as_mut().unwrap().skipped.push(format!("f{f}: requires a pure numeric map with one live output and numeric captures"));
                     }
                 }
                 // a fork over numbers whose lanes give back numbers: one kernel over the column,
                 // for the widest vectors the machine it runs on has, cut across its cores
-                if fuse.is_some() || (!io && item_num && k > 0 && num_out.iter().all(|x| *x) && kargs.iter().all(|(_, t)| copy(*t))) {
+                let kernel = fuse.is_some() || (!io && item_num && k > 0 && num_out.iter().all(|x| *x) && kargs.iter().all(|(_, t)| copy(*t)));
+                if let Some(report) = &mut self.llvm {
+                    report.sites.push(super::llvm::MapSite {
+                        function: *f, at: self.fork_at.get(f).copied(),
+                        backend: if kernel { "rust_kernel" } else { "rust_map" },
+                        fallback: report.skipped.last().cloned(),
+                    });
+                }
+                if kernel {
                     let id = self.kdefs.len();
                     let outs_p: Vec<String> = if fuse.is_some() { vec!["cv: &mut [u8]".to_string()] } else { (0..k).map(|i| format!("o{}: &mut [f64]", i)).collect() };
                     let args_p: Vec<String> = kargs.iter().enumerate().map(|(i, (_, t))| format!("a{}: {}", i, rty(*t))).collect();
@@ -1830,7 +1849,8 @@ impl<'a> EmitRs<'a> {
         // once more with every function's text known, for the kernels that use it
         let _ = (fns, mb);
         // Collect kernels only on the final pass, once liveness has settled.
-        self.llvm = llvm;
+        self.use_llvm = llvm.is_some();
+        self.llvm = Some(llvm.unwrap_or_default());
         let (fns, mb) = self.pass(main);
         let mut items: Vec<String> = Vec::new();
         for ks in self.keysets.iter() {
@@ -1885,12 +1905,16 @@ fn data_reply(r: Result<String, String>) -> S {
         o.push('\n');
         o.push_str(&super::pieces::assemble(&items));
         let ps: Vec<String> = self.pulled.iter().map(|(p, h)| format!("({:?}, 0x{:016x})", p, h)).collect();
+        let _ = writeln!(o, "const STRICT_REBUILD: bool = {};", self.strict_rebuild);
         let again = match &self.again {
             Some((a, b)) => format!("Some(({:?}, {:?}))", a, b),
             None => "None".to_string(),
         };
         let _ = writeln!(o, "static PULLED: &[(&str, u64)] = &[{}];\nstatic AGAIN: Option<(&str, &str)> = {};\n", ps.join(", "), again);
         o.push_str("fn main() {\n    pulled_check(PULLED, AGAIN);\n    let h = std::thread::Builder::new().stack_size(1 << 31).spawn(|| { let mut io = Io::new(); s_main(&mut io); io.exit(0.0); }).unwrap();\n    let _ = h.join();\n}\n");
-        (o, self.llvm.unwrap_or_default())
+        let mut report = self.llvm.unwrap();
+        report.uses_data = self.uses_data;
+        report.auto_rebuild = self.again.is_some();
+        (o, report)
     }
 }

@@ -784,7 +784,10 @@ fn pulled_check(files: &[(&str, u64)], s3: Option<(&str, &str)>) {
     let me = std::env::current_exe().ok();
     match (s3, me) {
         (Some((s3, src)), Some(me)) if !again => {
-            match std::process::Command::new(s3).arg("native").arg(src).arg("-o").arg(&me).status() {
+            let mut build = std::process::Command::new(s3);
+            build.arg("native");
+            if STRICT_REBUILD { build.arg("--strict"); }
+            match build.arg(src).arg("-o").arg(&me).status() {
                 Ok(st) if st.success() => {}
                 Ok(st) => std::process::exit(st.code().unwrap_or(1)),
                 Err(e) => stop(format!("{} changed since this program was built, and {} could not build it again: {}", changed.join(", "), s3, e)),

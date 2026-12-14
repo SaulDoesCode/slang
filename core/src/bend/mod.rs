@@ -57,20 +57,25 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
 /// `again`: the s3 to build it again with when a file it was built from changes; the program
 /// stops and says so when there is none.
 pub fn build_rs(src: &str, title: &str, again: Option<String>) -> Result<String, String> {
-    build_host(src, title, again, None).map(|(host, _)| host)
+    build_native(src, title, again, false).map(|(host, _)| host)
+}
+
+/// Native host and the same final-pass map decisions used for LLVM reporting.
+pub fn build_native(src: &str, title: &str, again: Option<String>, strict: bool) -> Result<(String, llvm::Kernels), String> {
+    build_host(src, title, again, None, strict)
 }
 
 /// A Rust host and an LLVM module for eligible numeric forks.
 pub fn build_llvm(src: &str, title: &str) -> Result<(String, llvm::Kernels), String> {
-    build_host(src, title, None, Some(llvm::Kernels::default()))
+    build_host(src, title, None, Some(llvm::Kernels::default()), false)
 }
 
 /// Use a caller-selected directory of native s stages for this build only.
 pub fn build_llvm_with_stages(src: &str, title: &str, dir: std::path::PathBuf) -> Result<(String, llvm::Kernels), String> {
-    build_host(src, title, None, Some(llvm::Kernels { stages: Some(dir), ..Default::default() }))
+    build_host(src, title, None, Some(llvm::Kernels { stages: Some(dir), ..Default::default() }), false)
 }
 
-fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::Kernels>) -> Result<(String, llvm::Kernels), String> {
+fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::Kernels>, strict: bool) -> Result<(String, llvm::Kernels), String> {
     let src = src.to_string();
     let title = title.to_string();
     let h = std::thread::Builder::new()
@@ -107,6 +112,8 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
             let mut e = emit_rs::EmitRs::new(&funs, &tys, &pe.keysets);
             e.lmaps = pe.lmaps.iter().map(|m| m.1.clone()).collect();
             e.fork_at = pe.fork_at.clone();
+            let fusions = made.len();
+            e.strict_rebuild = strict;
             for (c, a, b) in made {
                 if let Some(at) = e.fork_at.get(&b).copied() {
                     e.fork_at.insert(c, at);
@@ -119,6 +126,7 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
                 _ => None,
             };
             let (host, mut kernels) = e.program_with_llvm(&main, &title, llvm);
+            kernels.fusions = fusions;
             if let Some(err) = kernels.error.take() {
                 return Err(format!("LLVM writer failed: {err}"));
             }

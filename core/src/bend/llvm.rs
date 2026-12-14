@@ -7,8 +7,21 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+/// One emitted site after liveness, specialization and fusion. Offsets
+/// count Unicode scalar values in the main source, like the fork tracer.
+pub struct MapSite {
+    pub function: usize,
+    pub at: Option<u32>,
+    pub backend: &'static str,
+    pub fallback: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Kernels {
+    pub sites: Vec<MapSite>,
+    pub fusions: usize,
+    pub uses_data: bool,
+    pub auto_rebuild: bool,
     pub ir: String,
     pub count: usize,
     pub skipped: Vec<String>,

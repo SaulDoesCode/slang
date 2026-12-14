@@ -76,11 +76,11 @@ pub fn bootstrap(args: &[String]) {
     }
 }
 
-pub fn build(o: Opts, stages: Option<&str>) {
+pub fn build(o: Opts) {
     if o.native.is_some() || !o.embeds.is_empty() || !o.fold || o.file.ends_with(".json") {
         die("expected s3 llvm program.s [-o binary|module.ll] [--keep]")
     }
-    let out = o.out.unwrap_or_else(|| stem(&o.file));
+    let out = o.out.clone().unwrap_or_else(|| stem(&o.file));
     let emit_only = out.ends_with(".ll");
     let ll = if emit_only {
         out.clone()
@@ -103,7 +103,7 @@ pub fn build(o: Opts, stages: Option<&str>) {
         }
     }
     let src = read(&o.file);
-    let (host, kernels) = match stages {
+    let (host, kernels) = match o.stages.as_deref() {
         Some(dir) => {
             let path = fs::canonicalize(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
             for stage in s3_core::bend::llvm::STAGES {
@@ -117,18 +117,19 @@ pub fn build(o: Opts, stages: Option<&str>) {
         }
         None => s3_core::bend::build_llvm(&src, &o.file),
     }
-    .unwrap_or_else(|e| die(&e));
+    .unwrap_or_else(|e| {
+        o.decision(&src, "unavailable", &Default::default(), Some(&e), true);
+        unreachable!()
+    });
     eprintln!(
         "s3 llvm: {} LLVM kernels, {} Rust maps",
         kernels.count,
         kernels.skipped.len()
     );
-    for reason in kernels.skipped {
+    for reason in &kernels.skipped {
         eprintln!("  Rust map {reason}");
     }
-    if kernels.count == 0 && emit_only {
-        die("no eligible numeric maps to emit");
-    }
+    o.llvm_decision(&src, &kernels, emit_only);
     if !emit_only && !o.keep {
         fs::create_dir(&staging).unwrap_or_else(|e| die(&format!("{staging}: {e}")));
     }

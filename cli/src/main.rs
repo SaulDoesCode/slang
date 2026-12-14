@@ -1,4 +1,5 @@
 mod llvm;
+mod report;
 use s3_core::build::build;
 use s3_core::compile::{compile_spec, compile_with};
 use s3_core::json::J;
@@ -25,10 +26,13 @@ const USAGE: &str = "usage:
                                           done at build time, unless --no-fold
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
-  s3 native file.s [-o bin|out.rs]         compile the specialised program with Rust
+  s3 native file.s [-o bin|out.rs] [--strict] [--report]
+                                          compile the specialized program with Rust
   s3 stages -o directory                  build the four s compiler stages
-  s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep]
+  s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep] [--strict] [--report]
                                           compile numeric forks with LLVM or emit their IR
+    --report                              print the backend decision as JSON on stdout
+    --strict                              require machine-free native or LLVM for every map
   s3 import file.s [-o world.json]        an s program as a world
   s3 text world.json [-o w.world.s]       the whole world as s text (plates, spheres, devices,
                                           wires, zones, assemblies); runs and builds as a world
@@ -55,13 +59,33 @@ struct Opts {
     native: Option<String>,
     keep: bool,
     fold: bool,
+    backend: &'static str,
+    strict: bool,
+    report: bool,
+    stages: Option<String>,
+    forward: Vec<String>,
 }
 
 fn opts(a: &[String]) -> Opts {
-    let mut o = Opts { file: String::new(), out: None, embeds: Vec::new(), native: None, keep: false, fold: true };
+    parse_opts(a, "")
+}
+
+fn parse_opts(a: &[String], backend: &'static str) -> Opts {
+    let mut o = Opts { file: String::new(), out: None, embeds: Vec::new(), native: None, keep: false, fold: true,
+        backend, strict: false, report: false, stages: None, forward: Vec::new() };
     let mut i = 0;
     while i < a.len() {
+        let start = i;
         match a[i].as_str() {
+            "--report" | "--strict" if !backend.is_empty() => {
+                if a[i] == "--report" { o.report = true; } else { o.strict = true; }
+                i += 1;
+                continue;
+            }
+            "--stages" if backend == "llvm" => {
+                i += 1;
+                o.stages = Some(a.get(i).cloned().unwrap_or_else(|| die("--stages needs a directory")));
+            }
             "-o" => {
                 i += 1;
                 o.out = Some(a.get(i).cloned().unwrap_or_else(|| die("-o needs a path")));
@@ -82,6 +106,8 @@ fn opts(a: &[String]) -> Opts {
             f if o.file.is_empty() => o.file = f.to_string(),
             f => die(&format!("unexpected argument '{}'\n{}", f, USAGE)),
         }
+        // Preserve option values verbatim when delegating to build or rs.
+        if backend == "native" { o.forward.extend_from_slice(&a[start..=i]); }
         i += 1;
     }
     if o.file.is_empty() {
@@ -247,21 +273,18 @@ fn main() {
             }
         }
         Some("stages") => llvm::bootstrap(&a[1..]),
-        Some("llvm") if a.get(1).map(String::as_str) == Some("--stages") => {
-            let dir = a.get(2).unwrap_or_else(|| die("--stages needs a directory"));
-            llvm::build(opts(&a[3..]), Some(dir));
-        }
-        Some("llvm") => llvm::build(opts(&a[1..]), None),
+        Some("llvm") => llvm::build(parse_opts(&a[1..], "llvm")),
         Some("native") => {
-            let o = opts(&a[1..]);
+            let o = parse_opts(&a[1..], "native");
             // what the machine-free build cannot write is built with the machine in it, as
             // s3 build builds it: every program builds, and says which way it was built
             let with_machine = |why: &str| -> ! {
+                o.decision("", "machine", &Default::default(), Some(why), o.strict);
                 eprintln!("s3 native: {}; built with the machine in it, as s3 build does", why);
                 let me = std::env::current_exe().unwrap_or_else(|e| die(&e.to_string()));
                 let out = o.out.clone().unwrap_or_default();
                 let how = if out.ends_with(".rs") { "rs" } else { "build" };
-                let st = Command::new(me).arg(how).args(&a[1..]).status().unwrap_or_else(|e| die(&e.to_string()));
+                let st = Command::new(me).arg(how).args(&o.forward).status().unwrap_or_else(|e| die(&e.to_string()));
                 exit(st.code().unwrap_or(1))
             };
             if o.native.is_some() {
@@ -275,10 +298,11 @@ fn main() {
             // a program built to a binary builds itself again from the s files it was built
             // from when one of them changes, with this s3
             let again = if out.ends_with(".rs") { None } else { std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()) };
-            let text = match s3_core::bend::build_rs(&src, &o.file, again) {
+            let (text, kernels) = match s3_core::bend::build_native(&src, &o.file, again, o.strict) {
                 Ok(t) => t,
                 Err(e) => with_machine(&e),
             };
+            o.decision(&src, "native", &kernels, None, false);
             let rs = if out.ends_with(".rs") { out.clone() } else { format!("{}.rs", out) };
             std::fs::write(&rs, &text).unwrap_or_else(|e| die(&format!("{}: {}", rs, e)));
             if out != rs {
