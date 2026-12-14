@@ -310,6 +310,13 @@ def check(reference):
         raise SystemExit("Equivalent script paths differ from named kernels")
     compare("tools/llvm/lane-overlap.s", pair_cases, [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/lane-repeated.s", [(), ("scale",)], [b"LLVM kernel"], single_map=True)
+    for name in ["lane-param", "lane-double"]:
+        compare(f"tools/llvm/{name}.s", [(), ("change",)], [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/named-param.s", [(3,), (5,)], [b"LLVM kernel"], single_map=True)
+    if (OUT / "lane-param.ll").read_bytes() != (OUT / "named-param.ll").read_bytes():
+        raise SystemExit("Selected coefficient differs from a direct numeric argument")
+    compare("tools/llvm/lane-affine.s", limit_cases, [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-fraction.s", [(-3,), (-3, "change")], [b"LLVM kernel"], single_map=True)
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

@@ -83,6 +83,95 @@ fn same_guard(a: &Ex, b: &Ex) -> bool {
     }
 }
 
+// Keep special constants available to strength reduction and folding.
+// Only vary a direct operand of arithmetic on a nonliteral value.
+fn coefficient(op: P, n: f64) -> bool {
+    n.is_finite()
+        && n != 0.0
+        && match op {
+            P::Add | P::Sub => true,
+            P::Mul => !matches!(n.abs(), 1.0 | 2.0),
+            _ => false,
+        }
+}
+
+const MAX_COEFFICIENTS: usize = 4;
+
+struct Coefficients {
+    base: u32,
+    values: Vec<(Ex, f64, f64)>,
+}
+
+impl Coefficients {
+    // Compare the two local arms before duplicating their continuation.
+    // A provisional ID becomes a real host binding only if planning succeeds.
+    fn merge(&mut self, guard: &Ex, yes: &Block, no: &Block) -> Option<Block> {
+        if yes.stmts.len() != no.stmts.len() {
+            return None;
+        }
+        let mut merged = yes.clone();
+        let mut names = HashMap::new();
+        let mut pending = Vec::new();
+        for (a, b) in merged.stmts.iter_mut().zip(&no.stmts) {
+            let (Stmt::Let(x, tx, l), Stmt::Let(y, ty, r)) = (a, b) else {
+                return None;
+            };
+            if tx != ty || !matches!(tx, Ty::F | Ty::B) {
+                return None;
+            }
+            if !same(l, r, &names) {
+                let (Ex::App(p, left), Ex::App(q, right)) = (l, r) else {
+                    return None;
+                };
+                if p != q || left.len() != 2 || right.len() != 2 {
+                    return None;
+                }
+                // Exactly one operand may differ. Keep its position fixed.
+                let i = if same(&left[0], &right[0], &names) {
+                    1
+                } else {
+                    0
+                };
+                if !same(&left[1 - i], &right[1 - i], &names) || matches!(left[1 - i], Ex::Num(_)) {
+                    return None;
+                }
+                let (Ex::Num(u), Ex::Num(v)) = (&left[i], &right[i]) else {
+                    return None;
+                };
+                if !coefficient(*p, *u) || !coefficient(*p, *v) {
+                    return None;
+                }
+                let index = self
+                    .values
+                    .iter()
+                    .chain(&pending)
+                    .position(|(c, a, b)| {
+                        same_guard(c, guard)
+                            && a.to_bits() == u.to_bits()
+                            && b.to_bits() == v.to_bits()
+                    })
+                    .unwrap_or_else(|| {
+                        pending.push((guard.clone(), *u, *v));
+                        self.values.len() + pending.len() - 1
+                    });
+                if index >= MAX_COEFFICIENTS {
+                    return None;
+                }
+                left[i] = Ex::Var(self.base + index as u32);
+            }
+            names.insert(*y, *x);
+        }
+        let (End::Yield(a), End::Yield(b)) = (&merged.end, &no.end) else {
+            return None;
+        };
+        if a.len() != b.len() || !a.iter().zip(b).all(|(x, y)| same(x, y, &names)) {
+            return None;
+        }
+        self.values.extend(pending);
+        Some(merged)
+    }
+}
+
 enum Plan {
     Kernel(usize),
     Choice(Ex, Box<Plan>, Box<Plan>),
@@ -120,6 +209,7 @@ struct Planner<'a> {
     lane: &'a Fun,
     args: &'a [Ex],
     prefix: &'a [Stmt],
+    coefficients: Coefficients,
     splits: usize,
     kernels: Vec<Block>,
     path: Vec<(Ex, bool)>,
@@ -155,10 +245,8 @@ impl Planner<'_> {
             return Some(Plan::Kernel(id));
         }
         self.splits = self.splits.checked_sub(1)?;
-        let (c, yes, no) = split(&body, self.lane, self.args, self.prefix)?;
-        if let Some((_, taken)) = self.path.iter().find(|(guard, _)| same_guard(guard, &c)) {
-            return self.plan(if *taken { yes } else { no });
-        }
+        let (c, yes, no) = self.split(&body)?;
+        let Some(no) = no else { return self.plan(yes) };
         self.path.push((c.clone(), true));
         let t = self.plan(yes)?;
         self.path.last_mut()?.1 = false;
@@ -169,67 +257,79 @@ impl Planner<'_> {
         }
         Some(Plan::Choice(c, Box::new(t), Box::new(e)))
     }
-}
 
-// Peel the first fixed choice and splice the continuation into each arm.
-// The next choice can be nested in the arm or follow the original branch.
-fn split(body: &Block, lane: &Fun, args: &[Ex], prefix: &[Stmt]) -> Option<(Ex, Block, Block)> {
-    let i = body
-        .stmts
-        .iter()
-        .position(|s| matches!(s, Stmt::Branch { .. }))?;
-    let Stmt::Branch {
-        c: Ex::Var(flag),
-        t,
-        e,
-        outs,
-    } = &body.stmts[i]
-    else {
-        return None;
-    };
-    let j = body.stmts[..i]
-        .iter()
-        .position(|s| matches!(s, Stmt::Let(v, _, _) if v == flag))?;
-    let Stmt::Let(_, Ty::B, Ex::App(P::SEq, cmp)) = &body.stmts[j] else {
-        return None;
-    };
-    let [Ex::Var(v), Ex::Str(word)] = cmp.as_slice() else {
-        return None;
-    };
-    // args omits the last parameter (the element), so it cannot be lifted.
-    let (Ex::Var(source), _) = args
-        .iter()
-        .zip(&lane.params)
-        .find(|(_, p)| p.0 == *v && p.1 == Ty::S)?
-    else {
-        return None;
-    };
-    let arm = |b: &Block| {
-        let End::Yield(values) = &b.end else {
+    // Peel the first fixed choice and splice the continuation into each arm.
+    // A known guard or two compatible arms need only one continuation.
+    fn split(&mut self, body: &Block) -> Option<(Ex, Block, Option<Block>)> {
+        let i = body
+            .stmts
+            .iter()
+            .position(|s| matches!(s, Stmt::Branch { .. }))?;
+        let Stmt::Branch {
+            c: Ex::Var(flag),
+            t,
+            e,
+            outs,
+        } = &body.stmts[i]
+        else {
             return None;
         };
-        if values.len() != outs.len() {
+        let j = body.stmts[..i]
+            .iter()
+            .position(|s| matches!(s, Stmt::Let(v, _, _) if v == flag))?;
+        let Stmt::Let(_, Ty::B, Ex::App(P::SEq, cmp)) = &body.stmts[j] else {
             return None;
-        }
-        let mut stmts = body.stmts[..j].to_vec();
-        stmts.extend_from_slice(&body.stmts[j + 1..i]);
-        stmts.extend_from_slice(&b.stmts);
-        stmts.extend(
-            outs.iter()
-                .zip(values)
-                .map(|(&(x, ty), val)| Stmt::Let(x, ty, val.clone())),
-        );
-        stmts.extend_from_slice(&body.stmts[i + 1..]);
-        let reads = free_vars(&stmts, &body.end);
-        if reads.contains(flag) {
+        };
+        let [Ex::Var(v), Ex::Str(word)] = cmp.as_slice() else {
             return None;
+        };
+        // args omits the last parameter (the element), so it cannot be lifted.
+        let (Ex::Var(source), _) = self
+            .args
+            .iter()
+            .zip(&self.lane.params)
+            .find(|(_, p)| p.0 == *v && p.1 == Ty::S)?
+        else {
+            return None;
+        };
+        let arm = |b: &Block| {
+            let End::Yield(values) = &b.end else {
+                return None;
+            };
+            if values.len() != outs.len() {
+                return None;
+            }
+            let mut stmts = body.stmts[..j].to_vec();
+            stmts.extend_from_slice(&body.stmts[j + 1..i]);
+            stmts.extend_from_slice(&b.stmts);
+            stmts.extend(
+                outs.iter()
+                    .zip(values)
+                    .map(|(&(x, ty), val)| Stmt::Let(x, ty, val.clone())),
+            );
+            stmts.extend_from_slice(&body.stmts[i + 1..]);
+            let reads = free_vars(&stmts, &body.end);
+            if reads.contains(flag) {
+                return None;
+            }
+            Some(Block {
+                stmts,
+                end: body.end.clone(),
+            })
+        };
+        let (guard, reverse) = host_guard(self.prefix, *source, word);
+        let (yes, no) = if reverse { (e, t) } else { (t, e) };
+        if let Some((_, taken)) = self.path.iter().find(|(g, _)| same_guard(g, &guard)) {
+            return Some((guard, arm(if *taken { yes } else { no })?, None));
         }
-        Some(Block {
-            stmts,
-            end: body.end.clone(),
-        })
-    };
-    let (mut yes, mut no) = (arm(t)?, arm(e)?);
+        if let Some(shared) = self.coefficients.merge(&guard, yes, no) {
+            return Some((guard, arm(&shared)?, None));
+        }
+        Some((guard, arm(yes)?, Some(arm(no)?)))
+    }
+}
+
+fn host_guard(prefix: &[Stmt], source: u32, word: &std::rc::Rc<str>) -> (Ex, bool) {
     // If the outer branch selected two literals, reuse its boolean directly.
     for s in prefix.iter().rev() {
         let Stmt::Branch {
@@ -241,26 +341,22 @@ fn split(body: &Block, lane: &Fun, args: &[Ex], prefix: &[Stmt]) -> Option<(Ex, 
         else {
             continue;
         };
-        let Some(k) = outs.iter().position(|o| o.0 == *source) else {
+        let Some(k) = outs.iter().position(|o| o.0 == source) else {
             continue;
         };
         if let (End::Yield(a), End::Yield(b)) = (&t.end, &e.end) {
             if let (Some(Ex::Str(x)), Some(Ex::Str(y))) = (a.get(k), b.get(k)) {
                 if (x == word) != (y == word) {
-                    if y == word {
-                        std::mem::swap(&mut yes, &mut no);
-                    }
-                    return Some((Ex::Var(*c), yes, no));
+                    return (Ex::Var(*c), y == word);
                 }
             }
         }
         break;
     }
-    Some((
-        Ex::App(P::SEq, vec![Ex::Var(*source), Ex::Str(word.clone())]),
-        yes,
-        no,
-    ))
+    (
+        Ex::App(P::SEq, vec![Ex::Var(source), Ex::Str(word.clone())]),
+        false,
+    )
 }
 
 struct Pass<'a> {
@@ -298,10 +394,24 @@ impl Pass<'_> {
             prefix,
             kernels: Vec::new(),
             path: Vec::new(),
+            coefficients: Coefficients {
+                base: self.tys.len() as u32,
+                values: Vec::new(),
+            },
             splits: MAX_PATHS - 1,
         };
         let mut tree = planner.plan(lane.body.clone())?;
         let mut kernels: Vec<_> = planner.kernels.into_iter().map(Some).collect();
+        let mut args = args.clone();
+        for (c, a, b) in planner.coefficients.values {
+            let id = self.fresh(Ty::F);
+            prefix.push(Stmt::Let(
+                id,
+                Ty::F,
+                Ex::App(P::If, vec![c, Ex::Num(a), Ex::Num(b)]),
+            ));
+            args.push(Ex::Var(id));
+        }
         if tree.leaves() > kernels.len() {
             let tag = self.fresh(Ty::F);
             prefix.push(Stmt::Let(tag, Ty::F, tree.selector()));
@@ -313,7 +423,7 @@ impl Pass<'_> {
             }
         }
         self.lifted = true;
-        Some(self.emit(tree, *f, xs, args, outs.clone(), &mut kernels))
+        Some(self.emit(tree, *f, xs, &args, outs.clone(), &mut kernels))
     }
 
     fn emit(
@@ -346,6 +456,14 @@ impl Pass<'_> {
                 let mut body = kernels[i].take().expect("one map site per kernel");
                 let lane = self.funs[f].as_ref().unwrap();
                 let mut defs = lane.params.clone();
+                // Captures precede the element. Rename provisional IDs along
+                // with the original parameters when creating this function.
+                let element = defs.pop().unwrap();
+                for arg in &args[defs.len()..] {
+                    let Ex::Var(id) = arg else { unreachable!() };
+                    defs.push((*id, Ty::F));
+                }
+                defs.push(element);
                 let results = lane.outs.clone();
                 let what = lane.what.clone();
                 let mut names = HashMap::new();
@@ -471,5 +589,52 @@ mod tests {
         assert!(same_guard(&guard(1, "+"), &guard(1, "+")));
         assert!(!same_guard(&guard(1, "+"), &guard(2, "+")));
         assert!(!same_guard(&guard(1, "+"), &guard(1, "*")));
+    }
+    #[test]
+    fn coefficient_limits_and_reuse_are_transactional() {
+        let mut params = Coefficients {
+            base: 100,
+            values: Vec::new(),
+        };
+        let a = add(1, Ex::Var(0), Ex::Num(3.0));
+        let mut b = add(2, Ex::Var(0), Ex::Num(5.0));
+        b.end = End::Yield(vec![Ex::Var(0)]);
+        assert!(params.merge(&Ex::Var(3), &a, &b).is_none());
+        assert!(params.values.is_empty());
+        b.end = End::Yield(vec![Ex::Var(2)]);
+        for i in 0..MAX_COEFFICIENTS {
+            assert!(params.merge(&Ex::Var(3 + i as u32), &a, &b).is_some());
+        }
+        assert!(params.merge(&Ex::Var(99), &a, &b).is_none());
+        let merged = params.merge(&Ex::Var(3), &a, &b).unwrap();
+        assert!(equivalent(&merged, &add(1, Ex::Var(0), Ex::Var(100))));
+        assert_eq!(params.values.len(), MAX_COEFFICIENTS);
+    }
+
+    #[test]
+    fn preserve_special_arithmetic_literals() {
+        for n in [0.0, -0.0, f64::INFINITY, f64::NAN] {
+            assert!(!coefficient(P::Add, n));
+            assert!(!coefficient(P::Mul, n));
+        }
+        for n in [1.0, -1.0, 2.0, -2.0] {
+            assert!(!coefficient(P::Mul, n));
+        }
+        assert!(!coefficient(P::Div, 3.0));
+        let mut params = Coefficients {
+            base: 100,
+            values: Vec::new(),
+        };
+        let sub = |n| Block {
+            stmts: vec![Stmt::Let(1, Ty::F, Ex::App(P::Sub, vec![n, Ex::Var(0)]))],
+            end: End::Yield(vec![Ex::Var(1)]),
+        };
+        let a = f64::from_bits(3.0f64.to_bits() + 1);
+        let merged = params
+            .merge(&Ex::Var(2), &sub(Ex::Num(a)), &sub(Ex::Num(3.0)))
+            .unwrap();
+        assert!(equivalent(&merged, &sub(Ex::Var(100))));
+        assert_eq!(params.values[0].1.to_bits(), a.to_bits());
+        assert_eq!(params.values[0].2.to_bits(), 3.0f64.to_bits());
     }
 }

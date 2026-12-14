@@ -246,3 +246,41 @@ fn overlapping_paths_and_repeated_guards_emit_only_distinct_loops() {
         assert_eq!(kernels.ir.matches("fadd double").count(), 3);
     }
 }
+
+#[test]
+fn fixed_coefficients_match_a_numeric_argument() {
+    let src = include_str!("../../tools/llvm/lane-param.s");
+    let named = include_str!("../../tools/llvm/named-param.s");
+    let (_, reference) = s3_core::bend::build_llvm(named, "named-param.s").unwrap();
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-param.s").unwrap();
+    assert_eq!(kernels.count, 1);
+    assert!(kernels.skipped.is_empty());
+    assert_eq!(kernels.ir, reference.ir);
+    assert!(kernels.ir.contains("fmul double %v0, %a0"));
+
+    let repeated = src.replace("{~gain~} ~", "{~gain~} ~ {~gain~} ~");
+    let (_, twice) = s3_core::bend::build_llvm(&repeated, "twice.s").unwrap();
+    assert_eq!(twice.count, 1);
+    assert_eq!(twice.ir.matches("fmul double").count(), 2);
+    assert!(!twice.ir.contains("%a1"));
+}
+
+#[test]
+fn two_coefficients_leave_only_the_operator_choice() {
+    let src = include_str!("../../tools/llvm/lane-affine.s");
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-affine.s").unwrap();
+    assert_eq!(kernels.count, 2);
+    assert!(kernels.skipped.is_empty());
+    assert_eq!(kernels.ir.matches("fmul double %v0, %a0").count(), 2);
+    assert_eq!(kernels.ir.matches("fadd double %v1, %a1").count(), 2);
+    assert_eq!(kernels.ir.matches("0x402A000000000000").count(), 2);
+}
+
+#[test]
+fn doubling_keeps_the_constant_for_strength_reduction() {
+    let src = include_str!("../../tools/llvm/lane-double.s");
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-double.s").unwrap();
+    assert_eq!(kernels.count, 2);
+    assert!(kernels.ir.contains("fmul double %v0, 0x4000000000000000"));
+    assert!(!kernels.ir.contains("%a0"));
+}

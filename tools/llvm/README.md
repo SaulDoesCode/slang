@@ -63,7 +63,7 @@ The integration check compares the first two modules with the predicted whole-ma
 
 [The two-operator script](lane-pair.s) chooses between doubling and adding 2, then between subtracting and adding 3. The host uses the argument count and the sign of the first argument to select one of four loops. Each invocation dispatches once for all 101 values. The compiler accepts both nested choices from one interpolated script and successive evaluations.
 
-The planner follows at most 63 binary splits per map, independently of the partial evaluator's 64-combination limit. Each comparison must use captured text. Repeating the same test on a path reuses its known answer. Each completed path must be straight-line numeric or boolean work. The planner compares instructions, operand order, types and results, allowing local variable IDs to differ. Captured inputs retain their identities. Floating-point literals must match bit for bit, including signed zeros and NaN payloads.
+The planner follows at most 63 binary splits per map, independently of the partial evaluator's 64-combination limit. Each comparison must use captured text. Repeating the same test on a path reuses its known answer. Each completed path must be straight-line numeric or boolean work. The planner compares instructions, operand order, types and results, allowing local variable IDs to differ. Captured inputs retain their identities. After coefficient selection, remaining floating-point literals must match bit for bit, including signed zeros and NaN payloads.
 
 Only distinct bodies count toward the four-kernel limit. Identical alternatives collapse. If separate branches still reach the same body, the host computes a small numeric index once before the loop and dispatches to a single copy of that body. Exceeding either budget or encountering an unsupported path leaves the whole map intact. Planning finishes before any new function or variable IDs are allocated.
 
@@ -89,6 +89,25 @@ size target/lane-pair.o target/named-pair.o target/lane-alias.o target/lane-over
 ```
 
 [The third selector](lane-limit.s) would require eight kernels. The integration test checks that the compiler keeps one Rust map and compares all eight outputs with the interpreter. The generic Rust loop does not produce a kernel trace.
+
+### Selecting coefficients before a map
+
+[The gain example](lane-param.s) selects a script that multiplies by 3 or 5. The host chooses the number once and passes it as a double to one vectorizable loop. Its LLVM matches [a direct numeric capture](named-param.s). [The affine example](lane-affine.s) chooses a multiplier, an offset and a final operator. Only the operator needs separate loops. [The fractional example](lane-fraction.s) combines a runtime offset with a selected coefficient one representable step above 3. With offset −3 and input 1 the result is nonzero.
+
+Before expanding a branch, the planner checks that both arms bind the same types, perform the same operations in order and return corresponding values. A direct literal in addition, subtraction or multiplication can vary when the other operand matches and is nonliteral. The planner preserves operand positions. Repeated uses of the same guard and ordered pair of literal bit patterns share one argument. A map can add up to four arguments this way. Further choices use ordinary specialization under the existing kernel and planning limits.
+
+Zeros, nonfinite literals and multipliers of ±1 or ±2 stay constant. [The doubling example](lane-double.s) keeps separate loops for 2 and 5 so LLVM can implement doubling with addition. Inspect the optimized object on the target CPU with the commands below.
+
+```sh
+for name in lane-param named-param lane-double lane-affine lane-fraction; do
+  target/release/s3 llvm tools/llvm/$name.s -o target/$name.ll
+  python3 cli/src/llvm.py target/$name.ll target/$name.o
+done
+cmp target/lane-param.ll target/named-param.ll
+cmp target/lane-param.o target/named-param.o
+size target/lane-param.o target/lane-double.o target/lane-affine.o
+objdump -d target/lane-param.o target/lane-double.o
+```
 
 ## Boundary between Rust and s
 

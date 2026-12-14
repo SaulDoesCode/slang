@@ -189,7 +189,13 @@ The [map planner](core/src/bend/choices.rs) now limits distinct computations to 
 
 On the same platform, [eight paths through two equivalent scripts](tools/llvm/lane-alias.s) moved from one generic Rust map to four kernels byte-identical to the named version in both IR and object form. [Three uses of one operator](tools/llvm/lane-repeated.s) moved from a generic map to two kernels (1,022 bytes of IR, 774 bytes of text). [Overlapping choices](tools/llvm/lane-overlap.s) dropped from four kernels to three, reducing IR from 1,872 to 1,404 bytes and text from 1,206 to 894 bytes. Each of the 14 specialized cases dispatched once per map in both native and LLVM builds. Eight independent combinations retained one generic Rust map. These measurements exclude host dispatch code and make no runtime speed claim.
 
-Next, test whether paths differing only in numeric literals can share a parameterized kernel. Select arguments before the loop, preserve their exact bits and compare generated instructions against constant-specialized versions to detect lost optimizations.
+### Parameterized numeric kernels
+
+[Coefficient selection](tools/llvm/README.md#selecting-coefficients-before-a-map) now happens before map dispatch in the native and LLVM backends. With the same x86-64 toolchain, choosing between multiplication by 3 and 5 went from two loops to one. Compared with commit `75aa9ec`, LLVM IR fell from 850 to 422 bytes, kernel object size from 1,424 to 776 bytes and GNU size text from 486 to 187 bytes. The new IR and object matched a direct numeric capture byte for byte. Both versions used vector multiplication and a scalar tail. Choosing between 2 and 5 retained the original IR and vector addition for doubling. Sizes exclude the host.
+
+Eight combinations of gain, offset and final operator previously kept a generic Rust map. They now emit two LLVM kernels, with one dispatch per invocation. All 16 new cases matched the interpreter on both backends, including a fractional coefficient combined with an existing numeric capture.
+
+Next, handle a numeric word interpolated into a fixed arithmetic script. Choosing between the words `3` and `5` in `{~gain~ * =~}` still leaves text in the lane. Compare it against the direct numeric argument and whole-script variants, preserving the language's parsing and fallback behavior for other text.
 
 ## Original rebuild order
 
