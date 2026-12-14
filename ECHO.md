@@ -34,7 +34,7 @@ npm ci --prefix studio/web
 node studio/web/court/build.mjs
 ```
 
-Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. The browser workflow also packages the HTML as the `echo-court` artifact.
+Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. Hosted builds are paused. Copy the generated HTML directly to another device.
 
 The footer shows which backend prepared the collision ripples. [The programmable pixel effect](WGSL.md) is written in s and compiled to WGSL. Append `#cpu` to the local page address for the exact CPU path.
 

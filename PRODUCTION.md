@@ -9,7 +9,7 @@ See the [feature and optimization roadmap](ROADMAP.md) for implementation order 
 ## First three changes after numeric interpolation
 
 1. **Backend selection is now observable.** [Backend reports and strict builds](BACKENDS.md) expose emitted map positions, kernel counts, fusion counts, dependencies and reasons for fallback. [CLI tests](cli/tests/report.rs) cover successful compilation, mixed output, embedded execution, strict rejection and automatic rebuilds. The [data](tools/check_data.py) and [LLVM](tools/llvm/integration.py) checks now assert backend decisions directly.
-2. **Automate the baseline.** The [release workflow](.github/workflows/release.yml) defines separate Linux CPU and Chromium jobs for pull requests, pushes to main or the recovery branch, and manual runs. The CPU job builds the compiler at `e774ed7` as its reference, saves reports and logs and deliberately corrupts a fixture to verify that the JS check rejects it. The browser job rebuilds the checked-in bundles and tests interpreted and compiled pages. Keep timing benchmarks separate from correctness tests. Require a successful hosted run before treating this as a release gate.
+2. **Run checks locally.** Hosted CI is paused to avoid runner charges. The [archived workflow](.github/paused/release.yml) lives outside the Actions workflow directory. Keep it there until hosted runs are explicitly wanted again. Moving it back would reenable automatic push and pull request jobs. The CPU and browser checks below run locally.
 3. **Reproduce compiler mistakes.** [Seeded comparisons](tools/differential.py) run bounded programs through the machine, page runtime under Node, compiled Rust with folding disabled, strict native and strict linked LLVM. The generator combines nested interpolation, repeated selectors, reads of the original list after a map, empty lists, proxy calls, protected decisions and selected or skipped parse errors.
 
 The first item makes a passing comparison meaningful. A compiler that silently routes both sides through the machine can agree with itself. The second prevents regressions from accumulating. The third increases coverage without depending on hand-written examples alone.
@@ -20,6 +20,17 @@ From a clean checkout, use Cargo and rustc, Python 3, Node, a POSIX shell and a 
 
 ```sh
 python3 tools/check_release.py
+```
+
+For local browser coverage after the release build, install the locked web dependencies and use a Python environment with Playwright and Chromium installed.
+
+```sh
+npm ci --prefix studio/web
+node studio/web/court/build.mjs
+python3 studio/web/test/page.py
+python3 studio/web/test/compile.py
+python3 studio/web/test/court.py
+python3 studio/web/test/gpu.py
 ```
 
 Pass `--reference /absolute/path/to/previous/s3` to compare nine established LLVM modules with a prior compiler that supports the LLVM command. [The runner](tools/check_release.py) builds the locked workspace before testing, runs Cargo tests serially, checks the JS corpus, beads, walks, mixture and Studio math, then runs the data, triangle, differential and linked LLVM comparisons. It stops on a failing command. Missing external Bend is reported separately. Performance benchmarks, browser interactions, device playback, physical GPUs and power-loss tests remain outside this baseline.
@@ -40,7 +51,7 @@ Replay prints the source and runs all seven inputs for that seed. The default su
 
 Multiway replay prints a generated script and exercises every arm, a fallthrough, an empty list and a singleton. Seed 75 shares a loop across six alternatives. Seed 88 emits eight small kernels. Seed 83 keeps one generic map and verifies strict LLVM rejection. The suite checks native and LLVM reports and independently computes the ordered arithmetic and original list using Python integers. Results stay in the exact integer range of an s number. Multiway failures use the directory name `multiway-<seed>`.
 
-On an execution disagreement, look under `target/differential/<seed>/`. The runner keeps the original program, removes independent blocks and tries smaller list lengths while checking the first differing row and exit statuses. Both `original/` and `reduced/` contain `case.s` and `case.json` with arguments, backend and observations. Build failures and timeouts stop the check without reduction. The workflow collects saved cases even on failure.
+On an execution disagreement, look under `target/differential/<seed>/`. The runner keeps the original program, removes independent blocks and tries smaller list lengths while checking the first differing row and exit statuses. Both `original/` and `reduced/` contain `case.s` and `case.json` with arguments, backend and observations. Build failures and timeouts stop the check without reduction. Retain those cases locally when investigating a failure.
 
 Use `python3 tools/differential.py --fixture target/differential/73/reduced` to rerun a trusted saved pair after a fix. Review the recorded machine result against the language semantics before copying the pair into `tools/regressions/<name>/` for permanent coverage. The saved source stays reproducible if the generator changes.
 
