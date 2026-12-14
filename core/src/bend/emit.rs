@@ -397,6 +397,7 @@ impl<'a> Emit<'a> {
                     P::SplitChars => f("S.splitchars"),
                     P::SplitBy => f("S.splitby"),
                     P::Join => f("S.join"),
+                    P::ValidCount => unreachable!("native repeat count guard"),
                     P::Runs => {
                         let k = match &a[1] {
                             Ex::Num(k) => *k as usize,

@@ -5,7 +5,7 @@ Start with a program that the machine can run. Keep its line, names, flags, effe
 ## Rebuilt since the import
 
 - [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB format is still unknown.
-- [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. Two s programs select numeric instructions and write LLVM IR. The Rust host links the compiled loops. [Native arithmetic measurements](#native-arithmetic-and-the-next-self-hosting-step) cover ownership and worker scheduling.
+- [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. Three s programs resolve blocks, select numeric instructions and write LLVM IR. The Rust host links the compiled loops. [Repeated map measurements](#repeated-maps-and-block-traversal) cover ownership and worker scheduling.
 - The corpus now has 27 output fixtures, of which 25 run on the page machine. The counts below describe the original import.
 
 ## What survived at import
@@ -86,7 +86,7 @@ The linked loop processed four doubles per vector instruction with a scalar tail
 
 ## Native arithmetic and the next self-hosting step
 
-[lower.s](core/src/bend/lower.s) now turns an expression graph into typed SSA instructions. [llvm.s](core/src/bend/llvm.s) writes those instructions as LLVM. The Rust host still extracts the graph, flattens pure branches, resolves calls and links the object. Both s stages run interpreted during compilation. Both can also be compiled with `s3 native`. Twelve graph fixtures and four rejected graphs agree across these two modes. Nine complete modules match the output of commit `18b344a` byte for byte.
+[lower.s](core/src/bend/lower.s) now turns an expression graph into typed SSA instructions. [llvm.s](core/src/bend/llvm.s) writes those instructions as LLVM. At commit `9b31471` Rust still extracted the graph, flattened pure branches, resolved calls and linked the object. Both s stages run interpreted during compilation. Both can also be compiled with `s3 native`. Twelve graph fixtures and four rejected graphs agree across these two modes. Nine complete modules match the output of commit `18b344a` byte for byte.
 
 ### Separate allocation from scheduling
 
@@ -97,13 +97,13 @@ The linked loop processed four doubles per vector instruction with a scalar tail
 | 65,536 | 1.18 | 2.30 | 13.99 | 176.75 | 3.34 |
 | 1,000,000 | 21.45 | 79.04 | 43.95 | 143.01 | 12.03 |
 
-The final column changes both scheduling and cache locality. It requires independent elements and unobserved intermediate states. This is an experiment. The current compiler still runs a complete pass per round.
+The final column changes both scheduling and cache locality. It requires independent elements and unobserved intermediate states. The compiler at `9b31471` still ran a complete pass per round. The subsequent change below applies this strategy to eligible loops.
 
 ### Native compiler change
 
 For one live numeric result and up to four straight-line arithmetic operations, `s3 native` now passes a unique column directly to a SIMD loop. A shared input uses a separate reusable output so an alias still sees its original values. Fresh output buffers are initialised before taking mutable slices. Calls, branches, canvas writes and remainder keep their previous kernel selection. Remainder can retry an entire column, so it still needs the original input.
 
-For these short arithmetic maps, the compiler allows one worker per full 1,048,576 elements, with a minimum of one and a cap at available CPUs. The first split occurs at 2,097,152. This is a conservative heuristic based on the measured cost of starting threads. `S_FORKS=1` reports the actual ownership path and worker count. The checks cover separate and in-place results at 17, 65,536 and 2,097,155 elements, including a partial final chunk.
+At `9b31471`, the compiler allowed one worker per full 1,048,576 elements, with a minimum of one and a cap at available CPUs. The first split occurs at 2,097,152. This is a conservative heuristic based on the measured cost of starting threads. `S_FORKS=1` reports the actual ownership path and worker count. The checks cover separate and in-place results at 17, 65,536 and 2,097,155 elements, including a partial final chunk.
 
 ### End-to-end measurements
 
@@ -128,7 +128,38 @@ python3 tools/llvm/integration.py --reference target/rust-before
 python3 tools/parity/compare.py --llvm --reference target/rust-before --lanes 65535 65536 1000000 --rounds 32 --repeats 9
 ```
 
-Next, prove when one chunk may execute all rounds without observing intermediate states. Test against programs with cross-lane reads, changing captures and visible intermediate outputs. For self-hosting, extend the graph boundary to include local bindings and pure branches so s can take over block traversal.
+## Repeated maps and block traversal
+
+[blocks.s](core/src/bend/blocks.s) walks a postfix encoding of pure blocks. It resolves local bindings, restores scopes, follows calls and merges branch results into a graph. Rust checks the shape of the IR, serialises the blocks and supplies helper addresses. The [compiler checks](tools/llvm/integration.py) exercise the block walker, numeric lowerer and LLVM writer both interpreted and compiled. The three standalone s executables also reproduce the complete parity module byte for byte from a hand-supplied tape, with the test harness providing the headers. The default compiler still runs these stages on the s machine. Parsing, partial evaluation, graph serialisation and host code generation still depend on Rust.
+
+### When rounds can share workers
+
+The native writer recognises a tail loop whose continuing path increments a counter by one, maps one numeric column and passes that result back as the same column. The bound stays fixed, other parameters pass through unchanged, and the arithmetic lane has no captures. The test must compare the counter against the bound. The optimisation requires whole counters and bounds in the exact unit-increment range of f64. A zero count never enters the loop.
+
+Each index then depends only on its value at the prior round. A worker can take a disjoint slice through every round in order, without waiting for neighbouring slices between rounds. A shared source stays intact. Only the first pass may read a separate input. The remaining passes update the destination directly. There is one scoped group per batch and no persistent process-wide pool.
+
+For at least eight rounds, the current heuristic allows one worker per 262,144 elements, capped at four and at the available CPU count. Shorter batches keep the previous per-worker size. The minimum is one. `S_FORKS=1` reports one event with the round count. LLVM kernels still run once per round. The [dependent](tools/parity/dependent.s) and [observed](tools/parity/observed.s) programs must retain the ordinary loop because they respectively read another index and print intermediate values. Dynamic repeat counts on both native paths now reject nonnumeric, negative, fractional and nonfinite values at loop entry.
+
+### Measured effect
+
+Median process milliseconds for 32 rounds and nine runs per cell, including setup and output. The previous and updated native programs use identical rustc flags. The hand-written Rust reference is single-threaded. The largest updated native case used four workers. All eight complete vector comparisons passed. A separate check compared every element after nine rounds on 524,291 elements.
+
+| Elements | Native at 9b31471 | Updated native | s llvm | Hand-written Rust |
+| ---: | ---: | ---: | ---: | ---: |
+| 65,536 | 5.65 | 5.08 | 8.56 | 4.31 |
+| 1,000,000 | 40.61 | 40.99 | 61.23 | 39.33 |
+| 2,097,155 | 131.41 | 90.39 | 114.36 | 120.10 |
+
+At the largest size median time fell by 31%. The one-million-element case showed no clear gain. The shared host was noisy. At the largest size individual updated runs took 58–131 ms and previous runs took 93–249 ms. This experiment changes both worker count and scheduling. It does not isolate their individual contributions.
+
+To reproduce, build a release executable from `9b31471` as `target/before-blocks` and the current compiler as `target/release/s3`. Both scripts also run without a reference binary.
+
+```sh
+python3 tools/llvm/integration.py --reference target/before-blocks
+python3 tools/parity/compare.py --llvm --reference target/before-blocks --lanes 65536 1000000 2097155 --rounds 32 --repeats 9
+```
+
+Next, test loop-invariant scalar captures and compare fixed worker counts before changing the scheduling heuristic. For self-hosting, feed compiler-generated tapes to the standalone pipeline and extend the comparison beyond the parity loop.
 
 ## Original rebuild order
 

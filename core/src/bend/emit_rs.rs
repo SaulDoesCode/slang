@@ -240,7 +240,7 @@ impl<'a> EmitRs<'a> {
             Ex::Strs(_) => Ty::L,
             Ex::App(p, a) => match p {
                 P::Add | P::Sub | P::Mul | P::Div | P::Pow | P::Mod | P::Parse | P::VNum | P::SLen | P::LLen | P::ShRc | P::PxC | P::PxW => Ty::F,
-                P::Lt | P::Gt | P::Le | P::Ge | P::NEq | P::Not | P::And | P::VEq | P::SEq | P::IsX | P::LHas | P::Runs | P::FxOk => Ty::B,
+                P::Lt | P::Gt | P::Le | P::Ge | P::NEq | P::Not | P::And | P::VEq | P::SEq | P::IsX | P::LHas | P::Runs | P::ValidCount | P::FxOk => Ty::B,
                 P::Fmt | P::VText | P::Msg | P::Cat | P::Join | P::FxVal | P::ShOut | P::Pack | P::PxK => Ty::S,
                 P::VN | P::VOf | P::VT | P::VX | P::LLast | P::LGet | P::LSpillC => Ty::V,
                 P::LNew | P::LPush | P::LPop | P::LSet | P::LCat | P::LRevCat | P::LSpill | P::LTake | P::LDrop | P::SplitWs | P::SplitChars | P::SplitBy | P::LNamed => Ty::L,
@@ -535,6 +535,7 @@ impl<'a> EmitRs<'a> {
             P::SplitBy => call(self, "splitby", &[Ref, Ref], live),
             P::Join if self.nlexpr(&a[0]) => call(self, "join_n", &[Ref, Ref], live),
             P::Join => call(self, "join", &[Ref, Ref], live),
+            P::ValidCount => call(self, "valid_count", &[Ref], live),
             P::Runs => {
                 let k = match &a[1] {
                     Ex::Num(k) => *k as usize,
@@ -1503,7 +1504,8 @@ impl<'a> EmitRs<'a> {
                     if short {
                         self.kdefs.push(d);
                         let args: String = kargs.iter().map(|(t, _)| format!(", {t}")).collect();
-                        let _ = write!(o, "static C: ColRing = std::sync::Mutex::new(Vec::new()); arithmetic_map(xs_, &C, {unit}, {at}, |src, dst| kc{id}(src, dst{args})) }};");
+                        let rounds = self.round_batch(s).unwrap_or_else(|| "1".into());
+                        let _ = write!(o, "static C: ColRing = std::sync::Mutex::new(Vec::new()); arithmetic_map(xs_, &C, {unit}, {at}, {rounds}, |src, dst| kc{id}(src, dst{args})) }};");
                         return o;
                     }
                     let (chunks, nexts, mut sub): (Vec<String>, Vec<String>, Vec<String>) = if fuse.is_some() {
@@ -1683,6 +1685,44 @@ impl<'a> EmitRs<'a> {
                 }
             }
         }
+    }
+
+    /// Prove the whole loop consists of an invariant bound, a unit increment
+    /// and one independent map feeding the same column on the tail edge.
+    /// Called only for short, pure, arithmetic kernels. Reject all captures,
+    /// observations between rounds and changes to other loop parameters.
+    fn round_batch(&self, site: &Stmt) -> Option<String> {
+        use Ex::{App, Num, Var};
+        let fun = self.funs.get(self.cur).copied().flatten()?;
+        let body = &fun.body;
+        let [Stmt::Let(test, _, App(P::Lt, cond)), Stmt::Branch { c: Var(flag), t, .. }] = body.stmts.as_slice() else { return None };
+        if test != flag || !tail_of(&body.stmts, &body.end) || !tail_of(&t.stmts, &t.end) {
+            return None;
+        }
+        let [Var(counter), bound] = cond.as_slice() else { return None };
+        let bound = match bound {
+            App(P::VNum, xs) if xs.len() == 1 => &xs[0],
+            x => x,
+        };
+        let Var(limit) = bound else { return None };
+        let [Stmt::Let(next, _, App(P::Add, inc)),
+             Stmt::Map { xs: Var(column), args: captures, outs, .. },
+             Stmt::Call { f, args, .. }] = t.stmts.as_slice() else { return None };
+        if !std::ptr::eq(site, &t.stmts[1]) || *f != self.cur || !captures.is_empty() || outs.len() != 1
+            || !matches!(inc.as_slice(), [Var(i), Num(1.0)] if i == counter)
+            || self.vt(*limit) != Ty::F || self.vt(*counter) != Ty::F
+            || [column, counter, limit].iter().any(|v| !fun.params.iter().any(|p| p.0 == **v))
+            || column == counter || counter == limit || column == limit
+            || args.len() != fun.params.len() {
+            return None;
+        }
+        for ((v, _), arg) in fun.params.iter().zip(args) {
+            let expected = if v == column { outs[0].0 } else if v == counter { *next } else { *v };
+            if !matches!(arg, Var(x) if *x == expected) {
+                return None;
+            }
+        }
+        Some(format!("map_rounds(v{counter}, v{limit}, &mut v{next})"))
     }
 
     /// Every function and main written once: what each reads and what of each is read.

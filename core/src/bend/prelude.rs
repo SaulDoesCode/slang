@@ -80,6 +80,9 @@ fn vof_str(p: &str) -> V {
         _ => V::T(rs(p)),
     }
 }
+fn valid_count(s: &str) -> bool {
+    matches!(s.trim().parse::<f64>(), Ok(x) if x.is_finite() && x >= 0.0 && x.fract() == 0.0)
+}
 fn parse(s: &str) -> f64 {
     s.trim().parse::<f64>().unwrap_or(0.0)
 }
@@ -856,28 +859,48 @@ fn keep_col(r: &ColRing, c: &LN) {
     }
 }
 
+/// The initial comparison was true. Stay with the ordinary tail loop if
+/// counting in f64 could lose a unit increment or never reach the bound.
+fn map_rounds(current: f64, limit: f64, next: &mut f64) -> u64 {
+    if current >= 0.0 && current.fract() == 0.0 && current < limit && limit.fract() == 0.0 && limit <= 9007199254740992.0 {
+        *next = limit;
+        (*next - current) as u64
+    } else {
+        1
+    }
+}
+
 /// An absent source means the destination already holds the input. Aliased
 /// inputs stay readable and use a separate, reusable output column.
-fn arithmetic_map(mut xs: LN, ring: &ColRing, unit: i64, at: u32,
+fn arithmetic_map(mut xs: LN, ring: &ColRing, unit: i64, at: u32, rounds: u64,
                   kernel: impl Fn(Option<&[f64]>, &mut [f64]) + Sync) -> LN {
     let start = forks_on().then(std::time::Instant::now);
     let n = xs.len();
     // Cheap lanes need substantial work per worker to cover scoped thread startup.
-    let jobs = n / (1 << 20);
+    let jobs = if rounds >= 8 { (n >> 18).min(4) } else { n >> 20 };
     let workers = if jobs < 2 { 1 } else {
         jobs.min(std::thread::available_parallelism().map_or(1, |n| n.get()))
     };
+    // A worker keeps its disjoint slice across rounds. Only the first
+    // pass may read a separate input, so aliases cannot be overwritten.
+    let batch = |src: Option<&[f64]>, dst: &mut [f64]| {
+        if dst.is_empty() { return; }
+        kernel(src, dst);
+        for _ in 1..rounds {
+            kernel(None, dst);
+        }
+    };
     let run = |src: Option<&[f64]>, dst: &mut [f64]| {
         if workers == 1 {
-            return kernel(src, dst);
+            return batch(src, dst);
         }
         let size = n.div_ceil(workers);
-        let kernel = &kernel;
+        let batch = &batch;
         std::thread::scope(|scope| {
             for (i, part) in dst.chunks_mut(size).enumerate() {
                 let offset = i * size;
                 let input = src.map(|s| &s[offset..offset + part.len()]);
-                scope.spawn(move || kernel(input, part));
+                scope.spawn(move || batch(input, part));
             }
         });
     };
@@ -891,7 +914,7 @@ fn arithmetic_map(mut xs: LN, ring: &ColRing, unit: i64, at: u32,
         (col, "separate")
     };
     if let Some(t) = start {
-        eprintln!("s-fork\t{unit}\t{at}\t{} · native kernel · {mode} · {workers} worker(s) · {:.1} ms\t{n}\t", simd_level(), t.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("s-fork\t{unit}\t{at}\t{} · native kernel · {mode} · {workers} worker(s) · {rounds} round(s) · {:.1} ms\t{n}\t", simd_level(), t.elapsed().as_secs_f64() * 1000.0);
     }
     result
 }

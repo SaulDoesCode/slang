@@ -37,6 +37,46 @@ def compare(source, cases, markers):
     print(f"{source}: {len(cases)} complete outputs matched")
 
 
+def block_checks():
+    source = "core/src/bend/blocks.s"
+    compiled = OUT / ("blocks" + EXT)
+    run(S3, "native", source, "-o", compiled)
+    # Row numbers exclude the length header. Repeated calls get fresh scopes.
+    cases = [
+        ("Leaf F %v0|Call 4|Call 4|Done 0|Bind 7|Read 7|Apply VN 1|Return",
+         "F %v0|VN 0|VN 1|2"),
+        ("Leaf F %v0|Bind 12|Leaf B true|Then|Leaf F %a0|Bind 12|Read 12|"
+         "Else|Read 12|Merge 1|Read 12|Apply Add 2|Done 0",
+         "F %v0|B true|F %a0|If 1 2 0|Add 3 0|4"),
+        ("Leaf B true|Then|Leaf F %a0|Leaf F %a1|Else|Leaf F %a2|Leaf F %a3|"
+         "Merge 2|Bind 9|Bind 8|Read 8|Read 9|Apply Sub 2|Done 0",
+         "B true|F %a0|F %a1|F %a2|F %a3|If 0 1 3|If 0 2 4|Sub 5 6|7"),
+        ("Leaf B false|Then|Leaf B true|Then|Leaf F %a0|Else|Leaf F %a1|"
+         "Merge 1|Else|Leaf F %v0|Merge 1|Done 0",
+         "B false|B true|F %a0|F %a1|If 1 2 3|F %v0|If 0 4 5|6"),
+        ("Leaf F %v0|Bind 5|Leaf F %a0|Call 6|Read 5|Done 1|Bind 5|Read 5|Return",
+         "F %v0|F %a0|0"),
+    ]
+    invalid = [
+        "Read 77|Done 0",
+        "Leaf F %v0|Bind 7|Call 4|Done 0|Read 7|Return",
+        "Leaf B true|Then|Leaf F %v0|Bind 1|Else|Read 1|Merge 0|Done 0",
+        "Call 0",
+        "Apply Add 2|Done 0",
+    ]
+    for tape, expected in cases + [(tape, None) for tape in invalid]:
+        lines = tape.split("|")
+        data = "\n".join([str(len(lines)), *lines, ""]).encode()
+        for cmd in [(S3, "run", source), (compiled,)]:
+            output = subprocess.run(cmd, cwd=ROOT, input=data, capture_output=True, timeout=15)
+            if expected is None:
+                if output.returncode != 2:
+                    raise SystemExit(f"Expected block rejection for {cmd} {tape}")
+            elif output.returncode or [x.strip() for x in output.stdout.decode().strip().splitlines()] != expected.split("|"):
+                raise SystemExit(f"Wrong graph for {cmd} {tape}: {output}")
+    print(f"{len(cases)} block tapes and {len(invalid)} rejections matched in both modes")
+
+
 def graph_checks():
     source = "core/src/bend/lower.s"
     lower = OUT / ("lower" + EXT)
@@ -86,8 +126,43 @@ def reference_checks(reference):
     print(f"{len(programs)} modules byte-identical to reference compiler")
 
 
+def compiled_pipeline():
+    """Feed the parity kernel through all three standalone s executables."""
+    tape = b"""10
+Leaf F %v0
+Bind 0
+Read 0
+Leaf F 0x4000000000000000
+Apply Mul 2
+Leaf F 0x3FF0000000000000
+Apply Add 2
+Leaf F 0x4008000000000000
+Apply Div 2
+Done 0
+"""
+    # The Rust host normally supplies the two headers between stages.
+    def stage(name, data):
+        return run(OUT / (name + EXT), stdin=data).stdout
+
+    def rows(data):
+        return [line.strip() for line in data.splitlines() if line.strip()]
+
+    graph = rows(stage("blocks", tape))
+    root = graph.pop()
+    graph_data = b"\n".join([str(len(graph)).encode() + b" " + root, *graph, b""])
+    records = rows(stage("lower", graph_data))
+    header = f"s3_map_0 0 {len(records) - 1}".encode()
+    ir = stage("writer", b"\n".join([header, *records, b""])) + b"\n"
+    module = OUT / "parity.ll"
+    run(S3, "llvm", "tools/parity/lanes.s", "-o", module)
+    if ir != module.read_bytes():
+        raise SystemExit("Standalone s pipeline differs from the embedded stages")
+    print("Compiled s stages reproduced the full parity module")
+
+
 def check(reference):
     OUT.mkdir(parents=True, exist_ok=True)
+    block_checks()
     graph_checks()
     if reference:
         reference_checks(reference)
@@ -100,6 +175,7 @@ def check(reference):
     if b"select i1" not in expected or run(writer, stdin=records).stdout != expected:
         raise SystemExit("Compiled and interpreted s LLVM writers disagree")
     print("Compiled and interpreted writers agree")
+    compiled_pipeline()
     compare("tools/llvm/captures.s", [(0, 1, 2), (1, 0.25, 9), (19, -0.75, 17), (2049, 5, 12)],
             [b"LLVM kernel", b"copy"])
     # Reciprocal distinguishes -0.0 from +0.0 even when both print as 0.
@@ -111,5 +187,5 @@ def check(reference):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path, help="s3 binary from commit 18b344a")
+    parser.add_argument("--reference", type=Path, help="prior s3 binary with the LLVM command")
     check(parser.parse_args().reference)

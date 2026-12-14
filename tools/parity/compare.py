@@ -56,11 +56,11 @@ def ownership_checks(native):
         # Exercise a partial final chunk and two workers on multicore hosts.
         mode = "dump" if n <= 65536 else "sample"
         args = (str(n), "3", mode)
-        for binary, marker, calls in [(native, b"in-place", 3), (alias, b"separate", 1)]:
+        for binary, marker, rounds in [(native, b"in-place", 3), (alias, b"separate", 1)]:
             trace = subprocess.run([binary, *args], cwd=ROOT, capture_output=True, env=env, check=True)
-            if trace.stderr.count(marker) != calls:
+            if trace.stderr.count(marker) != 1 or f"{rounds} round(s)".encode() not in trace.stderr:
                 raise SystemExit(f"Unexpected ownership at {n}: {trace.stderr!r}")
-            if n <= 65536 and trace.stderr.count(b"1 worker(s)") != calls:
+            if n <= 65536 and trace.stderr.count(b"1 worker(s)") != 1:
                 raise SystemExit(f"Unexpected scheduling at {n}: {trace.stderr!r}")
             if binary == native:
                 expected = run(OUT / ("hand" + EXT), *args)
@@ -71,6 +71,39 @@ def ownership_checks(native):
             if trace.stdout != expected:
                 raise SystemExit(f"{binary} produced incorrect values at {n}")
     print("Shared and unique native columns passed at three sizes.")
+
+
+def round_checks(bins):
+    native, hand = bins["native"], bins["hand"]
+    env = {**os.environ, "S_FORKS": "1"}
+    for count in ("0", "1", "9"):
+        args = ("17", count, "dump")
+        expected = run(S3, "run", SOURCE, *args)
+        if run(native, *args) != expected:
+            raise SystemExit(f"Round count mismatch at {count}")
+    for bad in ("-1", "3.25", "oops", "NaN", "inf"):
+        for args in [("17", bad, "sample"), (bad, "3", "sample")]:
+            for name in ("native", "llvm"):
+                if name not in bins:
+                    continue
+                result = subprocess.run([bins[name], *args], cwd=ROOT, capture_output=True, timeout=5)
+                expected = f"repeat count must be a whole number >= 0, got '{bad}'".encode()
+                if result.returncode != 1 or expected not in result.stderr or result.stdout:
+                    raise SystemExit(f"Invalid repeat count accepted or misreported: {name} {args} {result}")
+    # Check every result across an uneven split, including the scalar tail.
+    args = (str(2**19 + 3), "9", "dump")
+    trace = subprocess.run([native, *args], cwd=ROOT, capture_output=True, env=env, check=True)
+    if trace.stdout != run(hand, *args) or trace.stderr.count(b"9 round(s)") != 1:
+        raise SystemExit(f"Wrong batched output or trace: {trace.stderr!r}")
+    for name in ("dependent", "observed"):
+        source = HERE / (name + ".s")
+        binary = OUT / (name + EXT)
+        run(S3, "native", source, "-o", binary)
+        args = ("23", "9")
+        trace = subprocess.run([binary, *args], cwd=ROOT, capture_output=True, env=env, check=True)
+        if trace.stdout != run(S3, "run", source, *args) or b"9 round(s)" in trace.stderr:
+            raise SystemExit(f"Loop carried a dependency or effect: {name}")
+    print("Loop counts, an uneven batch, changing captures and visible rounds passed.")
 
 
 def check(bins):
@@ -113,6 +146,7 @@ def compare(counts, rounds, repeats, llvm, reference):
         raise SystemExit("Unset S_FORKS to avoid timing trace output")
     bins = build(llvm, reference)
     ownership_checks(bins["native"])
+    round_checks(bins)
     check(bins)
     cpus = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
     result = dict(flags=FLAGS, rustc=run("rustc", "-Vv").decode(), affinity=cpus,

@@ -57,6 +57,8 @@ pub enum P {
     Fmt,
     /// text read as a number, 0 when it is none
     Parse,
+    /// Native repeat count parsed from text, finite, whole and nonnegative.
+    ValidCount,
     /// V from a number
     VN,
     /// V from text, a number when the text is one written as s writes it

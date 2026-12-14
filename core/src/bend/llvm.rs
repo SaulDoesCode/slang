@@ -1,10 +1,9 @@
-//! Extract a pure expression graph after native type and liveness analysis.
-//! Two embedded s programs lower the graph to SSA and write the LLVM module.
-//! Both streams are internal. No user source fragments enter either stream.
+//! Encode pure IR after native type and liveness analysis. Three embedded s
+//! stages resolve blocks, select SSA instructions and write LLVM. Streams
+//! contain only compiler-generated names and operands.
 use super::ir::*;
 use crate::rt::{Out, Program, Rt, Status};
 use std::collections::{HashMap, VecDeque};
-use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -15,94 +14,135 @@ pub struct Kernels {
     pub(super) error: Option<String>,
 }
 
-type Node = usize;
-type Env = HashMap<u32, Node>;
 type Lower<T> = Result<T, &'static str>;
 
-struct Lane<'a> {
-    funs: &'a [Option<&'a Fun>],
-    nodes: VecDeque<String>,
-    budget: usize,
+/// Encode each reachable function once. Only blocks.s follows calls, resolves
+/// variables and joins branch results. Addresses exclude the length header.
+#[derive(Default)]
+struct Tape {
+    rows: VecDeque<String>,
+    calls: Vec<(usize, usize)>,
 }
 
-impl Lane<'_> {
-    fn node(&mut self, row: String) -> Node {
-        let id = self.nodes.len();
-        self.nodes.push_back(row);
-        id
+impl Tape {
+    fn put(&mut self, row: String) -> Lower<()> {
+        if self.rows.len() >= 16384 {
+            return Err("tape limit");
+        }
+        self.rows.push_back(row);
+        Ok(())
     }
 
-    // Keep the IR operation names. Even boxing and unboxing decisions are
-    // deferred to lower.s. Row references preserve sharing across branches.
-    fn expr(&mut self, ex: &Ex, env: &Env) -> Lower<Node> {
-        self.budget = self.budget.checked_sub(1).ok_or("expression limit")?;
+    fn expr(&mut self, ex: &Ex) -> Lower<()> {
         match ex {
-            Ex::Num(x) => Ok(self.node(format!("F 0x{:016X}", x.to_bits()))),
-            Ex::Bool(b) => Ok(self.node(format!("B {b}"))),
-            Ex::Var(v) => env.get(v).copied().ok_or("unavailable operand"),
+            Ex::Num(x) => self.put(format!("Leaf F 0x{:016X}", x.to_bits())),
+            Ex::Bool(b) => self.put(format!("Leaf B {b}")),
+            Ex::Var(v) => self.put(format!("Read {v}")),
             Ex::App(p, args) => {
-                let mut row = format!("{p:?}");
                 for arg in args {
-                    write!(row, " {}", self.expr(arg, env)?).unwrap();
+                    self.expr(arg)?;
                 }
-                Ok(self.node(row))
+                self.put(format!("Apply {p:?} {}", args.len()))
             }
             _ => Err("text or list"),
         }
     }
 
-    // Both sides of a select must pass this pure, terminating subset.
-    // Inline small helper calls, including those produced by fork fusion.
-    fn block(&mut self, block: &Block, mut env: Env, depth: usize) -> Lower<Vec<Node>> {
+    fn bind(&mut self, vars: &[(u32, Ty)]) -> Lower<()> {
+        for (v, _) in vars.iter().rev() {
+            self.put(format!("Bind {v}"))?;
+        }
+        Ok(())
+    }
+
+    fn encode(
+        &mut self,
+        b: &Block,
+        arity: usize,
+        funs: &[Option<&Fun>],
+        depth: usize,
+    ) -> Lower<()> {
         if depth > 32 {
             return Err("nesting limit");
         }
-        for stmt in &block.stmts {
-            self.budget = self.budget.checked_sub(1).ok_or("statement limit")?;
-            let (outs, values) = match stmt {
+        for stmt in &b.stmts {
+            match stmt {
                 Stmt::Let(v, _, ex) => {
-                    let x = self.expr(ex, &env)?;
-                    env.insert(*v, x);
-                    continue;
+                    self.expr(ex)?;
+                    self.put(format!("Bind {v}"))?;
                 }
                 Stmt::Call { f, args, outs } => {
-                    let fun = self.funs[*f].ok_or("missing callee")?;
-                    if fun.params.len() != args.len() {
+                    let fun = funs[*f].ok_or("missing callee")?;
+                    if fun.params.len() != args.len() || fun.outs.len() != outs.len() {
                         return Err("call arity");
                     }
-                    let mut inner = Env::new();
-                    for ((v, _), arg) in fun.params.iter().zip(args) {
-                        inner.insert(*v, self.expr(arg, &env)?);
+                    for arg in args {
+                        self.expr(arg)?;
                     }
-                    (outs, self.block(&fun.body, inner, depth + 1)?)
+                    self.calls.push((self.rows.len(), *f));
+                    self.put(String::new())?;
+                    self.bind(outs)?;
                 }
                 Stmt::Branch { c, t, e, outs } => {
-                    let c = self.expr(c, &env)?;
-                    let a = self.block(t, env.clone(), depth + 1)?;
-                    let b = self.block(e, env.clone(), depth + 1)?;
-                    if a.len() != b.len() {
-                        return Err("branch arity");
-                    }
-                    let values = a
-                        .into_iter()
-                        .zip(b)
-                        .map(|(x, y)| self.node(format!("If {c} {x} {y}")))
-                        .collect();
-                    (outs, values)
+                    self.expr(c)?;
+                    self.put("Then".into())?;
+                    self.encode(t, outs.len(), funs, depth + 1)?;
+                    self.put("Else".into())?;
+                    self.encode(e, outs.len(), funs, depth + 1)?;
+                    self.put(format!("Merge {}", outs.len()))?;
+                    self.bind(outs)?;
                 }
                 _ => return Err("effect or nested fork"),
+            }
+        }
+        let End::Yield(xs) = &b.end else {
+            return Err("nonlocal exit");
+        };
+        if xs.len() != arity {
+            return Err("output arity");
+        }
+        for x in xs {
+            self.expr(x)?;
+        }
+        Ok(())
+    }
+
+    fn build(
+        fun: &Fun,
+        funs: &[Option<&Fun>],
+        captures: &[u32],
+        output: usize,
+    ) -> Lower<VecDeque<String>> {
+        let mut tape = Self::default();
+        tape.put("Leaf F %v0".into())?;
+        tape.put(format!(
+            "Bind {}",
+            fun.params.last().ok_or("missing input")?.0
+        ))?;
+        for (i, v) in captures.iter().enumerate() {
+            tape.put(format!("Leaf F %a{i}"))?;
+            tape.put(format!("Bind {v}"))?;
+        }
+        tape.encode(&fun.body, fun.outs.len(), funs, 0)?;
+        tape.put(format!("Done {output}"))?;
+        let mut addresses = HashMap::new();
+        while let Some((site, f)) = tape.calls.pop() {
+            let addr = match addresses.get(&f) {
+                Some(&addr) => addr,
+                None => {
+                    let addr = tape.rows.len();
+                    addresses.insert(f, addr);
+                    let callee = funs[f].ok_or("missing callee")?;
+                    tape.bind(&callee.params)?;
+                    tape.encode(&callee.body, callee.outs.len(), funs, 0)?;
+                    tape.put("Return".into())?;
+                    addr
+                }
             };
-            if values.len() != outs.len() {
-                return Err("output arity");
-            }
-            for ((v, _), x) in outs.iter().zip(values) {
-                env.insert(*v, x);
-            }
+            tape.rows[site] = format!("Call {addr}");
         }
-        match &block.end {
-            End::Yield(xs) => xs.iter().map(|x| self.expr(x, &env)).collect(),
-            _ => Err("nonlocal exit"),
-        }
+        tape.rows.push_front(tape.rows.len().to_string());
+        Ok(tape.rows)
     }
 }
 
@@ -134,7 +174,19 @@ fn run_stage(src: &str, input: VecDeque<String>) -> Result<String, Failure> {
     }
 }
 
-fn lower_graph(mut nodes: VecDeque<String>, root: Node) -> Result<VecDeque<String>, Failure> {
+fn lower_graph(tape: VecDeque<String>) -> Result<VecDeque<String>, Failure> {
+    let graph = run_stage(include_str!("blocks.s"), tape)?;
+    let mut nodes: VecDeque<_> = graph
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let root = nodes
+        .pop_back()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&i| i < nodes.len())
+        .ok_or_else(|| Failure::Compiler("invalid block result".into()))?;
     nodes.push_front(format!("{} {root}", nodes.len()));
     let output = run_stage(include_str!("lower.s"), nodes)?;
     let rows: VecDeque<_> = output
@@ -160,25 +212,11 @@ impl Kernels {
         captures: &[u32],
     ) -> Option<String> {
         let fun = funs[f]?;
-        let mut lane = Lane {
-            funs,
-            nodes: VecDeque::new(),
-            budget: 4096,
-        };
-        let mut env = Env::new();
-        env.insert(fun.params.last()?.0, lane.node("F %v0".into()));
-        for (i, v) in captures.iter().enumerate() {
-            env.insert(*v, lane.node(format!("F %a{i}")));
-        }
         let name = format!("s3_map_{}", self.count);
         let compile = || {
-            let values = lane
-                .block(&fun.body, env, 0)
+            let tape = Tape::build(fun, funs, captures, output)
                 .map_err(|e| Failure::Unsupported(e.into()))?;
-            let root = values
-                .get(output)
-                .ok_or_else(|| Failure::Compiler("missing numeric result".into()))?;
-            let mut rows = lower_graph(lane.nodes, *root)?;
+            let mut rows = lower_graph(tape)?;
             rows.push_front(format!("{name} {} {}", captures.len(), rows.len() - 1));
             run_stage(include_str!("llvm.s"), rows)
         };

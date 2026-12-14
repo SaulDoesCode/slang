@@ -1164,6 +1164,24 @@ impl Pe {
         }
     }
 
+    /// Keep the machine's validation at the entry to a dynamic repetition.
+    /// Parsing as an ordinary number would turn invalid text into zero.
+    fn repeat_count(&mut self, st: &mut St, word: &str) -> R<A> {
+        let n = self.count(st, 0, word)?;
+        if self.native && matches!(n, A::D(_)) {
+            let text = self.ex_text(&n);
+            let prefix = format!("{}: repeat count must be a whole number >= 0, got '", word);
+            let message = Ex::App(P::Cat, vec![Ex::Str(Rc::from(prefix)), text.clone(), Ex::Str(Rc::from("'"))]);
+            st.emit(Stmt::Branch {
+                c: Ex::App(P::ValidCount, vec![text]),
+                t: Block::default(),
+                e: Block { stmts: vec![], end: End::Fail(message) },
+                outs: vec![],
+            });
+        }
+        Ok(n)
+    }
+
     /// Runs ops from pc to the end of the code, or until the frame is left.
     fn run_ops(&mut self, mut st: St, code: &Rc<Code>, mut pc: usize, bound: u64) -> R<(St, Fl)> {
         let n = code.ops.len();
@@ -1377,7 +1395,7 @@ impl Pe {
                 let pass = matches!(op, Op::CallPass(_));
                 let k = self.l(&st, *k)?;
                 if !pass && st.args.len() == 1 && st.low.is_none() {
-                    let n = self.count(&st, 0, &format!("{}.", self.it.name(k.0)))?;
+                    let n = self.repeat_count(&mut st, &format!("{}.", self.it.name(k.0)))?;
                     if tail {
                         return Ok((st, Fl::Rep(k, n)));
                     }
@@ -2587,7 +2605,7 @@ impl Pe {
             }
             Repeat => {
                 self.need(&st, 2, c)?;
-                let n = self.count(&st, 0, "&&&")?;
+                let n = self.repeat_count(&mut st, "&&&")?;
                 let k = self.arg_sym(&st, 1)?;
                 st.args.clear();
                 st.fs += 1;

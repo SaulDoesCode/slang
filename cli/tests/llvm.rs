@@ -89,3 +89,18 @@ fn native_short_arithmetic_selects_ownership_at_runtime() {
         assert_eq!(host.contains("arithmetic_map(xs_,"), short, "{file}");
     }
 }
+
+#[test]
+fn only_independent_repetitions_are_batched() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for (file, batch) in [
+        ("tools/parity/lanes.s", true),
+        ("tools/parity/dependent.s", false),
+        ("tools/parity/observed.s", false),
+        ("tools/parity/alias.s", false),
+    ] {
+        let src = fs::read_to_string(root.join(file)).unwrap();
+        let host = s3_core::bend::build_rs(&src, file, None).unwrap();
+        assert_eq!(host.contains("map_rounds(v"), batch, "{file}");
+    }
+}
