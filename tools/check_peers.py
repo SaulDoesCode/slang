@@ -142,8 +142,8 @@ def session(host, guest, a, b, left, right, expected, modes, *, abort=False):
                     output.seek(0)
                     raise AssertionError(f"Listener failed: {output.read()[-300:]}")
                 time.sleep(0.005)
-            port = ready.read_text().strip()
-            client = subprocess.run([*guest, log(right), "join", b, port, modes[1]],
+            address = ready.read_text().strip()
+            client = subprocess.run([*guest, log(right), "join", b, address, modes[1]],
                                     capture_output=True, timeout=15)
             server.wait(timeout=5)
         finally:
@@ -178,7 +178,30 @@ def session(host, guest, a, b, left, right, expected, modes, *, abort=False):
     print(f"Persistent {modes} session matched {len(expected)} ticks in {elapsed:.3f}s, repairs {counts}")
 
 
+def interrupted_checkpoint(command, slot, header):
+    # Keep the connection open. The Slang reader must stop on its own.
+    original = slot.read_bytes()
+    with socket.create_server(LOCAL) as listener:
+        listener.settimeout(5)
+        address = "127.0.0.1:" + str(listener.getsockname()[1])
+        peer = subprocess.Popen([*command, "0", "join", slot, address, "clean"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            with listener.accept()[0] as link:
+                link.sendall(header)
+                out, err = peer.communicate(timeout=6)
+        finally:
+            if peer.poll() is None:
+                peer.kill()
+                peer.wait()
+        if peer.returncode != 3 or out.strip() != b"peer-error" or err or slot.read_bytes() != original:
+            raise AssertionError("Interrupted checkpoint did not abort cleanly")
+
+
 def persistent(host, guest, a, b, seed, left, right, rows):
+    for command in (host, guest):
+        interrupted_checkpoint(command, seed, SIZE.pack(LIMIT + 1))
+        interrupted_checkpoint(command, seed, SIZE.pack(32) + b"[2,")
     a.write_bytes(seed.read_bytes())
     b.unlink()
     session(host, guest, a, b, left[300:], right[300:], rows[300:], ("test", "test"))

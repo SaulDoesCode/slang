@@ -4,7 +4,7 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Feature and optimization roadmap](ROADMAP.md) · [Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md) · [Production roadmap and release checks](PRODUCTION.md) · [Backend reports and strict builds](BACKENDS.md)
 
-[Compile Slang lanes to WGSL](WGSL.md) · [Play Echo Court](ECHO.md#play-offline) · [Slang tones and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [JSON, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
+[Compile Slang lanes to WGSL](WGSL.md) · [Play Echo Court](ECHO.md#play-offline) · [Slang tones and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
 ## The line
 
@@ -142,4 +142,4 @@ node studio/test/datum.test.mjs       # tiles, rays, level of detail, the gimbal
 
 0.3 so far: the grid layer of devices, wires, masts and assemblies beside the sphere layer; the world as s text; windows, themes, the menu and the tutorial; walking with the hotbar; scopes with the logic dialect; datum cubes with the gimbal, their schema as names, and the mutation log.
 
-Crates: `core` (std only: machine, compiler, world, sessions, zones, partitions), `cli` (`s3`), `server` (`s3-studio`, Salvo). The studio is `studio/` (Three.js, opentype.js, IBM Plex Mono; vendored). Levels are in `levels/`.
+Crates: `core` (std only: machine, compiler, world, sessions, zones, partitions), `cli` (`s3`), `server` (`s3-studio` and `s3-web`, Salvo). The studio is `studio/` (Three.js, opentype.js, IBM Plex Mono; vendored). Levels are in `levels/`.

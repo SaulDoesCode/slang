@@ -222,6 +222,7 @@ pub fn is_local_name(s: &str) -> bool {
     s.len() > 1 && s.starts_with(':')
 }
 
+#[derive(Clone)]
 pub struct Interner {
     pub map: FxMap<Rc<str>, u32>,
     pub names: Vec<Rc<str>>,
@@ -313,15 +314,21 @@ cmds! {
     "db_commit" => DbCommit,
     "db_rollback" => DbRollback,
     "db_close" => DbClose,
+    "tcp_listen" => TcpListen,
+    "tcp_connect" => TcpConnect,
+    "tcp_accept" => TcpAccept,
+    "tcp_send" => TcpSend,
+    "tcp_recv" => TcpRecv,
+    "tcp_close" => TcpClose,
 }
 
 impl Cmd {
     pub fn data_arity(self) -> Option<usize> {
         use Cmd::*;
         match self {
-            JsonQuote | ToHex | FromHex | UdpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
-            JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | DbOpen | DbGet | DbDel => Some(2),
-            JsonSet | UdpSend | DbPut => Some(3),
+            JsonQuote | ToHex | FromHex | UdpClose | TcpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
+            JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
+            JsonSet | UdpSend | TcpConnect | TcpAccept | TcpSend | TcpRecv | DbPut => Some(3),
             _ => None,
         }
     }
@@ -331,7 +338,7 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
+            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
     pub fn fixed(self) -> bool {
@@ -1321,6 +1328,21 @@ impl Rt {
     }
     pub fn push_text(&mut self, s: String) {
         self.args.push(Val::of(s));
+    }
+
+    /// Fresh execution state with the current global definitions and values.
+    /// Parsed scripts share their code. Open handles, frames and workers stay here.
+    pub fn fork_bindings(&self, out: Out) -> Self {
+        let mut child = Self::with_out(self.prog, out);
+        child.it = self.it.clone();
+        child.mem = self.mem.clone();
+        child.nums = self.nums.clone();
+        child.lists = self.lists.clone();
+        child.scripts = self.scripts.clone();
+        child.repl = self.repl.clone();
+        child.repl_num = self.repl_num;
+        child.gen = self.gen;
+        child
     }
 
     pub fn set_argv(&mut self, argv: Vec<String>) {
@@ -3119,7 +3141,7 @@ impl Rt {
                     self.fail(format!(">px: {}: {}", p, e))
                 }
             }
-            JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
+            JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
                 let n = c.data_arity().unwrap();
                 self.need(n + 1, c);
                 if self.args.len() != n + 1 {

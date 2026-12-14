@@ -98,13 +98,16 @@ argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} 5 {networkgame..} {fail..} ma
 
 {Persistent loopback peers. Only the host needs an existing v2 slot.} //
 {peer-error > 3 <--} abortpeer$
-{link line _f link ?eof eof~ 0 != abortpeer.? //} readpeer$
-{restore.. 127.0.0.1:0 listener s tcp endpoint~ port~ w
- listener link an tcp listener f-
- link state~ f_} listenpeer$
-{{127.0.0.1:~endpoint~} link cn tcp readpeer.. {~line~} state` decode..} joinpeer$
-{link local~ f_ readpeer.. {~line~} remote`
- link {court2 ~count~ ~tick~} f_ readpeer..
+{link 4096 2000 line tcp_recv abortpeer.! //} readpeer$
+{restore.. 127.0.0.1:0 listener address tcp_listen abortpeer.! //
+ endpoint~ address~ w
+ listener link 15000 peer tcp_accept abortpeer.! //
+ listener status tcp_close abortpeer.! //
+ link state~ 2000 status tcp_send abortpeer.! //} listenpeer$
+{endpoint~ link 2000 peer tcp_connect abortpeer.! //
+ readpeer.. {~line~} state` decode..} joinpeer$
+{link local~ 2000 status tcp_send abortpeer.! // readpeer.. {~line~} remote`
+ link {court2 ~count~ ~tick~} 2000 status tcp_send abortpeer.! // readpeer..
  {~line~} {court2 ~count~ ~tick~} != abortpeer.? //} hello$
 {message~ tohex to_hex abortpeer.! //
  sock remote~ tohex~ sent udp_send abortpeer.! //} transmit$
@@ -118,8 +121,8 @@ argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} 5 {networkgame..} {fail..} ma
 {sock 4 packet udp_recv received.? //
  {~packet~} timeout {=} check {0 waiting#} {} guard} pollpeer$
 {waiting~ {pollpeer..} {} guard} attempt$
-{link request~ f_ readpeer..
- {~line~} retry {link message~ f_} ok {} {abortpeer..} match
+{link request~ 2000 status tcp_send abortpeer.! // readpeer..
+ {~line~} retry {link message~ 2000 status tcp_send abortpeer.! //} ok {} {abortpeer..} match
  {~request~} retry {=} check {readpeer.. {~line~} incoming` unpack.. valid~ 0 = abortpeer.? // repairs;} {} guard} repair$
 {inputs n~ mine [l]
  {~mine~} 0 {} 1 {} 2 {} 3 {} {abortpeer..} match
@@ -134,7 +137,7 @@ argc~ 1 {} 2 {arcadegame..} 3 {three..} 4 {four..} 5 {networkgame..} {fail..} ma
  inputs #l =~ count# 0 repairs#
  hosting~ {listenpeer..} {joinpeer..} guard
  hello.. count~ playturn &&&
- encode.. link payload~ f_ readpeer.. {~line~} {~payload~} != abortpeer.? //
- link f- sock status udp_close abortpeer.! //
+ encode.. link payload~ 2000 status tcp_send abortpeer.! // readpeer.. {~line~} {~payload~} != abortpeer.? //
+ link status tcp_close abortpeer.! // sock status udp_close abortpeer.! //
  snapshot.. {repairs ~repairs~} >} session$
 {~mode~} network = session.? //

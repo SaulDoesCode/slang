@@ -46,5 +46,6 @@ def check(src, expected, stdin=b""):
 
 if __name__ == "__main__":
     check(JSON, JSON.with_suffix(".out").read_bytes())
+    check(ROOT / "examples/framed.s", "\n timeout\n 5 hi λ\n empty frame\n frame too large\n unknown endpoint".encode())
     check(ROOT / "examples/datagram.s", b"\n same peer\n 4 4 00ff0041\n empty packet 0\n timeout")
     check(ROOT / "examples/save.s", '\n Ada "λ"\n orb\n ["current","slot1"]'.encode(), 'Ada "λ"\n'.encode())

@@ -45,7 +45,7 @@ Both sides wait for repairs before advancing. The test compares every tick again
 
 ## Persistent Slang peers
 
-Run two processes from the same directory. Use fresh disposable paths for the two saves and the port file. The host publishes a port number and waits. The joining process takes its initial state from the host and replaces its own slot on success.
+Run two processes from the same directory. Use fresh disposable paths for the two saves and the port file. The host publishes a full loopback address and waits up to 15 seconds. Start the second command during that interval. The joining process takes its initial state from the host and replaces its own slot on success.
 
 ```sh
 # Terminal 1
@@ -54,19 +54,19 @@ target/release/s3 run examples/echo-court.s "1 1 0 2 2 0" host host.s3db court.p
 ```
 
 ```sh
-# Terminal 2, once court.port contains the new port
+# Terminal 2, once court.port contains the new address
 target/release/s3 run examples/echo-court.s "2 0 2 0 1 1" join guest.s3db "$(cat court.port)" clean
 ```
 
-The host controls the left paddle. Each process receives only its own recorded keys. Slang keeps a TCP connection and a UDP socket open throughout the simulation. TCP lines carry the version 2 state, UDP endpoints and a handshake that checks log length and tick. Each peer sends a UDP packet containing the decimal tick and key separated by a colon. A receiver checks the sender, tick and key, trying up to four packets with a 4 ms receive timeout. Both peers send `ok` or `retry` over TCP. A retry requests that tick's packet over TCP before either side can use the missing input.
+The host controls the left paddle. Each process receives only its own recorded keys. Slang keeps a TCP connection and a UDP socket open throughout the simulation. [Framed TCP messages](DATA.md#framed-tcp) carry the version 2 state, UDP endpoints and a handshake that checks log length and tick. Each peer sends a UDP packet containing the decimal tick and key separated by a colon. A receiver checks the sender, tick and key, trying up to four packets with a 4 ms receive timeout. Both peers send `ok` or `retry` over TCP. A retry requests that tick's packet over TCP before either side can use the missing input.
 
 Replace `clean` with `test` on either side to skip every seventh tick's packet and duplicate every fifth transmitted tick by tick number. Both peers compare the final state before committing separately. Check both exit codes. The two saves do not form one atomic transaction.
 
-The [test driver](tools/check_peers.py) launches a strict native process and an interpreter, swaps their roles, checks every output row and compares the resulting files. It also checks mismatched input counts and a peer exiting after two ticks. Only use trusted local peers. TCP line reads and accept still block without a built-in deadline, so the driver imposes process timeouts. This mode runs recorded input as fast as the peers agree. Interactive keyboard play remains local to the browser.
+The [test driver](tools/check_peers.py) launches a strict native process and an interpreter, swaps their roles, checks every output row and compares the resulting files. It also checks mismatched input counts and a peer exiting after two ticks. Only use trusted local peers. Each connect, send and receive has a two-second deadline. Frames are limited to 4,096 bytes. The test sends an oversized header and a stalled checkpoint to both backends and checks that the previous slot survives. This mode runs recorded input as fast as the peers agree. Interactive keyboard play remains local to the browser.
 
 ### Small TCP writes
 
-On one Linux loopback host, the median time for ticks 301–600 with an interpreted host in `clean` mode and a native guest in `test` mode was 0.364 s with [TCP_NODELAY](DATA.md#tcp-for-small-messages) and 4.704 s with system defaults. Each configuration ran three times with the same compiler and inputs. Timing includes process startup and saving, excluding compilation. The fast runs repaired 43 inputs. Default runs repaired 141, including additional timeouts. To repeat the comparison, change only the example's `cn` and `an` modes to `c` and `a` in a second copy and compare the asymmetric session lines from the driver. These numbers measure the whole local protocol, including its timeout behavior.
+With the earlier line protocol at revision `38989da` on one Linux loopback host, the median time for ticks 301–600 with an interpreted host in `clean` mode and a native guest in `test` mode was 0.364 s with [TCP_NODELAY](DATA.md#tcp-for-small-messages) and 4.704 s with system defaults. Each configuration ran three times with the same compiler and inputs. Timing includes process startup and saving, excluding compilation. The fast runs repaired 43 inputs. Default runs repaired 141, including additional timeouts. To repeat the comparison at that revision, change only the example's `cn` and `an` modes to `c` and `a` in a second copy and compare the asymmetric session lines from the driver. These numbers measure the whole local protocol, including its timeout behavior.
 
 ## Play offline
 

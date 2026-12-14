@@ -1,6 +1,6 @@
 # Data words
 
-These 21 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON and UTF-8 conversion. The Bend target does not implement these commands.
+These 27 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON and UTF-8 conversion. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -29,6 +29,23 @@ This prints `404`, `null`, `missing` and `ore`. The original save is unchanged.
 Paths use JSON Pointer. An empty text `{}` selects the root. The path `/a/0` selects array element zero under key a. Write `~0` for a literal tilde and `~1` for slash. Use single quotes around pointers with tildes to suppress s interpolation. A final `/-` appends to an existing array. Parents must exist. The final object key may be new.
 
 Object keys are sorted by Unicode scalar value. The last occurrence of a duplicate key wins. Numbers use finite f64. Quote large identifiers to preserve digits beyond the integer precision of f64. JSON words use a stricter parser than the legacy world loader. See [the shared corpus fixture](core/tests/cases/json.s).
+
+## Framed TCP
+
+[framed.s](examples/framed.s) exchanges length-prefixed UTF-8 messages. These words use a separate table of endpoint names. Pair them with each other. Existing line-based `tcp`, `_f` and `f_` keep their original behavior.
+
+| Line | Result |
+|---|---|
+| `address listener dest tcp_listen` | Bound IP address and port, including the port chosen for port zero |
+| `address stream ms dest tcp_connect` | Connected peer address |
+| `listener stream ms dest tcp_accept` | Accepted peer address. A timed-out listener can accept again |
+| `stream text ms dest tcp_send` | Payload length in bytes |
+| `stream maxBytes ms dest tcp_recv` | One decoded frame, including an empty string for a zero-byte frame |
+| `endpoint dest tcp_close` | Empty string on success |
+
+Addresses use numeric IPs, for example `127.0.0.1:0` or `[::1]:8080`. Connect and accept enable TCP_NODELAY. Accept polls a nonblocking listener at intervals up to one millisecond. Timeouts use positive whole milliseconds. The frame starts with a four-byte unsigned big-endian byte count. The maximum payload is 1 MiB. A receiver checks its own limit before allocating the body.
+
+Send and receive each use one deadline across the header and body. A transfer error, timeout, invalid UTF-8, oversized incoming frame or EOF closes that stream. Check `ow` immediately. The destination contains a diagnostic such as `timeout`, `eof` or `frame too large` on failure. Argument validation happens before transfer and leaves the stream open. For an HTTP application, use [s3-web](HTTP.md).
 
 ## TCP for small messages
 

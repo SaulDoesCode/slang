@@ -29,6 +29,7 @@ def check(reference):
     for name in ("datum", "walk"):
         run("node", f"studio/test/{name}.test.mjs")
     run(sys.executable, "tools/check_data.py")
+    run(sys.executable, "-B", "tools/check_web.py")
     run(sys.executable, "tools/triangle.py")
     run(sys.executable, "-B", "tools/check_echo.py")
     run(sys.executable, "-B", "tools/check_peers.py")
