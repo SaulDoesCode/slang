@@ -5,7 +5,7 @@ Start with a program that the machine can run. Keep its line, names, flags, effe
 ## Rebuilt since the import
 
 - [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB format is still unknown.
-- [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. An s program writes LLVM IR and the Rust host links the compiled loops. The emitter runs interpreted and compiled.
+- [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. Two s programs select numeric instructions and write LLVM IR. The Rust host links the compiled loops. [Native arithmetic measurements](#native-arithmetic-and-the-next-self-hosting-step) cover ownership and worker scheduling.
 - The corpus now has 27 output fixtures, of which 25 run on the page machine. The counts below describe the original import.
 
 ## What survived at import
@@ -58,7 +58,7 @@ Read the JS summary counts. The scripts can report differences without failing t
 
 [The harness](tools/parity/compare.py) compiles [s](tools/parity/lanes.s) and [hand-written Rust](tools/parity/hand.rs) with identical rustc flags. Both iterate `x ← (2x + 1) / 3` over a column initialized from runtime arguments. Eight untimed runs compare every printed value with the machine, including both sides of the 2,048 and 65,536 boundaries. Timed runs alternate order and check the length and item 5. They include process startup, column construction, computation and output. Raw samples, affinity, flags and toolchain go into `target/parity/results.json`. Each invocation replaces these results.
 
-Inspect `native.rs`, `native.ll`, `hand.ll`, `native.s` and `hand.s` under `target/parity`. Here the final two files contain assembly. Search for `fdiv` in the IR and `vdivpd` on x86-64. The generated program has vector arithmetic, as does Rust. The Rust reference overwrites a single column. The generated code takes a separate output column from a ring and starts scoped workers for each sufficiently large fork.
+Inspect `native.rs`, `native.ll`, `hand.ll`, `native.s` and `hand.s` under `target/parity`. Here the final two files contain assembly. Search for `fdiv` in the IR and `vdivpd` on x86-64. The generated program has vector arithmetic, as does Rust. The Rust reference overwrites a single column. The original generated code took a separate output column from a ring and started scoped workers for each sufficiently large fork. See the updated measurements below for the new native path.
 
 Two Linux x86-64 runs with rustc 1.100.1 showed the same jump. Here are median milliseconds from the second run, after the other builds finished, with 32 rounds and seven timed processes per cell. This is a shared host. Repeat on the target hardware before choosing a policy.
 
@@ -70,7 +70,7 @@ Two Linux x86-64 runs with rustc 1.100.1 showed the same jump. Here are median m
 
 For the single-CPU control, prefix the same command with `taskset -c 0` on Linux, using a CPU available to the process. At 65,536 elements the native kernel starts splitting over cores. Pinning removes the large jump. Test worker reuse first, then an in-place path for a uniquely held input with one output and no cross-lane reads. Measure each change separately. Keep a test where a second name still reads the old list. Check negative remainder, signed zero, NaN and rounding independently before changing floating-point operations.
 
-## The linked LLVM loop
+## The linked LLVM loop at 18b344a
 
 Run `python3 tools/parity/compare.py --llvm --lanes 65535 65536 1000000 --rounds 32` after [setting up the object writer](tools/llvm/README.md). These medians come from seven processes per cell on a shared Linux x86-64 host with llvmlite 0.50.0, LLVM 22 and rustc 1.100.1. All three executables passed the eight complete output comparisons. Times include startup and list construction.
 
@@ -84,7 +84,51 @@ The linked loop processed four doubles per vector instruction with a scalar tail
 
 [The mixed test](tools/llvm/mixed.s) caught a separate rounding difference. For a constant exponent of 0.5, rustc emitted square-root instructions while the interpreter evaluated a runtime power. On this host they differed by one representable step at 2921 and 3541. The Rust writer now keeps that literal opaque to the optimiser at the power call. This trades the square-root shortcut for agreement with the machine on the fixture. Other math libraries and floating-point optimisations still need independent checks.
 
-The next comparison should isolate scheduling from buffer reuse by running the same Rust kernel on a single thread with shared and unique columns. For self-hosting, move the numeric expression lowering into s next and compare its instruction records with the Rust implementation before switching over.
+## Native arithmetic and the next self-hosting step
+
+[lower.s](core/src/bend/lower.s) now turns an expression graph into typed SSA instructions. [llvm.s](core/src/bend/llvm.s) writes those instructions as LLVM. The Rust host still extracts the graph, flattens pure branches, resolves calls and links the object. Both s stages run interpreted during compilation. Both can also be compiled with `s3 native`. Twelve graph fixtures and four rejected graphs agree across these two modes. Nine complete modules match the output of commit `18b344a` byte for byte.
+
+### Separate allocation from scheduling
+
+[isolate.rs](tools/parity/isolate.rs) uses one Rust kernel with five execution strategies. It checks every final element by f64 bits outside the timed section. Each measurement covers 32 rounds and excludes initial list construction and process startup. Modes rotate between trials. The table gives medians in milliseconds over ten repetitions after warm-up on a shared Linux x86-64 host with nine available CPUs.
+
+| Lanes | Unique in place | Shared, copy every round | Spawn one each round | Spawn nine each round | Nine chunks, all rounds per chunk |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 65,536 | 1.18 | 2.30 | 13.99 | 176.75 | 3.34 |
+| 1,000,000 | 21.45 | 79.04 | 43.95 | 143.01 | 12.03 |
+
+The final column changes both scheduling and cache locality. It requires independent elements and unobserved intermediate states. This is an experiment. The current compiler still runs a complete pass per round.
+
+### Native compiler change
+
+For one live numeric result and up to four straight-line arithmetic operations, `s3 native` now passes a unique column directly to a SIMD loop. A shared input uses a separate reusable output so an alias still sees its original values. Fresh output buffers are initialised before taking mutable slices. Calls, branches, canvas writes and remainder keep their previous kernel selection. Remainder can retry an entire column, so it still needs the original input.
+
+For these short arithmetic maps, the compiler allows one worker per full 1,048,576 elements, with a minimum of one and a cap at available CPUs. The first split occurs at 2,097,152. This is a conservative heuristic based on the measured cost of starting threads. `S_FORKS=1` reports the actual ownership path and worker count. The checks cover separate and in-place results at 17, 65,536 and 2,097,155 elements, including a partial final chunk.
+
+### End-to-end measurements
+
+These are milliseconds for 32 rounds, median of nine processes per cell including startup and list construction. The two native emitters and hand-written reference use the same rustc 1.100.1 optimisation flags. The hybrid build uses the CLI's normal rustc settings and llvmlite 0.50.0 for the kernel.
+
+| Lanes | Native at 18b344a | Updated native | s llvm | Hand-written Rust |
+| ---: | ---: | ---: | ---: | ---: |
+| 65,535 | 13.48 | 9.91 | 10.93 | 7.36 |
+| 65,536 | 142.93 | 5.79 | 10.24 | 5.18 |
+| 1,000,000 | 201.61 | 39.35 | 50.46 | 38.84 |
+
+The 65,536 jump disappeared for this arithmetic program. At one million elements the updated native median was 1.3% above Rust. Individual times ranged from 35.46 to 59.42 ms for native and 30.27 to 68.99 ms for Rust. The spread exceeds that difference. The measurements establish a large improvement over the previous compiler on this host. They cannot establish general Rust parity.
+
+To reproduce the comparison, keep an s3 executable from commit `18b344a` at `target/rust-before` or omit both `--reference` options for a current-only check.
+
+```sh
+cargo build --release --locked
+mkdir -p target/parity
+rustc --edition=2021 -O -Ctarget-cpu=native tools/parity/isolate.rs -o target/parity/isolate
+target/parity/isolate > target/parity/isolated.csv
+python3 tools/llvm/integration.py --reference target/rust-before
+python3 tools/parity/compare.py --llvm --reference target/rust-before --lanes 65535 65536 1000000 --rounds 32 --repeats 9
+```
+
+Next, prove when one chunk may execute all rounds without observing intermediate states. Test against programs with cross-lane reads, changing captures and visible intermediate outputs. For self-hosting, extend the graph boundary to include local bindings and pure branches so s can take over block traversal.
 
 ## Original rebuild order
 

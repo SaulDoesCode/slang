@@ -113,6 +113,25 @@ fn tail_of(stmts: &[Stmt], end: &End) -> bool {
     }
 }
 
+/// Small, straight-line numeric lanes can overwrite their own input. Exclude
+/// remainder (its vector path may retry), calls, control flow and other work.
+fn short_arithmetic(body: &Block) -> bool {
+    fn simple(x: &Ex, left: &mut usize) -> bool {
+        match x {
+            Ex::Var(_) | Ex::Num(_) => true,
+            Ex::App(P::VN | P::VNum, args) => args.iter().all(|a| simple(a, left)),
+            Ex::App(P::Add | P::Sub | P::Mul | P::Div, args) if *left > 0 => {
+                *left -= 1;
+                args.iter().all(|a| simple(a, left))
+            }
+            _ => false,
+        }
+    }
+    let mut left = 4;
+    body.stmts.iter().all(|s| matches!(s, Stmt::Let(_, _, x) if simple(x, &mut left)))
+        && matches!(&body.end, End::Yield(xs) if xs.iter().all(|x| simple(x, &mut left)))
+}
+
 impl<'a> EmitRs<'a> {
     pub fn new(funs: &'a [Option<&'a Fun>], tys: &'a [Ty], keysets: &'a [Vec<String>]) -> EmitRs<'a> {
         EmitRs { llvm: None, lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
@@ -1428,7 +1447,9 @@ impl<'a> EmitRs<'a> {
                     let id = self.kdefs.len();
                     let outs_p: Vec<String> = if fuse.is_some() { vec!["cv: &mut [u8]".to_string()] } else { (0..k).map(|i| format!("o{}: &mut [f64]", i)).collect() };
                     let args_p: Vec<String> = kargs.iter().enumerate().map(|(i, (_, t))| format!("a{}: {}", i, rty(*t))).collect();
-                    let mut ps = vec!["xs: &[f64]".to_string()];
+                    let short = fuse.is_none() && k == 1 && short_arithmetic(&fun.body);
+                    let input = if short { "xs: Option<&[f64]>" } else { "xs: &[f64]" };
+                    let mut ps = vec![input.to_string()];
                     ps.extend(outs_p.iter().cloned());
                     ps.extend(args_p.iter().cloned());
                     let ps = ps.join(", ");
@@ -1465,7 +1486,11 @@ impl<'a> EmitRs<'a> {
                     // the column again exactly when any input was not a whole number below 2^53
                     // the vector form of the lane and of every lane it calls
                     let vdefs = self.vtexts(*f);
-                    if let Some(vd) = vdefs {
+                    if short {
+                        let mut in_place = call_args.clone();
+                        *in_place.last_mut().unwrap() = "*x".to_string();
+                        let _ = writeln!(d, "#[inline(always)]\nfn kb{id}({ps}) {{\n    if let Some(xs) = xs {{\n        let o0 = &mut o0[..xs.len()];\n        for i in 0..xs.len() {{ o0[i] = f{f}({}); }}\n    }} else {{\n        for x in o0 {{ *x = f{f}({}); }}\n    }}\n}}", call_args.join(", "), in_place.join(", "));
+                    } else if let Some(vd) = vdefs {
                         d.push_str(&vd);
                         let _ = writeln!(d, "#[inline(always)]\nfn kb{id}({ps}) {{ let n = xs.len(); {cuts} let mut bad = false; for i in 0..n {{ let r = f{f}_v(&mut bad, {ca}); {sets} }} if bad {{ for i in 0..n {{ let r = f{f}({ca}); {sets} }} }} }}", id = id, ps = ps, cuts = cuts.join(" "), f = f, ca = call_args.join(", "), sets = sets.join(" "));
                     } else {
@@ -1474,6 +1499,13 @@ impl<'a> EmitRs<'a> {
                     let _ = writeln!(d, "#[cfg(target_arch = \"x86_64\")]\n#[target_feature(enable = \"avx512f\")]\nunsafe fn kz{id}({ps}) {{ kb{id}({an}) }}", id = id, ps = ps, an = an);
                     let _ = writeln!(d, "#[cfg(target_arch = \"x86_64\")]\n#[target_feature(enable = \"avx2\")]\nunsafe fn ky{id}({ps}) {{ kb{id}({an}) }}", id = id, ps = ps, an = an);
                     let _ = writeln!(d, "fn kc{id}({ps}) {{\n    #[cfg(target_arch = \"x86_64\")]\n    {{\n        if std::is_x86_feature_detected!(\"avx512f\") {{ return unsafe {{ kz{id}({an}) }}; }}\n        if std::is_x86_feature_detected!(\"avx2\") {{ return unsafe {{ ky{id}({an}) }}; }}\n    }}\n    kb{id}({an})\n}}", id = id, ps = ps, an = an);
+                    let (unit, at): (i64, u32) = match self.fork_at.get(&f) { Some(a) => (0, *a), None => (-1, 0) };
+                    if short {
+                        self.kdefs.push(d);
+                        let args: String = kargs.iter().map(|(t, _)| format!(", {t}")).collect();
+                        let _ = write!(o, "static C: ColRing = std::sync::Mutex::new(Vec::new()); arithmetic_map(xs_, &C, {unit}, {at}, |src, dst| kc{id}(src, dst{args})) }};");
+                        return o;
+                    }
                     let (chunks, nexts, mut sub): (Vec<String>, Vec<String>, Vec<String>) = if fuse.is_some() {
                         (vec!["let mut ic = cv.chunks_mut(size * 3);".to_string()], vec!["let pc = ic.next().unwrap();".to_string()], vec!["c".to_string(), "pc".to_string()])
                     } else {
@@ -1482,7 +1514,6 @@ impl<'a> EmitRs<'a> {
                         ((0..k).map(|i| format!("let mut i{} = o{}.chunks_mut(size);", i, i)).collect(), (0..k).map(|i| format!("let p{} = i{}.next().unwrap();", i, i)).collect(), sub)
                     };
                     sub.extend((0..kargs.len()).map(|i| format!("a{}", i)));
-                    let (unit, at): (i64, u32) = match self.fork_at.get(&f) { Some(a) => (0, *a), None => (-1, 0) };
                     let _ = writeln!(d, "fn k{id}({ps}) {{\n    let t0 = std::time::Instant::now();\n    kr{id}({an});\n    if forks_on() {{ eprintln!(\"s-fork\\t{unit}\\t{at}\\t{{}} · native kernel · {{:.1}} ms\\t{{}}\\t\", simd_level(), t0.elapsed().as_secs_f64() * 1000.0, xs.len()); }}\n}}", id = id, ps = ps, an = an, unit = unit, at = at);
                     let _ = writeln!(d, "fn kr{id}({ps}) {{\n    let th = std::thread::available_parallelism().map_or(1, |n| n.get());\n    if th < 2 || xs.len() < (1 << 16) {{ return kc{id}({an}); }}\n    let size = (xs.len() + th - 1) / th;\n    {chunks}\n    std::thread::scope(|s| {{ for c in xs.chunks(size) {{ {nexts} s.spawn(move || kc{id}({sub})); }} }});\n}}", id = id, ps = ps, an = an, chunks = chunks.join(" "), nexts = nexts.join(" "), sub = sub.join(", "));
                     self.kdefs.push(d);

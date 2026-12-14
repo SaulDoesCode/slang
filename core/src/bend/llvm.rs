@@ -1,8 +1,10 @@
-//! Select numeric maps after native type and liveness analysis. The s writer
-//! receives only compiler-generated, typed operands, never source fragments.
+//! Extract a pure expression graph after native type and liveness analysis.
+//! Two embedded s programs lower the graph to SSA and write the LLVM module.
+//! Both streams are internal. No user source fragments enter either stream.
 use super::ir::*;
 use crate::rt::{Out, Program, Rt, Status};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -13,94 +15,45 @@ pub struct Kernels {
     pub(super) error: Option<String>,
 }
 
-#[derive(Clone)]
-struct Value(Ty, String);
-type Env = HashMap<u32, Value>;
+type Node = usize;
+type Env = HashMap<u32, Node>;
 type Lower<T> = Result<T, &'static str>;
 
 struct Lane<'a> {
     funs: &'a [Option<&'a Fun>],
-    records: Vec<String>,
+    nodes: VecDeque<String>,
     budget: usize,
 }
 
-fn number(x: f64) -> Value {
-    Value(Ty::F, format!("0x{:016X}", x.to_bits()))
-}
-
 impl Lane<'_> {
-    fn emit(&mut self, ty: Ty, op: &str, args: &[&Value]) -> Value {
-        let dest = format!("%v{}", self.records.len() + 1);
-        let mut record = format!("{op} {dest}");
-        for arg in args {
-            record.push(' ');
-            record.push_str(&arg.1);
-        }
-        self.records.push(record);
-        Value(ty, dest)
+    fn node(&mut self, row: String) -> Node {
+        let id = self.nodes.len();
+        self.nodes.push_back(row);
+        id
     }
 
-    fn select(&mut self, c: &Value, x: &Value, y: &Value) -> Lower<Value> {
-        if c.0 != Ty::B || x.0 != y.0 {
-            return Err("mixed selection");
-        }
-        Ok(self.emit(x.0, if x.0 == Ty::B { "bit" } else { "pick" }, &[c, x, y]))
-    }
-
-    fn expr(&mut self, ex: &Ex, env: &Env) -> Lower<Value> {
+    // Keep the IR operation names. Even boxing and unboxing decisions are
+    // deferred to lower.s. Row references preserve sharing across branches.
+    fn expr(&mut self, ex: &Ex, env: &Env) -> Lower<Node> {
         self.budget = self.budget.checked_sub(1).ok_or("expression limit")?;
-        let (op, args) = match ex {
-            Ex::Num(x) => return Ok(number(*x)),
-            Ex::Bool(b) => return Ok(Value(Ty::B, b.to_string())),
-            Ex::Var(v) => return env.get(v).cloned().ok_or("unavailable operand"),
-            Ex::App(p, args) => (p, args),
-            _ => return Err("text or list"),
-        };
-        let args = args
-            .iter()
-            .map(|x| self.expr(x, env))
-            .collect::<Lower<Vec<_>>>()?;
-        match (op, args.as_slice()) {
-            (P::VN | P::VNum, [x]) if x.0 == Ty::F => Ok(x.clone()),
-            (P::If, [c, x, y]) => self.select(c, x, y),
-            (P::Not, [x]) if x.0 == Ty::B => {
-                Ok(self.emit(Ty::B, "xor", &[x, &Value(Ty::B, "true".into())]))
+        match ex {
+            Ex::Num(x) => Ok(self.node(format!("F 0x{:016X}", x.to_bits()))),
+            Ex::Bool(b) => Ok(self.node(format!("B {b}"))),
+            Ex::Var(v) => env.get(v).copied().ok_or("unavailable operand"),
+            Ex::App(p, args) => {
+                let mut row = format!("{p:?}");
+                for arg in args {
+                    write!(row, " {}", self.expr(arg, env)?).unwrap();
+                }
+                Ok(self.node(row))
             }
-            (P::And, [x, y]) if x.0 == Ty::B && y.0 == Ty::B => {
-                Ok(self.emit(Ty::B, "and", &[x, y]))
-            }
-            (p, [x, y]) if x.0 == Ty::F && y.0 == Ty::F => {
-                let (ty, op) = match p {
-                    P::Add => (Ty::F, "add"),
-                    P::Sub => (Ty::F, "sub"),
-                    P::Mul => (Ty::F, "mul"),
-                    P::Div => (Ty::F, "div"),
-                    P::Lt => (Ty::B, "lt"),
-                    P::Gt => (Ty::B, "gt"),
-                    P::Le => (Ty::B, "le"),
-                    P::Ge => (Ty::B, "ge"),
-                    P::NEq => (Ty::B, "eq"),
-                    P::Mod => {
-                        // Rust rem_euclid preserves the dividend's signed zero.
-                        let r = self.emit(Ty::F, "rem", &[x, y]);
-                        let neg = self.emit(Ty::B, "lt", &[&r, &number(0.)]);
-                        let yn = self.emit(Ty::B, "lt", &[y, &number(0.)]);
-                        let minus_y = self.emit(Ty::F, "sub", &[&number(-0.), y]);
-                        let abs = self.select(&yn, &minus_y, y)?;
-                        let corrected = self.emit(Ty::F, "add", &[&r, &abs]);
-                        return self.select(&neg, &corrected, &r);
-                    }
-                    _ => return Err("unsupported numeric operation"),
-                };
-                Ok(self.emit(ty, op, &[x, y]))
-            }
-            _ => Err("unsupported expression"),
+            _ => Err("text or list"),
         }
     }
 
     // Both sides of a select must pass this pure, terminating subset.
     // Inline small helper calls, including those produced by fork fusion.
-    fn block(&mut self, block: &Block, mut env: Env, depth: usize) -> Lower<Vec<Value>> {
+    fn block(&mut self, block: &Block, mut env: Env, depth: usize) -> Lower<Vec<Node>> {
         if depth > 32 {
             return Err("nesting limit");
         }
@@ -131,10 +84,10 @@ impl Lane<'_> {
                         return Err("branch arity");
                     }
                     let values = a
-                        .iter()
-                        .zip(&b)
-                        .map(|(x, y)| self.select(&c, x, y))
-                        .collect::<Lower<Vec<_>>>()?;
+                        .into_iter()
+                        .zip(b)
+                        .map(|(x, y)| self.node(format!("If {c} {x} {y}")))
+                        .collect();
                     (outs, values)
                 }
                 _ => return Err("effect or nested fork"),
@@ -153,6 +106,51 @@ impl Lane<'_> {
     }
 }
 
+enum Failure {
+    // A deliberate rejection keeps the existing Rust path for this map.
+    Unsupported(String),
+    Compiler(String),
+}
+
+fn run_stage(src: &str, input: VecDeque<String>) -> Result<String, Failure> {
+    static PROGRAM: Program = Program::with_lib(&[]);
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let mut rt = Rt::with_out(&PROGRAM, Out::Buf(buf.clone()));
+    rt.input = Some(input);
+    let status = rt.run_text(src);
+    rt.flush();
+    let text = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+    match status {
+        Status::Done => Ok(text),
+        Status::Exit(2) => Err(Failure::Unsupported(
+            text.lines()
+                .last()
+                .unwrap_or("unsupported expression")
+                .trim()
+                .into(),
+        )),
+        Status::Error(e) => Err(Failure::Compiler(e)),
+        _ => Err(Failure::Compiler("s compiler stage stopped early".into())),
+    }
+}
+
+fn lower_graph(mut nodes: VecDeque<String>, root: Node) -> Result<VecDeque<String>, Failure> {
+    nodes.push_front(format!("{} {root}", nodes.len()));
+    let output = run_stage(include_str!("lower.s"), nodes)?;
+    let rows: VecDeque<_> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if rows.is_empty() {
+        return Err(Failure::Compiler(
+            "numeric lowerer omitted the result".into(),
+        ));
+    }
+    Ok(rows)
+}
+
 impl Kernels {
     pub(super) fn lower(
         &mut self,
@@ -162,52 +160,43 @@ impl Kernels {
         captures: &[u32],
     ) -> Option<String> {
         let fun = funs[f]?;
-        let mut env = Env::new();
-        env.insert(fun.params.last()?.0, Value(Ty::F, "%v0".into()));
-        for (i, v) in captures.iter().enumerate() {
-            env.insert(*v, Value(Ty::F, format!("%a{i}")));
-        }
         let mut lane = Lane {
             funs,
-            records: Vec::new(),
+            nodes: VecDeque::new(),
             budget: 4096,
         };
-        let result = match lane.block(&fun.body, env, 0) {
-            Ok(values) if matches!(values.get(output), Some(Value(Ty::F, _))) => {
-                values[output].1.clone()
-            }
-            Ok(_) => {
-                self.skipped.push(format!("f{f}: nonnumeric result"));
-                return None;
-            }
-            Err(reason) => {
-                self.skipped.push(format!("f{f}: {reason}"));
-                return None;
-            }
-        };
+        let mut env = Env::new();
+        env.insert(fun.params.last()?.0, lane.node("F %v0".into()));
+        for (i, v) in captures.iter().enumerate() {
+            env.insert(*v, lane.node(format!("F %a{i}")));
+        }
         let name = format!("s3_map_{}", self.count);
-        let header = format!("{name} {} {}", captures.len(), lane.records.len());
-        let lines = std::iter::once(header).chain(lane.records).chain([result]);
-        static WRITER: Program = Program::with_lib(&[]);
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        let mut rt = Rt::with_out(&WRITER, Out::Buf(buf.clone()));
-        rt.input = Some(lines.collect());
-        match rt.run_text(include_str!("llvm.s")) {
-            Status::Done => (),
-            Status::Error(e) => {
-                self.error = Some(e);
-                return None;
+        let compile = || {
+            let values = lane
+                .block(&fun.body, env, 0)
+                .map_err(|e| Failure::Unsupported(e.into()))?;
+            let root = values
+                .get(output)
+                .ok_or_else(|| Failure::Compiler("missing numeric result".into()))?;
+            let mut rows = lower_graph(lane.nodes, *root)?;
+            rows.push_front(format!("{name} {} {}", captures.len(), rows.len() - 1));
+            run_stage(include_str!("llvm.s"), rows)
+        };
+        match compile() {
+            Ok(ir) => {
+                self.ir.push_str(&ir);
+                self.ir.push('\n');
+                self.count += 1;
+                Some(name)
             }
-            _ => {
-                self.error = Some("LLVM writer stopped early".into());
-                return None;
+            Err(Failure::Unsupported(reason)) => {
+                self.skipped.push(format!("f{f}: {reason}"));
+                None
+            }
+            Err(Failure::Compiler(reason)) => {
+                self.error = Some(reason);
+                None
             }
         }
-        rt.flush();
-        self.ir
-            .push_str(&String::from_utf8_lossy(&buf.lock().unwrap()));
-        self.ir.push('\n');
-        self.count += 1;
-        Some(name)
     }
 }

@@ -64,3 +64,28 @@ fn two_numeric_forks_fuse_into_one_load_and_store() {
         "{ir}"
     );
 }
+
+#[test]
+fn remainder_reuses_signed_zero_and_preserves_order_of_operations() {
+    let (ok, report, ir) = emit("tools/llvm/edge.s", "rem.ll");
+    assert!(ok, "{report}");
+    assert!(ir.contains("frem double"), "{ir}");
+    assert!(ir.contains("fsub double 0x8000000000000000"), "{ir}");
+    assert!(ir.contains("fcmp olt double"), "{ir}");
+    assert!(!ir.contains(" fast "), "{ir}");
+}
+
+#[test]
+fn native_short_arithmetic_selects_ownership_at_runtime() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for (file, short) in [
+        ("tools/parity/lanes.s", true),
+        ("tools/parity/alias.s", true),
+        ("core/tests/bend/lanes_rem.s", false),
+        ("tools/llvm/captures.s", false),
+    ] {
+        let src = fs::read_to_string(root.join(file)).unwrap();
+        let host = s3_core::bend::build_rs(&src, file, None).unwrap();
+        assert_eq!(host.contains("arithmetic_map(xs_,"), short, "{file}");
+    }
+}

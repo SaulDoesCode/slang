@@ -835,15 +835,6 @@ fn pxk(s: &str, i: f64) -> S {
     Arc::from(s.split('\t').nth(1 + i as usize).unwrap_or(""))
 }
 
-/// A kernel's output column: allocated and not cleared, since the kernel writes every item
-/// before anything reads one; clearing 8 MB a column cost more than the kernel at 1024².
-#[inline]
-fn lane_out(n: usize) -> Vec<f64> {
-    let mut v: Vec<f64> = Vec::with_capacity(n);
-    unsafe { v.set_len(n) };
-    v
-}
-
 /// The columns a kernel site wrote last; one nothing else holds any more is written again in
 /// place of a new allocation.
 type ColRing = std::sync::Mutex<Vec<LN>>;
@@ -852,7 +843,10 @@ fn take_col(r: &ColRing, n: usize) -> LN {
     if let Some(i) = g.iter().position(|c| Arc::strong_count(c) == 1 && c.len() == n) {
         return g.swap_remove(i);
     }
-    Arc::new(lane_out(n))
+    drop(g);
+    // A mutable f64 slice must contain initialised values even if every slot
+    // will be overwritten. Only a cache miss needs fresh storage.
+    Arc::new(vec![0.0; n])
 }
 fn keep_col(r: &ColRing, c: &LN) {
     let mut g = r.lock().unwrap();
@@ -860,4 +854,44 @@ fn keep_col(r: &ColRing, c: &LN) {
     if g.len() > 3 {
         g.remove(0);
     }
+}
+
+/// An absent source means the destination already holds the input. Aliased
+/// inputs stay readable and use a separate, reusable output column.
+fn arithmetic_map(mut xs: LN, ring: &ColRing, unit: i64, at: u32,
+                  kernel: impl Fn(Option<&[f64]>, &mut [f64]) + Sync) -> LN {
+    let start = forks_on().then(std::time::Instant::now);
+    let n = xs.len();
+    // Cheap lanes need substantial work per worker to cover scoped thread startup.
+    let jobs = n / (1 << 20);
+    let workers = if jobs < 2 { 1 } else {
+        jobs.min(std::thread::available_parallelism().map_or(1, |n| n.get()))
+    };
+    let run = |src: Option<&[f64]>, dst: &mut [f64]| {
+        if workers == 1 {
+            return kernel(src, dst);
+        }
+        let size = n.div_ceil(workers);
+        let kernel = &kernel;
+        std::thread::scope(|scope| {
+            for (i, part) in dst.chunks_mut(size).enumerate() {
+                let offset = i * size;
+                let input = src.map(|s| &s[offset..offset + part.len()]);
+                scope.spawn(move || kernel(input, part));
+            }
+        });
+    };
+    let (result, mode) = if let Some(dst) = Arc::get_mut(&mut xs) {
+        run(None, dst);
+        (xs, "in-place")
+    } else {
+        let mut col = take_col(ring, n);
+        run(Some(&xs), Arc::get_mut(&mut col).unwrap());
+        keep_col(ring, &col);
+        (col, "separate")
+    };
+    if let Some(t) = start {
+        eprintln!("s-fork\t{unit}\t{at}\t{} · native kernel · {mode} · {workers} worker(s) · {:.1} ms\t{n}\t", simd_level(), t.elapsed().as_secs_f64() * 1000.0);
+    }
+    result
 }

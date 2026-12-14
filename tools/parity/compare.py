@@ -20,7 +20,7 @@ def run(*cmd):
     return subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
 
 
-def build(llvm):
+def build(llvm, reference):
     OUT.mkdir(parents=True, exist_ok=True)
     generated = OUT / "native.rs"
     emit = subprocess.run([S3, "native", SOURCE, "-o", generated], cwd=ROOT,
@@ -30,6 +30,13 @@ def build(llvm):
     for source in (generated, HERE / "hand.rs"):
         run("rustc", source, *FLAGS, "--emit=link,asm,llvm-ir", "--out-dir", OUT)
     bins = {name: OUT / (name + EXT) for name in ("native", "hand")}
+    if reference:
+        old = OUT / "previous.rs"
+        run(reference, "native", SOURCE, "-o", old)
+        if "fn kb_" not in old.read_text(encoding="utf8"):
+            raise SystemExit("Reference binary did not emit a numeric kernel")
+        bins["previous"] = OUT / ("previous" + EXT)
+        run("rustc", old, *FLAGS, "--emit=link,asm,llvm-ir", "--out-dir", OUT)
     if llvm:
         bins["llvm"] = OUT / ("hybrid" + EXT)
         run(S3, "llvm", SOURCE, "-o", bins["llvm"], "--keep")
@@ -38,6 +45,32 @@ def build(llvm):
         if trace.stderr.count(b"LLVM kernel") != 3 or trace.stderr.count(b"in-place") != 3:
             raise SystemExit(f"Expected three in-place LLVM passes, got {trace.stderr!r}")
     return bins
+
+
+def ownership_checks(native):
+    alias = OUT / ("alias" + EXT)
+    source = HERE / "alias.s"
+    run(S3, "native", source, "-o", alias)
+    env = {**os.environ, "S_FORKS": "1"}
+    for n in (17, 65536, 2**21 + 3):
+        # Exercise a partial final chunk and two workers on multicore hosts.
+        mode = "dump" if n <= 65536 else "sample"
+        args = (str(n), "3", mode)
+        for binary, marker, calls in [(native, b"in-place", 3), (alias, b"separate", 1)]:
+            trace = subprocess.run([binary, *args], cwd=ROOT, capture_output=True, env=env, check=True)
+            if trace.stderr.count(marker) != calls:
+                raise SystemExit(f"Unexpected ownership at {n}: {trace.stderr!r}")
+            if n <= 65536 and trace.stderr.count(b"1 worker(s)") != calls:
+                raise SystemExit(f"Unexpected scheduling at {n}: {trace.stderr!r}")
+            if binary == native:
+                expected = run(OUT / ("hand" + EXT), *args)
+            elif mode == "dump":
+                expected = run(S3, "run", source, *args)
+            else:
+                expected = f"\n 0.25 {3*(n-1)+0.25} {n-1}".encode()
+            if trace.stdout != expected:
+                raise SystemExit(f"{binary} produced incorrect values at {n}")
+    print("Shared and unique native columns passed at three sizes.")
 
 
 def check(bins):
@@ -75,10 +108,11 @@ def measure(bins, count, rounds, repeats):
     return dict(lanes=count, rounds=rounds, process_ms=times, median_ms=medians, ratio=ratio)
 
 
-def compare(counts, rounds, repeats, llvm):
+def compare(counts, rounds, repeats, llvm, reference):
     if os.environ.get("S_FORKS") is not None:
         raise SystemExit("Unset S_FORKS to avoid timing trace output")
-    bins = build(llvm)
+    bins = build(llvm, reference)
+    ownership_checks(bins["native"])
     check(bins)
     cpus = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
     result = dict(flags=FLAGS, rustc=run("rustc", "-Vv").decode(), affinity=cpus,
@@ -93,7 +127,8 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--llvm", action="store_true", help="also compile and time s3 llvm")
+    parser.add_argument("--reference", type=Path, help="also benchmark native Rust emitted by a previous s3")
     opts = parser.parse_args()
     if min(opts.lanes) < 6 or min(opts.rounds, opts.repeats) < 1:
         parser.error("need at least six lanes, one round and one repeat")
-    compare(opts.lanes, opts.rounds, opts.repeats, opts.llvm)
+    compare(opts.lanes, opts.rounds, opts.repeats, opts.llvm, opts.reference)

@@ -1,6 +1,6 @@
 # Compiling numeric forks with LLVM
 
-`s3 llvm` takes a regular s file. The existing partial evaluator specialises it, the s [LLVM writer](../../core/src/bend/llvm.s) emits numeric loops, and rustc links those loops into the Rust host. The default `s3 native` path stays independent of LLVM tools.
+`s3 llvm` takes a regular s file. The existing partial evaluator specialises it, the s [expression lowerer](../../core/src/bend/lower.s) selects instructions, the s [LLVM writer](../../core/src/bend/llvm.s) emits numeric loops, and rustc links those loops into the Rust host. The default `s3 native` path stays independent of LLVM tools.
 
 ```sh
 cargo build --release --locked
@@ -15,9 +15,23 @@ For a binary, install rustc and a clang that accepts opaque pointers. When clang
 
 ## Boundary between Rust and s
 
-The [lowerer](../../core/src/bend/llvm.rs) works on the same optimised functions as the Rust writer. Once output liveness and numeric types settle, each pure numeric map with one live result can become a kernel. It accepts f64 arguments, exact bit-pattern constants, arithmetic, Euclidean remainder, ordered comparisons, boolean operations and selection. Both paths of a branch must be pure. Small helper calls, including fused lanes, can be inlined. There are no fast-math flags.
+The [Rust graph extractor](../../core/src/bend/llvm.rs) works on the same optimised functions as the Rust writer. Once output liveness and numeric types settle, each pure numeric map with one live result can become a kernel. It accepts f64 arguments, exact bit-pattern constants, arithmetic, Euclidean remainder, ordered comparisons, boolean operations and selection. Both paths of a branch must be pure. Small helper calls, including fused lanes, can be inlined. There are no fast-math flags.
 
-The internal stream starts with the generated function name, capture count and instruction count. Each instruction binds one new value. The final line names the value to store. For example, this computes the smaller of a scaled input and a ceiling for ordinary finite values.
+Rust flattens pure blocks, inlines bounded calls and preserves shared subexpressions as row references. It supplies a graph in dependency order. The first row contains the node count and the zero-based result index. Each following row is a numeric or boolean leaf (`F` or `B`) or an IR operation with earlier row indices. This graph scales an input and applies a ceiling.
+
+```text
+6 5
+F %v0
+F %a0
+F %a1
+Mul 0 1
+Lt 3 2
+If 4 3 2
+```
+
+The embedded `lower.s` keeps parallel lists of types and resolved operands. It removes redundant numeric boxing, chooses ordered comparisons and typed selects, and assigns SSA names only to actual instructions. Euclidean remainder becomes seven instructions including signed-zero preservation. An unsupported expression exits this stage with status 2. The host discards any partial records and keeps the Rust map. Unexpected compiler errors fail the build.
+
+Rust counts the emitted instructions and supplies the function name and capture count to `llvm.s`. Its input for this example follows. The final line names the value to store.
 
 ```text
 s3_map_0 2 3
@@ -39,7 +53,9 @@ python3 tools/llvm/integration.py
 python3 tools/parity/compare.py --llvm --lanes 65535 65536 1000000 --rounds 32
 ```
 
-The [integration check](integration.py) compares the interpreted and compiled s writer, exercises shared columns, captures, empty inputs, negative and zero divisors, signed zero via reciprocals, mixed backends and the full 48,000-sample triangle. The [parity harness](../parity/compare.py) checks all output values at eight sizes against the interpreter and hand-written Rust before timing. See [recovery notes](../../RECOVERY.md) for measurements.
+The [integration check](integration.py) checks both s stages interpreted and compiled, verifies twelve expression graphs and four rejections, exercises shared columns, captures, empty inputs, negative and zero divisors, signed zero via reciprocals, mixed backends and the full 48,000-sample triangle. The [parity harness](../parity/compare.py) checks all output values at eight sizes against the interpreter and hand-written Rust before timing. See [recovery notes](../../RECOVERY.md) for measurements.
+
+To compare against the last Rust implementation of expression lowering, supply `--reference path/to/old/s3` to the integration check. Use a release executable built from commit `18b344a`. The check compares nine complete LLVM modules byte for byte. The parity harness accepts the same option to include the previous native compiler in timing runs.
 
 ## Original standalone compiler
 
