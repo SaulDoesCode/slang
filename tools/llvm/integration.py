@@ -317,6 +317,15 @@ def check(reference):
         raise SystemExit("Selected coefficient differs from a direct numeric argument")
     compare("tools/llvm/lane-affine.s", limit_cases, [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/lane-fraction.s", [(-3,), (-3, "change")], [b"LLVM kernel"], single_map=True)
+    word_cases = [(), ("change",)]
+    compare("tools/llvm/lane-word.s", word_cases, [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-words.s", limit_cases, [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-word-many.s", [*word_cases, ("change", "more")],
+            [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-word-text.s", word_cases, [], rust_fallback=True)
+    for word, reference_name in [("lane-word", "named-param"), ("lane-words", "lane-affine")]:
+        if (OUT / (word + ".ll")).read_bytes() != (OUT / (reference_name + ".ll")).read_bytes():
+            raise SystemExit(f"{word} differs from {reference_name}")
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

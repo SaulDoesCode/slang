@@ -71,14 +71,31 @@ fn equivalent(a: &Block, b: &Block) -> bool {
     x.iter().zip(y).all(|(l, r)| same(l, r, &names))
 }
 
-// split only produces host flags or exact text comparisons.
+// Prediction compares script fragments as text, including numeric words.
+// Only a direct capture or its exact numeric formatting is invariant here.
+fn word_test(args: &[Ex]) -> Option<((u32, Ty), &std::rc::Rc<str>)> {
+    let [input, Ex::Str(word)] = args else {
+        return None;
+    };
+    let param = match input {
+        Ex::Var(v) => (*v, Ty::S),
+        Ex::App(P::Fmt, args) => {
+            let [Ex::Var(v)] = args.as_slice() else {
+                return None;
+            };
+            (*v, Ty::F)
+        }
+        _ => return None,
+    };
+    Some((param, word))
+}
+
 fn same_guard(a: &Ex, b: &Ex) -> bool {
     match (a, b) {
         (Ex::Var(x), Ex::Var(y)) => x == y,
-        (Ex::App(P::SEq, x), Ex::App(P::SEq, y)) => matches!(
-            (x.as_slice(),y.as_slice()),
-            ([Ex::Var(u), Ex::Str(a)], [Ex::Var(v), Ex::Str(b)]) if u == v && a == b
-        ),
+        (Ex::App(P::SEq, x), Ex::App(P::SEq, y)) => {
+            matches!((word_test(x),word_test(y)),(Some(a),Some(b)) if a == b)
+        }
         _ => false,
     }
 }
@@ -280,15 +297,13 @@ impl Planner<'_> {
         let Stmt::Let(_, Ty::B, Ex::App(P::SEq, cmp)) = &body.stmts[j] else {
             return None;
         };
-        let [Ex::Var(v), Ex::Str(word)] = cmp.as_slice() else {
-            return None;
-        };
+        let (param, word) = word_test(cmp)?;
         // args omits the last parameter (the element), so it cannot be lifted.
         let (Ex::Var(source), _) = self
             .args
             .iter()
             .zip(&self.lane.params)
-            .find(|(_, p)| p.0 == *v && p.1 == Ty::S)?
+            .find(|(_, p)| **p == param)?
         else {
             return None;
         };
@@ -317,7 +332,7 @@ impl Planner<'_> {
                 end: body.end.clone(),
             })
         };
-        let (guard, reverse) = host_guard(self.prefix, *source, word);
+        let (guard, reverse) = host_guard(self.prefix, *source, param.1, word);
         let (yes, no) = if reverse { (e, t) } else { (t, e) };
         if let Some((_, taken)) = self.path.iter().find(|(g, _)| same_guard(g, &guard)) {
             return Some((guard, arm(if *taken { yes } else { no })?, None));
@@ -329,7 +344,13 @@ impl Planner<'_> {
     }
 }
 
-fn host_guard(prefix: &[Stmt], source: u32, word: &std::rc::Rc<str>) -> (Ex, bool) {
+fn host_guard(prefix: &[Stmt], source: u32, ty: Ty, word: &std::rc::Rc<str>) -> (Ex, bool) {
+    // Compare the rendered spelling, never a reparsed approximation.
+    let matches_word = |value: &Ex| match (ty, value) {
+        (Ty::S, Ex::Str(x)) => Some(x == word),
+        (Ty::F, Ex::Num(x)) => Some(crate::rt::fmt_num(*x) == word.as_ref()),
+        _ => None,
+    };
     // If the outer branch selected two literals, reuse its boolean directly.
     for s in prefix.iter().rev() {
         let Stmt::Branch {
@@ -345,18 +366,22 @@ fn host_guard(prefix: &[Stmt], source: u32, word: &std::rc::Rc<str>) -> (Ex, boo
             continue;
         };
         if let (End::Yield(a), End::Yield(b)) = (&t.end, &e.end) {
-            if let (Some(Ex::Str(x)), Some(Ex::Str(y))) = (a.get(k), b.get(k)) {
-                if (x == word) != (y == word) {
-                    return (Ex::Var(*c), y == word);
+            if let (Some(x), Some(y)) = (
+                a.get(k).and_then(matches_word),
+                b.get(k).and_then(matches_word),
+            ) {
+                if x != y {
+                    return (Ex::Var(*c), y);
                 }
             }
         }
         break;
     }
-    (
-        Ex::App(P::SEq, vec![Ex::Var(source), Ex::Str(word.clone())]),
-        false,
-    )
+    let mut input = Ex::Var(source);
+    if ty == Ty::F {
+        input = Ex::App(P::Fmt, vec![input]);
+    }
+    (Ex::App(P::SEq, vec![input, Ex::Str(word.clone())]), false)
 }
 
 struct Pass<'a> {
@@ -636,5 +661,38 @@ mod tests {
         assert!(equivalent(&merged, &sub(Ex::Var(100))));
         assert_eq!(params.values[0].1.to_bits(), a.to_bits());
         assert_eq!(params.values[0].2.to_bits(), 3.0f64.to_bits());
+    }
+    #[test]
+    fn numeric_guards_use_the_printed_word() {
+        let literal = |x| Block {
+            stmts: vec![],
+            end: End::Yield(vec![Ex::Num(x)]),
+        };
+        let outer = [Stmt::Branch {
+            c: Ex::Var(0),
+            t: literal(-0.0),
+            e: literal(3.0),
+            outs: vec![(1, Ty::F)],
+        }];
+        assert!(matches!(
+            host_guard(&outer, 1, Ty::F, &"0".into()),
+            (Ex::Var(0), false)
+        ));
+        assert!(matches!(
+            host_guard(&outer, 1, Ty::F, &"3".into()),
+            (Ex::Var(0), true)
+        ));
+        let (test, _) = host_guard(&outer, 1, Ty::F, &"03".into());
+        assert!(matches!(&test, Ex::App(P::SEq, args) if matches!(&args[0],Ex::App(P::Fmt,_))));
+        assert!(same_guard(&test, &test));
+        assert!(!same_guard(
+            &test,
+            &host_guard(&[], 1, Ty::S, &"03".into()).0
+        ));
+        assert!(!same_guard(
+            &test,
+            &host_guard(&[], 2, Ty::F, &"03".into()).0
+        ));
+        assert!(word_test(&[Ex::App(P::Fmt, vec![Ex::Num(3.0)]), Ex::Str("3".into())]).is_none());
     }
 }

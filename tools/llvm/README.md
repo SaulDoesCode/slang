@@ -63,7 +63,7 @@ The integration check compares the first two modules with the predicted whole-ma
 
 [The two-operator script](lane-pair.s) chooses between doubling and adding 2, then between subtracting and adding 3. The host uses the argument count and the sign of the first argument to select one of four loops. Each invocation dispatches once for all 101 values. The compiler accepts both nested choices from one interpolated script and successive evaluations.
 
-The planner follows at most 63 binary splits per map, independently of the partial evaluator's 64-combination limit. Each comparison must use captured text. Repeating the same test on a path reuses its known answer. Each completed path must be straight-line numeric or boolean work. The planner compares instructions, operand order, types and results, allowing local variable IDs to differ. Captured inputs retain their identities. After coefficient selection, remaining floating-point literals must match bit for bit, including signed zeros and NaN payloads.
+The planner follows at most 63 binary splits per map, independently of the partial evaluator's 64-combination limit. Each comparison must use captured text or the printed form of a captured number. Repeating the same test on a path reuses its known answer. Each completed path must be straight-line numeric or boolean work. The planner compares instructions, operand order, types and results, allowing local variable IDs to differ. Captured inputs retain their identities. After coefficient selection, remaining floating-point literals must match bit for bit, including signed zeros and NaN payloads.
 
 Only distinct bodies count toward the four-kernel limit. Identical alternatives collapse. If separate branches still reach the same body, the host computes a small numeric index once before the loop and dispatches to a single copy of that body. Exceeding either budget or encountering an unsupported path leaves the whole map intact. Planning finishes before any new function or variable IDs are allocated.
 
@@ -107,6 +107,20 @@ cmp target/lane-param.ll target/named-param.ll
 cmp target/lane-param.o target/named-param.o
 size target/lane-param.o target/lane-double.o target/lane-affine.o
 objdump -d target/lane-param.o target/lane-double.o
+```
+
+### Numeric words inside a script
+
+[The numeric word example](lane-word.s) chooses `3` or `5` and runs `{~gain~ * =~}` on each element. The planner recognizes the exact formatting of a captured number. If the surrounding branch produced two literal numbers, the planner compares their s spellings at compile time and reuses its boolean. Otherwise it moves the original spelling test to the host. A comparison depending on the current element stays in the lane.
+
+The parser still determines what each candidate script means. Converting text to a number just to compare it would lose distinctions such as `05` versus `5`. [Mixed text and numbers](lane-word-text.s) retain a generic Rust map. [Three numeric choices](lane-word-many.s) use two kernels with one dispatch per invocation. [Two substitutions and an operator](lane-words.s) emit the same kernels as the affine example above.
+
+```sh
+for name in lane-word named-param lane-words lane-affine; do
+  target/release/s3 llvm tools/llvm/$name.s -o target/$name.ll
+done
+cmp target/lane-word.ll target/named-param.ll
+cmp target/lane-words.ll target/lane-affine.ll
 ```
 
 ## Boundary between Rust and s

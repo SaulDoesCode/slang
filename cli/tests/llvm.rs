@@ -284,3 +284,55 @@ fn doubling_keeps_the_constant_for_strength_reduction() {
     assert!(kernels.ir.contains("fmul double %v0, 0x4000000000000000"));
     assert!(!kernels.ir.contains("%a0"));
 }
+
+#[test]
+fn interpolated_numbers_match_scripts_and_numeric_captures() {
+    let src = include_str!("../../tools/llvm/lane-word.s");
+    let (_, reference) = s3_core::bend::build_llvm(
+        include_str!("../../tools/llvm/named-param.s"),
+        "named-param.s",
+    )
+    .unwrap();
+    for program in [
+        src,
+        include_str!("../../tools/llvm/lane-param.s"),
+        &src.replace("{5}", "{3.0000000000000004}"),
+    ] {
+        let (host, kernels) = s3_core::bend::build_llvm(program, "lane-word.s").unwrap();
+        assert_eq!(kernels.count, 1);
+        assert!(kernels.skipped.is_empty());
+        assert_eq!(kernels.ir, reference.ir);
+        assert!(!host.split("fn s_main(").nth(1).unwrap().contains("fmt("));
+    }
+    let twice = src.replace("{~gain~ * =~} ~", "{~gain~ * =~} ~ {~gain~ * =~} ~");
+    let (_, kernels) = s3_core::bend::build_llvm(&twice, "twice.s").unwrap();
+    assert_eq!(kernels.count, 1);
+    assert_eq!(kernels.ir.matches("fmul double").count(), 2);
+    assert!(!kernels.ir.contains("%a1"));
+}
+
+#[test]
+fn mixed_text_and_numbers_keep_their_original_map() {
+    let src = include_str!("../../tools/llvm/lane-word.s");
+    for word in ["05", "oops", "-0", "3.0"] {
+        let program = src.replace("{5}", &format!("{{{word}}}"));
+        let (_, kernels) = s3_core::bend::build_llvm(&program, "mixed-word.s").unwrap();
+        assert_eq!(kernels.count, 0, "{word}");
+        assert_eq!(kernels.skipped.len(), 1);
+    }
+}
+
+#[test]
+fn numeric_word_choices_preserve_the_operator_and_host_tests() {
+    let src = include_str!("../../tools/llvm/lane-words.s");
+    let scripts = include_str!("../../tools/llvm/lane-affine.s");
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-words.s").unwrap();
+    let (_, reference) = s3_core::bend::build_llvm(scripts, "lane-affine.s").unwrap();
+    assert_eq!(kernels.count, 2);
+    assert_eq!(kernels.ir, reference.ir);
+    let many = include_str!("../../tools/llvm/lane-word-many.s");
+    let (_, kernels) = s3_core::bend::build_llvm(many, "lane-word-many.s").unwrap();
+    assert!(kernels.skipped.is_empty());
+    assert!(!kernels.ir.contains("select i1"));
+    assert_eq!(kernels.count, 2);
+}
