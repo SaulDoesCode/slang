@@ -93,6 +93,7 @@ fn word_test(args: &[Ex]) -> Option<((u32, Ty), &std::rc::Rc<str>)> {
 fn same_guard(a: &Ex, b: &Ex) -> bool {
     match (a, b) {
         (Ex::Var(x), Ex::Var(y)) => x == y,
+        (Ex::App(P::NEq, _), Ex::App(P::NEq, _)) => same(a, b, &HashMap::new()),
         (Ex::App(P::SEq, x), Ex::App(P::SEq, y)) => {
             matches!((word_test(x),word_test(y)),(Some(a),Some(b)) if a == b)
         }
@@ -116,73 +117,102 @@ const MAX_COEFFICIENTS: usize = 4;
 
 struct Coefficients {
     base: u32,
-    values: Vec<(Ex, f64, f64)>,
+    values: Vec<Ex>,
+}
+
+// Numeric selectors are compared by exact literal bits and ordered tests.
+fn same_selection(a: &Ex, b: &Ex) -> bool {
+    match (a, b) {
+        (Ex::App(P::If, a), Ex::App(P::If, b)) => {
+            same_guard(&a[0], &b[0]) && same_selection(&a[1], &b[1]) && same_selection(&a[2], &b[2])
+        }
+        (Ex::Num(a), Ex::Num(b)) => a.to_bits() == b.to_bits(),
+        _ => false,
+    }
 }
 
 impl Coefficients {
-    // Compare the two local arms before duplicating their continuation.
-    // A provisional ID becomes a real host binding only if planning succeeds.
     fn merge(&mut self, guard: &Ex, yes: &Block, no: &Block) -> Option<Block> {
-        if yes.stmts.len() != no.stmts.len() {
+        self.merge_chain(std::slice::from_ref(guard), &[yes, no])
+    }
+
+    // Align all leaves before assigning any host bindings. A failed attempt
+    // leaves both the capture budget and the original decision tree intact.
+    fn merge_chain(&mut self, guards: &[Ex], arms: &[&Block]) -> Option<Block> {
+        let mut merged = (*arms.first()?).clone();
+        if arms.len() != guards.len() + 1
+            || arms.iter().any(|b| b.stmts.len() != merged.stmts.len())
+        {
             return None;
         }
-        let mut merged = yes.clone();
-        let mut names = HashMap::new();
+        let mut names = vec![HashMap::new(); guards.len()];
         let mut pending = Vec::new();
-        for (a, b) in merged.stmts.iter_mut().zip(&no.stmts) {
-            let (Stmt::Let(x, tx, l), Stmt::Let(y, ty, r)) = (a, b) else {
+        for (pos, stmt) in merged.stmts.iter_mut().enumerate() {
+            let Stmt::Let(x, ty @ (Ty::F | Ty::B), lhs) = stmt else {
                 return None;
             };
-            if tx != ty || !matches!(tx, Ty::F | Ty::B) {
-                return None;
+            let mut varying = None;
+            for (arm, renames) in arms[1..].iter().zip(&mut names) {
+                let Stmt::Let(y, other, rhs) = &arm.stmts[pos] else {
+                    return None;
+                };
+                if ty != other {
+                    return None;
+                }
+                if !same(lhs, rhs, renames) {
+                    let (Ex::App(p, l), Ex::App(q, r)) = (&*lhs, rhs) else {
+                        return None;
+                    };
+                    if p != q || l.len() != 2 || r.len() != 2 {
+                        return None;
+                    }
+                    let i = usize::from(same(&l[0], &r[0], renames));
+                    if varying.is_some_and(|prev| prev != i)
+                        || !same(&l[1 - i], &r[1 - i], renames)
+                        || matches!(l[1 - i], Ex::Num(_))
+                    {
+                        return None;
+                    }
+                    varying = Some(i);
+                }
+                renames.insert(*y, *x);
             }
-            if !same(l, r, &names) {
-                let (Ex::App(p, left), Ex::App(q, right)) = (l, r) else {
-                    return None;
+            if let Some(i) = varying {
+                let literal = |arm: &Block| {
+                    let Stmt::Let(_, _, Ex::App(p, args)) = &arm.stmts[pos] else {
+                        return None;
+                    };
+                    let Ex::Num(n) = args[i] else { return None };
+                    coefficient(*p, n).then_some(Ex::Num(n))
                 };
-                if p != q || left.len() != 2 || right.len() != 2 {
-                    return None;
-                }
-                // Exactly one operand may differ. Keep its position fixed.
-                let i = if same(&left[0], &right[0], &names) {
-                    1
-                } else {
-                    0
-                };
-                if !same(&left[1 - i], &right[1 - i], &names) || matches!(left[1 - i], Ex::Num(_)) {
-                    return None;
-                }
-                let (Ex::Num(u), Ex::Num(v)) = (&left[i], &right[i]) else {
-                    return None;
-                };
-                if !coefficient(*p, *u) || !coefficient(*p, *v) {
-                    return None;
+                let mut selection = literal(arms.last()?)?;
+                for (guard, arm) in guards.iter().zip(arms).rev() {
+                    selection = Ex::App(P::If, vec![guard.clone(), literal(arm)?, selection]);
                 }
                 let index = self
                     .values
                     .iter()
                     .chain(&pending)
-                    .position(|(c, a, b)| {
-                        same_guard(c, guard)
-                            && a.to_bits() == u.to_bits()
-                            && b.to_bits() == v.to_bits()
-                    })
+                    .position(|old| same_selection(old, &selection))
                     .unwrap_or_else(|| {
-                        pending.push((guard.clone(), *u, *v));
+                        pending.push(selection);
                         self.values.len() + pending.len() - 1
                     });
                 if index >= MAX_COEFFICIENTS {
                     return None;
                 }
+                let Ex::App(_, left) = lhs else { return None };
                 left[i] = Ex::Var(self.base + index as u32);
             }
-            names.insert(*y, *x);
         }
-        let (End::Yield(a), End::Yield(b)) = (&merged.end, &no.end) else {
+        let End::Yield(a) = &merged.end else {
             return None;
         };
-        if a.len() != b.len() || !a.iter().zip(b).all(|(x, y)| same(x, y, &names)) {
-            return None;
+        for (arm, renames) in arms[1..].iter().zip(names) {
+            let End::Yield(b) = &arm.end else { return None };
+            if a.len() != b.len() || !a.iter().zip(b).all(|(x, y)| same(x, y, &renames)) {
+                return None;
+            }
         }
         self.values.extend(pending);
         Some(merged)
@@ -337,6 +367,52 @@ impl Planner<'_> {
         if let Some((_, taken)) = self.path.iter().find(|(g, _)| same_guard(g, &guard)) {
             return Some((guard, arm(if *taken { yes } else { no })?, None));
         }
+        // A predicted word with N spellings is a chain of N-1 tests.
+        // Only absorb a tail that returns the nested branch outputs verbatim.
+        if !reverse && self.splits > 0 {
+            let mut tail = no;
+            let mut guards = vec![guard.clone()];
+            let mut arms = vec![yes];
+            while guards.len() <= self.splits {
+                let [Stmt::Let(id, Ty::B, Ex::App(P::SEq, args)), Stmt::Branch {
+                    c: Ex::Var(test),
+                    t,
+                    e,
+                    outs,
+                }] = tail.stmts.as_slice()
+                else {
+                    break;
+                };
+                let End::Yield(values) = &tail.end else { break };
+                let Some((input, spelling)) = word_test(args) else {
+                    break;
+                };
+                if id != test
+                    || input != param
+                    || values.len() != outs.len()
+                    || !values
+                        .iter()
+                        .zip(outs)
+                        .all(|(v, (o, _))| matches!(v, Ex::Var(x) if x == o))
+                {
+                    break;
+                }
+                let (next, inverted) = host_guard(self.prefix, *source, param.1, spelling);
+                if inverted {
+                    break;
+                }
+                guards.push(next);
+                arms.push(t);
+                tail = e;
+            }
+            if guards.len() > 1 {
+                arms.push(tail);
+                if let Some(shared) = self.coefficients.merge_chain(&guards, &arms) {
+                    self.splits -= guards.len() - 1;
+                    return Some((guard, arm(&shared)?, None));
+                }
+            }
+        }
         if let Some(shared) = self.coefficients.merge(&guard, yes, no) {
             return Some((guard, arm(&shared)?, None));
         }
@@ -376,6 +452,13 @@ fn host_guard(prefix: &[Stmt], source: u32, ty: Ty, word: &std::rc::Rc<str>) -> 
             }
         }
         break;
+    }
+    // Finite canonical spellings round-trip exactly. Numeric equality
+    // also agrees with fmt_num for the two signs of zero.
+    if ty == Ty::F {
+        if let Some(n) = crate::rt::canon_num(word).filter(|n| n.is_finite()) {
+            return (Ex::App(P::NEq, vec![Ex::Var(source), Ex::Num(n)]), false);
+        }
     }
     let mut input = Ex::Var(source);
     if ty == Ty::F {
@@ -428,13 +511,9 @@ impl Pass<'_> {
         let mut tree = planner.plan(lane.body.clone())?;
         let mut kernels: Vec<_> = planner.kernels.into_iter().map(Some).collect();
         let mut args = args.clone();
-        for (c, a, b) in planner.coefficients.values {
+        for selection in planner.coefficients.values {
             let id = self.fresh(Ty::F);
-            prefix.push(Stmt::Let(
-                id,
-                Ty::F,
-                Ex::App(P::If, vec![c, Ex::Num(a), Ex::Num(b)]),
-            ));
+            prefix.push(Stmt::Let(id, Ty::F, selection));
             args.push(Ex::Var(id));
         }
         if tree.leaves() > kernels.len() {
@@ -659,8 +738,10 @@ mod tests {
             .merge(&Ex::Var(2), &sub(Ex::Num(a)), &sub(Ex::Num(3.0)))
             .unwrap();
         assert!(equivalent(&merged, &sub(Ex::Var(100))));
-        assert_eq!(params.values[0].1.to_bits(), a.to_bits());
-        assert_eq!(params.values[0].2.to_bits(), 3.0f64.to_bits());
+        assert!(same_selection(
+            &params.values[0],
+            &Ex::App(P::If, vec![Ex::Var(2), Ex::Num(a), Ex::Num(3.0)])
+        ));
     }
     #[test]
     fn numeric_guards_use_the_printed_word() {

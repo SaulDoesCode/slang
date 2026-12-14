@@ -197,7 +197,7 @@ Eight combinations of gain, offset and final operator previously kept a generic 
 
 ### Numeric words in predicted scripts
 
-A [captured numeric word](tools/llvm/README.md#numeric-words-inside-a-script) now qualifies for the same host selection as a whole arithmetic script. Previously the Rust writer could emit numeric code while LLVM rejected the formatted text comparison. On Linux x86-64 with llvmlite 0.50.0 the gain fixture matched the direct numeric capture byte for byte (422 bytes of IR, 187 bytes of object text). The two-word fixture matched the whole-script affine version (1,010 bytes of IR, 654 bytes of text). These comparisons exclude the host. The three-way example still uses two kernels and the mixed `05` fixture keeps the original Rust map.
+A [captured numeric word](tools/llvm/README.md#numeric-words-inside-a-script) now qualifies for the same host selection as a whole arithmetic script. Previously the Rust writer could emit numeric code while LLVM rejected the formatted text comparison. On Linux x86-64 with llvmlite 0.50.0 the gain fixture matched the direct numeric capture byte for byte (422 bytes of IR, 187 bytes of object text). The two-word fixture matched the whole-script affine version (1,010 bytes of IR, 654 bytes of text). These comparisons exclude the host. The mixed `05` fixture keeps the original Rust map.
 
 ### Checking backend selection
 
@@ -221,3 +221,9 @@ These are proposed milestones. Only the surviving fixtures and documented names 
 6. **Self-host in stages.** Start in parallel with a stable text dump of the typed residue, including effects and source positions. Write a small s program emitting LLVM IR for the parity loop. Compare that third executable with both existing binaries. Then move the reader, name resolution, partial evaluation and lowering into s one component at a time. Use the Rust compiler to build stage 1, stage 1 to build stage 2 and stage 2 to build stage 3. Compare normalized IR and observable behavior at stages 2 and 3. Track any Rust runtime dependencies separately from compiler independence.
 
 For every new word, add an executable example and a failure case, update the command docs and specify which backends can execute it. Commit each working slice with its fixtures and push the branch. Keep a separate periodic Git bundle of all refs and check it with `git bundle verify`. Include uncommitted work in a checkpoint commit before making a bundle.
+
+### Sharing loops across predicted alternatives
+
+Relative to `e1f1022`, the [three-gain program](tools/llvm/lane-word-many.s) went from two kernels to one in strict native and linked LLVM output. On Linux x86-64 with llvmlite 0.50.0, LLVM IR fell from 847 to 422 bytes, the kernel object from 1,336 to 776 bytes and GNU size text from 435 to 187 bytes. Both the three- and four-gain kernel objects matched the direct numeric version byte for byte. These sizes exclude the host.
+
+A local microbenchmark isolated the generated selector using the previous formatting helpers and the new numeric tests, returning the selected gain in both cases. With rustc -O, alternating runs of 600,000 calls cycling through 3, 5 and 7 with black-box inputs and outputs gave median times of about 106 ns and 2 ns per selection across ten runs. Selection runs once per map. This excludes list preparation, kernel dispatch and loop execution. Median wall time for 50 interleaved CLI invocations per version emitting strict LLVM IR was 5.75 ms before and 5.21 ms after, including startup. The middle halves overlapped substantially, so compile-time improvement remains unproven.

@@ -330,9 +330,42 @@ fn numeric_word_choices_preserve_the_operator_and_host_tests() {
     let (_, reference) = s3_core::bend::build_llvm(scripts, "lane-affine.s").unwrap();
     assert_eq!(kernels.count, 2);
     assert_eq!(kernels.ir, reference.ir);
+}
+
+#[test]
+fn many_gains_share_one_numeric_loop() {
     let many = include_str!("../../tools/llvm/lane-word-many.s");
-    let (_, kernels) = s3_core::bend::build_llvm(many, "lane-word-many.s").unwrap();
-    assert!(kernels.skipped.is_empty());
-    assert!(!kernels.ir.contains("select i1"));
-    assert_eq!(kernels.count, 2);
+    let four = include_str!("../../tools/llvm/lane-word-four.s");
+    let direct = include_str!("../../tools/llvm/named-param.s");
+    let (_, reference) = s3_core::bend::build_llvm(direct, "named-param.s").unwrap();
+    for src in [
+        many,
+        four,
+        &many.replace("{7}", "{3.0000000000000004}"),
+        &many.replace("{7}", "{-7}"),
+    ] {
+        let (host, kernels) = s3_core::bend::build_llvm(src, "many.s").unwrap();
+        assert!(kernels.skipped.is_empty());
+        assert_eq!(kernels.count, 1);
+        assert_eq!(kernels.ir, reference.ir);
+        assert!(!host.split("fn s_main(").nth(1).unwrap().contains("fmt("));
+    }
+    let repeated = four.replace("{~gain~ * =~} ~", "{~gain~ * =~} ~ {~gain~ * =~} ~");
+    let (_, kernels) = s3_core::bend::build_llvm(&repeated, "repeat.s").unwrap();
+    assert_eq!(kernels.count, 1);
+    assert_eq!(kernels.ir.matches("fmul double").count(), 2);
+    assert!(!kernels.ir.contains("%a1"));
+}
+
+#[test]
+fn many_gains_preserve_special_constants_and_text() {
+    let many = include_str!("../../tools/llvm/lane-word-many.s");
+    for old in ["{3}", "{5}", "{7}"] {
+        let (_, kernels) =
+            s3_core::bend::build_llvm(&many.replace(old, "{2}"), "double.s").unwrap();
+        assert_eq!(kernels.count, 2);
+        let (_, kernels) = s3_core::bend::build_llvm(&many.replace(old, "{05}"), "text.s").unwrap();
+        assert_eq!(kernels.count, 0);
+        assert_eq!(kernels.skipped.len(), 1);
+    }
 }

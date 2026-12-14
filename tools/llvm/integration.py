@@ -339,8 +339,16 @@ def check(reference):
     word_cases = [(), ("change",)]
     compare("tools/llvm/lane-word.s", word_cases, [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/lane-words.s", limit_cases, [b"LLVM kernel"], single_map=True)
-    compare("tools/llvm/lane-word-many.s", [*word_cases, ("change", "more")],
+    for name, count in [("lane-word-many", 3), ("lane-word-four", 4)]:
+        compare(f"tools/llvm/{name}.s", [("arg",) * i for i in range(count + 1)],
+                [b"LLVM kernel"], single_map=True)
+        if (OUT / (name + ".ll")).read_bytes() != (OUT / "named-param.ll").read_bytes():
+            raise SystemExit(f"{name} differs from direct numeric gain")
+    compare("tools/llvm/lane-script-many.s", [(), ("a",), ("a", "b")],
             [b"LLVM kernel"], single_map=True)
+    script_ir = (OUT / "lane-script-many.ll").read_bytes()
+    if script_ir.count(b"define void") != 1 or b"double %a1" not in script_ir:
+        raise SystemExit("Expected one shared loop with gain and offset")
     compare("tools/llvm/lane-word-text.s", word_cases, [], mode="generic")
     for word, reference_name in [("lane-word", "named-param"), ("lane-words", "lane-affine")]:
         if (OUT / (word + ".ll")).read_bytes() != (OUT / (reference_name + ".ll")).read_bytes():

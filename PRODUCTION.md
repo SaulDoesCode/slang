@@ -39,7 +39,7 @@ On an execution disagreement, look under `target/differential/<seed>/`. The runn
 
 Use `python3 tools/differential.py --fixture target/differential/73/reduced` to rerun a trusted saved pair after a fix. Review the recorded machine result against the language semantics before copying the pair into `tools/regressions/<name>/` for permanent coverage. The saved source stays reproducible if the generator changes.
 
-**Next compiler experiment** — share a single loop across three or more numeric alternatives as described below.
+**Next compiler experiment** — extend seeded comparisons to generated multiway selectors and measure where specializing larger combinations stops paying off.
 
 ## Release sequence and acceptance criteria
 
@@ -69,7 +69,7 @@ Use [the parity suite](tools/parity/compare.py) with identical inputs, flags, CP
 
 Include scalar arithmetic, vector tails, branching, repeated maps, reference reuse, dynamic text, data parsing and pixel workloads. Record a Rust baseline per workload and explain major differences at the instruction or allocation level. Set performance budgets from repeated measurements on a dedicated runner. Require an explanation and an explicit decision for regressions outside the measured noise band. A smaller object alone cannot establish speed parity.
 
-For nested scripts, keep prediction bounded and preserve the interpreter for unknown text. Next experiment after execution reporting: group three or more alternatives that differ only in a coefficient. [Three possible gains](tools/llvm/lane-word-many.s) currently produce two loops. Target one loop matching [the direct numeric capture](tools/llvm/named-param.s). Keep special arithmetic constants, source errors and evaluation order intact. Measure compile time and host selection cost as well as the loop.
+For nested scripts, keep prediction bounded and preserve the interpreter for unknown text. [Three gains](tools/llvm/lane-word-many.s) and [four gains](tools/llvm/lane-word-four.s) now share one loop matching [the direct numeric capture](tools/llvm/named-param.s). [Measurements](RECOVERY.md#sharing-loops-across-predicted-alternatives) separate host selection and compile time from kernel size. Keep special arithmetic constants, source errors and evaluation order intact as coverage expands.
 
 ### Data, networking and persistence
 

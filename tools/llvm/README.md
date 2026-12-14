@@ -113,17 +113,21 @@ objdump -d target/lane-param.o target/lane-double.o
 
 ### Numeric words inside a script
 
-[The numeric word example](lane-word.s) chooses `3` or `5` and runs `{~gain~ * =~}` on each element. The planner recognizes the exact formatting of a captured number. If the surrounding branch produced two literal numbers, the planner compares their s spellings at compile time and reuses its boolean. Otherwise it moves the original spelling test to the host. A comparison depending on the current element stays in the lane.
+[The numeric word example](lane-word.s) chooses `3` or `5` and runs `{~gain~ * =~}` on each element. The planner recognizes the exact formatting of a captured number. If the surrounding branch produced two literal numbers, the planner compares their s spellings at compile time and reuses its boolean. Otherwise the host can use numeric equality for a finite canonical spelling that round-trips exactly. Other spellings keep the text comparison. A comparison depending on the current element stays in the lane.
 
-The parser still determines what each candidate script means. Converting text to a number just to compare it would lose distinctions such as `05` versus `5`. [Mixed text and numbers](lane-word-text.s) retain a generic Rust map. [Three numeric choices](lane-word-many.s) use two kernels with one dispatch per invocation. [Two substitutions and an operator](lane-words.s) emit the same kernels as the affine example above.
+The parser still determines what each candidate script means. Converting text to a number just to compare it would lose distinctions such as `05` versus `5`. [Mixed text and numbers](lane-word-text.s) retain a generic Rust map. [Three](lane-word-many.s) and [four](lane-word-four.s) numeric choices produce the same single kernel as a direct numeric capture. [Two substitutions and an operator](lane-words.s) emit the same kernels as the affine example above.
 
 ```sh
-for name in lane-word named-param lane-words lane-affine; do
+for name in lane-word lane-word-many lane-word-four named-param lane-words lane-affine; do
   target/release/s3 llvm tools/llvm/$name.s -o target/$name.ll
 done
 cmp target/lane-word.ll target/named-param.ll
+cmp target/lane-word-many.ll target/named-param.ll
+cmp target/lane-word-four.ll target/named-param.ll
 cmp target/lane-words.ll target/lane-affine.ll
 ```
+
+[Three whole scripts](lane-script-many.s) select a multiplier and an offset together, including two alternatives with the same offset. The planner walks consecutive tests of one capture only when each nested decision returns its outputs unchanged. It aligns the arithmetic and the returned values across all arms before committing new parameters. Equal ordered selections share an argument. A failed merge leaves the ordinary split planner available. The limits remain 63 splits, four added parameters and four kernels per map.
 
 ## Boundary between Rust and s
 
