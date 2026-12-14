@@ -22,7 +22,7 @@ for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.s')).sort()) {
   rt.setArgv([])
   const st = rt.runText(fs.readFileSync(path.join(dir, f), 'utf8'))
   const want = fs.readFileSync(outp, 'utf8')
-  if (out === want) ok++
+  if (out === want && !(st && st.error)) ok++
   else {
     bad++
     console.log('--- ' + f + (st && st.error ? '  error: ' + st.error : ''))
@@ -31,3 +31,4 @@ for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.s')).sort()) {
   }
 }
 console.log(ok + ' match, ' + bad + ' differ')
+if (bad || !ok) process.exitCode = 1

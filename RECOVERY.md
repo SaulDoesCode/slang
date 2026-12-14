@@ -28,7 +28,7 @@ The JavaScript page machine and Studio's Three.js shaders have a different job f
 
 ## Reproduce the baseline
 
-Run from the repository root. Build first because some integration tests look for the release CLI and otherwise return early.
+Run `python3 tools/check_release.py` from the repository root for the [current CPU baseline and production roadmap](PRODUCTION.md). The commands below reproduce the original checks. Build first because some integration tests look for the release CLI and otherwise return early.
 
 ```sh
 cargo build --release --locked
@@ -42,7 +42,7 @@ python3 tools/triangle.py
 python3 tools/parity/compare.py --lanes 65535 65536 1000000 --rounds 32
 ```
 
-Read the JS summary counts. The scripts can report differences without failing the process. Bend execution requires a separate Bend installation. The 26 output fixtures under `core/tests/cases` include TCP and threads. The JS runner exercises 24. A successful native build can include the machine, so require an explicit check against fallback when measuring native code.
+The JS corpus, beads and walk runners now exit unsuccessfully on mismatches. Bend execution requires a separate Bend installation. The 26 output fixtures under `core/tests/cases` include TCP and threads. The JS runner exercises 24. A successful native build can include the machine, so require an explicit check against fallback when measuring native code.
 
 [triangle.s](examples/triangle.s) uses one lane per sample. Its triangle has period 128 at 48 kHz, peak magnitude 0.5 and a 256-sample ramp at either end. [The checker](tools/triangle.py) compares interpreter and native output, checks all 48,000 samples against an independent formula and writes mono PCM16 to `target/triangle/triangle.wav`. Python packages the samples. Synthesis runs in s.
 
@@ -195,7 +195,11 @@ On the same platform, [eight paths through two equivalent scripts](tools/llvm/la
 
 Eight combinations of gain, offset and final operator previously kept a generic Rust map. They now emit two LLVM kernels, with one dispatch per invocation. All 16 new cases matched the interpreter on both backends, including a fractional coefficient combined with an existing numeric capture.
 
-Next, handle a numeric word interpolated into a fixed arithmetic script. Choosing between the words `3` and `5` in `{~gain~ * =~}` still leaves text in the lane. Compare it against the direct numeric argument and whole-script variants, preserving the language's parsing and fallback behavior for other text.
+### Numeric words in predicted scripts
+
+A [captured numeric word](tools/llvm/README.md#numeric-words-inside-a-script) now qualifies for the same host selection as a whole arithmetic script. Previously the Rust writer could emit numeric code while LLVM rejected the formatted text comparison. On Linux x86-64 with llvmlite 0.50.0 the gain fixture matched the direct numeric capture byte for byte (422 bytes of IR, 187 bytes of object text). The two-word fixture matched the whole-script affine version (1,010 bytes of IR, 654 bytes of text). These comparisons exclude the host. The three-way example still uses two kernels and the mixed `05` fixture keeps the original Rust map.
+
+Next, add [execution reports and strict backend selection](PRODUCTION.md#first-three-changes-after-numeric-interpolation) so a fallback cannot silently invalidate parity measurements. Then use those reports to evaluate sharing a single numeric kernel across three or more gains.
 
 ## Original rebuild order
 

@@ -14,4 +14,4 @@ const got = out.split('\n').map((l) => l.trim()).filter(Boolean)
 let ok = 0, bad = 0
 want.forEach((w, i) => { if (got[i] === w) ok++; else { bad++; if (bad < 5) console.log(`--- walk ${i + 1}\n  want: ${w}\n  got:  ${got[i]}`) } })
 console.log(`${ok} match, ${bad} differ`)
-process.exit(bad ? 1 : 0)
+if (bad || !ok || got.length !== want.length || (st && st.error)) process.exitCode = 1

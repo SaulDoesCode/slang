@@ -86,3 +86,4 @@ eq('mutualize', mutualize(['the cat sat on the mat', 'the dog sat on the log']),
 eq('mutualize start', mutualize(['we ran home', 'they ran home']), '⟪we¦they⟫ ran home')
 eq('stats', lineStats('the ⟪a:cat¦dog⟫ sat on the ⟪b:mat¦log⟫'), { forks: 2, lanes: 4, minted: 4 })
 console.log(ok + ' pass, ' + bad + ' fail')
+if (bad || !ok) process.exitCode = 1
