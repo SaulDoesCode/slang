@@ -1,0 +1,105 @@
+name: s3 release checks
+
+on:
+  push:
+    branches: [main, recovery/s3-bend]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e774ed7a4da73919e565c1df2c959bd7a7523369
+          path: target/reference
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install tools and build the reference compiler
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          python3 -m pip install llvmlite==0.50.0
+          cargo build --locked --release -p s3-cli --manifest-path target/reference/Cargo.toml
+      - name: Run the CPU baseline
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -u tools/check_release.py --reference target/reference/target/release/s3 2>&1 | tee target/checks.log
+      - name: Save backend decisions and prove the corpus detects a mismatch
+        run: |
+          target/release/s3 llvm --strict --report tools/llvm/control.s -o target/control.ll > target/control.json
+          target/release/s3 llvm --report tools/llvm/mixed.s -o target/mixed.ll > target/mixed.json
+          file=core/tests/cases/control.out
+          cp "$file" target/control.expected
+          trap 'cp target/control.expected "$file"' EXIT
+          printf 'wrong output\n' >> "$file"
+          if node studio/web/test/corpus.mjs > target/negative.log; then
+            echo "The corpus accepted an incorrect result"
+            exit 1
+          fi
+          grep -F -- '--- control.s' target/negative.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpu-checks
+          path: |
+            target/*.log
+            target/*.json
+            target/*.ll
+            target/llvm/linked/*.ll
+            target/llvm/linked/*.s
+          if-no-files-found: warn
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Rebuild the browser machine and check tracked bundles
+        working-directory: studio/web
+        run: |
+          npm ci
+          npm run build
+          git diff --exit-code -- s-core.js s-core.min.js s-core.parts.json s-web.js s-web.min.js
+      - name: Exercise interpreted and compiled pages in Chromium
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -m pip install playwright==1.62.0
+          python3 -m playwright install --with-deps chromium
+          python3 -u studio/web/test/page.py 2>&1 | tee page.log
+          python3 -u studio/web/test/compile.py 2>&1 | tee compile.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failure
+          path: |
+            *.log
+            studio/web/test/out/*.html
