@@ -14,7 +14,7 @@ Alongside the first change, rehearse restoring a full Git bundle and separate pr
 
 ## One playable project, successive capabilities
 
-**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang tones](examples/echo-tone.s) cover offline sound. Next, compare a Slang CPU ripple with a WGSL implementation using identical collision events. Keep the browser canvas as a playable reference. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
+**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang tones](examples/echo-tone.s) cover offline sound. The [ripple shader](WGSL.md) checks every GPU alpha against the CPU version. Next, exchange a versioned checkpoint between loopback peers and replay tick-numbered input. For graphics, measure a changing texture without per-frame readback on physical hardware. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
 
 | Order | Feature and optimization | Evidence to keep |
 | --- | --- | --- |

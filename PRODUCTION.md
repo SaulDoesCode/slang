@@ -93,7 +93,7 @@ Use a small original scene as a release test. A moving object hits a wall, chang
 | --- | --- | --- |
 | Game loop | Fixed 60 Hz simulation, input snapshot, collision, events, render interpolation, save and resume | Replay at 30, 60 and 144 Hz display rates and after a delayed frame. Equal tick state and event order |
 | Audio | Extend [the triangle](examples/triangle.s) to a native PCM writer, block processing, mixing, then device playback | At 48 kHz produce 800 samples per simulation tick. Vary audio buffer boundaries without changing samples. Log underruns, clipping and device recovery in a sustained playback test |
-| Pixels and GPU | Preserve [CPU shading](examples/shade.s), add the JS reference and follow [the WebGPU plan](WEB.md) for one WGSL kernel before fusing texture writes | Compare CPU bytes, document per-fixture f32 tolerances, test odd dimensions, device loss and fallback when branch results disagree |
+| Pixels and GPU | Keep [CPU shading](examples/shade.s) and the [validated WebGPU ripple](WGSL.md) as references before fusing texture writes | Compare CPU bytes, document per-fixture f32 tolerances, test odd dimensions, device loss and fallback when branch results disagree |
 | Studio and export | Exercise project creation, edit, diagnostics, undo, run, cancel, save, reopen, hot reload and export | Browser automation checks unsaved edits, reconnect, malformed projects and fresh installation. The exported scene runs from its own directory without the development checkout |
 
 Record the browser, driver, device and measured frame and audio deadlines. Keep real hardware results separate from offline and software-rendered tests.

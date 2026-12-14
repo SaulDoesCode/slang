@@ -25,6 +25,7 @@ pub struct Kernels {
     pub ir: String,
     pub count: usize,
     pub skipped: Vec<String>,
+    pub(super) wgsl: bool,
     pub(super) stages: Option<PathBuf>,
     pub(super) error: Option<String>,
 }
@@ -339,6 +340,9 @@ impl Kernels {
             let tape = Tape::build(fun, funs, captures, output)
                 .map_err(|e| Failure::Unsupported(e.into()))?;
             let mut rows = lower_graph(self.stages.as_deref(), tape)?;
+            if self.wgsl {
+                return super::emit_wgsl::emit(rows, captures.len());
+            }
             rows.push_front(format!("{name} {} {}", captures.len(), rows.len() - 1));
             run_stage(self.stages.as_deref(), WRITER, rows)
         };

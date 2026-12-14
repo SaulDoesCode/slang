@@ -29,11 +29,14 @@ Three writer and reader combinations exchange the tick 300 save in separate proc
 With the web dependencies installed, build the standalone game from the repository root.
 
 ```sh
+cargo build --release --locked -p s3-cli
 npm ci --prefix studio/web
 node studio/web/court/build.mjs
 ```
 
 Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. The browser workflow also packages the HTML as the `echo-court` artifact.
+
+The footer shows which backend prepared the collision ripples. [The programmable pixel effect](WGSL.md) is written in s and compiled to WGSL. Append `#cpu` to the local page address for the exact CPU path.
 
 The interactive game uses the same Slang step as the replay. The original court returns to row 8 every 48 ticks, so the arcade variant moves the right wall from column 24 to 21. This changes the return interval to 42 ticks and varies the contact row. Try `target/release/s3 run examples/echo-court.s "1 2 0 3" arcade`. Version 1 saves retain the original court dimensions. Arcade mode has no persistent saves.
 

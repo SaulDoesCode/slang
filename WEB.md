@@ -1,5 +1,7 @@
 # s on the GPU in the browser: plan
 
+The first implemented subset is [single-map WGSL export and the Echo Court ripple](WGSL.md). The full web command and GPU-resident canvas below are design goals.
+
 The browser runs an s program built for it: the program's own code as JavaScript, each fork that is a kernel (the same forks s3 native makes SIMD kernels of) as a WebGPU compute shader in WGSL, and the canvas on the GPU, shown each `px>` with no copy back to the CPU. No server process runs the program.
 
 ## 1. What is built

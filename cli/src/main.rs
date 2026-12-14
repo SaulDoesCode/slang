@@ -39,6 +39,7 @@ const USAGE: &str = "usage:
                                           wires, zones, assemblies); runs and builds as a world
   s3 json w.world.s [-o world.json]       a world text as world JSON
   s3 export world.json [-o dir]           a world as s text, one file per zone
+  s3 wgsl file.s -o kernel.wgsl           extract a single numeric lane as a WebGPU shader
   s3 wav score.txt -o new.wav              mix 48 kHz mono PCM clips into a new file
   s3 version";
 
@@ -178,6 +179,11 @@ fn main() {
         None => s_main(&INTERP, Entry::File("./main.s".into()), Vec::new()),
         Some("-h") | Some("--help") | Some("help") => {
             println!("{}", USAGE);
+        }
+        Some("wgsl") => {
+            if a.len() != 4 || a[2] != "-o" || a[1] == a[3] { die(USAGE); }
+            let code = s3_core::bend::build_wgsl(&read(&a[1]), &a[1]).unwrap_or_else(|e| die(&e));
+            std::fs::write(&a[3], code).unwrap_or_else(|e| die(&format!("{}: {e}", a[3])));
         }
         Some("wav") => {
             if a.len() != 4 || a[2] != "-o" { die(USAGE); }

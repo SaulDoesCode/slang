@@ -1,3 +1,4 @@
+import { ripples } from './ripple.js'
 import court from '../../../examples/echo-court.s'
 import synth from '../../../examples/echo-tone.s'
 import { clock, game, tones } from './runtime.js'
@@ -6,6 +7,7 @@ const el = id => document.getElementById(id)
 const canvas = document.querySelector('canvas')
 const ctx = canvas.getContext('2d')
 const go = el('go')
+const ripple = ripples(el('renderer'))
 const held = new Set()
 const buffers = new Map()
 let audio, target, frame, view, start, elapsed, state, running, pulse
@@ -51,12 +53,11 @@ const step = () => {
 
 const x = n => 52.5 + 45 * n
 const y = n => 40 + 45 * n
-const disc = (cx, cy, radius, color, ring = false) => {
+const disc = (cx, cy, radius, color) => {
   ctx.beginPath()
   ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-  ctx.fillStyle = ctx.strokeStyle = color
-  if (ring) ctx.stroke()
-  else ctx.fill()
+  ctx.fillStyle = color
+  ctx.fill()
 }
 
 // Static court markings are drawn once and reused across frames.
@@ -85,12 +86,7 @@ const draw = () => {
   ctx.drawImage(ground, 0, 0)
   if (pulse) {
     const age = (state.tick - pulse.tick + view.alpha) / 14
-    if (age < 1) {
-      ctx.globalAlpha = 1 - age
-      ctx.lineWidth = 4
-      disc(x(pulse.x), y(pulse.y), 16 + age * 115, '#ff966c', true)
-      ctx.globalAlpha = 1
-    }
+    if (age < 1) ripple(ctx, x(pulse.x), y(pulse.y), age)
   }
   ctx.shadowBlur = 25
   ctx.shadowColor = ctx.fillStyle = '#82ffdd'

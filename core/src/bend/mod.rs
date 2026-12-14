@@ -2,6 +2,7 @@
 mod choices;
 pub mod emit;
 pub mod emit_rs;
+mod emit_wgsl;
 pub mod ir;
 pub mod llvm;
 pub mod opt;
@@ -70,6 +71,19 @@ pub fn build_llvm(src: &str, title: &str) -> Result<(String, llvm::Kernels), Str
     build_host(src, title, None, Some(llvm::Kernels::default()), false)
 }
 
+/// Extract one live numeric lane, without exporting its host program.
+pub fn build_wgsl(src: &str, title: &str) -> Result<String, String> {
+    let options = llvm::Kernels { wgsl: true, ..Default::default() };
+    let (_, kernels) = build_host(src, title, None, Some(options), false)?;
+    if !kernels.skipped.is_empty() {
+        return Err(format!("unsupported WGSL maps: {}", kernels.skipped.join(", ")));
+    }
+    if kernels.count != 1 {
+        return Err(format!("WGSL requires one live numeric map, found {}", kernels.count));
+    }
+    Ok(kernels.ir)
+}
+
 /// Use a caller-selected directory of native s stages for this build only.
 pub fn build_llvm_with_stages(src: &str, title: &str, dir: std::path::PathBuf) -> Result<(String, llvm::Kernels), String> {
     build_host(src, title, None, Some(llvm::Kernels { stages: Some(dir), ..Default::default() }), false)
@@ -128,7 +142,8 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
             let (host, mut kernels) = e.program_with_llvm(&main, &title, llvm);
             kernels.fusions = fusions;
             if let Some(err) = kernels.error.take() {
-                return Err(format!("LLVM writer failed: {err}"));
+                let target = if kernels.wgsl { "WGSL" } else { "LLVM" };
+                return Err(format!("{target} writer failed: {err}"));
             }
             Ok((host, kernels))
         })
