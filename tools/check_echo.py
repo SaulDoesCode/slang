@@ -14,7 +14,7 @@ def inputs():
     return [rng.randrange(4) for _ in range(600)]
 
 
-def simulate(keys):
+def simulate(keys, width=24):
     x, y, dx, dy, paddle, hits, misses = 8, 0, 1, 1, 8, 0, 0
     for tick, key in enumerate(keys, 1):
         paddle = max(2, min(14, (paddle, paddle - 1, paddle + 1, 8)[key]))
@@ -24,7 +24,7 @@ def simulate(keys):
         if y in (0, 16):
             dy *= -1
             event = "wall"
-        if x == 24:
+        if x == width:
             dx = -1
             event += " right"
         if x == 0:
@@ -62,6 +62,7 @@ def main():
         commands = [build(name, src) for name in ("machine", "native", "rust", "page")]
         for cmd in commands:
             replay(cmd, keys, rows)
+            replay(cmd, keys, list(simulate(keys, width=21)), "arcade")
             edge = [1] * 20 + [2] * 20 + [3]
             replay(cmd, edge, list(simulate(edge)))
         for index, writer in enumerate(commands[:3]):

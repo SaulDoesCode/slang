@@ -1,5 +1,6 @@
 mod llvm;
 mod report;
+mod wav;
 use s3_core::build::build;
 use s3_core::compile::{compile_spec, compile_with};
 use s3_core::json::J;
@@ -38,6 +39,7 @@ const USAGE: &str = "usage:
                                           wires, zones, assemblies); runs and builds as a world
   s3 json w.world.s [-o world.json]       a world text as world JSON
   s3 export world.json [-o dir]           a world as s text, one file per zone
+  s3 wav score.txt -o new.wav              mix 48 kHz mono PCM clips into a new file
   s3 version";
 
 fn die(m: &str) -> ! {
@@ -176,6 +178,10 @@ fn main() {
         None => s_main(&INTERP, Entry::File("./main.s".into()), Vec::new()),
         Some("-h") | Some("--help") | Some("help") => {
             println!("{}", USAGE);
+        }
+        Some("wav") => {
+            if a.len() != 4 || a[2] != "-o" { die(USAGE); }
+            wav::run(&a[1], &a[3]).unwrap_or_else(|e| die(&e));
         }
         Some("version") | Some("-V") | Some("--version") => {
             println!("s3 {}", env!("CARGO_PKG_VERSION"));

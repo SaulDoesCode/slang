@@ -7,14 +7,14 @@
 ## First three changes and remaining checks
 
 1. **Measure changing choices inside a running program.** The [changing-selector benchmark](ECHO.md#changing-script-choices) now complements the [fixed-arm benchmark](tools/parity/choices.py). Repeat on a second CPU and isolate warm execution. Feed the same recorded sequence to s and hand-written Rust, switching once per map. Use that trace as the first input format for replay.
-2. **Build a headless game in s.** [Echo Court](ECHO.md) now checks 600 ticks across four runtimes. Next, schedule the same log at varying display rates and after a delayed frame. It supplies a real workload for control words, nested scripts, named state and list reuse.
+2. **Build a headless game in s.** [Echo Court](ECHO.md) now checks 600 ticks across four runtimes. Scheduled replays cover 30, 60 and 144 Hz including delayed frames. It supplies a real workload for control words, nested scripts, named state and list reuse.
 3. **Save, interrupt and resume.** Versioned [snapshots](DATA.md) now resume in a fresh process at tick 300. A blocked write preserves the previous slot. Add process termination tests at the write, sync and rename boundaries. Use the same state for the first network exchange.
 
 Alongside the first change, rehearse restoring a full Git bundle and separate project assets into an empty directory. Record the source revision, required toolchain and checksums. Verify a build and replay there. Keep a second copy independent of GitHub. A recovery drill should have its own result even when hardware or hosted CI is unavailable.
 
 ## One playable project, successive capabilities
 
-**Echo Court** runs headlessly. The following stages extend it into a one-screen paddle game. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
+**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang tones](examples/echo-tone.s) cover offline sound. Next, compare a Slang CPU ripple with a WGSL implementation using identical collision events. Keep the browser canvas as a playable reference. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
 
 | Order | Feature and optimization | Evidence to keep |
 | --- | --- | --- |

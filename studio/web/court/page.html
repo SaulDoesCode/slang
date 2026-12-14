@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Court · s³</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 50% 15%,#26204c,#0b0b19 72%);color:#fff9ee;font:16px system-ui,sans-serif;display:grid;min-height:100svh;place-items:center}
+main{width:min(94vw,760px,100svh);padding:16px 0}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+h1{margin:0;font:italic 1000 clamp(24px,5.6vw,52px)/1 system-ui;letter-spacing:-.065em;text-transform:uppercase}
+h1 span{color:#ff966c}
+small,footer,.score{font:700 12px ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}
+.score{color:#7ff7da;text-align:right}
+.score:last-child{color:#ff966c}
+b{font-size:clamp(20px,4vw,32px);display:block;color:#fff9ee;letter-spacing:0}
+header div:first-child{flex:1}
+canvas{display:block;width:100%;touch-action:none;cursor:crosshair;margin:14px 0;border:1px solid #484073;border-radius:14px}
+button{font:700 14px system-ui;color:#eeeaff;border:1px solid #514975;border-radius:10px;background:#211e3c;padding:12px;cursor:pointer}
+button:hover{filter:brightness(1.25)}
+button:focus-visible{outline:3px solid white}
+#go{flex:1;color:#11102b;background:#82ffdd;border-color:transparent}
+footer{color:#b4acd5;margin-top:16px;font-size:11px;line-height:1.5}
+@media(max-width:480px){nav{gap:6px}button{padding:10px}small,footer,.score{font-size:10px}}
+</style>
+<main>
+<header><div><small>s³ &nbsp; / &nbsp; Arcade 01</small><h1>Echo <span>Court</span></h1></div>
+<div class="score">Hits<b id="hits">00</b></div><div class="score">Misses<b id="misses">00</b></div></header>
+<canvas width="1050" height="800" aria-label="Paddle court. Return the orange ball with the green paddle on the left."></canvas>
+<nav><button id="go">Start game</button><button id="reset">Reset</button><button id="sound">Sound on</button></nav>
+<footer><span>↑ ↓ or drag to move · Space to pause</span><span id="status">Ready</span></footer>
+</main>
+<script>/* bundle */</script>
+</html>

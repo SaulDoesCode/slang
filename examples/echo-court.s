@@ -1,6 +1,6 @@
 {One input per 60 Hz tick. 0 hold, 1 up, 2 down, 3 center.} //
 args 0 trace [l] {~trace~} inputs /l
-8 x# 0 y# 1 dx# 1 dy# 8 paddle# 0 hits# 0 misses# 0 tick#
+24 width# 8 x# 0 y# 1 dx# 1 dy# 8 paddle# 0 hits# 0 misses# 0 tick#
 {Optional save or load requires a store path. Slot v1 holds the tick and seven simulation values.} //
 {slot-error > 2 <--} fail$
 {play} mode`
@@ -8,7 +8,10 @@ args 0 trace [l] {~trace~} inputs /l
  {~mode~} save {} load {} {fail..} match
  file~ store status db_open fail.! //} openstore$
 {argc~ 3 != fail.? // openstore..} path$
-argc~ 1 != path.? //
+{args 1 mode [l] {~mode~} arcade != fail.? // 21 width#} arcadegame$
+argc~ 0 == fail.? //
+argc~ 2 == arcadegame.? //
+argc~ 2 >> path.? //
 {store court state db_get fail.! //
  state~ {} kind json_type fail.! // kind~ array != fail.? //
  state~ /9 kind json_type fail.? //
@@ -53,7 +56,7 @@ argc~ 1 != path.? //
  inputs n~ key [l] {~key~} 1 {up..} 2 {down..} 3 {8 paddle#} {} match
  x~ dx~ + =~ x# y~ dy~ + =~ y#
  y~ 0 {=} check y~ 16 {=} check + =~ {wall..} {} guard
- x~ 24 {=} check {rightwall..} {} guard
+ x~ width~ {=} check {rightwall..} {} guard
  x~ 0 {=} check {contact..} {} guard
  tick~ x~ y~ dx~ dy~ paddle~ hits~ misses~ {~event~} >} step$
 inputs #l =~ step &&&

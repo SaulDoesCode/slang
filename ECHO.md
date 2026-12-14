@@ -1,6 +1,6 @@
 # Echo Court
 
-[Echo Court](examples/echo-court.s) is a headless paddle game written in s. Each input advances one simulation tick at 60 Hz. Paste a space-separated log as one argument. Use 0 to hold, 1 to move up, 2 to move down and 3 to center the paddle.
+[Echo Court](examples/echo-court.s) is a paddle game written in s with a [playable browser version](#play-offline) and a headless replay. Each input advances one simulation tick at 60 Hz. Paste a space-separated log as one argument. Use 0 to hold, 1 to move up, 2 to move down and 3 to center the paddle.
 
 ```sh
 cargo build --release --locked
@@ -23,6 +23,44 @@ The [replay check](tools/check_echo.py) uses 600 inputs from Python's random gen
 The version 1 JSON array holds the version followed by the eight numeric fields in output order. Events have already been consumed at the save boundary. The simulation has no internal random draws or pending audio. Loading checks the version, numeric fields, court bounds, directions and counters. These checks assume trusted local saves. They do not prove a state was reachable.
 
 Three writer and reader combinations exchange the tick 300 save in separate processes. Before each restore the test places a partial pending file beside the store, attempts a conflicting save and checks that both files survive byte for byte. It also rejects malformed and future slots. This exercises [snapshot publication](DATA.md) with a preexisting sidecar. Actual process termination during a write and power loss remain untested.
+
+## Play offline
+
+With the web dependencies installed, build the standalone game from the repository root.
+
+```sh
+npm ci --prefix studio/web
+node studio/web/court/build.mjs
+```
+
+Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. The browser workflow also packages the HTML as the `echo-court` artifact.
+
+The interactive game uses the same Slang step as the replay. The original court returns to row 8 every 48 ticks, so the arcade variant moves the right wall from column 24 to 21. This changes the return interval to 42 ticks and varies the contact row. Try `target/release/s3 run examples/echo-court.s "1 2 0 3" arcade`. Version 1 saves retain the original court dimensions. Arcade mode has no persistent saves.
+
+The [frame clock](studio/web/court/runtime.js) derives the number of due ticks from elapsed microseconds. Each display frame runs up to eight ticks and carries any debt forward. Rendering interpolates the two latest positions one tick behind the simulation. The replay checks run at 30, 60 and 144 Hz, both uninterrupted and with a half-second gap. Live play pauses on focus loss. During a stall, live catch-up ticks use the currently held input. The replay instead supplies a separate recorded key for every tick.
+
+## Sound and offline rendering
+
+[The Slang synthesizer](examples/echo-tone.s) generates a 3,072-sample triangle clip with a short attack and a stepped decay. At 48 kHz, periods of 128, 96, 64 and 256 samples give the wall, right edge, hit and miss their own pitches. The page generates four buffers once and schedules them through Web Audio. It rebases after stalls. Device latency and resampling depend on the browser and hardware.
+
+```sh
+cargo build --locked --release
+python3 -B tools/check_court.py
+target/release/s3 wav target/court/court.score -o my-replay.wav
+```
+
+The check writes a ten-second replay to `target/court/court.wav` and a reusable text score beside it. The [native mixer](cli/src/wav.rs) accepts a UTF-8 score containing the following records, one per line.
+
+```text
+length 48000
+clip tap 0 12000 6000 0 -6000 -12000 0
+at 0 tap
+at 24000 tap
+```
+
+Use one length in samples, unique clip names with signed 16-bit decimal samples, and nondecreasing zero-based start positions. Define the length and referenced clips before events. Simultaneous events mix in a wide accumulator. The writer clamps once per output sample and cuts off tails at the declared length. It refuses to overwrite an existing file. The score stays in memory and the WAV streams in 512-frame blocks. A failed output write can leave an incomplete file.
+
+The replay assigns tick 1 to sample 0, then advances by 800 samples per tick. [Tests](tools/check_court.py) compare all clip samples with an integer reference across interpreted s, strict native, linked LLVM and the page machine. They check the entire mixed track against the Slang collision log. Mixer unit tests vary block size from one frame to 4,096. The offline file is the exact reference for timing.
 
 ## Changing script choices
 

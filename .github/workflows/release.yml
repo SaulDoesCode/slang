@@ -62,6 +62,8 @@ jobs:
         with:
           name: cpu-checks
           path: |
+            target/court/court.wav
+            target/court/court.score
             target/*.log
             target/*.json
             target/*.ll
@@ -89,6 +91,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          node court/build.mjs
           git diff --exit-code -- s-core.js s-core.min.js s-core.parts.json s-web.js s-web.min.js
       - name: Exercise interpreted and compiled pages in Chromium
         shell: bash
@@ -98,6 +101,12 @@ jobs:
           python3 -m playwright install --with-deps chromium
           python3 -u studio/web/test/page.py 2>&1 | tee page.log
           python3 -u studio/web/test/compile.py 2>&1 | tee compile.log
+          python3 -u studio/web/test/court.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-court
+          path: target/court/echo-court.html
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
