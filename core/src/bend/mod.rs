@@ -78,14 +78,16 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
             let lib: Vec<(String, String)> = crate::LIB.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
             let mut pe = pe::Pe::new(lib, &src);
             pe.native = true;
-            if let Some(dir) = llvm.as_ref().and_then(|k| k.stages.as_deref()) {
-                pe.scan_main(dir, &src)?;
-            }
+            pe.scanner = llvm.as_ref().and_then(|k| k.stages.clone());
             if std::path::Path::new(&title).is_file() {
                 pe.pull(&title, src.as_bytes());
             }
-            let main = pe.run_main(&src)?;
-            let mut main = main;
+            let result = pe.run_main(&src);
+            // Even a speculative path may not swallow a broken scanner.
+            if let Some(error) = pe.scan_error.take() {
+                return Err(error);
+            }
+            let mut main = result?;
             let mut owned: Vec<Option<ir::Fun>> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
             let mut tys = pe.tys.clone();
             let mut made = Vec::new();

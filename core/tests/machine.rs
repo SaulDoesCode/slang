@@ -71,3 +71,42 @@ fn deep_non_tail_recursion_uses_no_host_stack() {
     assert!(matches!(st, Status::Done));
     assert_eq!(text(&out), "\n 0");
 }
+
+#[test]
+fn eval_transitions_recheck_the_target_and_read_live_state() {
+    let (mut r, out) = rt();
+    let a = Val::of("x; x~ >".into());
+    let b = Val::of("x: x~ >".into());
+    assert!(matches!(r.run_text("9 x#"), Status::Done));
+    let mut eval = |v| {
+        r.args.push(v);
+        r.cmd(Cmd::Eval);
+        assert!(matches!(r.run(u64::MAX), Status::Done));
+    };
+    // Learn A -> B -> A, then violate both predictions.
+    for v in [&a, &b, &a, &b, &a, &a, &b, &b] {
+        eval(v.clone());
+    }
+    for i in 0..12 {
+        eval(Val::of(format!("{} x#", i)));
+    }
+    eval(a);
+    eval(b);
+    assert_eq!(text(&out), "\n 10\n 9\n 10\n 9\n 10\n 11\n 10\n 9\n 12\n 11");
+}
+
+#[test]
+fn predicted_eval_keeps_breakpoints_and_redefinition() {
+    let (mut r, out) = rt();
+    let body = Val::of("f.".into());
+    r.unit_ids.insert("f.".into(), 8);
+    for i in 1..=2 {
+        assert!(matches!(r.run_text(&format!("{{{} >}} f$", i)), Status::Done));
+        r.args.push(body.clone());
+        r.cmd(Cmd::Eval);
+        r.breaks.insert(8u64 << 32);
+        assert!(matches!(r.run(u64::MAX), Status::Break));
+        assert!(matches!(r.run(u64::MAX), Status::Done));
+    }
+    assert_eq!(text(&out), "\n 1\n 2");
+}

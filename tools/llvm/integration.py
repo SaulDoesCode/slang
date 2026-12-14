@@ -83,6 +83,55 @@ def scan_checks():
     print("Unicode spans, adjacent literals and three unclosed delimiters passed")
 
 
+def nested_checks():
+    for name in ["named-map", "predict-map"]:
+        run(S3, "llvm", "--stages", STAGES, f"tools/llvm/{name}.s", "-o", OUT / f"{name}.ll")
+    if (OUT / "named-map.ll").read_bytes() != (OUT / "predict-map.ll").read_bytes():
+        raise SystemExit("Predicted arithmetic differs from named functions")
+    # An invalid candidate has a diagnostic only when selected.
+    src = OUT / "selected-error.s"
+    src.write_text("{⟨é a⟩#} source` {{'bad} source`} bad$ argc~ 1 == bad.? //\n"
+                   "{{~source~} ~} exec$ 4 exec.. {good} >\n", encoding="utf8")
+    binary = OUT / ("selected-error" + EXT)
+    run(S3, "llvm", "--stages", STAGES, src, "-o", binary)
+    if run(binary).stdout != run(S3, "run", src).stdout:
+        raise SystemExit("An unselected invalid script changed the good path")
+    for cmd in [[S3, "run", src, "bad"], [binary, "bad"]]:
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=10)
+        if result.returncode == 0 or b"parse: unclosed '" not in result.stderr or b"good" in result.stdout:
+            raise SystemExit(f"Wrong selected script diagnostic: {result}")
+    # A real scanner with a logging wrapper proves the nested body took this
+    # path once even though two definitions and multiple calls share it.
+    if os.name != "posix":
+        return
+    import tempfile
+    import shlex
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        tmp = Path(tmp)
+        for name in ("blocks", "lower", "writer"):
+            (tmp / name).symlink_to(STAGES / name)
+        log = tmp / "inputs"
+        wrapper = tmp / "scan"
+        wrapper.write_text(f"#!/bin/sh\ntee -a {shlex.quote(str(log))} | {shlex.quote(str(STAGES / 'scan'))}\n")
+        wrapper.chmod(0o755)
+        body = "4 ⟨é name⟩# ⟨é name⟩~ >"
+        src = tmp / "nested.s"
+        src.write_text(f"{{{body}}} a$ {{{body}}} b$ a. b. a.\n" +
+                       (ROOT / "tools/parity/lanes.s").read_text(encoding="utf8"), encoding="utf8")
+        run(S3, "llvm", "--stages", tmp, src, "-o", tmp / "nested.ll")
+        decoded = ["".join(chr(int(x)) for x in row.split()) for row in log.read_text().splitlines()]
+        if decoded.count(body) != 1:
+            raise SystemExit("Nested scanner failed to reuse the shared body")
+        # A failure during a definition must not turn into a runtime parse error.
+        wrapper.write_text(f"#!/bin/sh\nif test -f {shlex.quote(str(tmp / 'seen'))}; then exit 9; fi\n"
+                           f"touch {shlex.quote(str(tmp / 'seen'))}\nexec {shlex.quote(str(STAGES / 'scan'))}\n")
+        bad = subprocess.run([S3, "llvm", "--stages", tmp, src, "-o", tmp / "bad.ll"],
+                             cwd=ROOT, capture_output=True, timeout=30)
+        if bad.returncode != 2 or b"scan failed" not in bad.stderr or (tmp / "bad.ll").exists():
+            raise SystemExit(f"Nested scan failure was swallowed: {bad.stderr!r}")
+    print("Shared nested body scanned once and failed child process detected")
+
+
 def block_checks():
     source = "core/src/bend/blocks.s"
     compiled = STAGES / ("blocks" + EXT)
@@ -212,6 +261,7 @@ def check(reference):
     OUT.mkdir(parents=True, exist_ok=True)
     run(S3, "stages", "-o", STAGES)
     scan_checks()
+    nested_checks()
     block_checks()
     graph_checks()
     reference_checks(reference)
@@ -231,6 +281,8 @@ def check(reference):
     compare("tools/llvm/mixed.s", [(1,), (4097,)], [b"LLVM kernel", b"native kernel"])
     compare("tools/llvm/fused.s", [(257,)], [b"LLVM kernel"])
     compare("tools/parity/invariant.s", [(17, 9, 0.5, -2), (65, 3, 2, 1)], [b"LLVM kernel"])
+    compare("tools/llvm/predict.s", [(7,), (7, "scale"), (-7,), (-7, "scale")], [])
+    compare("tools/llvm/predict-map.s", [(), ("scale",)], [b"LLVM kernel"])
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

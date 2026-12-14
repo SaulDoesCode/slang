@@ -123,3 +123,33 @@ fn missing_stage_never_silently_uses_the_interpreter() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("missing compiled stage"));
     assert!(!dir.join("missing.ll").exists());
 }
+
+#[test]
+fn nested_eval_selects_compiled_loops_before_entering_the_map() {
+    let src = include_str!("../../tools/llvm/predict-map.s");
+    let (host, kernels) = s3_core::bend::build_llvm(src, "predict-map.s").unwrap();
+    assert_eq!(kernels.count, 2);
+    assert!(kernels.skipped.is_empty());
+    assert_eq!(kernels.ir.matches("fadd double").count(), 1);
+    assert_eq!(kernels.ir.matches("fmul double").count(), 1);
+    let main = host.split("fn s_main(").nth(1).unwrap();
+    assert!(!main.contains("seq(") && !main.contains("lit!(\"*\")"));
+    assert!(!main.contains("⟪xs"));
+}
+
+#[test]
+fn repeated_holes_share_a_choice_and_large_products_decline() {
+    let mut src = String::new();
+    let mut holes = String::new();
+    for i in 0..7 {
+        src.push_str(&format!("{{a}} p{i}` {{{{b}} p{i}`}} set{i}$ argc~ {i} == set{i}.? //\n"));
+        holes.push_str(&format!("~p{i}~ "));
+    }
+    let compile = |text: &str| s3_core::bend::build_rs(text, "choices.s", None);
+    let repeated = format!("{src}{{{}}} ~ >", "~p0~ ".repeat(7));
+    compile(&repeated).unwrap();
+    let product = format!("{src}{{{holes}}} ~ >");
+    assert!(compile(&product).unwrap_err().contains("too many predicted script combinations"));
+    let unknown = "args 0 src [l] {~src~} ~";
+    assert!(compile(unknown).unwrap_err().contains("finite set"));
+}

@@ -714,6 +714,57 @@ pub enum Script {
     N(NativeFn),
 }
 
+// The last successor of a body is a prediction only. Reusing an entry
+// requires identical source, even after slot reuse. Interpolation can
+// produce a new allocation with the same bytes.
+struct EvalTarget {
+    source: Rc<str>,
+    script: Script,
+    next: usize,
+}
+
+#[derive(Default)]
+struct EvalCache {
+    targets: Vec<EvalTarget>,
+    last: Option<usize>,
+    victim: usize,
+}
+
+impl EvalCache {
+    fn lookup(&self, src: &Rc<str>) -> Option<usize> {
+        if let Some(last) = self.last {
+            let predicted = self.targets[last].next;
+            let expected = &self.targets[predicted].source;
+            if Rc::ptr_eq(expected, src) || expected == src {
+                return Some(predicted);
+            }
+        }
+        self.targets.iter().position(|t| Rc::ptr_eq(&t.source, src))
+    }
+
+    fn insert(&mut self, source: Rc<str>, script: Script) -> usize {
+        const LIMIT: usize = 8;
+        // On a miss the unit table can identify a freshly assembled body
+        // without another string comparison. Keep its learned successor.
+        if let Script::U(code) = &script {
+            if let Some(i) = self.targets.iter().position(|t| matches!(&t.script, Script::U(u) if Rc::ptr_eq(u, code))) {
+                self.targets[i].source = source;
+                return i;
+            }
+        }
+        if self.targets.len() < LIMIT {
+            let next = self.targets.len();
+            self.targets.push(EvalTarget { source, script, next });
+            next
+        } else {
+            let next = self.victim;
+            self.victim = (next + 1) % LIMIT;
+            self.targets[next] = EvalTarget { source, script, next };
+            next
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Macro {
     pub val: Val,
@@ -1106,6 +1157,7 @@ pub struct Rt {
     pub files: HashMap<u32, FileH>,
     pub workers: Vec<Option<Worker>>,
     pub units: FxMap<String, Rc<Code>>,
+    eval_cache: EvalCache,
     pub unit_ids: FxMap<String, u32>,
     pub rng: Rng,
     pub out: Out,
@@ -1188,6 +1240,7 @@ impl Rt {
             files: HashMap::new(),
             workers: Vec::new(),
             units: FxMap::default(),
+            eval_cache: EvalCache::default(),
             unit_ids: FxMap::default(),
             rng: Rng::seeded(os_u64(), os_u64()),
             out,
@@ -1864,6 +1917,7 @@ impl Rt {
         let u = Rc::new(c);
         if self.units.len() > 4096 {
             self.units.clear();
+            self.eval_cache = EvalCache::default();
         }
         self.units.insert(src.to_string(), u.clone());
         Ok(u)
@@ -2032,6 +2086,38 @@ impl Rt {
     }
 
     /// The frame that runs text as code; text made at run time sees every replacement.
+    /// Match an observed transition just before execution. Only the decoded
+    /// target survives. The frame, scope and every effect are fresh per call.
+    fn eval_frame(&mut self, v: Val) -> Frame {
+        let src = match v {
+            Val::R(s) | Val::K(s, _) => s,
+            _ => {
+                self.eval_cache.last = None;
+                return self.src_frame(&v.text());
+            }
+        };
+        let slot = match self.eval_cache.lookup(&src) {
+            Some(i) => i,
+            None => {
+                let script = match self.resolve(&src, None) {
+                    Ok(s) => s,
+                    Err(e) => self.fail(format!("parse: {}", e)),
+                };
+                self.eval_cache.insert(src, script)
+            }
+        };
+        let cache = &mut self.eval_cache;
+        if let Some(prev) = cache.last.replace(slot) {
+            cache.targets[prev].next = slot;
+        }
+        let body = match &cache.targets[slot].script {
+            Script::U(u) => Body::Ops(u.clone()),
+            Script::C(f) => Body::Chunk(*f),
+            Script::N(_) => unreachable!(),
+        };
+        Frame { body, pc: 0, bound: UNBOUND }
+    }
+
     pub fn src_frame(&mut self, src: &str) -> Frame {
         if let Some(f) = self.prog.find(src) {
             return Frame { body: Body::Chunk(f), pc: 0, bound: UNBOUND };
@@ -3231,8 +3317,8 @@ impl Rt {
                     Some(v) => v,
                     None => self.fail("~: stack is empty".to_string()),
                 };
-                let t = v.text().into_owned();
-                self.run_src(&t);
+                let frame = self.eval_frame(v);
+                self.fs.push(frame);
                 return false;
             }
             Depth => {

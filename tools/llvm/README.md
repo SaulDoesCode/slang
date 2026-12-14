@@ -23,7 +23,25 @@ target/invariant 17 9 0.5 -2
 
 The first command uses the native backend and rustc to compile four embedded s programs into a directory. Use a trusted directory and rebuild it after changing the compiler. The second command executes those files as child processes during compilation. Put `--stages DIR` before the source path. The resulting binary runs independently of the directory. Without this flag the compiler uses the Rust parser and interprets the three backend programs in process, avoiding subprocess startup.
 
-For a plain main file, [scan.s](../../core/src/bend/scan.s) reads a line of space-separated decimal Unicode scalar values. Each output row gives the start and exclusive end of a token in scalar positions. Rust checks the ranges and gaps, classifies words and decodes interpolation. Files with active bead marks and nested script bodies still use the Rust parser. The backend passes compiler-generated tapes through `blocks`, `lower` and `writer`. An unsupported map can still use Rust. Missing executables and process failures stop the build.
+For each distinct plain source body, including nested definitions and predicted scripts, [scan.s](../../core/src/bend/scan.s) reads a line of space-separated decimal Unicode scalar values. Each output row gives the start and exclusive end of a token in scalar positions. Rust checks the ranges and gaps, classifies words and decodes interpolation. Bodies with active bead marks still use the Rust parser. The partial evaluator caches decoded bodies by exact source for the duration of a build. The backend passes compiler-generated tapes through `blocks`, `lower` and `writer`. An unsupported map can still use Rust. Missing executables and process failures stop the build.
+
+## Predicting nested scripts
+
+[The scalar example](predict.s) uses two choices twice in an interpolated script. The argument count selects addition or multiplication. The sign of the input selects 2 or 3. Four possible sequences reduce to ordinary arithmetic under two boolean tests. [The map example](predict-map.s) moves the choice outside a whole numeric fork.
+
+```sh
+target/release/s3 native tools/llvm/predict.s -o target/predict
+target/predict 7
+target/predict -7 scale
+target/release/s3 llvm --stages target/stages tools/llvm/predict-map.s -o target/predict-map --keep
+target/predict-map scale
+```
+
+The scalar commands print 13 and −28. Inspect `target/predict-map.ll` for separate add and multiply loops. The Rust host tests the argument count once before choosing a loop.
+
+When `~` consumes a finite selection, the partial evaluator follows each distinct selector once per path. It reuses a dominating condition when both alternatives are literal texts or numbers. Other known choices use exact text comparisons. Each candidate goes through ordinary frame specialisation and folding. Repeated holes share their selector. A syntax error in a predicted body belongs to the branch that selects it. The product is capped at 64 per expansion, subject to the normal build budget and compatible branch exits.
+
+For unrestricted source, `s3 native` can fall back to the machine. The machine keeps up to eight reference-counted eval targets per runtime. It tries the previous body's last successor first, checks source identity or exact content, then uses normal resolution on a miss. Every hit enters a fresh frame with live bindings. This runtime cache reuses a compiled chunk when available or a decoded unit otherwise. It does not generate new machine code at runtime. The LLVM command still requires a representable native host.
 
 ## Boundary between Rust and s
 

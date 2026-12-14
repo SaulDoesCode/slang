@@ -148,7 +148,7 @@ impl Tape {
     }
 }
 
-enum Failure {
+pub(super) enum Failure {
     // A deliberate rejection keeps the existing Rust path for this map.
     Unsupported(String),
     Compiler(String),
@@ -253,19 +253,19 @@ fn run_stage(dir: Option<&Path>, stage: Stage, input: VecDeque<String>) -> Resul
 
 /// The compiled scanner sees Unicode scalar numbers, never executable source.
 /// Bead syntax still uses the existing parser, including its mark lookahead.
-pub(super) fn scan_main(
+pub(super) fn scan_plain(
     dir: &Path,
     src: &str,
     it: &mut crate::rt::Interner,
-) -> Result<crate::rt::Code, String> {
+) -> Result<crate::rt::Code, Failure> {
     use std::fmt::Write;
     let mut line = String::new();
     for c in src.chars() {
         write!(line, "{} ", c as u32).unwrap();
     }
     let output = run_stage(Some(dir), SCAN, VecDeque::from([line])).map_err(|e| match e {
-        Failure::Compiler(e) => e,
-        Failure::Unsupported(reason) => format!(
+        Failure::Compiler(e) => Failure::Compiler(e),
+        Failure::Unsupported(reason) => Failure::Unsupported(format!(
             "parse: {}",
             match reason.as_str() {
                 "unclosed brace" => "unclosed {",
@@ -273,9 +273,14 @@ pub(super) fn scan_main(
                 "unclosed quote" => "unclosed '",
                 _ => &reason,
             }
-        ),
+        )),
     })?;
-    crate::rt::parse_scanned(src, it, &output).map_err(|e| format!("parse: {e}"))
+    crate::rt::parse_scanned(src, it, &output).map_err(|e| {
+        match e.as_str() {
+            "invalid scan index" | "invalid scan span" | "invalid brace span" | "truncated scan" => Failure::Compiler(e),
+            _ => Failure::Unsupported(format!("parse: {e}")),
+        }
+    })
 }
 
 fn lower_graph(dir: Option<&Path>, tape: VecDeque<String>) -> Result<VecDeque<String>, Failure> {

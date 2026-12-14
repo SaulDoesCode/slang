@@ -161,13 +161,21 @@ python3 tools/parity/compare.py --llvm --reference target/before-blocks --lanes 
 
 ### Compiled stages and invariant captures
 
-Use [the compiled stage commands](tools/llvm/README.md#run-compiled-s-stages) to feed real compiler output to the standalone s programs. Nine complete LLVM modules matched both the embedded path and `4dee1ca` byte for byte. The new s scanner finds plain main-file token boundaries, including nested braces, quotes and angle names. Rust still classifies tokens, parses bead syntax and nested scripts, performs partial evaluation, and builds the host.
+Use [the compiled stage commands](tools/llvm/README.md#run-compiled-s-stages) to feed real compiler output to the standalone s programs. Nine complete LLVM modules matched both the embedded path and `4dee1ca` byte for byte. At `d970348`, the s scanner found plain main-file token boundaries, including nested braces, quotes and angle names. Rust handled token classification, bead syntax, nested scripts, partial evaluation and the host build at that point.
 
 The native loop proof now allows numeric literals and f64 parameters passed unchanged through the tail call. The counter and updated list are excluded. The [gain and bias example](tools/parity/invariant.s) reads both scalars at runtime. The [counter example](tools/parity/counter.s) reads a different value each round and must retain separate passes. Worker thresholds are unchanged.
 
 With 524,291 elements, gain 2 and bias 1, the old native trace recorded nine single-round dispatches. The new trace recorded one two-worker dispatch for all nine rounds. Both outputs matched byte for byte and every element matched `512 * (i + 1) - 1` for zero-based index `i`. This measures dispatch count only.
 
-Next, extend the s scanner to nested scripts and compare source offsets and diagnostics against the Rust parser. Keep bead handling in Rust until the mark and literal tests agree. Compare fixed worker counts before changing scheduling.
+### Nested script prediction
+
+[Examples and commands](tools/llvm/README.md#predicting-nested-scripts) show a four-way scalar expression and a runtime choice between two whole maps. Both previously required the machine for computed `~`. The scalar host now uses the two original conditions and arithmetic. The map host selects an LLVM kernel once, outside the loop. No per-element script construction or parsing remains in that example.
+
+The opt-in s scanner now runs on demand for plain nested bodies. The compiler shares syntax by source text and specialises execution in the caller's current state. The runtime learns transitions between evaluated bodies and checks each prediction before entering a new frame. This preserves replacement visibility, writes and breakpoints. Arbitrary new source still needs normal resolution. Rust still handles classification, bead syntax, partial evaluation and bootstrapping.
+
+The predicted map produced byte-identical LLVM to [two named functions](tools/llvm/named-map.s). To isolate runtime target reuse, run `python3 tools/parity/eval.py --reference target/before-nested` with a release binary from `d970348`. The test alternates two bodies 20,000 times, including process startup, over eight interleaved runs per binary. Median time fell from 13.54 to 10.29 ms for short bodies on this host. With 8,192 spaces added to each body it fell from 352.84 to 13.52 ms. The padded case deliberately stresses text lookup. Short-run timings overlapped and neither result estimates general application performance.
+
+Next, share common prefixes of predicted paths and move invariant decisions outside loops when a script is selected inside a lane. Keep per-lane choices local if they depend on the element. Compare the generated IR and dispatches against equivalent named functions.
 
 ## Original rebuild order
 

@@ -131,7 +131,41 @@ struct BufNode {
     s: Stmt,
     prev: Buf,
 }
+struct ScriptChoice {
+    selector: D,
+    words: Vec<String>,
+    guard: Option<u32>,
+}
+
 impl Buf {
+    // Recover a binary choice from this straight-line prefix. Its condition
+    // dominates the eval, so selecting code need not materialise either text.
+    fn script_guard(&self, v: u32, words: &mut [String]) -> Option<u32> {
+        if words.len() != 2 {
+            return None;
+        }
+        let mut cur = &self.0;
+        while let Some(n) = cur {
+            cur = &n.prev.0;
+            let Stmt::Branch { c: Ex::Var(c), t, e, outs } = &n.s else { continue };
+            let Some(i) = outs.iter().position(|o| o.0 == v) else { continue };
+            let literal = |b: &Block| {
+                let End::Yield(xs) = &b.end else { return None };
+                match xs.get(i)? {
+                    Ex::Str(s) => Some(s.to_string()),
+                    Ex::Num(x) => Some(fmt_num(*x)),
+                    _ => None,
+                }
+            };
+            let (a, b) = (literal(t)?, literal(e)?);
+            if a == words[1] && b == words[0] {
+                words.swap(0, 1);
+            }
+            return (a == words[0] && b == words[1]).then_some(*c);
+        }
+        None
+    }
+
     fn push(&mut self, s: Stmt) {
         let prev = std::mem::take(self);
         *self = Buf(Some(Rc::new(BufNode { s, prev })));
@@ -288,6 +322,8 @@ pub struct Pe {
     pub native: bool,
     pub it: Interner,
     units: FxMap<String, Rc<Code>>,
+    pub(super) scanner: Option<std::path::PathBuf>,
+    pub(super) scan_error: Option<String>,
     pub tys: Vec<Ty>,
     pub funs: Vec<FunInfo>,
     memo: FxMap<String, usize>,
@@ -394,6 +430,8 @@ impl Pe {
             native: false,
             it: Interner::new(),
             units: FxMap::default(),
+            scanner: None,
+            scan_error: None,
             tys: Vec::new(),
             funs: Vec::new(),
             memo: FxMap::default(),
@@ -756,21 +794,24 @@ impl Pe {
 
     // ---------- code ----------
 
-    pub(super) fn scan_main(&mut self, dir: &std::path::Path, src: &str) -> Result<(), String> {
-        if !crate::lanes::has_marks(src) {
-            let code = super::llvm::scan_main(dir, src, &mut self.it)?;
-            self.units.insert(src.to_string(), Rc::new(code));
-        }
-        Ok(())
-    }
-
+    /// Share parsed bodies across speculative paths. Only syntax is cached here.
+    /// Frames still use the current scope, bindings and replacement generation.
     pub fn code_of(&mut self, src: &str) -> R<Rc<Code>> {
         if let Some(u) = self.units.get(src) {
             return Ok(u.clone());
         }
-        let c = match parse(src, &mut self.it) {
-            Ok(c) => c,
-            Err(e) => return Err(Stop::Build(format!("parse: {}", e))),
+        let c = if let Some(dir) = self.scanner.as_deref().filter(|_| !crate::lanes::has_marks(src)) {
+            use super::llvm::Failure;
+            match super::llvm::scan_plain(dir, src, &mut self.it) {
+                Ok(c) => c,
+                Err(Failure::Unsupported(e)) => return Err(Stop::Build(e)),
+                Err(Failure::Compiler(e)) => {
+                    self.scan_error.get_or_insert(e.clone());
+                    return Err(Stop::Build(e));
+                }
+            }
+        } else {
+            parse(src, &mut self.it).map_err(|e| Stop::Build(format!("parse: {e}")))?
         };
         let u = Rc::new(c);
         self.units.insert(src.to_string(), u.clone());
@@ -1467,6 +1508,80 @@ impl Pe {
         }
         a
     }
+    /// Predict only when ~ consumes a computed script. Branch on the original
+    /// selectors so folding can remove the string construction. Repeated holes
+    /// share one choice. Bound the product before generating any paths.
+    fn predict_eval(&mut self, st: St, d: D) -> R<St> {
+        let mut parts = self.texts.get(&d.v).cloned().unwrap_or_else(|| vec![A::D(d)]);
+        let mut choices: Vec<ScriptChoice> = Vec::new();
+        let mut count = 1;
+        for part in &mut parts {
+            let A::D(x) = *part else { continue };
+            if choices.iter().any(|choice| choice.selector.v == x.v) {
+                continue;
+            }
+            let Some(domain) = self.dom_of(part) else {
+                return self.no("`~` runs text without a finite set of known bodies");
+            };
+            let mut words = Vec::new();
+            for v in domain {
+                let word = v.text().into_owned();
+                if !words.contains(&word) {
+                    words.push(word);
+                }
+            }
+            if words.len() == 1 {
+                *part = A::K(Val::of(words.pop().unwrap()));
+                continue;
+            }
+            count *= words.len();
+            if count > DOM_MAX {
+                return self.no("too many predicted script combinations");
+            }
+            let guard = st.code.script_guard(x.v, &mut words);
+            choices.push(ScriptChoice { selector: x, words, guard });
+        }
+        self.eval_choices(st, &parts, &choices, 0)
+    }
+
+    fn eval_choices(&mut self, mut st: St, parts: &[A], choices: &[ScriptChoice], i: usize) -> R<St> {
+        let Some((choice, rest)) = choices.split_first() else {
+            let mut src = String::new();
+            for p in parts {
+                src.push_str(&self.static_text(p, "a predicted script")?);
+            }
+            let code = match self.code_of(&src) {
+                Ok(code) => code,
+                Err(Stop::Build(msg)) => return self.fail(st, msg),
+                Err(e) => return Err(e),
+            };
+            return self.frame_code(st, code, UNBOUND);
+        };
+        let mut selected = parts.to_vec();
+        let words = &choice.words;
+        let value = Val::of(words[i].clone());
+        for part in &mut selected {
+            if matches!(part, A::D(x) if x.v == choice.selector.v) {
+                *part = A::K(value.clone());
+            }
+        }
+        if i + 1 == words.len() {
+            return self.eval_choices(st, &selected, rest, 0);
+        }
+        let c = choice.guard.unwrap_or_else(|| {
+            let selector = self.ex_text(&A::D(choice.selector));
+            let test = Ex::App(P::SEq, vec![selector, Ex::Str(Rc::from(words[i].as_str()))]);
+            self.bind(&mut st, Ty::B, test)
+        });
+        self.dyn_ev += 1;
+        let base = std::mem::take(&mut st.code);
+        let yes = self.eval_choices(st.clone(), &selected, rest, 0);
+        let yes = self.path_result(yes)?;
+        let no = self.eval_choices(st, parts, choices, i + 1);
+        let no = self.path_result(no)?;
+        self.join(base, c, yes, no)
+    }
+
     /// Code built by `~name~` from input, run: the text read with each value from input held
     /// apart in a hidden name, the quoted words that hold one read from it. A value holding
     /// a quote would end the quote early in the machine: it stops the program here.
@@ -2960,7 +3075,7 @@ impl Pe {
                 };
                 let t = match v {
                     A::K(v) => v.text().into_owned(),
-                    A::D(_) => return self.no("`~` runs text built from input, which a Bend build cannot know"),
+                    A::D(d) => return self.predict_eval(st, d).map(|s| (s, Fl::End)),
                 };
                 let st = self.frame_src(st, &t)?;
                 return Ok((st, Fl::End));
