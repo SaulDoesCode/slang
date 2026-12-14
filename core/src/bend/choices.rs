@@ -45,28 +45,130 @@ fn share(t: &mut Block, e: &mut Block, prefix: &mut Vec<Stmt>) {
     }
 }
 
-// Each binary split adds exactly one leaf. Spend the budget before cloning
-// either arm. A rejected plan leaves the original map and SSA IDs intact.
+// The emitted-code limit and the amount of speculative work are independent.
 const MAX_KERNELS: usize = 4;
+const MAX_PATHS: usize = 64;
+
+// Compare straight-line SSA blocks in execution order. Parameter IDs are
+// shared across paths. Only local definitions may have different names.
+fn equivalent(a: &Block, b: &Block) -> bool {
+    let (End::Yield(x), End::Yield(y)) = (&a.end, &b.end) else {
+        return false;
+    };
+    if a.stmts.len() != b.stmts.len() || x.len() != y.len() {
+        return false;
+    }
+    let mut names = HashMap::new();
+    for (l, r) in a.stmts.iter().zip(&b.stmts) {
+        let (Stmt::Let(u, t, lhs), Stmt::Let(v, s, rhs)) = (l, r) else {
+            return false;
+        };
+        if t != s || !same(lhs, rhs, &names) {
+            return false;
+        }
+        names.insert(*v, *u);
+    }
+    x.iter().zip(y).all(|(l, r)| same(l, r, &names))
+}
+
+// split only produces host flags or exact text comparisons.
+fn same_guard(a: &Ex, b: &Ex) -> bool {
+    match (a, b) {
+        (Ex::Var(x), Ex::Var(y)) => x == y,
+        (Ex::App(P::SEq, x), Ex::App(P::SEq, y)) => matches!(
+            (x.as_slice(),y.as_slice()),
+            ([Ex::Var(u), Ex::Str(a)], [Ex::Var(v), Ex::Str(b)]) if u == v && a == b
+        ),
+        _ => false,
+    }
+}
 
 enum Plan {
-    Kernel(Block),
+    Kernel(usize),
     Choice(Ex, Box<Plan>, Box<Plan>),
 }
 
-fn plan(body: Block, lane: &Fun, args: &[Ex], prefix: &[Stmt], splits: &mut usize) -> Option<Plan> {
-    if body
-        .stmts
-        .iter()
-        .all(|s| matches!(s, Stmt::Let(_, Ty::F | Ty::B, _)))
-    {
-        return Some(Plan::Kernel(body));
+impl Plan {
+    fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Kernel(a), Self::Kernel(b)) => a == b,
+            (Self::Choice(a, t, e), Self::Choice(b, u, v)) => {
+                same_guard(a, b) && t.matches(u) && e.matches(v)
+            }
+            _ => false,
+        }
     }
-    *splits = splits.checked_sub(1)?;
-    let (c, yes, no) = split(&body, lane, args, prefix)?;
-    let t = plan(yes, lane, args, prefix, splits)?;
-    let e = plan(no, lane, args, prefix, splits)?;
-    Some(Plan::Choice(c, Box::new(t), Box::new(e)))
+
+    fn leaves(&self) -> usize {
+        match self {
+            Self::Kernel(_) => 1,
+            Self::Choice(_, t, e) => t.leaves() + e.leaves(),
+        }
+    }
+
+    // A kernel reached from unrelated branches should have one map site.
+    // Evaluate the original decisions once, then dispatch on a small exact ID.
+    fn selector(self) -> Ex {
+        match self {
+            Self::Kernel(i) => Ex::Num(i as f64),
+            Self::Choice(c, t, e) => Ex::App(P::If, vec![c, t.selector(), e.selector()]),
+        }
+    }
+}
+
+struct Planner<'a> {
+    lane: &'a Fun,
+    args: &'a [Ex],
+    prefix: &'a [Stmt],
+    splits: usize,
+    kernels: Vec<Block>,
+    path: Vec<(Ex, bool)>,
+}
+
+impl Planner<'_> {
+    fn plan(&mut self, body: Block) -> Option<Plan> {
+        if body
+            .stmts
+            .iter()
+            .all(|s| matches!(s, Stmt::Let(_, Ty::F | Ty::B, _)))
+        {
+            // A repeated text capture can feed another split, but must
+            // disappear from the final numeric lane.
+            let reads = free_vars(&body.stmts, &body.end);
+            if !matches!(body.end, End::Yield(_))
+                || self
+                    .lane
+                    .params
+                    .iter()
+                    .any(|(v, t)| *t == Ty::S && reads.contains(v))
+            {
+                return None;
+            }
+            if let Some(id) = self.kernels.iter().position(|b| equivalent(b, &body)) {
+                return Some(Plan::Kernel(id));
+            }
+            let id = self.kernels.len();
+            if id == MAX_KERNELS {
+                return None;
+            }
+            self.kernels.push(body);
+            return Some(Plan::Kernel(id));
+        }
+        self.splits = self.splits.checked_sub(1)?;
+        let (c, yes, no) = split(&body, self.lane, self.args, self.prefix)?;
+        if let Some((_, taken)) = self.path.iter().find(|(guard, _)| same_guard(guard, &c)) {
+            return self.plan(if *taken { yes } else { no });
+        }
+        self.path.push((c.clone(), true));
+        let t = self.plan(yes)?;
+        self.path.last_mut()?.1 = false;
+        let e = self.plan(no)?;
+        self.path.pop();
+        if t.matches(&e) {
+            return Some(t);
+        }
+        Some(Plan::Choice(c, Box::new(t), Box::new(e)))
+    }
 }
 
 // Peel the first fixed choice and splice the continuation into each arm.
@@ -119,7 +221,7 @@ fn split(body: &Block, lane: &Fun, args: &[Ex], prefix: &[Stmt]) -> Option<(Ex, 
         );
         stmts.extend_from_slice(&body.stmts[i + 1..]);
         let reads = free_vars(&stmts, &body.end);
-        if reads.contains(flag) || reads.contains(v) {
+        if reads.contains(flag) {
             return None;
         }
         Some(Block {
@@ -174,7 +276,7 @@ impl Pass<'_> {
         self.tys.push(t);
         id
     }
-    fn map(&mut self, s: &Stmt, prefix: &[Stmt]) -> Option<Stmt> {
+    fn map(&mut self, s: &Stmt, prefix: &mut Vec<Stmt>) -> Option<Stmt> {
         let Stmt::Map { f, xs, args, outs } = s else {
             return None;
         };
@@ -190,20 +292,46 @@ impl Pass<'_> {
         {
             return None;
         }
-        let mut splits = MAX_KERNELS - 1;
-        let tree = plan(lane.body.clone(), lane, args, prefix, &mut splits)?;
+        let mut planner = Planner {
+            lane,
+            args,
+            prefix,
+            kernels: Vec::new(),
+            path: Vec::new(),
+            splits: MAX_PATHS - 1,
+        };
+        let mut tree = planner.plan(lane.body.clone())?;
+        let mut kernels: Vec<_> = planner.kernels.into_iter().map(Some).collect();
+        if tree.leaves() > kernels.len() {
+            let tag = self.fresh(Ty::F);
+            prefix.push(Stmt::Let(tag, Ty::F, tree.selector()));
+            let last = kernels.len() - 1;
+            tree = Plan::Kernel(last);
+            for i in (0..last).rev() {
+                let test = Ex::App(P::NEq, vec![Ex::Var(tag), Ex::Num(i as f64)]);
+                tree = Plan::Choice(test, Box::new(Plan::Kernel(i)), Box::new(tree));
+            }
+        }
         self.lifted = true;
-        Some(self.emit(tree, *f, xs, args, outs.clone()))
+        Some(self.emit(tree, *f, xs, args, outs.clone(), &mut kernels))
     }
 
-    fn emit(&mut self, tree: Plan, f: usize, xs: &Ex, args: &[Ex], outs: Vec<(u32, Ty)>) -> Stmt {
+    fn emit(
+        &mut self,
+        tree: Plan,
+        f: usize,
+        xs: &Ex,
+        args: &[Ex],
+        outs: Vec<(u32, Ty)>,
+        kernels: &mut [Option<Block>],
+    ) -> Stmt {
         match tree {
             Plan::Choice(c, yes, no) => {
                 let mut arm = |child| {
                     let outputs: Vec<_> = outs.iter().map(|&(_, t)| (self.fresh(t), t)).collect();
                     let end = End::Yield(outputs.iter().map(|o| Ex::Var(o.0)).collect());
                     Block {
-                        stmts: vec![self.emit(child, f, xs, args, outputs)],
+                        stmts: vec![self.emit(child, f, xs, args, outputs, kernels)],
                         end,
                     }
                 };
@@ -214,7 +342,8 @@ impl Pass<'_> {
                     outs,
                 }
             }
-            Plan::Kernel(mut body) => {
+            Plan::Kernel(i) => {
+                let mut body = kernels[i].take().expect("one map site per kernel");
                 let lane = self.funs[f].as_ref().unwrap();
                 let mut defs = lane.params.clone();
                 let results = lane.outs.clone();
@@ -265,7 +394,7 @@ impl Pass<'_> {
                 }
                 Stmt::Spawn { body, .. } => self.block(body),
                 Stmt::Map { .. } => {
-                    if let Some(replacement) = self.map(&s, &out) {
+                    if let Some(replacement) = self.map(&s, &mut out) {
                         s = replacement;
                     }
                 }
@@ -299,5 +428,48 @@ pub(super) fn run(
     if pass.lifted {
         // Drop dead selectors, captures and text construction before fusion.
         super::opt::run(pass.funs, main, pass.tys);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(id: u32, x: Ex, y: Ex) -> Block {
+        Block {
+            stmts: vec![Stmt::Let(id, Ty::F, Ex::App(P::Add, vec![x, y]))],
+            end: End::Yield(vec![Ex::Var(id)]),
+        }
+    }
+
+    #[test]
+    fn only_local_names_can_change() {
+        let a = add(3, Ex::Var(0), Ex::Var(1));
+        let mut b = add(4, Ex::Var(0), Ex::Var(1));
+        assert!(equivalent(&a, &b));
+        assert!(!equivalent(&a, &add(4, Ex::Var(1), Ex::Var(0))));
+        assert!(!equivalent(&a, &add(4, Ex::Var(0), Ex::Var(2))));
+        b.end = End::Yield(vec![Ex::Var(0)]);
+        assert!(!equivalent(&a, &b));
+    }
+
+    #[test]
+    fn constants_match_by_bits() {
+        let lane = |n| add(1, Ex::Var(0), Ex::Num(n));
+        let nan = f64::from_bits(0x7ff8_0000_0000_0001);
+        assert!(equivalent(&lane(nan), &lane(nan)));
+        assert!(!equivalent(
+            &lane(nan),
+            &lane(f64::from_bits(nan.to_bits() + 1))
+        ));
+        assert!(!equivalent(&lane(0.0), &lane(-0.0)));
+    }
+
+    #[test]
+    fn repeated_text_tests_require_the_same_source_and_word() {
+        let guard = |v, word: &str| Ex::App(P::SEq, vec![Ex::Var(v), Ex::Str(word.into())]);
+        assert!(same_guard(&guard(1, "+"), &guard(1, "+")));
+        assert!(!same_guard(&guard(1, "+"), &guard(2, "+")));
+        assert!(!same_guard(&guard(1, "+"), &guard(1, "*")));
     }
 }

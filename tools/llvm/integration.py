@@ -305,6 +305,11 @@ def check(reference):
     limit_cases = [(a, b, *flags) for a in (1, -1) for b in (1, -1)
                    for flags in [(), ("scale",)]]
     compare("tools/llvm/lane-limit.s", limit_cases, [], rust_fallback=True)
+    compare("tools/llvm/lane-alias.s", limit_cases, [b"LLVM kernel"], single_map=True)
+    if (OUT / "lane-alias.ll").read_bytes() != (OUT / "named-pair.ll").read_bytes():
+        raise SystemExit("Equivalent script paths differ from named kernels")
+    compare("tools/llvm/lane-overlap.s", pair_cases, [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/lane-repeated.s", [(), ("scale",)], [b"LLVM kernel"], single_map=True)
     compare("examples/triangle.s", [()], [b"LLVM kernel"])
 
 

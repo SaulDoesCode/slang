@@ -221,3 +221,28 @@ fn eight_choices_leave_one_unsplit_rust_map() {
     assert_eq!(kernels.skipped.len(), 1);
     assert!(kernels.ir.trim().is_empty());
 }
+
+#[test]
+fn eight_paths_share_four_named_kernels() {
+    let src = include_str!("../../tools/llvm/lane-alias.s");
+    let named = include_str!("../../tools/llvm/named-pair.s");
+    let (_, reference) = s3_core::bend::build_llvm(named, "named-pair.s").unwrap();
+    let (_, kernels) = s3_core::bend::build_llvm(src, "lane-alias.s").unwrap();
+    assert_eq!(kernels.count, 4);
+    assert!(kernels.skipped.is_empty());
+    assert_eq!(kernels.ir, reference.ir);
+}
+
+#[test]
+fn overlapping_paths_and_repeated_guards_emit_only_distinct_loops() {
+    for (src, count) in [
+        (include_str!("../../tools/llvm/lane-overlap.s"), 3),
+        (include_str!("../../tools/llvm/lane-repeated.s"), 2),
+    ] {
+        let (_, kernels) = s3_core::bend::build_llvm(src, "choices.s").unwrap();
+        assert_eq!(kernels.count, count);
+        assert!(kernels.skipped.is_empty());
+        assert_eq!(kernels.ir.matches("fmul double").count(), 3);
+        assert_eq!(kernels.ir.matches("fadd double").count(), 3);
+    }
+}

@@ -63,18 +63,29 @@ The integration check compares the first two modules with the predicted whole-ma
 
 [The two-operator script](lane-pair.s) chooses between doubling and adding 2, then between subtracting and adding 3. The host uses the argument count and the sign of the first argument to select one of four loops. Each invocation dispatches once for all 101 values. The compiler accepts both nested choices from one interpolated script and successive evaluations.
 
-Each binary split adds one possible kernel. The compiler plans the complete tree before allocating new functions or variable IDs. The current limit is four kernels per map. Every comparison must use a captured text variable, and each final path must be straight-line numeric or boolean work. If a path fails these checks or the plan exceeds four leaves, the original map stays intact. This separate limit controls generated code after the partial evaluator's 64-combination check.
+The planner follows at most 63 binary splits per map, independently of the partial evaluator's 64-combination limit. Each comparison must use captured text. Repeating the same test on a path reuses its known answer. Each completed path must be straight-line numeric or boolean work. The planner compares instructions, operand order, types and results, allowing local variable IDs to differ. Captured inputs retain their identities. Floating-point literals must match bit for bit, including signed zeros and NaN payloads.
+
+Only distinct bodies count toward the four-kernel limit. Identical alternatives collapse. If separate branches still reach the same body, the host computes a small numeric index once before the loop and dispatches to a single copy of that body. Exceeding either budget or encountering an unsupported path leaves the whole map intact. Planning finishes before any new function or variable IDs are allocated.
+
+| Example | Reason | LLVM kernels |
+| --- | --- | ---: |
+| [Alias](lane-alias.s) | Two scripts fold to 3, leaving two independent operator choices | 4 |
+| [Overlap](lane-overlap.s) | Either optional doubling alone gives the same loop | 3 |
+| [Repeated](lane-repeated.s) | One operator selected once and used three times | 2 |
+| [Independent](lane-limit.s) | Eight distinct bodies exceed the limit | 0 |
 
 Compare the generated module with [four named functions](named-pair.s) and inspect the host object sizes using llvmlite and GNU size.
 
 ```sh
-for name in lane-pair named-pair; do
+for name in lane-pair named-pair lane-alias lane-overlap lane-repeated; do
   target/release/s3 llvm tools/llvm/$name.s -o target/$name.ll
   python3 cli/src/llvm.py target/$name.ll target/$name.o
 done
 cmp target/lane-pair.ll target/named-pair.ll
 cmp target/lane-pair.o target/named-pair.o
-size target/lane-pair.o target/named-pair.o
+cmp target/lane-alias.ll target/named-pair.ll
+cmp target/lane-alias.o target/named-pair.o
+size target/lane-pair.o target/named-pair.o target/lane-alias.o target/lane-overlap.o target/lane-repeated.o
 ```
 
 [The third selector](lane-limit.s) would require eight kernels. The integration test checks that the compiler keeps one Rust map and compares all eight outputs with the interpreter. The generic Rust loop does not produce a kernel trace.

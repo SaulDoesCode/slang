@@ -183,7 +183,13 @@ The native and LLVM backends now [share arithmetic and lift fixed choices](tools
 
 [Two fixed operators](tools/llvm/README.md#multiple-fixed-choices) previously left one Rust map with text comparisons inside the loop. The host now selects one of four numeric kernels before iteration. The predicted and explicitly named versions each dispatched once in every case, with byte-identical LLVM IR (1,872 bytes) and kernel objects (2,376 bytes, including 1,226 bytes reported as text by GNU size) on Linux x86-64 using llvmlite 0.50.0. These sizes exclude the host executable. A third independent binary choice exceeds the four-kernel limit and keeps the original Rust map.
 
-Next, identify equivalent arithmetic paths before applying the kernel limit. Compare emitted code size and dispatch counts for correlated selectors, repeated operators and genuinely independent paths. Preserve distinct floating-point bit patterns and operation order.
+### Sharing equivalent paths
+
+The [map planner](core/src/bend/choices.rs) now limits distinct computations to four and separately caps planning at 63 binary splits. It tracks repeated decisions and compares arithmetic in execution order using exact constant bits and consistent local variable renaming.
+
+On the same platform, [eight paths through two equivalent scripts](tools/llvm/lane-alias.s) moved from one generic Rust map to four kernels byte-identical to the named version in both IR and object form. [Three uses of one operator](tools/llvm/lane-repeated.s) moved from a generic map to two kernels (1,022 bytes of IR, 774 bytes of text). [Overlapping choices](tools/llvm/lane-overlap.s) dropped from four kernels to three, reducing IR from 1,872 to 1,404 bytes and text from 1,206 to 894 bytes. Each of the 14 specialized cases dispatched once per map in both native and LLVM builds. Eight independent combinations retained one generic Rust map. These measurements exclude host dispatch code and make no runtime speed claim.
+
+Next, test whether paths differing only in numeric literals can share a parameterized kernel. Select arguments before the loop, preserve their exact bits and compare generated instructions against constant-specialized versions to detect lost optimizations.
 
 ## Original rebuild order
 
