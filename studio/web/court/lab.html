@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sound bench · Echo Court</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{background:#0b1021;color:#f4f1ff;font:16px system-ui;margin:0}
+main{width:min(94%,860px);margin:5vh auto}header,nav,aside{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(30px,5vw,52px);letter-spacing:-.055em}span{color:#ff956f}
+small,aside,code,output{font:13px monospace;color:#82ffdd}
+canvas{background:#10172d;border:1px solid #414b69;width:100%;margin:20px 0 6px;border-radius:12px}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 24px;margin:24px 0}
+label{display:block;font-size:14px;color:#c5c7df}input,button,select,a{display:block;background:#1a223c;border:1px solid #424e70;color:white;border-radius:8px;padding:10px;font:inherit}
+input,section select{width:100%;margin-top:6px;font:16px monospace}
+button,select,a{cursor:pointer}button{background:#82ffdd;color:#111529;font-weight:bold}button:disabled{opacity:.6}a{text-decoration:none}
+code{display:block;background:#070b16;padding:14px;border-radius:8px;user-select:all;overflow-wrap:anywhere}
+p{font-size:14px;color:#b0b5cc;margin:20px 0 8px}
+@media(max-width:580px){section{grid-template-columns:1fr 1fr;gap:12px}main{margin:18px auto}aside{font-size:11px}}
+</style>
+<main>
+<header><div><small>s³ &nbsp; / &nbsp; ECHO COURT</small><h1>Sound <span>bench</span></h1></div><select aria-label="Patch" id="patch"></select></header>
+<canvas width="1200" height="260" aria-label="Full waveform and magnified onset"></canvas>
+<aside><span id="info"></span><div>48 kHz · mono · 128 ms</div></aside>
+<form>
+<section></section>
+<nav><button id="play">Play voice</button><output aria-live="polite"></output><a download="voice.wav">Save WAV</a></nav>
+</form>
+<p>Copy this line into examples/echo-voices.s to replace the selected patch.</p>
+<code></code>
+<p>Times are in samples. Attack, decay and release share 6,143 intervals. The remaining time holds the sustain level. Tap spacing sets the distance to each neighboring sample.</p>
+</main>
+<script>/* bundle */</script>
+</html>

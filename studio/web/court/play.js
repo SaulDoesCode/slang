@@ -3,8 +3,8 @@ import { bursts, burstSlots, fanSize } from './effects.js'
 import { current } from './current.js'
 import { ripples } from './ripple.js'
 import court from '../../../examples/echo-court.s'
-import synth from '../../../examples/echo-tone.s'
-import { clock, game, tones } from './runtime.js'
+import { contact, decode } from './sound.js'
+import { clock, game } from './runtime.js'
 
 const el = id => document.getElementById(id)
 const canvas = el('game')
@@ -16,7 +16,8 @@ field.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches
 el('flow').setAttribute('aria-pressed', String(!field.hidden))
 const history = new Array(8)
 const held = new Set()
-const buffers = new Map()
+const { clips, routes } = CONTACT_BANK
+const buffers = []
 let audio, target, frame, view, start, elapsed, state, running, pulse
 let duo = false
 let sound = true
@@ -26,10 +27,11 @@ const enableAudio = () => {
   if (!sound || !window.AudioContext) return
   if (!audio) {
     audio = new AudioContext()
-    for (const [name, data] of tones(synth)) {
+    for (const encoded of clips) {
+      const data = decode(encoded)
       const clip = audio.createBuffer(1, data.length, 48000)
       clip.copyToChannel(data, 0)
-      buffers.set(name, clip)
+      buffers.push(clip)
     }
   }
   audioOrigin = null
@@ -49,7 +51,7 @@ const step = () => {
     if (!field.hidden) sparks.emit(name, state, x(state.x), y(state.y))
     if (sound && audio) {
       const voice = audio.createBufferSource()
-      voice.buffer = buffers.get(name)
+      voice.buffer = buffers[contact(routes, name, state)]
       voice.connect(audio.destination)
       // Preserve tick spacing despite display jitter. Rebase after a long stall.
       const offset = (state.tick - 1) / 60

@@ -8,7 +8,7 @@
 
 Use [Gloam](GLOAM.md) as the first-person test project. Keep its short heist playable while adding spatial audio, editable world objects and a mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
 
-1. **Sound design.** Give collision events pitch, envelope and filter controls in Slang. Use the offline mixer as a reference for timing and phase.
+1. **Spatial sound.** Take the [programmable voices](ECHO.md#sound-and-offline-rendering) into Gloam. Use each footstep or coin impact to drive both guard hearing and stereo playback. Compare open and closed doorways on the same path.
 2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
 3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
 
@@ -24,7 +24,7 @@ Alongside the first change, rehearse restoring a full Git bundle and separate pr
 
 ## One playable project, successive capabilities
 
-**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang tones](examples/echo-tone.s) cover offline sound. The [ripple shader](WGSL.md) checks every GPU alpha against the CPU version. [Loopback replay](ECHO.md#two-players-and-loopback-replay) now checks loss, reordering and reconnects across two backends. [Persistent Slang peers](ECHO.md#persistent-slang-peers) now exchange one input per tick. [Framed TCP](DATA.md#framed-tcp) bounds reads and connection waits. The changing field now runs without per-frame readback. Measure it on physical hardware and track end-to-end input delay. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
+**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang voices](examples/voice.s) cover offline sound. The [ripple shader](WGSL.md) checks every GPU alpha against the CPU version. [Loopback replay](ECHO.md#two-players-and-loopback-replay) now checks loss, reordering and reconnects across two backends. [Persistent Slang peers](ECHO.md#persistent-slang-peers) now exchange one input per tick. [Framed TCP](DATA.md#framed-tcp) bounds reads and connection waits. The changing field now runs without per-frame readback. Measure it on physical hardware and track end-to-end input delay. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
 
 | Order | Feature and optimization | Evidence to keep |
 | --- | --- | --- |

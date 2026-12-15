@@ -100,7 +100,37 @@ Run `node tools/check_sprites.mjs` after building the release CLI. The 600-tick 
 
 ## Sound and offline rendering
 
-[The Slang synthesizer](examples/echo-tone.s) generates a 3,072-sample triangle clip with a short attack and a stepped decay. At 48 kHz, periods of 128, 96, 64 and 256 samples give the wall, right edge, hit and miss their own pitches. The page generates four buffers once and schedules them through Web Audio. It rebases after stalls. Device latency and resampling depend on the browser and hardware.
+Open `target/court/sound.html` after the [offline build](#play-offline). Select a patch, edit its parameters and press **Play voice**. The upper trace shows the full 128 ms clip. The lower trace shows the first 8 ms. An edited voice renders in a worker running the Slang page machine. Save a mono WAV or copy the patch line into [echo-voices.s](examples/echo-voices.s) and rebuild the game. Edits last until you switch patches or close the page.
+
+### Programming a voice
+
+[voice.s](examples/voice.s) takes nine integers and prints 6,144 signed samples at 48 kHz. This example plays the curved center-hit waveform at 600 Hz.
+
+```sh
+target/release/s3 run examples/voice.s 3 80 124 64 1024 44 4928 0 1
+```
+
+| Argument | Meaning |
+| --- | --- |
+| Wave | 0 triangle, 1 rising saw, 2 square, 3 curved triangle |
+| Period | 2–48,000 samples per cycle. Frequency is 48,000 divided by period |
+| Peak | Attack target, 0–255 |
+| Attack | Samples from zero to peak |
+| Decay | Samples from peak to sustain |
+| Sustain | Held level, 0 through peak |
+| Release | Samples from sustain to silence |
+| Filter | 0 dry, 1 smooth, 2 bright |
+| Tap spacing | 1 through half the period, rounded down |
+
+The editor and build check ranges. Supply valid arguments when running the script directly. Attack, decay and release each require at least one interval and together take at most 6,143. The remaining intervals hold sustain. The gain and output sample round down. The oscillator quantizes each cycle to 256 phase positions. The curved shape bends each triangular half-cycle into a parabola.
+
+Filtering precedes the envelope. Smooth averages the center sample twice and each neighbor once, dividing by four. Bright subtracts that smooth signal from the center. The taps wrap through the periodic oscillator. Spacing above one gives a comb response. Every lane can reconstruct its neighbors independently without carrying state across blocks.
+
+### Contact routing
+
+The [Slang patch list](examples/echo-voices.s) also produces 17 rows of zero-based patch indices. Each row has four columns in wall, right rail, hit and miss order. Wall and rail read the ball's vertical coordinate. Paddle contacts read absolute distance from the active paddle center. Edge hits sound brighter than center hits. Near misses sound higher than wide misses. In two-player games the right paddle emits its own hit or miss and suppresses the rail sound.
+
+The build renders eight clips once. The game decodes 98,304 bytes of PCM into reusable Web Audio buffers when sound starts. Each collision selects a buffer and schedules it on the tick clock. Playback rebases after stalls. Device latency and resampling depend on hardware and browser. [echo-tone.s](examples/echo-tone.s) remains the simple triangle example used by Gloam.
 
 ```sh
 cargo build --locked --release
@@ -108,7 +138,7 @@ python3 -B tools/check_court.py
 target/release/s3 wav target/court/court.score -o my-replay.wav
 ```
 
-The check writes a ten-second replay to `target/court/court.wav` and a reusable text score beside it. The [native mixer](cli/src/wav.rs) accepts a UTF-8 score containing the following records, one per line.
+The check writes a ten-second single-player arcade replay to `target/court/court.wav` and a reusable text score beside it. The [native mixer](cli/src/wav.rs) accepts a UTF-8 score containing the following records, one per line.
 
 ```text
 length 48000
@@ -119,7 +149,7 @@ at 24000 tap
 
 Use one length in samples, unique clip names with signed 16-bit decimal samples, and nondecreasing zero-based start positions. Define the length and referenced clips before events. Simultaneous events mix in a wide accumulator. The writer clamps once per output sample and cuts off tails at the declared length. It refuses to overwrite an existing file. The score stays in memory and the WAV streams in 512-frame blocks. A failed output write can leave an incomplete file.
 
-The replay assigns tick 1 to sample 0, then advances by 800 samples per tick. [Tests](tools/check_court.py) compare all clip samples with an integer reference across interpreted s, strict native, linked LLVM and the page machine. They check the entire mixed track against the Slang collision log. Mixer unit tests vary block size from one frame to 4,096. The offline file is the exact reference for timing.
+The replay assigns tick 1 to sample 0, then advances by 800 samples per tick. [Tests](tools/check_court.py) compare all clip samples with an integer reference across interpreted s, strict native, linked LLVM and the page machine. They verify both players’ contact routing and check the entire mixed track against the Slang collision log. Run `python3 studio/web/test/sound.py` with Playwright and Chromium to compare an edited WAV download with CLI samples. Mixer unit tests vary block size from one frame to 4,096. The offline file is the exact reference for timing.
 
 ## Changing script choices
 
