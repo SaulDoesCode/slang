@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gloam · The Bell Archive</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 60% 45%,#19202b,#090b12 74%);color:#e9d5ae;font:15px Georgia,serif}
+main{width:min(96vw,1280px,calc((100svh - 110px)*1.7778));min-width:min(96vw,520px);padding:10px 0}
+header,footer,nav,#meter,#gear{display:flex;align-items:center;gap:12px}
+header{padding-bottom:12px}header strong{letter-spacing:.32em;font-weight:400;font-size:20px}header span,footer,#meter,#gear,button,.caps{font:12px monospace;letter-spacing:.08em;text-transform:uppercase}
+header span{color:#b4b5bd;margin-right:auto}button{background:#11131c;color:#efd5a4;border:1px solid #736044;padding:8px 12px;cursor:pointer;touch-action:none}
+button:hover,button:active,.active{background:#372c26;border-color:#e9b866}
+#stage{position:relative;box-shadow:0 12px 65px #0008;outline:1px solid #80613e;container-type:inline-size;touch-action:none;user-select:none}
+canvas{display:block;width:100%;image-rendering:pixelated}
+#stage:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse,#0000 40%,#05041099)}
+#cover,#hud,#map{position:absolute;inset:0;z-index:1}
+#cover{background:linear-gradient(90deg,#070912f7,#0b0a15de 27%,#0e0e1911 63%);padding:8% 6%}
+[hidden]{display:none!important}
+h1{font:normal 8cqw Georgia;margin:2cqw 0 1cqw;letter-spacing:.08em;color:#ffdf9e;text-shadow:0 3px 15px #000}
+.caps{color:#ebb46d;font-size:1.4cqw;letter-spacing:.25em}
+p{color:#ebdfd2;font-size:2cqw;line-height:1.5;max-width:34cqw;text-shadow:0 1px 4px black}
+#go{font-size:1.45cqw;background:#edc383;color:#211621;padding:1.2cqw 2.4cqw;margin-top:1.3cqw}
+#hud{pointer-events:none;text-shadow:0 2px 4px black}
+#task,#meter,#gear,#prompt{position:absolute;background:#080b15da;padding:1cqw 1.4cqw;font-size:1.55cqw;border-left:2px solid #c8985f}
+#task{top:3%;left:2%}#meter{bottom:3%;left:2%}#gear{bottom:3%;right:2%}
+#prompt{bottom:16%;left:50%;transform:translateX(-50%);white-space:nowrap}
+#prompt:empty{display:none}
+#aim{position:absolute;left:50%;top:50%;width:6px;height:6px;transform:rotate(45deg);border:1px solid #fff8dc;box-shadow:0 0 3px #000}
+#alert{position:absolute;top:4%;right:3%;color:#ffba70;font:bold 1.65cqw monospace}
+#map{margin:auto;width:60%;height:95%;image-rendering:auto;background:#090c17f5;border:1px solid #a68552}
+footer{flex-wrap:wrap;justify-content:center;gap:6px 18px;color:#a5a4ac;padding-top:15px;font-size:11px}b{color:#ebc889}
+nav{display:none;flex-wrap:wrap;justify-content:center;margin-top:14px;gap:6px}
+@media(pointer:coarse),(max-width:760px){nav{display:flex}header span,footer{display:none}header strong{margin-right:auto}button{padding:10px 8px}#go{font-size:2.4cqw}p{font-size:2.6cqw;max-width:43cqw}#cover{padding:4%}#meter,#gear,#task,#prompt{font-size:2cqw}header{gap:5px}}
+</style>
+<main>
+<header><strong>◇ GLOAM</strong><span>The Bell Archive</span><button id="audio">Sound on</button><button id="chart">Map</button><button id="pause">Pause</button></header>
+<div id="stage">
+<canvas id="view" width="480" height="270"></canvas>
+<div id="hud" hidden><span id="aim"></span><div id="task"></div><div id="alert"></div><div id="prompt"></div><div id="meter"></div><div id="gear"></div></div>
+<div id="cover"><div class="caps">I &nbsp; / &nbsp; The Bell Archive</div><h1>GLOAM</h1><p>Find the brass key. Steal the choir bell.<br>Slip back through the western seal.<br>Keep to the dark.</p><button id="go">Enter archive &nbsp; →</button></div>
+<canvas id="map" width="600" height="534" hidden></canvas>
+</div>
+<nav><button data-key="arrowleft">↶</button><button data-key="w">Walk ↑</button><button data-key="s">Back ↓</button><button data-key="arrowright">↷</button><button data-key="c">Crouch</button><button data-key="e">Interact</button><button data-key="r">Wick</button><button data-key="1">Coin</button><button data-key="2">Lamp</button><button data-key=" ">Use</button></nav>
+<footer><span><b>WASD</b> move</span><span><b>← → / Drag</b> look</span><span><b>C</b> crouch</span><span><b>E</b> interact</span><span><b>R</b> adjust wick</span><span><b>1 / 2</b> equip</span><span><b>Space</b> use</span><span><b>M</b> map</span><span><b>Esc</b> pause</span></footer>
+</main>
+<script>/* bundle */</script>
+</html>

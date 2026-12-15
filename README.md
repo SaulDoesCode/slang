@@ -4,7 +4,7 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Feature and optimization roadmap](ROADMAP.md) · [Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md) · [Production roadmap and release checks](PRODUCTION.md) · [Backend reports and strict builds](BACKENDS.md)
 
-[Write Slang pixel shaders](WGSL.md#pixel-shaders) · [Compile compute lanes to WGSL](WGSL.md) · [Play Echo Court](ECHO.md#play-offline) · [Slang tones and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
+[Write Slang pixel shaders](WGSL.md#pixel-shaders) · [Compile compute lanes to WGSL](WGSL.md) · [Play Gloam](GLOAM.md) · [Play Echo Court](ECHO.md#play-offline) · [Slang tones and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
 ## The line
 

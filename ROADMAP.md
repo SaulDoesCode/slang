@@ -6,6 +6,8 @@
 
 ## Creative priorities
 
+Use [Gloam](GLOAM.md) as the first-person test project. Keep its short heist playable while adding spatial audio, editable world objects and a mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
+
 1. **Sound design.** Give collision events pitch, envelope and filter controls in Slang. Use the offline mixer as a reference for timing and phase.
 2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
 3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
