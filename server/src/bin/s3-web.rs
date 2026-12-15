@@ -1,14 +1,14 @@
 // Salvo owns HTTP. One bounded mailbox feeds an interpreter thread that shares
 // parsed Slang scripts and gives each request its own set of bindings.
 use s3_core::json::J;
-use s3_core::rt::{Body, Code, Frame, Out, Program, Rt, Status, MAIN_STACK, UNBOUND};
+use s3_core::rt::{Body, Code, Frame, Out, Program, Rt, Status, Val, MAIN_STACK, UNBOUND};
 use salvo::conn::Acceptor;
 use salvo::prelude::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 
 static PROGRAM: Program = Program::with_lib(s3_core::LIB);
@@ -20,6 +20,7 @@ type Reply = Result<(StatusCode, String), String>;
 struct Job {
     route: usize,
     request: String,
+    json: bool,
     reply: oneshot::Sender<Reply>,
 }
 
@@ -68,6 +69,7 @@ impl Endpoint {
             .try_send(Job {
                 route: self.route,
                 request: request_json(req, &body),
+                json: self.mime == "application/json",
                 reply,
             })
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -79,9 +81,6 @@ impl Endpoint {
                 eprintln!("Slang handler {} failed: {e}", self.route);
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
-        if self.mime == "application/json" && J::strict(&text).is_err() {
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
         Ok((status, text))
     }
 }
@@ -104,18 +103,62 @@ impl Handler for Endpoint {
     }
 }
 
-fn execute(rt: &mut Rt, code: Rc<Code>) -> Result<(), String> {
+// This route explicitly publishes the whole state. Each subscriber holds
+// one watch cursor. A slow reader skips intermediate snapshots.
+struct Feed(watch::Receiver<String>);
+
+#[async_trait]
+impl Handler for Feed {
+    async fn handle(&self, _: &mut Request, _: &mut Depot, res: &mut Response, _: &mut FlowCtrl) {
+        res.add_header("content-type", "text/event-stream", true)
+            .unwrap();
+        res.add_header("cache-control", "no-store", true).unwrap();
+        let mut body = res.channel();
+        let mut updates = self.0.clone();
+        tokio::spawn(async move {
+            let mut changed = true;
+            loop {
+                let frame = if changed {
+                    format!("data: {}\n\n", *updates.borrow_and_update())
+                } else {
+                    ": keepalive\n\n".to_string()
+                };
+                if !matches!(timeout(WAIT, body.send_data(frame)).await, Ok(Ok(()))) {
+                    break;
+                }
+                changed = match timeout(Duration::from_secs(15), updates.changed()).await {
+                    Ok(Ok(())) => true,
+                    Ok(Err(_)) => break,
+                    Err(_) => false,
+                };
+            }
+        });
+    }
+}
+
+fn execute(rt: &mut Rt, code: Rc<Code>, cancelled: impl Fn() -> bool) -> Result<(), String> {
     rt.fs.push(Frame {
         body: Body::Ops(code),
         pc: 0,
         bound: UNBOUND,
     });
-    match rt.run(100_000) {
-        Status::Done => Ok(()),
-        Status::Error(e) => Err(e),
-        Status::Ran => Err("instruction budget exhausted".into()),
-        _ => Err("script stopped without completing".into()),
+    for _ in 0..100 {
+        if cancelled() {
+            return Err("request cancelled".into());
+        }
+        if let Out::Limited(buf, limit) = &rt.out {
+            if buf.lock().unwrap().len() > *limit {
+                return Err("output too large".into());
+            }
+        }
+        match rt.run(1000) {
+            Status::Done => return Ok(()),
+            Status::Error(e) => return Err(e),
+            Status::Ran => continue,
+            _ => return Err("script stopped without completing".into()),
+        }
     }
+    Err("instruction budget exhausted".into())
 }
 
 fn output(buf: &Mutex<Vec<u8>>) -> Result<String, String> {
@@ -126,12 +169,33 @@ fn output(buf: &Mutex<Vec<u8>>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "invalid UTF-8 output".into())
 }
 
-fn invoke(app: &Rt, code: Rc<Code>, request: String) -> Reply {
+fn snapshot(raw: &str) -> Result<String, String> {
+    if raw.len() > MAX_BODY {
+        return Err("appState exceeds 64 KiB".into());
+    }
+    let value = J::strict(raw).map_err(|_| "invalid appState JSON")?.dump();
+    if value.len() > MAX_BODY {
+        return Err("appState exceeds 64 KiB".into());
+    }
+    Ok(value)
+}
+
+fn invoke(
+    app: &Rt,
+    code: Rc<Code>,
+    job: &mut Job,
+    state: Option<&watch::Sender<String>>,
+) -> Result<((StatusCode, String), Option<String>), String> {
     let buf = Arc::new(Mutex::new(Vec::new()));
-    let mut rt = app.fork_bindings(Out::Buf(buf.clone()));
+    let mut rt = app.fork_bindings(Out::Limited(buf.clone(), MAX_REPLY));
     rt.stdin = false;
-    rt.set_argv(vec![request]);
-    execute(&mut rt, code)?;
+    let key = rt.it.sym("appState");
+    if let Some(state) = state {
+        rt.mset(key, Val::of(state.borrow().clone()));
+    }
+    rt.set_argv(vec![std::mem::take(&mut job.request)]);
+    execute(&mut rt, code, || job.reply.is_closed())?;
+    let next = rt.take_mem(key);
     let key = rt.it.sym("replyStatus");
     let status = match rt.take_mem(key) {
         None => StatusCode::OK,
@@ -140,7 +204,19 @@ fn invoke(app: &Rt, code: Rc<Code>, request: String) -> Reply {
             .filter(|n| (200..600).contains(&n.as_u16()))
             .ok_or("invalid replyStatus")?,
     };
-    Ok((status, output(&buf)?))
+    let text = output(&buf)?;
+    if job.json && J::strict(&text).is_err() {
+        return Err("invalid JSON response".into());
+    }
+    let update = match (state, next) {
+        (Some(current), Some(raw)) if status.is_success() && raw != *current.borrow() => {
+            let value = snapshot(&raw)?;
+            (value != *current.borrow()).then_some(value)
+        }
+        (None, Some(_)) => return Err("initialize appState at startup".into()),
+        _ => None,
+    };
+    Ok(((status, text), update))
 }
 
 // Only startup output supplies the handler names. Request bytes enter via argv.
@@ -148,6 +224,7 @@ fn routes(
     app: &mut Rt,
     declarations: &str,
     jobs: mpsc::Sender<Job>,
+    state: Option<&watch::Sender<String>>,
 ) -> Result<(Router, Vec<Rc<Code>>), String> {
     let mut router = Router::new();
     let mut seen = HashSet::new();
@@ -161,8 +238,18 @@ fn routes(
         let [method, path, format, names @ ..] = parts.as_slice() else {
             return Err(format!("invalid route: {line}"));
         };
-        if !path.starts_with('/') || names.is_empty() || !seen.insert((*method, *path)) {
+        if !path.starts_with('/') || !seen.insert((*method, *path)) {
             return Err(format!("invalid or duplicate route: {line}"));
+        }
+        if *format == "events" && *method == "GET" && names.is_empty() {
+            let rx = state
+                .ok_or("events requires appState at startup")?
+                .subscribe();
+            router = router.push(Router::try_with_path(*path)?.get(Feed(rx)));
+            continue;
+        }
+        if names.is_empty() {
+            return Err(format!("missing handler: {line}"));
         }
         let mut code = String::new();
         for name in names {
@@ -210,14 +297,21 @@ fn start(source: String) -> Result<Router, String> {
         .stack_size(MAIN_STACK)
         .spawn(move || {
             let buf = Arc::new(Mutex::new(Vec::new()));
-            let mut app = Rt::with_out(&PROGRAM, Out::Buf(buf.clone()));
+            let mut app = Rt::with_out(&PROGRAM, Out::Limited(buf.clone(), MAX_REPLY));
             app.stdin = false;
             let (jobs, mut inbox) = mpsc::channel(64);
+            let mut state = None;
             let loaded = app
                 .code_of(&source)
-                .and_then(|code| execute(&mut app, code))
+                .and_then(|code| execute(&mut app, code, || false))
                 .and_then(|_| output(&buf))
-                .and_then(|table| routes(&mut app, &table, jobs));
+                .and_then(|table| {
+                    let key = app.it.sym("appState");
+                    if let Some(raw) = app.take_mem(key) {
+                        state = Some(watch::channel(snapshot(&raw)?).0);
+                    }
+                    routes(&mut app, &table, jobs, state.as_ref())
+                });
             match loaded {
                 Err(e) => {
                     let _ = ready.send(Err(e));
@@ -226,13 +320,23 @@ fn start(source: String) -> Result<Router, String> {
                     if ready.send(Ok(router)).is_err() {
                         return;
                     }
-                    while let Some(job) = inbox.blocking_recv() {
-                        if !job.reply.is_closed() {
-                            let _ = job.reply.send(invoke(
-                                &app,
-                                scripts[job.route].clone(),
-                                job.request,
-                            ));
+                    while let Some(mut job) = inbox.blocking_recv() {
+                        if job.reply.is_closed() {
+                            continue;
+                        }
+                        match invoke(&app, scripts[job.route].clone(), &mut job, state.as_ref()) {
+                            Ok((response, update)) => {
+                                // Commit before taking the next job, only if the HTTP task
+                                // still accepts the validated reply.
+                                if job.reply.send(Ok(response)).is_ok() {
+                                    if let (Some(state), Some(value)) = (&state, update) {
+                                        state.send_replace(value);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                let _ = job.reply.send(Err(e));
+                            }
                         }
                     }
                 }

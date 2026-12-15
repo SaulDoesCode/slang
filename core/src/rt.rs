@@ -1067,6 +1067,8 @@ pub fn quiet_panics() {
 pub enum Out {
     Std(BufWriter<io::Stdout>),
     Buf(Arc<Mutex<Vec<u8>>>),
+    /// Retain at most limit + 1 bytes. The extra byte signals overflow to the host.
+    Limited(Arc<Mutex<Vec<u8>>>, usize),
 }
 
 impl Out {
@@ -1077,12 +1079,19 @@ impl Out {
         match self {
             Out::Std(_) => Out::std(),
             Out::Buf(b) => Out::Buf(b.clone()),
+            Out::Limited(b, limit) => Out::Limited(b.clone(), *limit),
         }
     }
     pub fn write_all(&mut self, b: &[u8]) {
         match self {
             Out::Std(w) => {
                 let _ = w.write_all(b);
+            }
+            Out::Limited(v, limit) => {
+                if let Ok(mut v) = v.lock() {
+                    let room = limit.saturating_add(1).saturating_sub(v.len());
+                    v.extend_from_slice(&b[..room.min(b.len())]);
+                }
             }
             Out::Buf(v) => {
                 if let Ok(mut v) = v.lock() {

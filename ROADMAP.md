@@ -10,7 +10,7 @@
 2. **Sound design.** Give the same events pitch, envelope and filter controls in Slang. Use the offline mixer as a reference for timing and phase.
 3. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors. Track shader build latency and compare steady-state CPU lanes with Rust.
 
-Keep HTTP development behind these priorities. Revisit independently paced multiplayer once the local game can sustain its frame budget.
+The [HTTP scoreboard](HTTP.md#shared-state-and-live-scores) demonstrates live state updates. Return to sprite batching and collision particles before extending HTTP again. Revisit independently paced multiplayer once the local game can sustain its frame budget.
 
 ## Earlier milestones and remaining checks
 

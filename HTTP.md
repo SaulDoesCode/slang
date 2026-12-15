@@ -35,10 +35,39 @@ For `GET /hello/Saul`, Salvo selects the route and the interpreter runs `readReq
 - Startup defines the initial bindings. Handlers in one chain share their changes. The next request starts from the initial values. Files, open sockets and workers stay with the machine that created them.
 - The host parses the app and each chain at startup. Request data enters through arguments. Keep it as data and use `json_quote` or `json_set` to construct JSON.
 
+## Shared state and live scores
+
+Run the example, then open [the scoreboard](http://127.0.0.1:8080/board) in two tabs. Each button posts a point. Both tabs follow the updated score using the browser's EventSource API. This standalone demo counts manual points. Echo Court gameplay remains independent.
+
+```text
+'{"points":0}' appState@
+{appState~ >_} score$
+{appState~ /points total json_get
+ total~ 1 + =~ next#
+ appState~ /points next~ updated json_set
+ updated~ appState@
+ score..} point$
+GET /score json score >
+POST /point json point >
+GET /events events >
+```
+
+Initialize `appState@` with valid JSON at startup to opt into a single in-memory snapshot, limited to 64 KiB. Each request starts with the latest committed value in `appState~`. The interpreter handles one job at a time, so simultaneous increments see successive values. All other bindings remain request-local. Restarting the process restores the startup value.
+
+A changed snapshot commits only after a 2xx result, successful validation of the response and state, and acceptance by the HTTP task. A timeout that closes the reply channel discards pending changes. Acceptance happens before network delivery. An interrupted client may need to read the current score before retrying. File writes and other external effects have their own lifetimes.
+
+The optional `GET /events events >` route publishes **the entire snapshot**. Keep private data out of published state. It takes no handler. Each subscription gets the current compact JSON immediately and receives updates when it changes. Reconnection starts at the latest snapshot. Slow readers can skip intermediate values. A keepalive comment follows 15 seconds of inactivity. Streaming runs outside the interpreter with a three-second timeout per send.
+
+```sh
+curl -N http://127.0.0.1:8080/events
+# From a second terminal, using examples/web.s
+curl -X POST http://127.0.0.1:8080/left
+```
+
 ## Execution limits
 
-The [Rust host](server/src/bin/s3-web.rs) uses Studio's Salvo and Tokio dependencies. HTTP tasks submit work to one interpreter thread with a 64-job queue. A full queue returns 503. Each body has a 64 KiB limit and a three-second read timeout. The response wait has a separate three-second timeout. Requests that expire in the queue get skipped. Each chain has a 100,000-operation budget. The server rejects output above 1 MiB after buffering it.
+The [Rust host](server/src/bin/s3-web.rs) uses Studio's Salvo and Tokio dependencies. HTTP tasks submit work to one interpreter thread with a 64-job queue. A full queue returns 503. Each body has a 64 KiB limit and a three-second read timeout. The response wait has a separate three-second timeout. Requests that expire in the queue get skipped. Each chain has a 100,000-operation budget. The interpreter checks cancellation and output overflow every 1,000 operations. The output buffer retains at most 1 MiB plus one byte for overflow detection.
 
-Use trusted local applications. Slang retains host access. A timeout cannot interrupt a running blocking host call, and that call can delay later requests. The current server has no public deployment configuration, streaming response API or shared application state. Next steps include cancellation, bounded output during execution, explicit state ownership and benchmarks against an equivalent Rust handler.
+Use trusted local applications. Slang retains host access. A timeout cannot interrupt a running blocking host call, and that call can delay later requests. Streaming currently covers server-sent state snapshots. General response streams, interruption of blocking calls and public deployment remain open.
 
-Run `python3 -B tools/check_web.py` after building to check real HTTP requests, startup errors, request isolation, repeated query parameters, JSON responses and concurrent clients.
+Run `python3 -B tools/check_web.py` after building to check real HTTP requests, startup errors, request isolation, repeated query parameters, JSON responses, live subscriptions, reconnects, failed updates and concurrent clients.
