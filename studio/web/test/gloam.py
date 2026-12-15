@@ -1,16 +1,53 @@
-"""Offline keyboard and narrow-screen pointer smoke checks."""
+"""Offline controls, room persistence and software WebGPU smoke checks."""
+import base64
 import os
+import struct
+import subprocess
+import wave
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 game = Path(__file__).resolve().parents[3] / "target/gloam/gloam.html"
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"), args=[
+        "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-features=Vulkan",
+        "--use-vulkan=swiftshader"])
     page = browser.new_page(viewport={"width": 1080, "height": 740})
-    page.set_default_timeout(6000)
+    page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""
+        if (location.hash === '#cpu') Object.defineProperty(navigator, 'gpu', {value: undefined})
+        const create = AudioContext.prototype.createStereoPanner
+        window.panners = []
+        AudioContext.prototype.createStereoPanner = function () {
+          const p = create.call(this)
+          panners.push(p)
+          return p
+        }
+    """)
     page.goto(game.as_uri())
+    page.wait_for_function("document.querySelector('#backend').textContent === 'WebGPU'")
+    page.click("#go")
+    page.keyboard.down("PageUp")
+    page.wait_for_timeout(250)
+    page.keyboard.up("PageUp")
+    page.keyboard.press("j")
+    page.keyboard.press("m")
+    assert page.is_visible("#map")
+    page.select_option("#brush", "m")
+    box = page.locator("#map").bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 60 / 600, box["y"] + box["height"] * 59 / 534)
+    assert "Edited" in page.text_content("#note")
+    page.click("#save")
+    assert "Saved" in page.text_content("#note")
+    saved = page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.1')).state")
+    assert saved["floor"][1][1] == "m" and saved["p"]["pitch"] > 0
+    page.reload()
+    page.click("#chart")
+    page.click("#load")
+    assert page.text_content("#note") == f"Restored tick {saved['tick']}"
+    page.click("#map")
     page.click("#go")
     page.keyboard.press("c")
     page.keyboard.press("2")
@@ -20,18 +57,39 @@ with sync_playwright() as pw:
     page.keyboard.press("1")
     page.keyboard.press("Space")
     page.wait_for_function("document.querySelector('#gear').textContent.endsWith('3')")
-    page.keyboard.press("m")
-    assert page.is_visible("#map")
-    page.click("#map")
+    page.wait_for_function("panners.some(p => Math.abs(p.pan.value) > 0.1)")
+    assert page.text_content("#backend") == "WebGPU"
     page.keyboard.press("Escape")
     assert page.text_content("h1") == "Paused"
+    page.goto("about:blank")
+    page.goto(game.as_uri() + "#cpu")
     page.set_viewport_size({"width": 375, "height": 740})
     assert page.evaluate("document.body.scrollWidth <= innerWidth")
     page.click("#go")
     page.click('[data-key="c"]')
-    page.wait_for_function("document.querySelector('#meter').textContent.includes('Standing')")
+    page.wait_for_function("document.querySelector('#meter').textContent.includes('Crouched')")
     page.click("#audio")
     assert page.text_content("#audio") == "Sound off"
+    assert page.is_hidden("#mesh")
+    root = game.parents[2]
+    demo = subprocess.check_output(["node", "studio/web/test/gloam-audio.mjs",
+                                    root / "target/release/s3"], cwd=root)
+    page.add_script_tag(content=demo.decode())
+    pcm = base64.b64decode(page.evaluate("renderDemo()"))
+    assert len(pcm) == 6 * 48000 * 4
+    samples = list(struct.iter_unpack("<hh", pcm))
+
+    def energy(start, channel=0):
+        i = int(start * 48000)
+        return sum(pair[channel] ** 2 for pair in samples[i:i + 12000])
+
+    assert 0 < energy(0) < energy(1) and energy(2) > energy(0)
+    assert 0 < energy(3) < energy(4)
+    assert energy(5, 0) > 100 * energy(5, 1)
+    assert energy(5.5, 1) > 100 * energy(5.5, 0)
+    with wave.open(str(game.with_name("archive.wav")), "wb") as wav:
+        wav.setparams((2, 2, 48000, 0, "NONE", ""))
+        wav.writeframes(pcm)
     assert not errors, errors
     browser.close()
-    print("Gloam offline controls passed")
+    print("Gloam WebGPU, stereo, save/reload, edits and fallback controls passed")

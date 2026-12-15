@@ -140,6 +140,17 @@ export const artwork = () => {
   const tiles = {}
   for (const c of ['#', 'banner', 'D', 'W', 'X']) tiles[c] = wall(c)
   tiles.floor = surface(64, 64, r => stone(r, 32, 32))
+  tiles.metal = surface(64, 64, r => {
+    r('#495064', 0, 0, 64, 64)
+    for (let y = 0; y < 64; y += 8) {
+      r('#222637', 0, y, 64, 3)
+      r('#888e9c', 0, y + 3, 64, 1)
+    }
+    for (const x of [2, 58]) {
+      r('#857968', x, 0, 4, 64)
+      for (const y of [4, 56]) r('#d4be95', x, y, 3, 3)
+    }
+  })
   tiles.rug = surface(64, 64, r => {
     stone(r, 32, 32)
     r('#831f3bed', 0, 5, 64, 54)

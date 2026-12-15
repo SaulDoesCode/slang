@@ -18,6 +18,8 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 | Control | Action |
 | --- | --- |
 | WASD, left/right arrows or drag | Move, strafe and turn |
+| Drag vertically or Page Up / Down | Look up and down |
+| J | Jump while standing. Landing can attract guards |
 | C | Toggle crouch to reduce sight range and footstep noise |
 | E | Interact with an object ahead, including extinguishing or relighting a brazier |
 | R | Switch a nearby brazier between low and high. Each remembers its wick setting |
@@ -27,19 +29,46 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 
 Narrow screens have touch buttons. The map pauses patrols. A question mark means investigation. Break line of sight before suspicion reaches 100%. Darkness still permits detection at close range.
 
-## What Slang runs
+## Room editing and saves
 
-* [Perception](examples/gloam-senses.s) generates 32 records at build time. Each combines a stance and a light level with sight distance, suspicion gain and hearing radius. The browser indexes this table every simulation tick.
-* [Flame lanes](examples/gloam-fire.s) pack four 32-pixel frames into a 128-column scanline. The build emits WGSL and a CPU module. The game uses the compiled CPU function to paint 16 reusable frames on startup. The test compares 1,536 RGB values against the Slang machine.
-* [Triangle audio](examples/echo-tone.s) supplies one 48 kHz clip. Web Audio varies rate and gain per event. Sound propagation for AI currently uses distance alone.
+Press **M** to pause and select a map tool. Tap floor tiles to paint stone, carpet (red) or metal (blue). The brazier brush cycles through high, low, extinguished and removed. The pillar brush adds or removes a solid column on an editable tile. It protects actors, objectives and patrol points, and checks connectivity on both sides of the locked door before accepting a new column.
 
-[World logic](studio/web/gloam/world.js) runs in JavaScript at 30 Hz. Patrols use a grid search with cached next steps and remember the last observed position. [Rendering](studio/web/gloam/render.js) uses a 480 × 270 software raycaster with textured floor and ceiling, depth-clipped sprites and a cached light field. This is 2.5D with fixed-height walls and horizontal aiming. Props are passable. The simulation samples exposure at the player and the renderer approximates the same fires on an eighth-tile grid.
+**Save** replaces one browser-local slot with the current run, including edits, inventory, movement, light settings, guard targets and investigation timers. Use **Load** on the map to resume after a reload. A new run starts with the authored map. Saves require local storage and the same layout and patrol paths. File storage can depend on the browser and file location. The game reports blocked storage and missing saves.
 
-[Replay](tools/check_gloam.mjs) tests the locked door, bright and dim light, detection and escape with both guards active. It sets heading directly and moves through the regular collision and perception code. From the same checkpoint in the south gallery, continuing west leads to capture. A northward coin toss allows escape at tick 1,186.
+For source edits, [gloam-archive.s](examples/gloam-archive.s) outputs fifteen 19-character rows followed by two patrols of alternating x and y coordinates. Rebuild after changing it. The editor and mesh assume the existing dimensions, western seal, northeast vault doorway and bell location.
+
+## Hearing and synthesis
+
+The [eight patches](examples/gloam-voices.s) use the [Slang sound bench format](ECHO.md#programming-a-voice). The build renders each clip once. Player steps, landings and thrown coins create sound events even with audio muted. The watch also makes footsteps, pitched down so the player can distinguish them. A guard does not investigate another guard's steps.
+
+[Propagation](studio/web/gloam/world.js) measures distance, listener bearing and intervening cells. A closed door transmits 32% and a stone cell 18% of direct amplitude. For nearby obstructed sounds, a single bend through an open cell may carry a stronger signal. Transmission scales hearing radius and feeds the player's gain and low-pass cutoff. Carpet scales step radius by 0.42, stone by 1 and metal by 1.45. These are game parameters. The [mixer](studio/web/gloam/audio.js) uses stereo panning at emission time. It does not model reverberation or continuous moving sources.
+
+The browser test writes `target/gloam/archive.wav`. Each second demonstrates a different condition, in order of carpet, stone, metal, metal behind the closed door, the same sound through the open door, then coins on the left and right.
+
+## Geometry and lighting
+
+The [WebGPU renderer](studio/web/gloam/hall.js) submits one indexed draw at 480 × 270. Static geometry includes floors, walls, ceilings, vaulted ribs and four steps up to the south gallery. Dynamic quads use the same depth buffer for sprites and [Slang flames](examples/gloam-fire.s). The [lighting shader](studio/web/gloam/hall.wgsl) combines a cached, occlusion-tested fire grid with surface orientation, a moving lantern and distance fog. The mesh refreshes after edits, door changes or a restored run. Switching a brazier refreshes the fire grid.
+
+The player climbs stairs automatically. Jump height follows a fixed 30 Hz update, with floor and ceiling constraints. The level still uses a single walkable height at each horizontal location. Props and guards use camera-facing art, and visibility checks use the grid for walls. The [software fallback](studio/web/gloam/render.js) approximates pitch and jumping with a shifted horizon and eye height. It keeps the original flat raycast halls when a GPU is unavailable or lost.
+
+## Simulation and checks
+
+[Perception](examples/gloam-senses.s) supplies 32 light and stance combinations. [Suspicion](examples/gloam-alert.s) updates the score for each guard each tick via the compiler's generated CPU function. The game passes the previous score, exposure and close-contact flag. Path search, movement and sound propagation still run in JavaScript.
+
+[Replay](tools/check_gloam.mjs) checks materials, door transmission, map edits, jumping, saved guard memory and the two outcomes from one restored checkpoint. Walking west leads to discovery. Tossing a coin north first allows escape at tick 1,186. The replay sets heading directly.
+
+Run `python3 -B tools/parity/gloam.py` with Rust and llvmlite to link the actual Slang LLVM map into a [Rust timing harness](tools/parity/gloam.rs). All 70,278 combinations of score, exposure and close contact matched. One local run measured these median nanoseconds per batch over eleven timed trials after warmup.
+
+| Scores per call | Slang LLVM | Rust |
+| ---: | ---: | ---: |
+| 2 | 4.99 | 4.80 |
+| 64 | 8.17 | 7.15 |
+| 4,096 | 422.76 | 419.49 |
+
+The synthetic trace shares one exposure per batch. These numbers isolate the compiled update and call overhead. They exclude browser execution, pathfinding, rendering and allocation. Repeat on physical hardware before drawing performance conclusions.
 
 ## Next builds
 
-1. **Hearing and synthesis.** Give stone, carpet and metal distinct Slang envelopes and filters. Compute occlusion through doorways once per sound event. Drive stereo playback and guard investigation from the same event. Test an open and closed door against the same footstep recording.
-2. **Editable rooms.** Move object properties, patrol paths and interactions into Slang world data. Add persistent room edits, solid movable props and saveable guard memory. Replay a snapshot through both endings.
-3. **Full 3D.** Keep the floor plan as a fixture. Generate indexed meshes for arches and stairs, add vertical look, height-aware collisions and sight rays, then test a balcony above a crossing patrol. Compare WebGPU frame time and upload bytes against the software baseline on the same route.
-4. **Native parity.** Move the perception update and path choices into Slang. Compare tick traces, allocations and warm timings with equivalent Rust before selecting optimizations.
+1. Add height-aware sight rays and stacked walkable surfaces. Test a balcony above a crossing guard.
+2. Expose furniture collision and patrol edits in the map editor. Add portable save export and import.
+3. Port navigation choices to Slang, compare whole replay traces with Rust and measure actual frame times and upload traffic on physical GPUs.

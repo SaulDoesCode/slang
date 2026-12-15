@@ -1,25 +1,14 @@
+import archive from '../../../target/gloam/archive.mjs'
+import { s3Pixel as suspicion } from '../../../target/gloam/alert.mjs'
+const contact = [[0], [1]]
 // One unit per cell. The nave runs east from the entry seal.
-export const plan = [
-  '###################',
-  '#.....#.....#.....#',
-  '#.........K.#..B..#',
-  '#..#..#..#..##D####',
-  '#..L..#..L..#.....#',
-  '#.................#',
-  '#...L.#..#.L#..#..#',
-  'X.................W',
-  '#...L.#..#.L#..#..#',
-  '#..L.....L.....L..#',
-  '#.....#.....#.....#',
-  '#..#..#..#..#..#..#',
-  '#.................#',
-  '#.....#.....#.....#',
-  '####W######W#######'
-]
+export const { plan } = archive
+// Southern gallery rises in four 18 cm steps.
+export const height = y => Math.min(4, Math.max(0, Math.floor(y) - 9)) * .18
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const point = (x, y) => ({ x: x + .5, y: y + .5 })
 const watch = route => ({
-  ...route[0], route, index: 1, facing: Math.PI, alert: 0, wait: 0, target: null
+  ...route[0], route, steps: 0, index: 1, facing: Math.PI, alert: 0, wait: 0, target: null
 })
 export const start = () => {
   const objects = []
@@ -27,15 +16,16 @@ export const start = () => {
     if ('KBLDX'.includes(kind)) objects.push({ ...point(x, y), kind, low: false, lit: kind === 'L' })
   }))
   return {
-    p: { ...point(2, 7), facing: 0 }, objects, guards: [
-      watch([point(10, 7), point(4, 7), point(4, 12), point(10, 12)]),
-      watch([point(16, 5), point(7, 5), point(7, 2), point(10, 2), point(10, 5)])
-    ],
+    jump: 0, velocity: 0, revision: 0, walls: {},
+    floor: plan.map((row, y) => [...row].map((_, x) => y === 7 ? 'c' : y <= 4 && x >= 13 ? 'm' : 's')),
+    p: { ...point(2, 7), facing: 0, pitch: 0 }, objects,
+    guards: archive.patrols.map(route => watch(route.map(([x, y]) => point(x, y)))),
     tick: 0, steps: 0, item: 0, coins: 4, crouch: false, open: false,
     lamp: false, key: false, bell: false, end: '', message: '', until: 0, mark: null
   }
 }
 export const tile = (s, x, y) => {
+  if (s.walls[Math.floor(y) * width + Math.floor(x)]) return '#'
   const c = plan[Math.floor(y)]?.[Math.floor(x)] ?? '#'
   return c === 'D' && s.open ? '.' : c
 }
@@ -52,7 +42,7 @@ export const lightAt = (s, p) => {
   let light = 0
   for (const o of s.objects) {
     if (!o.lit) continue
-    const level = (o.low ? 8 : 18) - 5 * distance(p, o)
+    const level = (o.low ? 8 : 18) - 5 * Math.hypot(p.x - o.x, p.y - o.y, height(p.y) - height(o.y))
     if (level > light && clear(s, p, o)) light = level
   }
   return Math.min(15, Math.floor(light))
@@ -67,16 +57,67 @@ export const focus = s => s.objects.find(o => {
   return clear(s, s.p, o)
 })
 const say = (s, msg) => { s.message = msg; s.until = s.tick + 65 }
-const noise = (s, pos, radius) => {
-  for (const g of s.guards) {
-    if (distance(g, pos) <= radius && g.alert < 300) {
-      g.target = { ...pos }
-      g.wait = 90
+export const material = (s, x, y) => s.floor[Math.floor(y)][Math.floor(x)]
+const surfaces = { s: ['stone', 1], c: ['carpet', .42], m: ['metal', 1.45] }
+
+// Direct path transmission is shared by the watch and the audio mixer.
+// Sample each crossed obstruction once, even on a shallow diagonal.
+export const acoustic = (s, pos, listener) => {
+  const dx = pos.x - listener.x
+  const dy = pos.y - listener.y
+  const d = Math.hypot(dx, dy, height(pos.y) - height(listener.y))
+  let transmission = 1
+  let last = -1
+  const count = Math.ceil(d * 12)
+  for (let i = 1; i < count; i++) {
+    const x = Math.floor(listener.x + dx * i / count)
+    const y = Math.floor(listener.y + dy * i / count)
+    if (last === y * width + x) continue
+    last = y * width + x
+    if (solid(s, x, y)) transmission *= tile(s, x, y) === 'D' ? .32 : .18
+  }
+  // Approximate diffraction with a single bend through a nearby open cell.
+  if (transmission < 1 && d < 10) {
+    const midX = Math.floor((listener.x + pos.x) / 2)
+    const midY = Math.floor((listener.y + pos.y) / 2)
+    for (let x = midX - 2; x <= midX + 2; x++) {
+      for (let y = midY - 2; y <= midY + 2; y++) {
+        if (solid(s, x, y)) continue
+        const bend = point(x, y)
+        const gain = .78 * d / (distance(listener, bend) + distance(bend, pos))
+        if (gain > transmission && clear(s, listener, bend) && clear(s, pos, bend)) transmission = gain
+      }
     }
   }
+  const side = dy * Math.cos(listener.facing) - dx * Math.sin(listener.facing)
+  return {
+    d, transmission, pan: Math.min(1, Math.max(-1, side / Math.max(.5, d))),
+    gain: transmission / (1 + .28 * d),
+    cutoff: 480 + 15520 * transmission * transmission / (1 + .12 * d)
+  }
+}
+export const emit = (s, sound, pos, name, radius, level, rate = 1) => {
+  if (radius) {
+    for (const g of s.guards) {
+      const path = acoustic(s, pos, g)
+      if (path.d <= radius * path.transmission && g.alert < 300) {
+        g.target = { x: pos.x, y: pos.y }
+        g.wait = 90
+      }
+    }
+  }
+  const path = acoustic(s, pos, s.p)
+  sound({ name, rate, ...path, gain: path.gain * level })
+}
+const footfall = (s, sound, actor, radius) => {
+  const [name, strength] = surfaces[material(s, actor.x, actor.y)]
+  const player = actor === s.p
+  const gain = player ? (s.crouch ? .085 : .29) : .63
+  emit(s, sound, actor, name, radius * strength, gain * strength, player ? 1 : .78)
 }
 export const act = (s, key, sound) => {
   if (s.end) return
+  if (key === 'j' && !s.jump && !s.velocity && !s.crouch) s.velocity = .098
   if (key === 'c') s.crouch = !s.crouch
   if (key === '1' || key === '2') {
     s.item = Number(key) - 1
@@ -85,7 +126,7 @@ export const act = (s, key, sound) => {
   if (key === ' ') {
     if (s.item === 1) {
       s.lamp = !s.lamp
-      sound('switch')
+      emit(s, sound, s.p, 'switch', 0, .32)
     } else {
       if (!s.coins) return say(s, 'Purse empty')
       let pos = s.p
@@ -97,30 +138,29 @@ export const act = (s, key, sound) => {
       }
       s.coins--
       s.mark = { x: pos.x, y: pos.y, until: s.tick + 40 }
-      noise(s, pos, 7)
-      sound('coin')
+      emit(s, sound, pos, 'coin', 7, .95)
     }
   }
   if (key === 'r') {
     const o = focus(s)
-    if (o?.kind === 'L') { o.low = !o.low; sound('switch') }
+    if (o?.kind === 'L') { o.low = !o.low; emit(s, sound, o, 'switch', 0, .32) }
   }
   if (key !== 'e') return
   const o = focus(s)
   if (!o) return
   switch (o.kind) {
-    case 'L': o.lit = !o.lit; sound('switch'); break
-    case 'K': s.key = o.taken = true; say(s, 'Brass key acquired'); sound('coin'); break
+    case 'L': o.lit = !o.lit; emit(s, sound, o, 'switch', 0, .32); break
+    case 'K': s.key = o.taken = true; say(s, 'Brass key acquired'); emit(s, sound, o, 'coin', 0, .48); break
     case 'D':
       if (!s.key) return say(s, 'Find the brass key')
       s.open = o.taken = true
-      sound('door')
+      emit(s, sound, o, 'door', 0, .54)
       break
-    case 'B': s.bell = o.taken = true; say(s, 'Return to the western seal'); sound('bell'); break
+    case 'B': s.bell = o.taken = true; say(s, 'Return to the western seal'); emit(s, sound, s.p, 'bell', 0, .68); break
     case 'X':
       if (!s.bell) return say(s, 'The bell is still inside')
       s.end = 'Escaped'
-      sound('bell')
+      emit(s, sound, s.p, 'bell', 0, .68)
   }
 }
 
@@ -168,24 +208,34 @@ export const step = (s, input, senses, sound) => {
   const { x, y } = p
   if (free(x + dx, y)) p.x += dx
   if (free(p.x, y + dy)) p.y += dy
-  const offset = (lightAt(s, p) + (s.crouch ? 16 : 0)) * 3
-  s.steps += Math.hypot(p.x - x, p.y - y)
+  if (s.velocity || s.jump) {
+    // Preserve world altitude across stair edges until the next landing.
+    const floor = height(p.y)
+    s.jump = Math.max(0, s.jump + s.velocity + height(y) - floor)
+    if (floor + s.jump > .99) {
+      s.jump = .99 - floor
+      s.velocity = 0
+    }
+    s.velocity -= .012
+    if (!s.jump) { s.velocity = 0; footfall(s, sound, p, 4.5) }
+  }
+  const offset = (lightAt(s, p) + (s.crouch && !s.jump ? 16 : 0)) * 3
+  if (!s.jump) s.steps += Math.hypot(p.x - x, p.y - y)
   if (s.steps >= .94) {
     s.steps -= .94
-    noise(s, p, senses[offset + 2] / 100)
-    sound(s.crouch ? 'soft' : 'step')
+    footfall(s, sound, p, senses[offset + 2] / 100)
   }
   for (const g of s.guards) {
-    const d = distance(g, p)
+    const d = Math.hypot(g.x - p.x, g.y - p.y, height(g.y) - height(p.y) - s.jump)
     const facing = (p.x - g.x) * Math.cos(g.facing) + (p.y - g.y) * Math.sin(g.facing)
     const sees = (d < .72 || (d <= senses[offset] / 100 && facing > .55 * d)) && clear(s, g, p)
     if (sees) {
-      if (g.alert === 0) sound('alert')
-      g.alert += senses[offset + 1] + (d < .72 ? 48 : 0)
+      if (g.alert === 0) emit(s, sound, g, 'alert', 0, .95)
+      g.alert = suspicion(g.alert, senses[offset + 1], contact[Number(d < .72)])
       g.target = { x: p.x, y: p.y }
       g.wait = 90
       if (g.alert >= 900) { s.end = 'Discovered'; return }
-    } else g.alert = Math.max(0, g.alert - 14)
+    } else g.alert = suspicion(g.alert, 0, contact[0])
     const dest = g.target || g.route[g.index]
     if (distance(g, dest) < .17) {
       if (!g.target) g.index = (g.index + 1) % g.route.length
@@ -198,5 +248,10 @@ export const step = (s, input, senses, sound) => {
     const stride = g.alert >= 300 ? .076 : g.target ? .056 : .032
     g.x += stride * Math.cos(g.facing)
     g.y += stride * Math.sin(g.facing)
+    g.steps += stride
+    if (g.steps >= .94) {
+      g.steps -= .94
+      footfall(s, sound, g, 0)
+    }
   }
 }

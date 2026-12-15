@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-export const bank = compiler => {
+export const bank = (compiler, program = 'echo-voices') => {
   const run = (name, ...args) => execFileSync(compiler, ['run',
     fileURLToPath(new URL('../../../examples/' + name + '.s', import.meta.url)), ...args],
   { encoding: 'utf8' }).trim()
   const clips = []
   const routes = []
   const patches = {}
-  for (const line of run('echo-voices').split('\n')) {
+  for (const line of run(program).split('\n')) {
     const [name, ...args] = line.trim().split(/\s+/)
     const row = args.map(Number)
     if (!row.every(Number.isSafeInteger)) throw new Error('Noninteger patch or route')
@@ -31,7 +31,7 @@ export const bank = compiler => {
     samples.forEach((x, i) => bytes.writeInt16LE(x, i * 2))
     clips.push(bytes.toString('base64'))
   }
-  if (routes.length !== 17 || routes.some(r => r.length !== 4 || r.some(i => i < 0 || i >= clips.length))) {
+  if (routes.length !== (program === 'echo-voices' ? 17 : 0) || routes.some(r => r.length !== 4 || r.some(i => i < 0 || i >= clips.length))) {
     throw new Error('Invalid contact routing')
   }
   return { clips, routes, patches }

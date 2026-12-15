@@ -6,9 +6,9 @@
 
 ## Creative priorities
 
-Use [Gloam](GLOAM.md) as the first-person test project. Keep its short heist playable while adding spatial audio, editable world objects and a mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
+Use [Gloam](GLOAM.md) as the first-person test project. It now combines spatial audio, editable rooms, saved patrol state and a WebGPU mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
 
-1. **Spatial sound.** Take the [programmable voices](ECHO.md#sound-and-offline-rendering) into Gloam. Use each footstep or coin impact to drive both guard hearing and stereo playback. Compare open and closed doorways on the same path.
+1. **Vertical stealth.** Add stacked floors, height-aware sight and cross-floor navigation in Gloam. Extend the [suspicion benchmark](tools/parity/gloam.py) to include path choices.
 2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
 3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
 

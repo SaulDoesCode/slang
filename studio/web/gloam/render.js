@@ -1,3 +1,4 @@
+import { hall } from './hall.js'
 import { artwork, held } from './art.js'
 import { clear, plan, tile } from './world.js'
 
@@ -23,15 +24,35 @@ const bake = s => {
   }
 }
 export const renderer = canvas => {
-  const ctx = canvas.getContext('2d', { alpha: false })
+  const ctx = canvas.getContext('2d')
   ctx.imageSmoothingEnabled = false
-  const { tiles, sprites, flames } = artwork()
+  const art = artwork()
+  const { tiles, sprites, flames } = art
+  const mesh = document.getElementById('mesh')
+  const backend = document.getElementById('backend')
+  let gpu, current, previous, version, door, failed
+  const fallback = e => {
+    console.warn('Using software renderer', e)
+    failed = true
+    gpu = null
+    mesh.hidden = true
+    backend.textContent = 'CPU'
+    if (current) draw(current, performance.now())
+  }
+  hall(mesh, art, fallback).then(render => {
+    if (!render || failed) return
+    gpu = render
+    mesh.hidden = false
+    backend.textContent = 'WebGPU'
+    previous = null
+    draw(current, performance.now())
+  }).catch(fallback)
   const hands = [held(false), held(true, false), held(true, true)]
   const depth = new Float32Array(W)
   const frame = ctx.createImageData(W, H)
   const rgb = frame.data
   rgb.fill(255)
-  let last = ''
+  let lamps = ''
   let lamp = 0
   let flicker = 1
   const shade = (i, tex, k, x, y, d, gain, glow = 0) => {
@@ -42,28 +63,44 @@ export const renderer = canvas => {
     rgb[i + 1] = 6 + fog * 22 + tex[k + 1] * ((.41 + l * .62) * fade + glow)
     rgb[i + 2] = 13 + fog * 33 + tex[k + 2] * ((.58 + l * .21) * fade + glow)
   }
-  return (s, time) => {
-    const key = s.open + s.objects.map(o => o.lit ? o.low ? 2 : 1 : 0).join('')
-    if (key !== last) { bake(s); last = key }
+  const draw = (s, time) => {
+    current = s
+    const key = s.objects.map(o => o.lit ? o.low ? 2 : 1 : 0).join('')
+    const dirty = s !== previous || s.revision !== version || s.open !== door || key !== lamps
+    if (dirty) {
+      bake(s)
+      previous = s
+      version = s.revision
+      door = s.open
+      lamps = key
+    }
     flicker = 1 + .035 * Math.sin(time * .013) + .022 * Math.sin(time * .021)
     lamp = s.lamp ? 3 : 0
     const { x, y, facing } = s.p
     const u = Math.cos(facing)
     const v = Math.sin(facing)
     const eye = (s.crouch ? .53 : .9) + .018 * Math.sin(s.steps * Math.PI * 2)
-    const mid = H / 2
+    if (gpu) {
+      try {
+        gpu(s, time, lights, dirty, eye, flicker)
+        ctx.clearRect(0, 0, W, H)
+        hand(s)
+      } catch (e) { fallback(e) }
+      return
+    }
+    const mid = H / 2 + Math.round(s.p.pitch * 125)
     for (let j = 0; j < H; j++) {
       const floor = j >= mid
-      const d = F * (floor ? eye : 2 - eye) / Math.abs(j + .5 - mid)
+      const d = F * (floor ? eye + s.jump : 2 - eye - s.jump) / Math.abs(j + .5 - mid)
       const dx = -v * d / F
       const dy = u * d / F
       let a = x + u * d - dx * W / 2
       let b = y + v * d - dy * W / 2
       for (let i = j * W * 4, end = i + W * 4; i < end; i += 4, a += dx, b += dy) {
         if (a < 0 || b < 0 || a >= 19 || b >= 15) continue
-        const rug = floor && (b | 0) === 7
+        const surface = floor && s.floor[b | 0][a | 0]
         const k = ((a * 64 & 63) + (b * 64 & 63) * 64) * 4
-        shade(i, rug ? tiles.rug : tiles.floor, k, a, b, d, floor ? .91 : .42)
+        shade(i, surface === 'c' ? tiles.rug : surface === 'm' ? tiles.metal : tiles.floor, k, a, b, d, floor ? .91 : .42)
       }
     }
     for (let col = 0; col < W; col++) {
@@ -89,7 +126,7 @@ export const renderer = canvas => {
       const hitY = y + dy * d
       const tex = kind === '#' && (a + b) % 3 === 0 ? tiles.banner : tiles[kind]
       const h = F * 2 / d
-      const top = mid - h * (1 - eye / 2)
+      const top = mid - h * (1 - (eye + s.jump) / 2)
       const colK = (side ? hitY : hitX) * 64 & 63
       const end = Math.min(H, Math.ceil(top + h))
       for (let j = Math.max(0, Math.floor(top)); j < end; j++) {
@@ -113,7 +150,7 @@ export const renderer = canvas => {
       const cx = Math.round(W / 2 + ((o.y - y) * u - (o.x - x) * v) * F / d)
       const h = Math.ceil(F * (o.kind ? 1.24 : 1.63) / d)
       const w = Math.ceil(h * .6)
-      const base = Math.round(mid + eye * F / d)
+      const base = Math.round(mid + (eye + s.jump) * F / d)
       const left = cx - (w >> 1)
       let start = -1
       for (let i = Math.max(0, left); i <= Math.min(W, left + w); i++) {
@@ -150,9 +187,13 @@ export const renderer = canvas => {
         ctx.fillText(o.alert ? '!' : '?', cx - 4, base - h - 4)
       }
     }
+    hand(s)
+  }
+  const hand = s => {
     if (s.tick && (s.item || s.coins)) {
       ctx.drawImage(hands[s.item + Number(s.lamp)], 335,
         H - 80 + Math.round(2 * Math.sin(s.steps * Math.PI * 2)))
     }
   }
+  return draw
 }
