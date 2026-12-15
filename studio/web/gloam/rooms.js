@@ -1,3 +1,4 @@
+import { stairs, deck, surface, upper } from './levels.js'
 import { plan, start, solid, distance } from './world.js'
 
 const layout = JSON.stringify([plan, start().guards.map(g => g.route)])
@@ -7,29 +8,44 @@ const same = (o, x, y) => Math.floor(o.x) === x && Math.floor(o.y) === y
 const connected = s => {
   const closed = { ...s, open: false }
   const seen = new Set()
+  const occupied = (x, y) => stairs(x, y) || solid(closed, x, y)
   for (const [x, y] of [[2, 7], [15, 2]]) {
     const queue = [[x, y]]
     for (let i = 0; i < queue.length; i++) {
       const [a, b] = queue[i]
-      if (solid(closed, a, b) || seen.has(cell(a, b))) continue
+      if (occupied(a, b) || seen.has(cell(a, b))) continue
       seen.add(cell(a, b))
       queue.push([a - 1, b], [a + 1, b], [a, b - 1], [a, b + 1])
     }
   }
-  return plan.every((row, y) => [...row].every((_, x) => solid(closed, x, y) || seen.has(cell(x, y))))
+  return plan.every((row, y) => [...row].every((_, x) => occupied(x, y) || seen.has(cell(x, y))))
 }
 export const edit = (s, x, y, brush) => {
   if (!Number.isInteger(x) || !Number.isInteger(y) || !['.', 'L'].includes(plan[y]?.[x])) return false
   const i = cell(x, y)
   const o = s.objects.find(o => same(o, x, y))
-  if (brush === 'pillar') {
+  if (stairs(x, y) || (x === 2 && y === 5)) return false
+  if (brush === 'watch0' || brush === 'watch1') {
+    if (solid(s, x, y) || (!s.open && y < 3 && x > 12)) return false
+    const g = s.guards[Number(brush.at(-1))]
+    const index = g.route.findIndex(p => same(p, x, y))
+    if (index >= 0) {
+      if (g.route.length <= 2) return false
+      g.route.splice(index, 1)
+    } else g.route.push({ x: x + .5, y: y + .5, z: deck(x, y) ? upper : surface(x, y, 0) })
+    g.index = 0
+    delete g.from
+    return true
+  }
+  if (brush === 'pillar' || brush === 'shelf') {
+    if (deck(x, y)) return false
     if (s.walls[i]) delete s.walls[i]
     else {
       const protectedCells = s.guards.flatMap(g => [...g.route, g.target].filter(Boolean))
       if (o || (x === 2 && y === 7) || (x === 14 && (y === 2 || y === 4)) ||
           protectedCells.some(p => same(p, x, y)) ||
           [s.p, ...s.guards].some(p => distance(p, { x: x + .5, y: y + .5 }) < 1)) return false
-      s.walls[i] = true
+      s.walls[i] = brush === 'pillar' ? true : 'shelf'
       if (!connected(s)) { delete s.walls[i]; return false }
     }
     for (const g of s.guards) delete g.from
@@ -45,24 +61,40 @@ export const edit = (s, x, y, brush) => {
   return true
 }
 
-export const snapshot = s => JSON.stringify({ version: 1, layout, state: s })
+export const snapshot = s => JSON.stringify({ version: 2, layout, state: s })
 export const restore = text => {
   const { version, layout: saved, state: s } = JSON.parse(text)
   const invalid = () => { throw new Error('Invalid Gloam save') }
-  const valid = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && !solid(s, p.x, p.y)
-  if (version !== 1 || saved !== layout || !s || s.end || !s.walls || !Number.isSafeInteger(s.tick) ||
+  const valid = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
+    (p.z == null || (Number.isFinite(p.z) && p.z === surface(p.x, p.y, p.z))) &&
+    !solid(s, p.x, p.y)
+  if (typeof s?.walls !== 'object' || !s.walls || Array.isArray(s.walls)) invalid()
+  for (const [key, value] of Object.entries(s.walls)) {
+    const i = Number(key)
+    const x = i % 19
+    const y = Math.floor(i / 19)
+    if (!Number.isInteger(i) || String(i) !== key || !['.', 'L'].includes(plan[y]?.[x]) ||
+        deck(x, y) || stairs(x, y) || ![true, 'shelf'].includes(value)) invalid()
+  }
+  if (version !== 2 || saved !== layout || !s || s.end || !s.walls || !Number.isSafeInteger(s.tick) ||
       !Array.isArray(s.floor) || s.floor.length !== plan.length ||
       !s.floor.every(row => Array.isArray(row) && row.length === 19 && row.every(c => ['s', 'c', 'm'].includes(c))) ||
       !valid(s.p) || !Number.isFinite(s.p.facing) || !Number.isFinite(s.p.pitch) ||
       !Array.isArray(s.guards) || s.guards.length !== 2 || !Array.isArray(s.objects)) invalid()
-  if (![s.jump, s.velocity, s.steps, s.revision].every(Number.isFinite) ||
+  if (s.jump < 0 || s.jump > 5.3 || Math.abs(s.velocity) > 1 || Math.abs(s.p.pitch) > 1.32 ||
+      (s.mark && (!Number.isFinite(s.mark.until) || !Number.isFinite(s.mark.x) || !Number.isFinite(s.mark.y))) ||
+      ![s.jump, s.velocity, s.steps, s.revision].every(Number.isFinite) ||
       ![0, 1].includes(s.item) || !Number.isInteger(s.coins) || s.coins < 0 || s.coins > 4 ||
       ![s.lamp, s.crouch, s.open, s.key, s.bell].every(x => typeof x === 'boolean') ||
       s.objects.length > plan.length * plan[0].length) invalid()
   for (const g of s.guards) {
-    if (![g.steps, g.wait, g.alert].every(Number.isFinite) || !valid(g) || !Number.isFinite(g.facing) || !Array.isArray(g.route) || !g.route[g.index] ||
+    if (!Number.isInteger(g.index) || (g.from != null && !valid(g.via)) || ![g.steps, g.wait, g.alert].every(Number.isFinite) || !valid(g) || !Number.isFinite(g.facing) || !Array.isArray(g.route) || !g.route[g.index] ||
         !g.route.every(valid) || (g.target && !valid(g.target))) invalid()
   }
+  if (!s.objects.every(o => o && typeof o.lit === 'boolean' && typeof o.low === 'boolean' &&
+      Number.isInteger(o.x - .5) && Number.isInteger(o.y - .5) && o.x > 0 && o.x < 19 && o.y > 0 && o.y < 15 &&
+      (o.kind !== 'L' || valid(o)))) invalid()
+  if (new Set(s.objects.map(o => cell(o.x, o.y))).size !== s.objects.length) invalid()
   const required = start().objects.filter(o => o.kind !== 'L')
   if (!required.every(o => s.objects.some(v => v.kind === o.kind && v.x === o.x && v.y === o.y)) ||
       !s.objects.every(o => ['K', 'B', 'L', 'D', 'X'].includes(o.kind) && Number.isFinite(o.x) && Number.isFinite(o.y)) ||

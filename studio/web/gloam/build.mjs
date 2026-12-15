@@ -34,7 +34,12 @@ const patrols = rows.slice(15).map(row => {
   }
   return route
 })
-writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols }))
+const dimensions = bake('gloam-gallery', 21 * 6)
+const gallery = Array.from({ length: 21 }, (_, i) => {
+  const [x, y, w, d, z, deck] = dimensions.slice(i * 6, i * 6 + 6)
+  return { x: x / 100, y: y / 100, w: w / 100, d: d / 100, z: z / 100, deck }
+})
+writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery }))
 for (const name of ['fire', 'alert']) {
   execFileSync(compiler, ['wgsl', '--fragment', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.wgsl'), '--cpu', path('target/gloam/' + name + '.mjs')])

@@ -1,3 +1,4 @@
+import { stairs, deck, upper } from './levels.js'
 import { edit, snapshot, restore } from './rooms.js'
 import { mixer } from './audio.js'
 import { start, act, step, lightAt, focus, plan, solid } from './world.js'
@@ -21,10 +22,31 @@ const showMap = () => {
     c.fillStyle = solid(s, x, y) ? '#494752' : { c: '#68263e', s: '#14192a', m: '#256177' }[s.floor[y][x]]
     c.fillRect(15 + 30 * x, 14 + 30 * y, 29, 29)
   }))
+  for (let y = 5; y < 10; y++) {
+    for (let x = 3; x < 9; x++) {
+      if (!stairs(x, y) && !deck(x, y)) continue
+      c.fillStyle = '#b2854370'
+      c.fillRect(15 + 30 * x, 14 + 30 * y, 29, 29)
+      if (stairs(x, y)) {
+        c.fillStyle = '#f2d694'
+        c.fillText('›', 30 + 30 * x, 36 + 30 * y)
+      }
+    }
+  }
+  for (const [key, kind] of Object.entries(s.walls)) {
+    if (kind !== 'shelf') continue
+    c.fillStyle = '#ab774c'
+    c.fillText('▥', 30 + 30 * (key % 19), 36 + 30 * Math.floor(key / 19))
+  }
   for (const o of s.objects) {
     if (o.taken) continue
     c.fillStyle = o.kind === 'L' ? o.lit ? '#d78443' : '#5b5b69' : '#ffd47b'
     c.fillText(o.kind === 'L' ? o.low ? '◦' : '●' : o.kind, 15 + o.x * 30, 36 + o.y * 30)
+  }
+  if ($('brush').value.startsWith('watch')) {
+    const guard = s.guards[Number($('brush').value.at(-1))]
+    c.fillStyle = '#ffa369'
+    guard.route.forEach((p, i) => c.fillText(String(i + 1), 15 + p.x * 30, 36 + p.y * 30))
   }
   c.save()
   c.translate(15 + s.p.x * 30, 14 + s.p.y * 30)
@@ -38,7 +60,7 @@ const showMap = () => {
   c.restore()
   c.fillStyle = '#ffda9f'
   c.fillText('K key   D door   B bell   X exit', 300, 490)
-  c.fillText('Red carpet · Blue metal · M back', 300, 519)
+  c.fillText('Gold stair › gallery · M back', 300, 519)
 }
 const labels = { K: 'Take key', D: 'Unlock', B: 'Take bell', X: 'Leave' }
 const update = () => {
@@ -48,7 +70,7 @@ const update = () => {
   $('task').textContent = s.bell ? 'Return west to the seal' : s.open ? 'Take the bell' :
     s.key ? 'Unlock the northeast vault' : 'Find the key · North gallery'
   const light = lightAt(s, s.p)
-  $('meter').textContent = (s.crouch ? 'Crouched' : 'Standing') + '  ◈ ' + (light ? 'Light ' + light + '/15' : 'Dark')
+  $('meter').textContent = (s.crouch ? 'Crouched' : 'Standing') + (s.p.z === upper ? ' · Gallery' : '') + '  ◈ ' + (light ? 'Light ' + light + '/15' : 'Dark')
   $('gear').textContent = s.item ? '2  Lantern · ' + (s.lamp ? 'On' : 'Off') : '1  Toss coin × ' + s.coins
   const danger = Math.max(...s.guards.map(g => g.alert))
   $('alert').textContent = danger ? 'SEEN ' + Math.ceil(danger / 9) + '%' : s.guards.some(g => g.target) ? 'SEARCHING' : ''
@@ -56,6 +78,7 @@ const update = () => {
 let previous = 0
 let elapsed = 0
 const display = () => {
+  if (!running && document.pointerLockElement) document.exitPointerLock()
   keys.clear()
   $('tools').hidden = $('map').hidden
   $('hud').hidden = !running
@@ -98,7 +121,7 @@ $('pause').onclick = () => {
   display()
 }
 let wasPlaying
-const slot = 'gloam.archive.1'
+const slot = 'gloam.archive.2'
 const note = text => { $('note').textContent = text }
 $('save').onclick = () => {
   if (s.end) return note('Start a new run first')
@@ -117,7 +140,34 @@ $('load').onclick = () => {
     note('Restored tick ' + s.tick)
   } catch { note('Cannot read saved run') }
 }
-$('brush').onchange = () => note($('brush').value ? 'Tap a tile to edit' : 'Tap to return')
+$('export').onclick = () => {
+  if (s.end) return note('Start a new run first')
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([snapshot(s)], { type: 'application/json' }))
+  a.download = 'gloam.json'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+}
+$('import').onclick = () => $('file').click()
+$('file').onchange = async () => {
+  const file = $('file').files[0]
+  if (!file) return
+  $('file').value = ''
+  try {
+    if (file.size > 262144) throw new Error('Large save')
+    const result = restore(await file.text())
+    if ($('map').hidden) return
+    s = result
+    showMap()
+    display()
+    note('Imported · Save to keep')
+  } catch { note('Incompatible or damaged save') }
+}
+$('brush').onchange = () => {
+  showMap()
+  note($('brush').value.startsWith('watch') ? 'Tap to add or remove a stop' :
+    $('brush').value ? 'Tap a tile to edit' : 'Tap to return')
+}
 $('map').onclick = e => {
   const tool = $('brush').value
   if (!tool) return $('chart').click()
@@ -151,7 +201,7 @@ const press = key => {
   if (key === 'escape') return $('pause').click()
   if (!running) return
   keys.add(key)
-  act(s, key, sound)
+  act(s, key === ' ' ? 'j' : key, sound)
   if (s.end) { running = false; display() }
 }
 window.onkeydown = e => {
@@ -170,11 +220,22 @@ for (const b of document.querySelectorAll('[data-key]')) {
   }
   b.onlostpointercapture = () => keys.delete(b.dataset.key)
 }
-const tilt = delta => { s.p.pitch = Math.max(-.86, Math.min(.86, s.p.pitch + delta)) }
+const tilt = delta => { s.p.pitch = Math.max(-1.32, Math.min(1.32, s.p.pitch + delta)) }
 const view = $('view')
-view.onpointerdown = e => view.setPointerCapture(e.pointerId)
+view.onpointerdown = e => {
+  if (!running) return
+  if (document.pointerLockElement === view) return press('f')
+  view.setPointerCapture(e.pointerId)
+  if (e.pointerType === 'mouse') view.requestPointerLock?.()?.catch(() => {})
+}
+document.onmousemove = e => {
+  if (running && document.pointerLockElement === view) {
+    s.p.facing += e.movementX * .0026
+    tilt(-e.movementY * .0026)
+  }
+}
 view.onpointermove = e => {
-  if (running && view.hasPointerCapture(e.pointerId)) {
+  if (running && !document.pointerLockElement && view.hasPointerCapture(e.pointerId)) {
     s.p.facing += e.movementX * 4 / view.clientWidth
     tilt(-e.movementY * 3 / view.clientWidth)
   }

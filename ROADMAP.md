@@ -8,7 +8,7 @@
 
 Use [Gloam](GLOAM.md) as the first-person test project. It now combines spatial audio, editable rooms, saved patrol state and a WebGPU mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
 
-1. **Vertical stealth.** Add stacked floors, height-aware sight and cross-floor navigation in Gloam. Extend the [suspicion benchmark](tools/parity/gloam.py) to include path choices.
+1. **Patrol routing.** Gloam now has a walkable upper gallery and a watch that can follow the player upstairs. Move route selection into Slang and extend the [suspicion benchmark](tools/parity/gloam.py) to include path choices.
 2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
 3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
 

@@ -18,20 +18,29 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 | Control | Action |
 | --- | --- |
 | WASD, left/right arrows or drag | Move, strafe and turn |
-| Drag vertically or Page Up / Down | Look up and down |
-| J | Jump while standing. Landing can attract guards |
+| Click the scene, then move the mouse | Capture the pointer and look freely. Escape releases it |
+| Drag vertically or Page Up / Down | Look up and down without pointer capture |
+| Space or J | Jump while standing. Landing can attract guards |
 | C | Toggle crouch to reduce sight range and footstep noise |
 | E | Interact with an object ahead, including extinguishing or relighting a brazier |
 | R | Switch a nearby brazier between low and high. Each remembers its wick setting |
-| 1, then Space | Throw one of four coins ahead. The sound attracts nearby guards |
-| 2, then Space | Toggle the lantern. It raises exposure to maximum. Equipping coins puts it away |
+| 1, then F | Throw one of four coins ahead. The sound attracts nearby guards |
+| 2, then F | Toggle the lantern. It raises exposure to maximum. Equipping coins puts it away |
 | M, Esc | Open the floor plan or pause |
 
-Narrow screens have touch buttons. The map pauses patrols. A question mark means investigation. Break line of sight before suspicion reaches 100%. Darkness still permits detection at close range.
+With the mouse captured, click to use the equipped item. Narrow screens have touch buttons. The map pauses patrols. A question mark means investigation. Break line of sight before suspicion reaches 100%. Darkness still permits detection at close range.
+
+## Crossing the gallery
+
+From the entrance, strafe left two tiles until the stair is straight ahead. Walk east up the sixteen treads, turn right and look down through the railing. The watch can cross underneath, then climb after you. The floor blocks sight and muffles noise. Drop from the open south end to bypass the central patrol. Landing makes noise. The gold strip on the map marks the stair and gallery.
 
 ## Room editing and saves
 
 Press **M** to pause and select a map tool. Tap floor tiles to paint stone, carpet (red) or metal (blue). The brazier brush cycles through high, low, extinguished and removed. The pillar brush adds or removes a solid column on an editable tile. It protects actors, objectives and patrol points, and checks connectivity on both sides of the locked door before accepting a new column.
+
+Use **Bookcase** to place a solid shelving unit. Tap it again to remove it and place it elsewhere. Select **Watch I** or **Watch II** to display the numbered patrol. Tap to append a stop or remove an existing one. Keep at least two stops. New stops on the gold bridge use the upper surface.
+
+**Export** downloads a version 2 JSON snapshot. **Import** checks it against the authored layout and loads it into the paused game. Use Save afterward to keep it locally. The previous version 1 slot is separate and incompatible.
 
 **Save** replaces one browser-local slot with the current run, including edits, inventory, movement, light settings, guard targets and investigation timers. Use **Load** on the map to resume after a reload. A new run starts with the authored map. Saves require local storage and the same layout and patrol paths. File storage can depend on the browser and file location. The game reports blocked storage and missing saves.
 
@@ -47,9 +56,11 @@ The browser test writes `target/gloam/archive.wav`. Each second demonstrates a d
 
 ## Geometry and lighting
 
-The [WebGPU renderer](studio/web/gloam/hall.js) submits one indexed draw at 480 × 270. Static geometry includes floors, walls, ceilings, vaulted ribs and four steps up to the south gallery. Dynamic quads use the same depth buffer for sprites and [Slang flames](examples/gloam-fire.s). The [lighting shader](studio/web/gloam/hall.wgsl) combines a cached, occlusion-tested fire grid with surface orientation, a moving lantern and distance fog. The mesh refreshes after edits, door changes or a restored run. Switching a brazier refreshes the fire grid.
+The [Slang gallery](examples/gloam-gallery.s) supplies tread and platform geometry for the 2.4 m high crossing. The [level rules](studio/web/gloam/levels.js) distinguish the upper and lower surfaces at the same horizontal coordinates. The west landing connects patrol routes between floors. Sight rays sample the staircase and deck. A dropped player retains altitude while gravity takes over.
 
-The player climbs stairs automatically. Jump height follows a fixed 30 Hz update, with floor and ceiling constraints. The level still uses a single walkable height at each horizontal location. Props and guards use camera-facing art, and visibility checks use the grid for walls. The [software fallback](studio/web/gloam/render.js) approximates pitch and jumping with a shifted horizon and eye height. It keeps the original flat raycast halls when a GPU is unavailable or lost.
+The [mesh renderer](studio/web/gloam/hall.js) uses a 960 × 540 WebGPU or [WebGL2](studio/web/gloam/webgl.js) surface. It batches the room and actors in one indexed draw. The [software renderer](studio/web/gloam/software.js) rasterizes the same triangles at 480 × 270 with perspective-correct texture coordinates, near-plane clipping and a depth buffer. To test a fallback, append `#gl` or `#cpu` to the page address before opening it.
+
+Guards and braziers have [modeled geometry](studio/web/gloam/models.js). Flames and pickups still use textured quads. The scene combines blue upper windows, a cached fire grid, a portable lantern and distance fog. The gallery is a specific two-level route. The editor works with that layout and does not yet create arbitrary stacked rooms.
 
 ## Simulation and checks
 
@@ -69,6 +80,6 @@ The synthetic trace shares one exposure per batch. These numbers isolate the com
 
 ## Next builds
 
-1. Add height-aware sight rays and stacked walkable surfaces. Test a balcony above a crossing guard.
-2. Expose furniture collision and patrol edits in the map editor. Add portable save export and import.
-3. Port navigation choices to Slang, compare whole replay traces with Rust and measure actual frame times and upload traffic on physical GPUs.
+1. Move route selection into Slang and compare paths and timings against Rust on both floors.
+2. Add directional shadowing, articulated guard motion and modeled equipment. Measure frame times and upload traffic on physical GPUs.
+3. Author additional stacked spaces and connections as Slang data rather than fixed landing coordinates.

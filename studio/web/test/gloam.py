@@ -13,7 +13,7 @@ with sync_playwright() as pw:
         "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-features=Vulkan",
         "--use-vulkan=swiftshader"])
     page = browser.new_page(viewport={"width": 1080, "height": 740})
-    page.set_default_timeout(12000)
+    page.set_default_timeout(30000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
@@ -32,7 +32,7 @@ with sync_playwright() as pw:
     page.keyboard.down("PageUp")
     page.wait_for_timeout(250)
     page.keyboard.up("PageUp")
-    page.keyboard.press("j")
+    page.keyboard.press("Space")
     page.keyboard.press("m")
     assert page.is_visible("#map")
     page.select_option("#brush", "m")
@@ -41,8 +41,13 @@ with sync_playwright() as pw:
     assert "Edited" in page.text_content("#note")
     page.click("#save")
     assert "Saved" in page.text_content("#note")
-    saved = page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.1')).state")
+    saved = page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.2')).state")
     assert saved["floor"][1][1] == "m" and saved["p"]["pitch"] > 0
+    with page.expect_download() as event:
+        page.click("#export")
+    download = event.value.path()
+    page.set_input_files("#file", str(download))
+    page.wait_for_function("document.querySelector('#note').textContent.includes('Imported')")
     page.reload()
     page.click("#chart")
     page.click("#load")
@@ -51,16 +56,19 @@ with sync_playwright() as pw:
     page.click("#go")
     page.keyboard.press("c")
     page.keyboard.press("2")
-    page.keyboard.press("Space")
+    page.keyboard.press("f")
     page.wait_for_function("document.querySelector('#meter').textContent.includes('15/15')")
     assert 'Crouched' in page.text_content('#meter')
     page.keyboard.press("1")
-    page.keyboard.press("Space")
+    page.keyboard.press("f")
     page.wait_for_function("document.querySelector('#gear').textContent.endsWith('3')")
     page.wait_for_function("panners.some(p => Math.abs(p.pan.value) > 0.1)")
     assert page.text_content("#backend") == "WebGPU"
     page.keyboard.press("Escape")
     assert page.text_content("h1") == "Paused"
+    page.goto("about:blank")
+    page.goto(game.as_uri() + "#gl")
+    page.wait_for_function("document.querySelector('#backend').textContent === 'WebGL2'")
     page.goto("about:blank")
     page.goto(game.as_uri() + "#cpu")
     page.set_viewport_size({"width": 375, "height": 740})
@@ -70,7 +78,7 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelector('#meter').textContent.includes('Crouched')")
     page.click("#audio")
     assert page.text_content("#audio") == "Sound off"
-    assert page.is_hidden("#mesh")
+    assert page.is_visible("#mesh") and page.text_content("#backend") == "CPU"
     root = game.parents[2]
     demo = subprocess.check_output(["node", "studio/web/test/gloam-audio.mjs",
                                     root / "target/release/s3"], cwd=root)

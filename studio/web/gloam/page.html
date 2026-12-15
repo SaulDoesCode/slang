@@ -11,7 +11,7 @@ header{padding-bottom:12px}header strong{letter-spacing:.32em;font-weight:400;fo
 header span{color:#b4b5bd;margin-right:auto}select,button{background:#11131c;color:#efd5a4;border:1px solid #736044;padding:8px 12px;cursor:pointer;touch-action:none}
 button:hover,button:active,.active{background:#372c26;border-color:#e9b866}
 #stage{position:relative;box-shadow:0 12px 65px #0008;outline:1px solid #80613e;container-type:inline-size;touch-action:none;user-select:none}
-canvas{display:block;width:100%;image-rendering:pixelated}
+canvas{display:block;width:100%;image-rendering:auto}
 #mesh{position:absolute;inset:0;pointer-events:none}#view{position:relative}
 #stage:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse,#0000 40%,#05041099)}
 #cover,#hud,#map{position:absolute;inset:0;z-index:1}
@@ -22,7 +22,7 @@ h1{font:normal 8cqw Georgia;margin:2cqw 0 1cqw;letter-spacing:.08em;color:#ffdf9
 p{color:#ebdfd2;font-size:2cqw;line-height:1.5;max-width:34cqw;text-shadow:0 1px 4px black}
 #go{font-size:1.45cqw;background:#edc383;color:#211621;padding:1.2cqw 2.4cqw;margin-top:1.3cqw}
 #hud{pointer-events:none;text-shadow:0 2px 4px black}
-#task,#meter,#gear,#prompt{position:absolute;background:#080b15da;padding:1cqw 1.4cqw;font-size:1.55cqw;border-left:2px solid #c8985f}
+#task,#meter,#gear,#prompt{position:absolute;background:linear-gradient(90deg,#080b1588,#080b1533);padding:1cqw 1.4cqw;font-size:1.32cqw;border-left:1px solid #c8985f}
 #task{top:3%;left:2%}#meter{bottom:3%;left:2%}#gear{bottom:3%;right:2%}
 #prompt{bottom:16%;left:50%;transform:translateX(-50%);white-space:nowrap}
 #prompt:empty{display:none}
@@ -38,14 +38,14 @@ nav{display:none;flex-wrap:wrap;justify-content:center;margin-top:14px;gap:6px}
 <main>
 <header><strong>◇ GLOAM</strong><span>The Bell Archive · <small id="backend">CPU</small></span><button id="audio">Sound on</button><button id="chart">Map</button><button id="pause">Pause</button></header>
 <div id="stage">
-<canvas id="mesh" width="480" height="270" hidden></canvas><canvas id="view" width="480" height="270"></canvas>
+<canvas id="mesh" width="960" height="540" hidden></canvas><canvas id="view" width="480" height="270"></canvas>
 <div id="hud" hidden><span id="aim"></span><div id="task"></div><div id="alert"></div><div id="prompt"></div><div id="meter"></div><div id="gear"></div></div>
-<div id="cover"><div class="caps">I &nbsp; / &nbsp; The Bell Archive</div><h1>GLOAM</h1><p>Find the brass key. Steal the choir bell.<br>Slip back through the western seal.<br>Keep to the dark.</p><button id="go">Enter archive &nbsp; →</button></div>
+<div id="cover"><div class="caps">I &nbsp; / &nbsp; The Bell Archive</div><h1>GLOAM</h1><p>Find the brass key. Steal the choir bell.<br>Slip back through the western seal.<br>Climb the west stair or slip beneath the gallery.</p><button id="go">Enter archive &nbsp; →</button></div>
 <canvas id="map" width="600" height="534" hidden></canvas>
 </div>
-<div id="tools" hidden><select id="brush" aria-label="Map tool"><option value="">Inspect</option><option value="s">Stone</option><option value="c">Carpet</option><option value="m">Metal</option><option value="fire">Brazier</option><option value="pillar">Pillar</option></select><button id="save">Save</button><button id="load">Load</button><span id="note" role="status"></span></div>
-<nav><button data-key="arrowleft">↶</button><button data-key="w">Walk ↑</button><button data-key="s">Back ↓</button><button data-key="arrowright">↷</button><button data-key="j">Jump</button><button data-key="c">Crouch</button><button data-key="e">Interact</button><button data-key="r">Wick</button><button data-key="1">Coin</button><button data-key="2">Lamp</button><button data-key=" ">Use</button></nav>
-<footer><span><b>WASD</b> move</span><span><b>← → / Drag / PgUp/Dn</b> look</span><span><b>C / J</b> crouch / jump</span><span><b>E</b> interact</span><span><b>R</b> adjust wick</span><span><b>1 / 2</b> equip</span><span><b>Space</b> use</span><span><b>M</b> map</span><span><b>Esc</b> pause</span></footer>
+<div id="tools" hidden><select id="brush" aria-label="Map tool"><option value="">Inspect</option><option value="s">Stone</option><option value="c">Carpet</option><option value="m">Metal</option><option value="fire">Brazier</option><option value="pillar">Pillar</option><option value="shelf">Bookcase</option><option value="watch0">Watch I</option><option value="watch1">Watch II</option></select><button id="save">Save</button><button id="load">Load</button><button id="export">Export</button><button id="import">Import</button><input type="file" accept=".json" id="file" hidden><span id="note" role="status"></span></div>
+<nav><button data-key="arrowleft">↶</button><button data-key="w">Walk ↑</button><button data-key="s">Back ↓</button><button data-key="arrowright">↷</button><button data-key="j">Jump</button><button data-key="c">Crouch</button><button data-key="e">Interact</button><button data-key="r">Wick</button><button data-key="1">Coin</button><button data-key="2">Lamp</button><button data-key="f">Use</button></nav>
+<footer><span><b>WASD</b> move</span><span><b>Click to look / Drag</b> look</span><span><b>C / Space</b> crouch / jump</span><span><b>E</b> interact</span><span><b>R</b> adjust wick</span><span><b>1 / 2</b> equip</span><span><b>F</b> use</span><span><b>M</b> map</span><span><b>Esc</b> pause</span></footer>
 </main>
 <script>/* bundle */</script>
 </html>
