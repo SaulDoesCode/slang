@@ -57,9 +57,43 @@ with sync_playwright() as pw:
     page = browser.new_page()
     page.goto(URL + "#cpu")
     page.wait_for_function("document.querySelector('#renderer').textContent === 'CPU'")
+    assert page.evaluate("document.querySelector('#field canvas').width") == 210
     page.goto("about:blank")
+    page.add_init_script("""if (window.GPUAdapter) {
+      const request = GPUAdapter.prototype.requestDevice
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        const device = await request.apply(this, args)
+        window.courtDevice ??= device
+        return device
+      }
+    }""")
     page.goto(URL)
     page.wait_for_function("document.querySelector('#renderer').textContent === 'WebGPU'")
+    assert page.evaluate("document.querySelector('#field canvas').width") == 420
+    frames = []
+    for width, height, values in [(420, 320, [0, 165, 16, 0]), (419, 319, [255.5, 21, 196, 14]),
+                                  (420, 320, [41, 219, 160, 7])]:
+        rows = {}
+        for y in [0, 77, 160, 196, height - 1]:
+            row = subprocess.check_output([CLI, "run", ROOT / "examples/echo-current.s",
+                                           str(y), *map(str, values)])
+            rows[str(y)] = list(map(int, row.split()))
+            assert len(rows[str(y)]) == 420
+        frames.append(dict(width=width, height=height, values=values, rows=rows))
+    test = Path(__file__).with_name("current.mjs").read_text()
+    result = page.evaluate("""async ({test, ...inputs}) => {
+        const module = await import('data:text/javascript,' + encodeURIComponent(test))
+        return module.checkCurrent(inputs)
+    }""", dict(test=test, code=(OUT / "echo-current.wgsl").read_text(),
+                                      js=(OUT / "echo-current.mjs").read_text(), frames=frames))
+    print("Fragment check", result)
+    page.click("#go")
+    page.wait_for_function("document.querySelector('#status').textContent.startsWith('Tick')")
+    page.evaluate("window.courtDevice.destroy()")
+    page.wait_for_function("document.querySelector('#renderer').textContent === 'CPU'")
+    page.keyboard.press("Space")
+    assert page.text_content("#status") == "Paused"
+    assert page.evaluate("!!document.querySelector('#field canvas').getContext('2d')")
     for width in (64, 65):
         values = [(x - 32)**2 + (y - 32)**2 for y in range(width) for x in range(width)]
         check(page, "echo-ripple", values, [19], [max(0, 248 - 5 * abs(x - 361)) for x in values])

@@ -3,7 +3,7 @@ use super::llvm::Failure;
 use std::collections::VecDeque;
 use std::fmt::Write;
 
-fn operand(word: &str) -> Result<String, Failure> {
+fn operand(word: &str, js: bool) -> Result<String, Failure> {
     if let Some(hex) = word.strip_prefix("0x") {
         let bits = u64::from_str_radix(hex, 16)
             .map_err(|_| Failure::Compiler("invalid numeric literal".into()))?;
@@ -12,6 +12,9 @@ fn operand(word: &str) -> Result<String, Failure> {
             return Err(Failure::Unsupported(
                 "literal outside finite f32 range".into(),
             ));
+        }
+        if js {
+            return Ok(format!("({:?})", f64::from(x)));
         }
         return Ok(format!("bitcast<f32>(0x{:08x}u)", x.to_bits()));
     }
@@ -26,22 +29,15 @@ fn operand(word: &str) -> Result<String, Failure> {
     Err(Failure::Compiler(format!("bad operand {word}")))
 }
 
-pub(super) fn emit(mut rows: VecDeque<String>, captures: usize) -> Result<String, Failure> {
-    if captures > 4 {
-        return Err(Failure::Unsupported(
-            "more than four numeric captures".into(),
-        ));
-    }
-    let result = rows
-        .pop_back()
-        .ok_or_else(|| Failure::Compiler("missing result".into()))?;
-    let mut code = String::from("fn s3_lane(v0: f32");
-    let mut args = String::new();
-    for i in 0..captures {
-        write!(code, ", a{i}: f32").unwrap();
-        write!(args, ", params[{i}]").unwrap();
-    }
-    code.push_str(") -> f32 {\n");
+// Both targets consume the same validated scalar records. The JS version runs
+// in a tight pixel loop, with no source parsing or interpreter calls per pixel.
+fn body(
+    code: &mut String,
+    rows: &VecDeque<String>,
+    result: &str,
+    js: bool,
+) -> Result<String, Failure> {
+    let operand = |word| operand(word, js);
     for row in rows {
         let words: Vec<_> = row.split_whitespace().collect();
         let [op, dst, a, b, rest @ ..] = words.as_slice() else {
@@ -49,6 +45,7 @@ pub(super) fn emit(mut rows: VecDeque<String>, captures: usize) -> Result<String
         };
         let (dst, a, b) = (operand(dst)?, operand(a)?, operand(b)?);
         let rhs = match (*op, rest) {
+            ("pick" | "bit", [c]) if js => format!("{a} ? {b} : {}", operand(c)?),
             ("pick" | "bit", [c]) => format!("select({}, {b}, {a})", operand(c)?),
             (op, []) => {
                 let token = match op {
@@ -66,13 +63,79 @@ pub(super) fn emit(mut rows: VecDeque<String>, captures: usize) -> Result<String
                     "xor" => "!=",
                     _ => return Err(Failure::Unsupported(format!("operation {op}"))),
                 };
-                format!("{a} {token} {b}")
+                if js && matches!(op, "add" | "sub" | "mul" | "div" | "rem") {
+                    format!("Math.fround({a} {token} {b})")
+                } else {
+                    format!("{a} {token} {b}")
+                }
             }
             _ => return Err(Failure::Compiler(format!("bad record {row}"))),
         };
         writeln!(code, "  let {dst} = {rhs};").unwrap();
     }
-    writeln!(code, "  return {};\n}}", operand(&result)?).unwrap();
+    Ok(operand(result)?)
+}
+
+pub(super) fn emit(
+    mut rows: VecDeque<String>,
+    captures: usize,
+    cpu: Option<&mut String>,
+) -> Result<String, Failure> {
+    let fragment = cpu.is_some();
+    let uniforms = captures.saturating_sub(usize::from(fragment));
+    if uniforms > 4 {
+        return Err(Failure::Unsupported(
+            "more than four numeric uniforms".into(),
+        ));
+    }
+    let result = rows
+        .pop_back()
+        .ok_or_else(|| Failure::Compiler("missing result".into()))?;
+    let mut code = String::from("fn s3_lane(v0: f32");
+    let mut args = String::new();
+    for i in 0..captures {
+        write!(code, ", a{i}: f32").unwrap();
+        if fragment && i == 0 {
+            args.push_str(", floor(pos.y)");
+        } else {
+            write!(args, ", params[{}]", i - usize::from(fragment)).unwrap();
+        }
+    }
+    code.push_str(") -> f32 {\n");
+    let value = body(&mut code, &rows, &result, false)?;
+    writeln!(code, "  return {value};\n}}").unwrap();
+    if let Some(cpu) = cpu {
+        cpu.push_str("export function s3Pixel(v0, a0, params) {\n");
+        for i in 0..uniforms {
+            writeln!(cpu, "  const a{} = Math.fround(params[{i}]);", i + 1).unwrap();
+        }
+        let value = body(cpu, &rows, &result, true)?;
+        writeln!(
+            cpu,
+            "  return Math.min(16777215, Math.max(0, {value})) >>> 0;\n}}"
+        )
+        .unwrap();
+        if uniforms > 0 {
+            code.push_str("@group(0) @binding(0) var<uniform> params: vec4<f32>;\n");
+        }
+        code.push_str(
+            r#"
+@vertex fn s3_vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+  let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment fn s3_fragment(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+"#,
+        );
+        writeln!(
+            code,
+            "  let rgb = u32(clamp(s3_lane(floor(pos.x){args}), 0.0, 16777215.0));"
+        )
+        .unwrap();
+        code.push_str("  let bytes = vec3<u32>(rgb >> 16u, rgb >> 8u, rgb) & vec3<u32>(255u);\n  return vec4<f32>(vec3<f32>(bytes) / 255.0, 1.0);\n}\n");
+        return Ok(code);
+    }
     code.push_str("@group(0) @binding(0) var<storage, read_write> items: array<f32>;\n");
     if captures != 0 {
         code.push_str("@group(0) @binding(1) var<uniform> params: vec4<f32>;\n");

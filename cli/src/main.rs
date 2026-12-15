@@ -40,6 +40,8 @@ const USAGE: &str = "usage:
   s3 json w.world.s [-o world.json]       a world text as world JSON
   s3 export world.json [-o dir]           a world as s text, one file per zone
   s3 wgsl file.s -o kernel.wgsl           extract a single numeric lane as a WebGPU shader
+  s3 wgsl --fragment file.s -o pixels.wgsl [--cpu pixels.mjs]
+                                          export RGB24 pixels and an optional JavaScript fallback
   s3 wav score.txt -o new.wav              mix 48 kHz mono PCM clips into a new file
   s3 version";
 
@@ -181,9 +183,24 @@ fn main() {
             println!("{}", USAGE);
         }
         Some("wgsl") => {
-            if a.len() != 4 || a[2] != "-o" || a[1] == a[3] { die(USAGE); }
-            let code = s3_core::bend::build_wgsl(&read(&a[1]), &a[1]).unwrap_or_else(|e| die(&e));
-            std::fs::write(&a[3], code).unwrap_or_else(|e| die(&format!("{}: {e}", a[3])));
+            let fragment = a.get(1).map(String::as_str) == Some("--fragment");
+            let args = &a[1 + usize::from(fragment)..];
+            if !(args.len() == 3 || (fragment && args.len() == 5 && args[3] == "--cpu"))
+                || args[1] != "-o" || args[0] == args[2]
+                || (args.len() == 5 && (args[4] == args[0] || args[4] == args[2])) {
+                die(USAGE);
+            }
+            let src = read(&args[0]);
+            let write = |path: &str, code: String| {
+                std::fs::write(path, code).unwrap_or_else(|e| die(&format!("{path}: {e}")));
+            };
+            if fragment {
+                let (gpu, cpu) = s3_core::bend::build_fragment(&src, &args[0]).unwrap_or_else(|e| die(&e));
+                write(&args[2], gpu);
+                if let Some(path) = args.get(4) { write(path, cpu); }
+            } else {
+                write(&args[2], s3_core::bend::build_wgsl(&src, &args[0]).unwrap_or_else(|e| die(&e)));
+            }
         }
         Some("wav") => {
             if a.len() != 4 || a[2] != "-o" { die(USAGE); }

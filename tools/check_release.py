@@ -35,6 +35,7 @@ def check(reference):
     run(sys.executable, "-B", "tools/check_peers.py")
     run(sys.executable, "-B", "tools/check_court.py")
     run(sys.executable, "-B", "tools/check_ripple.py")
+    run("node", "tools/check_pixels.mjs")
     run(sys.executable, "-B", "tools/parity/selector_trace.py")
     run(sys.executable, "-B", "tools/test_differential.py")
     run(sys.executable, "-Bu", "tools/differential.py")

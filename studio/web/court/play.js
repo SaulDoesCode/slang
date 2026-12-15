@@ -1,13 +1,19 @@
+import { current } from './current.js'
 import { ripples } from './ripple.js'
 import court from '../../../examples/echo-court.s'
 import synth from '../../../examples/echo-tone.s'
 import { clock, game, tones } from './runtime.js'
 
 const el = id => document.getElementById(id)
-const canvas = document.querySelector('canvas')
+const canvas = el('game')
 const ctx = canvas.getContext('2d')
 const go = el('go')
-const ripple = ripples(el('renderer'))
+const ripple = ripples()
+const field = el('field')
+const flow = current(field, el('renderer'), ripple)
+field.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches
+el('flow').setAttribute('aria-pressed', String(!field.hidden))
+const history = new Array(8)
 const held = new Set()
 const buffers = new Map()
 let audio, target, frame, view, start, elapsed, state, running, pulse
@@ -34,6 +40,7 @@ const step = () => {
   const key = target != null
     ? (target < state.paddle ? 1 : target > state.paddle ? 2 : 0)
     : duo ? movement('KeyW', 'KeyS') : movement('ArrowUp', 'ArrowDown')
+  history[state.tick % history.length] = state
   state = advance(key, duo ? movement('ArrowUp', 'ArrowDown') : 0)
   for (const name of state.events) {
     if (name === 'move' || (duo && name === 'right')) continue
@@ -55,11 +62,41 @@ const step = () => {
 
 const x = n => 52.5 + 45 * n
 const y = n => 40 + 45 * n
-const disc = (cx, cy, radius, color) => {
-  ctx.beginPath()
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-  ctx.fillStyle = color
-  ctx.fill()
+// Paint soft edges once, outside the animation loop.
+const sprite = (width, height, color, round = false) => {
+  const image = document.createElement('canvas')
+  image.width = width + 80
+  image.height = height + 80
+  const pen = image.getContext('2d')
+  pen.shadowBlur = 22
+  pen.shadowColor = pen.fillStyle = color
+  pen.beginPath()
+  pen.roundRect(40, 40, width, height, round ? 16 : 6)
+  pen.fill()
+  pen.shadowBlur = 0
+  if (round) {
+    pen.beginPath()
+    pen.arc(56, 56, 8, 0, Math.PI * 2)
+    pen.fillStyle = '#fff5d6'
+    pen.fill()
+  }
+  return image
+}
+const ball = sprite(32, 32, '#ff966c', true)
+const left = sprite(16, 200, '#82ffdd')
+const right = sprite(16, 200, '#ff966c')
+
+const trail = () => {
+  ctx.fillStyle = '#ffab83'
+  for (let i = Math.min(history.length, state.tick); i > 0; i--) {
+    const prev = history[(state.tick - i) % history.length]
+    const size = 1 - (i - 1 + view.alpha) / history.length
+    ctx.globalAlpha = 0.46 * size * size
+    ctx.beginPath()
+    ctx.arc(x(prev.x), y(prev.y), 13 * size, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.globalAlpha = 1
 }
 
 // Static court markings are drawn once and reused across frames.
@@ -67,41 +104,37 @@ const ground = document.createElement('canvas')
 ground.width = canvas.width
 ground.height = canvas.height
 const bg = ground.getContext('2d')
-bg.fillStyle = '#12122b'
-bg.fillRect(0, 0, 1050, 800)
-bg.fillStyle = '#363355'
+bg.fillStyle = '#99bdff44'
 for (let a = 0; a <= 21; a++) {
   for (let b = 0; b <= 16; b++) bg.fillRect(x(a) - 2, y(b) - 2, 4, 4)
 }
-bg.strokeStyle = '#474069'
+bg.strokeStyle = '#adbcff55'
 bg.lineWidth = 3
 bg.strokeRect(x(0), y(0), 945, 720)
 bg.beginPath()
 bg.arc(525, 400, 140, 0, Math.PI * 2)
 bg.stroke()
-bg.fillStyle = '#494367'
+bg.fillStyle = '#bbcfff66'
 for (let i = 50; i < 760; i += 30) bg.fillRect(523, i, 4, 15)
 
 const draw = () => {
+  const since = pulse ? state.tick - pulse.tick : 14
+  flow(state.tick, state.x, state.y, Math.max(0, 14 - since))
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(ground, 0, 0)
+  trail()
   if (duo) {
-    ctx.fillStyle = '#ff966c'
-    ctx.fillRect(x(21), y(view.rival) - 100, 16, 200)
+    ctx.drawImage(right, x(21) - 40, y(view.rival) - 140)
   } else {
     ctx.fillStyle = '#aba2ee'
     ctx.fillRect(x(21) - 3, 40, 6, 720)
   }
   if (pulse) {
     const age = (state.tick - pulse.tick + view.alpha) / 14
-    if (age < 1) ripple(ctx, x(pulse.x), y(pulse.y), age)
+    if (age < 1) ripple.draw(ctx, x(pulse.x), y(pulse.y), age)
   }
-  ctx.shadowBlur = 25
-  ctx.shadowColor = ctx.fillStyle = '#82ffdd'
-  ctx.fillRect(x(0) - 16, y(view.paddle) - 100, 16, 200)
-  ctx.shadowColor = '#ff966c'
-  disc(x(view.x), y(view.y), 16, '#ff966c')
-  disc(x(view.x), y(view.y), 8, '#fff5d6')
-  ctx.shadowBlur = 0
+  ctx.drawImage(left, x(0) - 56, y(view.paddle) - 140)
+  ctx.drawImage(ball, x(view.x) - 56, y(view.y) - 56)
   for (const name of ['hits', 'misses']) {
     const label = String(duo && name === 'misses' ? state.returns : state[name]).padStart(2, '0')
     if (el(name).textContent !== label) el(name).textContent = label
@@ -159,6 +192,11 @@ el('mode').onclick = () => {
   reset()
 }
 el('reset').onclick = reset
+el('flow').onclick = () => {
+  field.hidden = !field.hidden
+  el('flow').setAttribute('aria-pressed', String(!field.hidden))
+  draw()
+}
 el('sound').onclick = () => {
   sound = !sound
   el('sound').textContent = sound ? 'Sound on' : 'Sound off'

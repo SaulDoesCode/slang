@@ -43,7 +43,7 @@ const cpuAtlas = () => {
   return canvasFor(bytes)
 }
 
-const gpuAtlas = async device => {
+export const gpuAtlas = async device => {
   const size = pixels * 4
   const module = device.createShaderModule({ code: shader })
   const pipeline = await device.createComputePipelineAsync({
@@ -76,35 +76,16 @@ const gpuAtlas = async device => {
   }
 }
 
-export const ripples = label => {
+export const ripples = () => {
   let surface
-  const exact = () => {
-    surface = cpuAtlas()
-    label.textContent = 'CPU'
-  }
-  const prepare = async () => {
-    if (!navigator.gpu || location.hash === '#cpu') return exact()
-    const adapter = await navigator.gpu.requestAdapter()
-    if (!adapter) return exact()
-    const device = await adapter.requestDevice()
-    try {
-      surface = await gpuAtlas(device)
-      label.textContent = 'WebGPU'
-    } finally {
-      // The copied atlas survives device loss. No GPU resources stay live.
-      device.destroy()
-    }
-  }
-  prepare().catch(error => {
-    console.warn('Using CPU ripples', error)
-    exact()
-  })
-  return (ctx, cx, cy, age) => {
-    if (!surface) exact()
+  const use = atlas => { surface = atlas }
+  const draw = (ctx, cx, cy, age) => {
+    surface ??= cpuAtlas()
     const index = Math.min(phases - 1, Math.floor(age * phases))
     ctx.save()
     ctx.globalAlpha = 1 - age
     ctx.drawImage(surface, 0, index * side, side, side, cx - 144, cy - 144, 288, 288)
     ctx.restore()
   }
+  return { use, draw }
 }

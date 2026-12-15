@@ -11,6 +11,10 @@ const compiler = fileURLToPath(new URL('../release/' + (process.platform === 'wi
 const source = fileURLToPath(new URL('../../../examples/echo-ripple.s', here))
 const shader = new URL('echo-ripple.wgsl', output)
 execFileSync(compiler, ['wgsl', source, '-o', fileURLToPath(shader)])
+const fragment = new URL('echo-current.wgsl', output)
+const cpu = new URL('echo-current.mjs', output)
+execFileSync(compiler, ['wgsl', '--fragment', fileURLToPath(new URL('../../../examples/echo-current.s', here)),
+  '-o', fileURLToPath(fragment), '--cpu', fileURLToPath(cpu)])
 const tables = Array.from({ length: 14 }, (_, phase) => {
   const text = execFileSync(compiler, ['run', source, String(3 + phase * 2)], { encoding: 'utf8' })
   const row = text.trim().split(/\s+/).map(Number)
@@ -22,6 +26,7 @@ const tables = Array.from({ length: 14 }, (_, phase) => {
 })
 const result = await build({
   define: {
+    CURRENT_SHADER: JSON.stringify(readFileSync(fragment, 'utf8')),
     RIPPLE_SHADER: JSON.stringify(readFileSync(shader, 'utf8')),
     RIPPLE_TABLES: JSON.stringify(tables)
   },

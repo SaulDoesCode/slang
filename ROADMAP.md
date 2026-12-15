@@ -4,7 +4,15 @@
 
 [Recovery](RECOVERY.md) records working code and measurements. [Production](PRODUCTION.md) defines release gates. This plan orders future work. The project name, workloads and targets below are proposals.
 
-## First three changes and remaining checks
+## Creative priorities
+
+1. **Graphics and game feel.** Build on the [Slang pixel shader](WGSL.md#pixel-shaders). Add reusable sprite batches and particle effects driven by simulation events. Measure draw calls, allocations and frame times on a replay. Keep the CPU path playable.
+2. **Sound design.** Give the same events pitch, envelope and filter controls in Slang. Use the offline mixer as a reference for timing and phase.
+3. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors. Track shader build latency and compare steady-state CPU lanes with Rust.
+
+Keep HTTP development behind these priorities. Revisit independently paced multiplayer once the local game can sustain its frame budget.
+
+## Earlier milestones and remaining checks
 
 1. **Measure changing choices inside a running program.** The [changing-selector benchmark](ECHO.md#changing-script-choices) now complements the [fixed-arm benchmark](tools/parity/choices.py). Repeat on a second CPU and isolate warm execution. Feed the same recorded sequence to s and hand-written Rust, switching once per map. Use that trace as the first input format for replay.
 2. **Build a headless game in s.** [Echo Court](ECHO.md) now checks 600 ticks across four runtimes. Scheduled replays cover 30, 60 and 144 Hz including delayed frames. It supplies a real workload for control words, nested scripts, named state and list reuse.
@@ -14,7 +22,7 @@ Alongside the first change, rehearse restoring a full Git bundle and separate pr
 
 ## One playable project, successive capabilities
 
-**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang tones](examples/echo-tone.s) cover offline sound. The [ripple shader](WGSL.md) checks every GPU alpha against the CPU version. [Loopback replay](ECHO.md#two-players-and-loopback-replay) now checks loss, reordering and reconnects across two backends. [Persistent Slang peers](ECHO.md#persistent-slang-peers) now exchange one input per tick. [Framed TCP](DATA.md#framed-tcp) bounds reads and connection waits. Next, test independently paced input and measure end-to-end delay. For graphics, measure a changing texture without per-frame readback on physical hardware. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
+**Echo Court** runs [in the browser](ECHO.md#play-offline) and headlessly. A native WAV writer and [Slang tones](examples/echo-tone.s) cover offline sound. The [ripple shader](WGSL.md) checks every GPU alpha against the CPU version. [Loopback replay](ECHO.md#two-players-and-loopback-replay) now checks loss, reordering and reconnects across two backends. [Persistent Slang peers](ECHO.md#persistent-slang-peers) now exchange one input per tick. [Framed TCP](DATA.md#framed-tcp) bounds reads and connection waits. The changing field now runs without per-frame readback. Measure it on physical hardware and track end-to-end input delay. A rebound selects a tone, sends a ripple across the floor and changes the score. A second paddle can replay a recorded opponent or follow a local peer. Every stage leaves a runnable example. Start with the [existing live input](examples/live.s), [pixel lanes](examples/shade.s), [triangle](examples/triangle.s) and [save example](examples/save.s).
 
 | Order | Feature and optimization | Evidence to keep |
 | --- | --- | --- |

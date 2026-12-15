@@ -26,6 +26,7 @@ pub struct Kernels {
     pub count: usize,
     pub skipped: Vec<String>,
     pub(super) wgsl: bool,
+    pub(super) pixel_js: Option<String>,
     pub(super) stages: Option<PathBuf>,
     pub(super) error: Option<String>,
 }
@@ -336,12 +337,12 @@ impl Kernels {
     ) -> Option<String> {
         let fun = funs[f]?;
         let name = format!("s3_map_{}", self.count);
-        let compile = || {
+        let mut compile = || {
             let tape = Tape::build(fun, funs, captures, output)
                 .map_err(|e| Failure::Unsupported(e.into()))?;
             let mut rows = lower_graph(self.stages.as_deref(), tape)?;
             if self.wgsl {
-                return super::emit_wgsl::emit(rows, captures.len());
+                return super::emit_wgsl::emit(rows, captures.len(), self.pixel_js.as_mut());
             }
             rows.push_front(format!("{name} {} {}", captures.len(), rows.len() - 1));
             run_stage(self.stages.as_deref(), WRITER, rows)

@@ -80,7 +80,9 @@ node studio/web/court/build.mjs
 
 Open `target/court/echo-court.html` in a browser. Press Start or touch the court. Use ↑ and ↓ or drag toward a target row. Click 1P to switch to two players and reset the court. W and S move left, arrow keys move right. Space pauses and resumes. Reset starts a new game. The bundle embeds the Slang programs and page machine and needs no server. Hosted builds are paused. Copy the generated HTML directly to another device.
 
-The footer shows which backend prepared the collision ripples. [The programmable pixel effect](WGSL.md) is written in s and compiled to WGSL. Append `#cpu` to the local page address for the exact CPU path.
+**Flow** toggles a moving field that bends around the ball and pulses at each collision. It starts off when the browser requests reduced motion. The footer shows the rendering backend. Append `#cpu` to force the lower-resolution CPU path. Edit [the Slang shader](examples/echo-current.s) and rebuild to change both renderers. See [pixel shaders](WGSL.md#pixel-shaders) for the coordinate and color conventions.
+
+The game caches the glow around each paddle and the ball as sprites. An eight-tick history draws the ball trail even when several simulation ticks occur between display frames.
 
 The interactive game uses the same Slang step as the replay. The original court returns to row 8 every 48 ticks, so the arcade variant moves the right wall from column 24 to 21. This changes the return interval to 42 ticks and varies the contact row. Try `target/release/s3 run examples/echo-court.s "1 2 0 3" arcade`. Version 1 saves retain the original court dimensions. Arcade mode has no persistent saves.
 

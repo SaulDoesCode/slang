@@ -28,3 +28,25 @@ fn no_silent_partial_shader() {
         assert!(err.contains(reason), "{err}");
     }
 }
+
+#[test]
+fn fragment_inputs_are_coordinates_then_uniforms() {
+    use s3_core::bend::build_fragment;
+    let src = include_str!("../../examples/echo-current.s");
+    let (gpu, cpu) = build_fragment(src, "current.s").unwrap();
+    assert!(gpu.contains("@vertex fn s3_vertex"));
+    assert!(gpu.contains("@fragment fn s3_fragment"));
+    assert!(gpu.contains(
+        "s3_lane(floor(pos.x), floor(pos.y), params[0], params[1], params[2], params[3])"
+    ));
+    assert!(!gpu.contains("storage"));
+    assert!(cpu.contains("export function s3Pixel"));
+    assert!(cpu.contains("Math.fround"));
+    assert!(build_wgsl(src, "current.s")
+        .unwrap_err()
+        .contains("four numeric"));
+    let (flat, _) = build_fragment(include_str!("../../examples/triangle.s"), "flat.s").unwrap();
+    assert!(!flat.contains("@binding"));
+    assert!(flat.contains("s3_lane(floor(pos.x))"));
+    assert!(build_fragment(include_str!("../../tools/llvm/lane-double.s"), "two.s").is_err());
+}

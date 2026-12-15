@@ -73,7 +73,17 @@ pub fn build_llvm(src: &str, title: &str) -> Result<(String, llvm::Kernels), Str
 
 /// Extract one live numeric lane, without exporting its host program.
 pub fn build_wgsl(src: &str, title: &str) -> Result<String, String> {
-    let options = llvm::Kernels { wgsl: true, ..Default::default() };
+    shader(src, title, None).map(|k| k.ir)
+}
+
+/// A full-screen RGB24 shader and a matching CPU pixel function.
+pub fn build_fragment(src: &str, title: &str) -> Result<(String, String), String> {
+    let k = shader(src, title, Some(String::new()))?;
+    Ok((k.ir, k.pixel_js.expect("requested CPU pixels")))
+}
+
+fn shader(src: &str, title: &str, pixel_js: Option<String>) -> Result<llvm::Kernels, String> {
+    let options = llvm::Kernels { wgsl: true, pixel_js, ..Default::default() };
     let (_, kernels) = build_host(src, title, None, Some(options), false)?;
     if !kernels.skipped.is_empty() {
         return Err(format!("unsupported WGSL maps: {}", kernels.skipped.join(", ")));
@@ -81,7 +91,7 @@ pub fn build_wgsl(src: &str, title: &str) -> Result<String, String> {
     if kernels.count != 1 {
         return Err(format!("WGSL requires one live numeric map, found {}", kernels.count));
     }
-    Ok(kernels.ir)
+    Ok(kernels)
 }
 
 /// Use a caller-selected directory of native s stages for this build only.
