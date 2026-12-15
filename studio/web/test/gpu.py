@@ -87,6 +87,11 @@ with sync_playwright() as pw:
     }""", dict(test=test, code=(OUT / "echo-current.wgsl").read_text(),
                                       js=(OUT / "echo-current.mjs").read_text(), frames=frames))
     print("Fragment check", result)
+    sprites = Path(__file__).with_name("sprites.mjs").read_text()
+    print("Sprite replay", page.evaluate("""async source => {
+        const module = await import('data:text/javascript,' + encodeURIComponent(source))
+        return module.replaySprites()
+    }""", sprites))
     page.click("#go")
     page.wait_for_function("document.querySelector('#status').textContent.startsWith('Tick')")
     page.evaluate("window.courtDevice.destroy()")
@@ -94,6 +99,10 @@ with sync_playwright() as pw:
     page.keyboard.press("Space")
     assert page.text_content("#status") == "Paused"
     assert page.evaluate("!!document.querySelector('#field canvas').getContext('2d')")
+    assert page.evaluate("""() => {
+        const ctx = document.querySelector('#sprites canvas').getContext('2d')
+        return ctx && ctx.getImageData(44, 400, 1, 1).data[3] > 240
+    }""")
     for width in (64, 65):
         values = [(x - 32)**2 + (y - 32)**2 for y in range(width) for x in range(width)]
         check(page, "echo-ripple", values, [19], [max(0, 248 - 5 * abs(x - 361)) for x in values])

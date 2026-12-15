@@ -1,3 +1,5 @@
+import { spriteBatch } from './sprites.js'
+import { bursts, burstSlots, fanSize } from './effects.js'
 import { current } from './current.js'
 import { ripples } from './ripple.js'
 import court from '../../../examples/echo-court.s'
@@ -10,7 +12,6 @@ const ctx = canvas.getContext('2d')
 const go = el('go')
 const ripple = ripples()
 const field = el('field')
-const flow = current(field, el('renderer'), ripple)
 field.hidden = matchMedia('(prefers-reduced-motion: reduce)').matches
 el('flow').setAttribute('aria-pressed', String(!field.hidden))
 const history = new Array(8)
@@ -45,6 +46,7 @@ const step = () => {
   for (const name of state.events) {
     if (name === 'move' || (duo && name === 'right')) continue
     pulse = state
+    if (!field.hidden) sparks.emit(name, state, x(state.x), y(state.y))
     if (sound && audio) {
       const voice = audio.createBufferSource()
       voice.buffer = buffers.get(name)
@@ -62,41 +64,80 @@ const step = () => {
 
 const x = n => 52.5 + 45 * n
 const y = n => 40 + 45 * n
-// Paint soft edges once, outside the animation loop.
-const sprite = (width, height, color, round = false) => {
-  const image = document.createElement('canvas')
-  image.width = width + 80
-  image.height = height + 80
-  const pen = image.getContext('2d')
-  pen.shadowBlur = 22
+// Render glowing shapes once into a single transparent sheet.
+const atlas = document.createElement('canvas')
+atlas.width = 384
+atlas.height = 288
+const pen = atlas.getContext('2d')
+const tile = (x, y, width, height, color, padding, blur, radius) => {
+  const region = [x, y, width + padding * 2, height + padding * 2]
+  pen.save()
+  pen.beginPath()
+  pen.rect(...region)
+  pen.clip()
+  pen.shadowBlur = blur
   pen.shadowColor = pen.fillStyle = color
   pen.beginPath()
-  pen.roundRect(40, 40, width, height, round ? 16 : 6)
+  pen.roundRect(x + padding, y + padding, width, height, radius)
   pen.fill()
-  pen.shadowBlur = 0
-  if (round) {
-    pen.beginPath()
-    pen.arc(56, 56, 8, 0, Math.PI * 2)
-    pen.fillStyle = '#fff5d6'
-    pen.fill()
-  }
-  return image
+  pen.restore()
+  return region
 }
-const ball = sprite(32, 32, '#ff966c', true)
-const left = sprite(16, 200, '#82ffdd')
-const right = sprite(16, 200, '#ff966c')
+const left = tile(0, 0, 16, 200, '#82ffdd', 40, 22, 6)
+const right = tile(100, 0, 16, 200, '#ff966c', 40, 22, 6)
+const ball = tile(200, 0, 32, 32, '#ff966c', 40, 22, 16)
+pen.fillStyle = '#fff5d6'
+pen.beginPath()
+pen.arc(256, 56, 8, 0, Math.PI * 2)
+pen.fill()
+const dot = tile(320, 0, 26, 26, '#ffab83', 2, 0, 13)
+const sparks = bursts(SPARK_FAN, {
+  hit: tile(200, 120, 24, 5, '#91ffe1', 5, 5, 3),
+  miss: tile(200, 140, 19, 6, '#ff6a78', 5, 4, 1),
+  wall: tile(200, 160, 18, 4, '#b3baff', 5, 5, 2),
+  right: tile(200, 180, 18, 4, '#ffca93', 5, 5, 2)
+})
+const batch = spriteBatch(burstSlots * fanSize + history.length + 3, atlas)
+const overlay = el('sprites')
+const spriteCanvas = () => {
+  const layer = document.createElement('canvas')
+  layer.width = canvas.width
+  layer.height = canvas.height
+  return layer
+}
+const fallback = spriteCanvas()
+const pen2d = fallback.getContext('2d')
+const paint = () => {
+  pen2d.clearRect(0, 0, canvas.width, canvas.height)
+  batch.paint(pen2d)
+}
+let present = paint
+overlay.replaceChildren(fallback)
+const flow = current(field, el('renderer'), ripple, {
+  prepare: async device => {
+    const layer = spriteCanvas()
+    const draw = await batch.prepare(device, layer)
+    return onError => {
+      draw()
+      present = () => {
+        try { draw() } catch (error) { onError(error) }
+      }
+      overlay.replaceChildren(layer)
+    }
+  },
+  restore: () => {
+    present = paint
+    paint()
+    overlay.replaceChildren(fallback)
+  }
+})
 
 const trail = () => {
-  ctx.fillStyle = '#ffab83'
   for (let i = Math.min(history.length, state.tick); i > 0; i--) {
     const prev = history[(state.tick - i) % history.length]
     const size = 1 - (i - 1 + view.alpha) / history.length
-    ctx.globalAlpha = 0.46 * size * size
-    ctx.beginPath()
-    ctx.arc(x(prev.x), y(prev.y), 13 * size, 0, Math.PI * 2)
-    ctx.fill()
+    batch.add(dot, x(prev.x), y(prev.y), 30 * size, 30 * size, 0.46 * size * size)
   }
-  ctx.globalAlpha = 1
 }
 
 // Static court markings are drawn once and reused across frames.
@@ -117,24 +158,40 @@ bg.stroke()
 bg.fillStyle = '#bbcfff66'
 for (let i = 50; i < 760; i += 30) bg.fillRect(523, i, 4, 15)
 
+// The markings stay in place. Restore only the previous ripple footprint.
+let dirty
+const restoreCourt = (x, y, w, h) => {
+  ctx.clearRect(x, y, w, h)
+  ctx.drawImage(ground, x, y, w, h, x, y, w, h)
+}
 const draw = () => {
   const since = pulse ? state.tick - pulse.tick : 14
   flow(state.tick, state.x, state.y, Math.max(0, 14 - since))
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(ground, 0, 0)
+  if (dirty) {
+    const cx = Math.floor(x(dirty.x))
+    const cy = y(dirty.y)
+    const x0 = Math.max(0, cx - 145)
+    const y0 = Math.max(0, cy - 145)
+    restoreCourt(x0, y0, Math.min(canvas.width, cx + 145) - x0, Math.min(canvas.height, cy + 145) - y0)
+    dirty = null
+  }
+  const age = since - 1 + view.alpha
+  const impact = !field.hidden && age >= 0 && age < 6 && pulse.events.includes('hit')
+    ? (1 - age / 6) ** 2 : 0
+  batch.clear()
   trail()
-  if (duo) {
-    ctx.drawImage(right, x(21) - 40, y(view.rival) - 140)
-  } else {
-    ctx.fillStyle = '#aba2ee'
-    ctx.fillRect(x(21) - 3, 40, 6, 720)
+  if (!field.hidden) sparks.draw(batch, state.tick - 1 + view.alpha)
+  if (pulse && age >= 0 && age < 14) {
+    const cx = x(pulse.x)
+    const cy = y(pulse.y)
+    ripple.draw(ctx, cx, cy, age / 14)
+    dirty = pulse
   }
-  if (pulse) {
-    const age = (state.tick - pulse.tick + view.alpha) / 14
-    if (age < 1) ripple.draw(ctx, x(pulse.x), y(pulse.y), age)
-  }
-  ctx.drawImage(left, x(0) - 56, y(view.paddle) - 140)
-  ctx.drawImage(ball, x(view.x) - 56, y(view.y) - 56)
+  const kick = impact * 6
+  if (duo) batch.add(right, x(21) + 8 + (pulse?.x === 21 ? kick : 0), y(view.rival), 96, 280)
+  batch.add(left, x(0) - 8 - (pulse?.x === 0 ? kick : 0), y(view.paddle), 96, 280)
+  batch.add(ball, x(view.x), y(view.y), 112 - 21 * impact, 112 + 21 * impact)
+  present()
   for (const name of ['hits', 'misses']) {
     const label = String(duo && name === 'misses' ? state.returns : state[name]).padStart(2, '0')
     if (el(name).textContent !== label) el(name).textContent = label
@@ -161,7 +218,12 @@ let schedule
 const reset = () => {
   advance = duo ? game(court, 'duo', '') : game(court, 'arcade')
   state = { tick: 0, x: 8, y: 0, paddle: 8, rival: 8, returns: 0, hits: 0, misses: 0 }
-  pulse = null
+  sparks.clear()
+  pulse = dirty = null
+  bg.clearRect(x(21) - 3, 40, 6, 720)
+  bg.fillStyle = duo ? '#adbcff55' : '#aba2ee'
+  bg.fillRect(x(21) - (duo ? 1.5 : 3), 40, duo ? 3 : 6, 720)
+  restoreCourt(0, 0, canvas.width, canvas.height)
   elapsed = 0
   schedule = clock(state, step)
   view = schedule(0)
@@ -193,6 +255,7 @@ el('mode').onclick = () => {
 }
 el('reset').onclick = reset
 el('flow').onclick = () => {
+  sparks.clear()
   field.hidden = !field.hidden
   el('flow').setAttribute('aria-pressed', String(!field.hidden))
   draw()

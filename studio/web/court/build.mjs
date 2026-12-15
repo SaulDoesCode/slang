@@ -15,6 +15,9 @@ const fragment = new URL('echo-current.wgsl', output)
 const cpu = new URL('echo-current.mjs', output)
 execFileSync(compiler, ['wgsl', '--fragment', fileURLToPath(new URL('../../../examples/echo-current.s', here)),
   '-o', fileURLToPath(fragment), '--cpu', fileURLToPath(cpu)])
+const sparks = execFileSync(compiler, ['run', fileURLToPath(new URL('../../../examples/echo-sparks.s', here))],
+  { encoding: 'utf8' }).trim().split(/\s+/).map(Number)
+if (sparks.length !== 96 || !sparks.every(Number.isFinite)) throw new Error('Expected 24 spark records')
 const tables = Array.from({ length: 14 }, (_, phase) => {
   const text = execFileSync(compiler, ['run', source, String(3 + phase * 2)], { encoding: 'utf8' })
   const row = text.trim().split(/\s+/).map(Number)
@@ -26,6 +29,7 @@ const tables = Array.from({ length: 14 }, (_, phase) => {
 })
 const result = await build({
   define: {
+    SPARK_FAN: JSON.stringify(sparks),
     CURRENT_SHADER: JSON.stringify(readFileSync(fragment, 'utf8')),
     RIPPLE_SHADER: JSON.stringify(readFileSync(shader, 'utf8')),
     RIPPLE_TABLES: JSON.stringify(tables)

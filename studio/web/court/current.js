@@ -62,7 +62,7 @@ const hardware = async (device, canvas) => {
   }
 }
 
-export const current = (layer, label, ripple) => {
+export const current = (layer, label, ripple, sprites) => {
   const params = new Float32Array(4)
   const cpuCanvas = surface(2)
   const cpu = software(cpuCanvas)
@@ -72,6 +72,7 @@ export const current = (layer, label, ripple) => {
   layer.replaceChildren(cpuCanvas)
   const fallback = error => {
     if (error) console.warn('Using CPU field', error)
+    sprites.restore()
     active?.destroy()
     active = null
     render = cpu
@@ -85,7 +86,10 @@ export const current = (layer, label, ripple) => {
     const device = await adapter.requestDevice()
     active = device
     const canvas = surface()
-    const [gpu, atlas] = await Promise.all([hardware(device, canvas), gpuAtlas(device)])
+    const [gpu, atlas, show] = await Promise.all([
+      hardware(device, canvas), gpuAtlas(device), sprites.prepare(device)
+    ])
+    show(fallback)
     ripple.use(atlas)
     render = gpu
     if (!layer.hidden) gpu(params)

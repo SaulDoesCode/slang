@@ -6,11 +6,11 @@
 
 ## Creative priorities
 
-1. **Graphics and game feel.** Build on the [Slang pixel shader](WGSL.md#pixel-shaders). Add reusable sprite batches and particle effects driven by simulation events. Measure draw calls, allocations and frame times on a replay. Keep the CPU path playable.
-2. **Sound design.** Give the same events pitch, envelope and filter controls in Slang. Use the offline mixer as a reference for timing and phase.
-3. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors. Track shader build latency and compare steady-state CPU lanes with Rust.
+1. **Sound design.** Give collision events pitch, envelope and filter controls in Slang. Use the offline mixer as a reference for timing and phase.
+2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
+3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
 
-The [HTTP scoreboard](HTTP.md#shared-state-and-live-scores) demonstrates live state updates. Return to sprite batching and collision particles before extending HTTP again. Revisit independently paced multiplayer once the local game can sustain its frame budget.
+Echo Court now combines the [Slang pixel shader](WGSL.md#pixel-shaders) with instanced sprites and collision particles. The [HTTP scoreboard](HTTP.md#shared-state-and-live-scores) demonstrates live state updates. Revisit independently paced multiplayer once the local game can sustain its frame budget.
 
 ## Earlier milestones and remaining checks
 

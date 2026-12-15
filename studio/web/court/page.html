@@ -17,6 +17,7 @@ b{font-size:clamp(20px,4vw,32px);display:block;color:#fff9ee;letter-spacing:0}
 header div:first-child{flex:1}
 .court{background:#0b1026;position:relative;overflow:hidden;margin:16px 0;border:1px solid #424969;border-radius:16px}
 canvas{display:block;width:100%}
+#sprites{position:absolute;inset:0;z-index:2;pointer-events:none}
 #field{position:absolute;inset:0;pointer-events:none}
 #game{position:relative;z-index:1;touch-action:none;cursor:crosshair}
 #flow[aria-pressed=true]{color:#82ffdd;border-color:#437575}
@@ -30,8 +31,8 @@ footer{color:#b4acd5;margin-top:16px;font-size:11px;line-height:1.5}
 <main>
 <header><div><small>s³ &nbsp; / &nbsp; Arcade 01</small><h1>Echo <span>Court</span></h1></div>
 <div class="score"><span id="left">Hits</span><b id="hits">00</b></div><div class="score"><span id="right">Misses</span><b id="misses">00</b></div></header>
-<div class="court"><canvas id="game" width="1050" height="800" aria-label="Paddle court. Return the orange ball with the green paddle on the left."></canvas><div id="field"></div></div>
-<nav><button id="mode" aria-label="Two players" aria-pressed="false">1P</button><button id="go">Start game</button><button id="reset">Reset</button><button id="flow" aria-pressed="true" title="Toggle the Slang field shader">Flow</button><button id="sound">Sound on</button></nav>
+<div class="court"><canvas id="game" width="1050" height="800" aria-label="Paddle court. Return the orange ball with the green paddle on the left."></canvas><div id="field"></div><div id="sprites" aria-hidden="true"></div></div>
+<nav><button id="mode" aria-label="Two players" aria-pressed="false">1P</button><button id="go">Start game</button><button id="reset">Reset</button><button id="flow" aria-pressed="true" title="Toggle the field, sparks and paddle recoil">Flow</button><button id="sound">Sound on</button></nav>
 <footer><span id="help">↑ ↓ or drag to move · Space to pause</span><span><span id="renderer">…</span> · <span id="status">Ready</span></span></footer>
 </main>
 <script>/* bundle */</script>
