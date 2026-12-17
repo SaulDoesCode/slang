@@ -1,6 +1,6 @@
 import { anchor, support } from './traversal.js'
 import { kinds, validPiece, skins, maxPieces, pieceAt } from './pieces.js'
-import { stairs, deck, surface, upper } from './levels.js'
+import { stairs, deck, surface, upper, loftAt, height, floorLayer } from './levels.js'
 import { plan, start, solid, distance } from './world.js'
 
 const layout = JSON.stringify([plan, start().guards.map(g => g.route)])
@@ -24,7 +24,7 @@ const connected = s => {
 }
 const entriesClear = s => Object.keys(s.pieces).every(key => {
   const { a, b, kind } = anchor(s, +key)
-  return kind === 4 || (!solid(s, a, b) && !stairs(a, b) && !deck(a, b) &&
+  return kind === 4 || (!solid(s, a, b) && !loftAt(s, a, b) && !stairs(a, b) && !deck(a, b) &&
     !s.objects.some(o => same(o, a, b)))
 })
 const changed = s => {
@@ -34,11 +34,38 @@ const changed = s => {
 }
 const protectedTile = (x, y) => stairs(x, y) || deck(x, y) || (x === 2 && (y === 5 || y === 7)) ||
   (x === 14 && (y === 2 || y === 4))
+const validLoft = (s, x, y, loft) => loft && ['.', 'L'].includes(plan[y]?.[x]) &&
+  !stairs(x, y) && !deck(x, y) && !solid(s, x, y) && [240, 300].includes(loft.level) &&
+  loft.level - height(y) * 100 >= 180 && skins.includes(loft.skin) && typeof loft.lamp === 'boolean'
 export const edit = (s, x, y, brush, options = {}) => {
   if (!Number.isInteger(x) || !Number.isInteger(y) || !plan[y]?.[x] || s.end) return false
   const i = cell(x, y)
   const part = s.pieces[i]
   const { skin = 'oak', rise = 240, face = 0 } = options
+  const loft = s.lofts[i]
+  if (brush === 'lamp') {
+    if (!loft) return false
+    loft.lamp = !loft.lamp
+    return changed(s)
+  }
+  if (brush === 'loft' || brush === 'cut') {
+    if (s.climb || (same(s.p, x, y) && (s.p.z > height(y) || s.jump || s.velocity))) return false
+    if (brush === 'cut') {
+      if (!loft) return false
+      delete s.lofts[i]
+    } else {
+      const next = { level: rise, skin, lamp: loft?.lamp || false }
+      if (!validLoft(s, x, y, next)) return false
+      s.lofts[i] = next
+      if (!entriesClear(s)) {
+        if (loft) s.lofts[i] = loft
+        else delete s.lofts[i]
+        return false
+      }
+    }
+    return changed(s)
+  }
+  if (loft && (kinds.includes(brush) || brush === 'pillar' || brush === 'shelf')) return false
   if (brush === 'paint') {
     if (!skins.includes(skin) || !'.L#'.includes(plan[y][x]) || stairs(x, y)) return false
     if (part) part.skin = skin
@@ -121,6 +148,7 @@ export const restore = text => {
   const invalid = () => { throw new Error('Invalid Gloam save') }
   if (!s || typeof s !== 'object') invalid()
   // Older v2 saves have no modular geometry.
+  s.lofts ??= {}
   s.pieces ??= {}
   s.paint ??= {}
   s.climb ??= null
@@ -153,11 +181,16 @@ export const restore = text => {
     if (!Number.isInteger(i) || String(i) !== key || !['.', 'L'].includes(plan[y]?.[x]) ||
         deck(x, y) || stairs(x, y) || ![true, 'shelf'].includes(value)) invalid()
   }
+  if (typeof s.lofts !== 'object' || Array.isArray(s.lofts)) invalid()
+  for (const [key, v] of Object.entries(s.lofts)) {
+    const k = Number(key)
+    if (!Number.isInteger(k) || String(k) !== key || !validLoft(s, k % 19, Math.floor(k / 19), v)) invalid()
+  }
   if (version !== 2 || saved !== layout || !s || s.end || !s.walls || !Number.isSafeInteger(s.tick) ||
       !Array.isArray(s.floor) || s.floor.length !== plan.length ||
       !s.floor.every(row => Array.isArray(row) && row.length === 19 && row.every(c => ['s', 'c', 'm'].includes(c))) ||
       !(valid(s.p) || (inBounds(s.p) &&
-        pieceAt(s, s.p.x, s.p.y) && s.p.z === support(s, s.p.x, s.p.y, s.p.z))) || !Number.isFinite(s.p.facing) || !Number.isFinite(s.p.pitch) ||
+        (pieceAt(s, s.p.x, s.p.y) || loftAt(s, s.p.x, s.p.y)) && s.p.z === support(s, s.p.x, s.p.y, s.p.z))) || !Number.isFinite(s.p.facing) || !Number.isFinite(s.p.pitch) ||
       !Array.isArray(s.guards) || s.guards.length !== 2 || !Array.isArray(s.objects)) invalid()
   if (s.jump < 0 || s.jump > 5.3 || Math.abs(s.velocity) > 1 || Math.abs(s.p.pitch) > 1.32 ||
       (s.mark && (!Number.isFinite(s.mark.until) || !Number.isFinite(s.mark.x) || !Number.isFinite(s.mark.y))) ||
@@ -165,6 +198,8 @@ export const restore = text => {
       ![0, 1].includes(s.item) || !Number.isInteger(s.coins) || s.coins < 0 || s.coins > 4 ||
       ![s.lamp, s.crouch, s.open, s.key, s.bell].every(x => typeof x === 'boolean') ||
       s.objects.length > plan.length * plan[0].length) invalid()
+  const overhead = loftAt(s, s.p.x, s.p.y)
+  if (overhead && floorLayer(overhead, (s.p.z ?? height(s.p.y)) + s.jump) === 2) invalid()
   for (const g of s.guards) {
     if (!Number.isInteger(g.index) || (g.from != null && !valid(g.via)) || ![g.steps, g.wait, g.alert].every(Number.isFinite) || !valid(g) || !Number.isFinite(g.facing) || !Array.isArray(g.route) || !g.route[g.index] ||
         !g.route.every(valid) || (g.target && !valid(g.target))) invalid()
@@ -183,7 +218,10 @@ export const restore = text => {
         !Number.isFinite(travel) || travel < 0 || travel > anchor(s, id).rise + 56 ||
         typeof down !== 'boolean' || s.crouch || s.velocity !== 0) invalid()
     const { x, y } = anchor(s, id)
-    if (distance(s.p, { x, y }) > 1.12) invalid()
+    const { offset = 0, speed = 0 } = s.climb
+    const rope = s.pieces[id].kind === 'rope'
+    if (![offset, speed].every(Number.isFinite) || Math.abs(offset) > 1.35 || Math.abs(speed) > .14 ||
+        (!rope && (offset || speed)) || distance(s.p, { x, y }) > Math.hypot(1.12, offset)) invalid()
   }
   return s
 }

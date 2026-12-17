@@ -1,6 +1,6 @@
 import { workshop } from './workshop.js'
 import { grip } from './traversal.js'
-import { stairs, deck, upper } from './levels.js'
+import { stairs, deck, upper, onLoft } from './levels.js'
 import { snapshot, restore } from './rooms.js'
 import { mixer } from './audio.js'
 import { start, act, step, lightAt, focus, plan, solid } from './world.js'
@@ -72,14 +72,15 @@ const update = () => {
   const o = focus(s)
   const hint = o?.kind === 'L' ? (o.lit ? 'Snuff' : 'Ignite') + '   R · Wick ' + (o.low ? 'low' : 'high') : labels[o?.kind]
   const nearby = grip(s)
-  $('prompt').textContent = s.climb ? 'W / S · Climb   Q · Release   Space · Push off'
+  const controls = s.climb && s.pieces[s.climb.id].kind === 'rope' ? 'W / S · Climb   A / D · Swing   Space · Leap' : 'W / S · Climb   Q · Release   Space · Push off'
+  $('prompt').textContent = s.climb ? controls
     : s.until > s.tick ? s.message : nearby ? 'Q · ' + (nearby.down ? 'Descend ' : 'Grip ') + s.pieces[nearby.id].kind
       : hint ? 'E · ' + hint : ''
   $('task').textContent = s.bell ? 'Return west to the seal' : s.open ? 'Take the bell' :
     s.key ? 'Unlock the northeast vault' : 'Find the key · North gallery'
   const light = lightAt(s, s.p)
   const stance = s.climb ? 'Climbing' : s.crouch ? (s.jump ? 'Crouched · Airborne' : 'Crouched') : s.jump ? 'Airborne' : keys.has('shift') ? 'Running' : 'Standing'
-  $('meter').textContent = stance + (deck(s.p.x, s.p.y) && s.p.z === upper ? ' · Gallery' : '') + '  ◈ ' + (light ? 'Light ' + light + '/15' : 'Dark')
+  $('meter').textContent = stance + (onLoft(s, s.p) ? ' · Loft' : deck(s.p.x, s.p.y) && s.p.z === upper ? ' · Gallery' : '') + '  ◈ ' + (light ? 'Light ' + light + '/15' : 'Dark')
   $('gear').textContent = s.item ? '2  Lantern · ' + (s.lamp ? 'On' : 'Off') : '1  Toss coin × ' + s.coins
   const danger = Math.max(...s.guards.map(g => g.alert))
   $('alert').textContent = danger ? 'SEEN ' + Math.ceil(danger / 9) + '%' : s.guards.some(g => g.target) ? 'SEARCHING' : ''

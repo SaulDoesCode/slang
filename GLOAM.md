@@ -23,6 +23,7 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 | Shift | Hold to accelerate into a louder sprint |
 | Q | Grip or release a marked face. From the top, grip to descend |
 | W / S while gripping | Climb up or down. Release both to hang |
+| A / D on rope | Pump sideways. Press Space to leap with your current swing velocity |
 | Space or J | Jump, mantle a reachable lip or push off mid-climb. Hard landings carry farther |
 | C | Toggle crouch to reduce sight range and footstep noise |
 | E | Interact with an object ahead, including extinguishing or relighting a brazier |
@@ -41,6 +42,12 @@ Ladders are fast and audible. Rope is quieter and sways. Rough walls climb more 
 
 [Course](examples/gloam-course.s) places the four pieces. [Traversal](examples/gloam-traverse.s) evaluates grip travel, elevation, pull-over motion and rope sway. [Motion](examples/gloam-motion.s) controls horizontal speed, sprint acceleration and limited steering in flight. The host checks the facing direction, clearance, footholds and physical contacts.
 
+## The west loft
+
+Climb the west rope and keep going north across the oak floor. From above, look east along the north passage toward the key. You can also walk underneath. The slab blocks sight, limits jump height and muffles sound. A lamp exposes the player on connected floor tiles at its own elevation. Guards can investigate below the loft. Their upstairs patrols still use the original gallery.
+
+To try a swing, grip the rope from the east, climb partway, hold A to swing south, then press Space while moving to leap. A wall or the floor edge on the north side limits the return arc. The [Slang swing rule](examples/gloam-swing.s) integrates lateral motion at 30 Hz with drag and a length-dependent restoring force. The host constrains the arc, checks obstacles and draws the taut section and hanging tail. This is a single-plane pendulum. The rope returns to rest on release.
+
 ## Crossing the gallery
 
 From the entrance, strafe left two tiles until the stair is straight ahead. Walk east up the sixteen treads, turn right and look down through the railing. The watch can cross underneath, then climb after you. The floor blocks sight and muffles noise. Drop from the open south end to bypass the central patrol. Landing makes noise. The gold strip on the map marks the stair and gallery.
@@ -48,6 +55,10 @@ From the entrance, strafe left two tiles until the stair is straight ahead. Walk
 ## Room editing and saves
 
 Press **M** to pause and open **Room workshop**. The workshop edits the existing 19 × 15 archive. Objective positions, the gallery and the outer shell are fixed.
+
+Use **Loft** to drag out an upper room or walkway at 2.4 or 3 m. Connect it to the top of a matching climbable piece. Keep the approach tile free. **Loft light** toggles a lamp, and **Cut loft** removes the upper tile while preserving the floor below. Cyan stripes identify overhead floors and a gold diamond marks a lamp. Select **Test start**, tap a striped tile once to start upstairs or twice to start below, then choose **Playtest**. M restores the draft.
+
+The [Slang loft plan](examples/gloam-lofts.s) supplies variable-size rectangles inside the archive. Each has a tile origin, width, depth, absolute elevation, material and a lamp position relative to the origin. [Layer selection](examples/gloam-layer.s) decides whether the player can step onto a slab, pass beneath it or must stop. One suspended floor fits above each ground tile. The editor checks head clearance and protects climb approaches. It allows disconnected platforms for jump routes.
 
 1. Choose **Ladder**, **Rope**, **Ledge**, **Climb wall** or **Block**. Set height and face. The preview shows the approach side. Place a piece on the map. Its arrow points to the approach tile. Adjacent pieces can form a continuous elevated walk. Blocks have no grip.
 2. Select a finish before placing, or choose **Texture** and paint existing pieces, floors or masonry. **Shuffle finishes** changes all pieces and painted tiles. Floor sounds are set separately. Drag to paint a stroke with texture, block, floor or eraser tools.
@@ -90,7 +101,7 @@ Edit [gloam-forms.s](examples/gloam-forms.s) to reshape the bell, plinth, watchm
 target/release/s3 run examples/gloam-actions.s e D 1 0 0 0 4 0 0 0
 ```
 
-The build compiles thirteen numeric maps through [lane-js](BACKENDS.md#scalar-javascript). To change gameplay, edit the relevant source and rebuild.
+The build compiles fifteen numeric maps through [lane-js](BACKENDS.md#scalar-javascript). To change gameplay, edit the relevant source and rebuild.
 
 | Behavior | Slang sources |
 | --- | --- |
@@ -113,8 +124,14 @@ Run `python3 -B tools/parity/gloam.py` with Rust and llvmlite to link three Slan
 
 Suspicion shares one exposure per batch. These timings exclude building distance fields, browser execution and rendering.
 
+## Geometry costs
+
+Run `node tools/parity/gloam_mesh.mjs` after building. This compares generating the stationary brazier and bell geometry every frame with keeping it in the static mesh. Both paths generate the two animated guards. The harness excludes floor geometry, camera-facing sprites, swinging ropes, driver calls and rasterization.
+
+For the default room, the measured subset drops from 4,328 vertices (155,808 bytes) to 1,328 (47,808 bytes) per steady frame. A local run measured 807 and 238 microseconds respectively, using the median of seven batches after warmup. Circle coordinates and normals are also reused. Room edits, flame changes, bell pickup, entering or leaving a rope and opening the door refresh the static mesh. These numbers measure CPU geometry generation and vertex data volume. Whole-game frame rate requires a separate measurement.
+
 ## Next builds
 
-1. Author stacked spaces and their connections in Slang. Derive traversal, collisions and light layers from the same room descriptions.
+1. Extend upper-floor navigation to guards through multiple stair connections and support resizing the archive boundary.
 2. Move movement resolution and guard memory into Slang and compare complete patrol traces against Rust.
 3. Measure frame times and shadow grid uploads on physical GPUs.

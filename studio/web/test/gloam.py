@@ -36,18 +36,30 @@ with sync_playwright() as pw:
         page.mouse.click(rect["x"] + rect["width"] * (30 + x * 30) / 600,
                          rect["y"] + rect["height"] * (29 + y * 30) / 534)
 
+    page.click('[data-tool="loft"]')
+    tile(4, 2)
+    assert 'Edited' in page.text_content('#note')
+    page.click('[data-tool="lamp"]')
+    tile(4, 2)
+    page.click("#save")
+    extra = page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.2')).state.lofts[42]")
+    assert extra["lamp"] and extra["level"] == 240
+    page.click('[data-tool="cut"]')
+    tile(4, 2)
     page.click('[data-tool="rope"]')
     page.select_option("#face", "2")
     page.select_option("#rise", "180")
     page.click('[data-skin="jade"]')
     tile(4, 1)
+    assert "Blocked" in page.text_content("#note")
+    tile(5, 1)
     assert "Edited" in page.text_content("#note")
     page.click("#shuffle")
     page.click("#undo")
     page.click("#redo")
     page.click("#undo")
     page.click('[data-tool="pin"]')
-    tile(3, 1)
+    tile(4, 1)
     page.click("#test")
     page.wait_for_function("document.querySelector('#prompt').textContent.includes('Grip rope')")
     page.keyboard.press("q")
@@ -58,7 +70,7 @@ with sync_playwright() as pw:
     assert "draft" in page.text_content("#note")
     page.click("#save")
     draft = page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.2')).state")
-    assert draft["pieces"]["23"] == {"kind": "rope", "rise": 180, "face": 2, "skin": "jade"}
+    assert draft["pieces"]["24"] == {"kind": "rope", "rise": 180, "face": 2, "skin": "jade"}
     assert draft["tick"] == 0 and draft["climb"] is None
     page.click("#undo")
     page.click("#back")

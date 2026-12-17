@@ -94,7 +94,7 @@ export const renderer = canvas => {
     const flicker = 1 + .035 * Math.sin(time * .013) + .022 * Math.sin(time * .021)
     const eye = (s.crouch ? .74 : 1.36) + .018 * Math.sin(s.steps * Math.PI * 2)
     const field = project(s)
-    render(s, time, field, dirty || shaded || field !== lights, eye, flicker)
+    render(s, time, field, dirty || shaded || field !== lights, eye, flicker, key)
     shaded = field !== lights
     ctx.clearRect(0, 0, W, H)
     const p = s.p
@@ -110,7 +110,7 @@ export const renderer = canvas => {
       const top = altitude(o) + (o.low ? .83 : .92)
       const forward = dx * u + dy * v
       const d = forward * cp + (top - z) * sp
-      if (d < .25 || d > 9 || !clear(s, p, o) || intersects(p, o, z, top)) continue
+      if (d < .25 || d > 9 || !clear(s, p, o) || intersects(p, o, z, top, s)) continue
       const x = W / 2 + (dy * u - dx * v) * 246 / d
       const y = H / 2 - ((top - z) * cp - forward * sp) * 246 / d
       const r = (o.low ? 97 : 226) * flicker / d

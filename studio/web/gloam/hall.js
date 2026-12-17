@@ -1,7 +1,8 @@
+import { anchor } from './traversal.js'
 import { faces, skins, texture, index } from './pieces.js'
 import { software } from './software.js'
-import { box, moduleMesh, balcony, brazier, choirBell, watchman } from './models.js'
-import { altitude } from './levels.js'
+import { box, moduleMesh, swungRope, balcony, brazier, choirBell, watchman } from './models.js'
+import { altitude, loftLight } from './levels.js'
 import { glRenderer } from './webgl.js'
 import shader from './hall.wgsl'
 import { height, masonry, tile, plan } from './world.js'
@@ -90,9 +91,28 @@ export const room = (s, quad) => {
     }
   }
   balcony(quad)
+  for (const [id, loft] of Object.entries(s.lofts)) {
+    const x = id % 19
+    const y = Math.floor(id / 19)
+    const z = loft.level / 100
+    const glow = loftLight(s, x, y) * .035
+    box(quad, 'wood', x, y, z - .16, 1, 1, .14, .065)
+    box(quad, loft.skin, x, y, z - .02, 1, 1, .02, glow)
+    for (const [dx, dy] of faces) {
+      if (s.lofts[index(x + dx, y + dy)]?.level === loft.level) continue
+      box(quad, 'brass', x + (dx === 1 ? .97 : 0), y + (dy === 1 ? .97 : 0),
+        z, dx ? .03 : 1, dy ? .03 : 1, .012, .26 + glow)
+    }
+    if (loft.lamp) {
+      box(quad, 'iron', x + .485, y + .485, 4.97, .03, .03, .33)
+      box(quad, 'brass', x + .32, y + .32, 4.93, .36, .36, .05, .42)
+      box(quad, 'ember', x + .38, y + .38, 4.74, .24, .24, .2, 1.3)
+      box(quad, 'brass', x + .35, y + .35, 4.7, .3, .3, .04, .55)
+    }
+  }
   for (const [id, part] of Object.entries(s.pieces)) {
     const y = Math.floor(id / 19)
-    moduleMesh(quad, part, id % 19, y, height(y), ...faces[part.face])
+    moduleMesh(quad, part, id % 19, y, height(y), ...faces[part.face], +id !== s.climb?.id)
   }
   for (const [key, kind] of Object.entries(s.walls)) {
     if (kind !== 'shelf') continue
@@ -192,7 +212,7 @@ export const hall = async (canvas, art, lost, cpu = false) => {
   canvas.dataset.backend = gpu ? 'WebGPU' : gl ? 'WebGL2' : 'CPU'
   let offset = 0
   let fixed = 0
-  let previous, version, door
+  let previous, version, door, rope, bell, lamps
   const quad = (name, a, b, c, d, n, glow = 0) => {
     const [l, t, r, bottom] = regions[name]
     const vertex = (p, u, v) => {
@@ -208,11 +228,21 @@ export const hall = async (canvas, art, lost, cpu = false) => {
     vertex(c, r, bottom)
     vertex(d, l, bottom)
   }
-  return (s, time, lights, dirty, eye, flicker) => {
-    const upload = previous !== s || s.revision !== version || s.open !== door
+  return (s, time, lights, dirty, eye, flicker, lampKey) => {
+    const active = s.climb && s.pieces[s.climb.id].kind === 'rope' ? s.climb.id : null
+    const upload = previous !== s || s.revision !== version || s.open !== door ||
+      active !== rope || s.bell !== bell || lampKey !== lamps
     if (upload) {
       offset = 0
       room(s, quad)
+      // Only billboards, moving ropes and articulated guards change every frame.
+      for (const o of s.objects) {
+        if (o.kind === 'L') brazier(quad, o, altitude(o))
+        if (o.kind === 'B' && !o.taken) choirBell(quad, o, altitude(o))
+      }
+      rope = active
+      lamps = lampKey
+      bell = s.bell
       fixed = offset
 
       previous = s
@@ -226,6 +256,7 @@ export const hall = async (canvas, art, lost, cpu = false) => {
     const params = new Float32Array([x, y, eye + altitude(s.p) + s.jump, s.lamp ? 3 : 0,
       u, v, Math.cos(pitch), Math.sin(pitch), flicker, 0, 0, 0])
     offset = fixed
+    if (active !== null) swungRope(quad, anchor(s, active), s.climb)
     const actor = o => {
       if (o.taken || o.kind === 'D' || o.kind === 'X') return
       const h = o.kind ? 1.24 : 1.63
@@ -238,9 +269,7 @@ export const hall = async (canvas, art, lost, cpu = false) => {
         quad(name, [l, a, z + size], [r, b, z + size], [r, b, z], [l, a, z], [-u, -v, 0], glow)
       }
       if (!o.kind) watchman(quad, o, base)
-      else if (o.kind === 'L') brazier(quad, o, base)
-      else if (o.kind === 'B') choirBell(quad, o, base)
-      else face(o.kind, base, h * .6, h, .54)
+      else if (o.kind !== 'L' && o.kind !== 'B') face(o.kind, base, h * .6, h, .54)
       if (o.lit) {
         const size = h * (o.low ? .2 : .4)
         face('fire' + ((Math.floor(time / 85) + Math.floor(o.x + o.y)) % 16),

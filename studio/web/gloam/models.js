@@ -40,14 +40,23 @@ export const balcony = quad => {
   }
 }
 
+const circles = new Map()
+const circle = count => {
+  if (!circles.has(count)) {
+    const unit = 2 * Math.PI / count
+    circles.set(count, Array.from({ length: count }, (_, i) => {
+      const a = i * unit
+      const b = (i + 1) * unit
+      return [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b),
+        Math.cos((a + b) / 2), Math.sin((a + b) / 2)]
+    }))
+  }
+  return circles.get(count)
+}
 const ring = (quad, tex, x, y, z, lo, hi, h, glow = 0, count = 10, dx = 0, dy = 0) => {
-  for (let i = 0; i < count; i++) {
-    const a = i * 2 * Math.PI / count
-    const b = (i + 1) * 2 * Math.PI / count
-    const point = (t, r, dz) => [x + r * Math.cos(t) + (dz ? dx : 0), y + r * Math.sin(t) + (dz ? dy : 0), z + dz]
-    const nx = Math.cos((a + b) / 2)
-    const ny = Math.sin((a + b) / 2)
-    quad(tex, point(a, hi, h), point(b, hi, h), point(b, lo, 0), point(a, lo, 0),
+  for (const [a, b, c, d, nx, ny] of circle(count)) {
+    quad(tex, [x + a * hi + dx, y + b * hi + dy, z + h], [x + c * hi + dx, y + d * hi + dy, z + h],
+      [x + c * lo, y + d * lo, z], [x + a * lo, y + b * lo, z],
       [nx, ny, (lo - hi - dx * nx - dy * ny) / h], glow)
   }
 }
@@ -98,7 +107,7 @@ export const watchman = (quad, g, z) => {
 }
 
 // All four rotations share local coordinates along and away from the climbing face.
-export const moduleMesh = (quad, part, x, y, z, u, v) => {
+export const moduleMesh = (quad, part, x, y, z, u, v, hanging = true) => {
   const h = part.rise / 100
   const beam = (tex, side, out, bottom, w, d, length, glow = .15) => {
     const a = u ? d : w
@@ -120,6 +129,7 @@ export const moduleMesh = (quad, part, x, y, z, u, v) => {
     for (let r = .15; r < h; r += .3) beam('iron', 0, .59, r, .55, .068, .056, .32)
   } else if (part.kind === 'rope') {
     beam('wood', 0, .6, h - .1, .18, .28, .1)
+    if (!hanging) return
     beam('ivory', 0, .68, .08, .046, .046, h - .08, .32)
     for (let r = .1; r < h - .1; r += .35) beam('oak', 0, .68, r, .088, .088, .075, .44)
   } else if (part.kind === 'wall') {
@@ -127,4 +137,25 @@ export const moduleMesh = (quad, part, x, y, z, u, v) => {
       beam('ivory', i % 2 ? .17 : -.17, .53, i * .32 + .12, .25, .09, .07, .14)
     }
   } else beam('wood', 0, .536, h - .16, .94, .092, .09)
+}
+
+// The rope above the hands inclines with the swing. The tail hangs freely.
+export const swungRope = (quad, grip, c) => {
+  const { x, y, u, v, base, rise } = grip
+  const a = x + .68 * u
+  const b = y + .68 * v
+  const d = c.offset || 0
+  const length = Math.max(0, (rise - c.travel) / 100)
+  const drop = Math.sqrt(Math.max(0, length * length - d * d))
+  const z = base + rise / 100
+  const tail = Math.min(c.travel, rise) / 100
+  const endX = a - d * v
+  const endY = b + d * u
+  if (drop > .001) ring(quad, 'ivory', endX, endY, z - drop, .027, .027, drop, .32, 6, d * v, -d * u)
+  if (tail > .08) ring(quad, 'ivory', endX, endY, z - drop - tail + .08, .027, .027, tail - .08, .32, 6)
+  for (let t = .1; t < rise / 100 - .1; t += .35) {
+    const f = t <= tail ? 1 : (rise / 100 - t) / length
+    const h = z - drop * f - Math.max(0, tail - t)
+    box(quad, 'oak', a - d * f * v - .044, b + d * f * u - .044, h, .088, .088, .075, .44)
+  }
 }

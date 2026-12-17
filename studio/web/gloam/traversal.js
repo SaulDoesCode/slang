@@ -1,12 +1,15 @@
+import { s3Lane as swing } from '../../../target/gloam/swing.mjs'
 import { s3Lane as climb } from '../../../target/gloam/traverse.mjs'
 import { s3Lane as motion } from '../../../target/gloam/motion.mjs'
 import { faces, kinds, pieceAt } from './pieces.js'
-import { altitude, deck, height, surface, upper } from './levels.js'
+import { altitude, deck, height, surface, upper, loftAt, floorLayer, stairs } from './levels.js'
 
 export const top = (part, y) => height(y) + part.rise / 100
 export const support = (s, x, y, feet) => {
   const part = pieceAt(s, x, y)
-  return part ? top(part, y) : surface(x, y, feet)
+  if (part) return top(part, y)
+  const loft = loftAt(s, x, y)
+  return loft && floorLayer(loft, feet) === 1 ? loft.level / 100 : surface(x, y, feet)
 }
 export const anchor = (s, id) => {
   const part = s.pieces[id]
@@ -24,7 +27,8 @@ export const grip = s => {
   const p = s.p
   let best = .75
   let hit = null
-  for (const [key, part] of Object.entries(s.pieces)) {
+  for (const key in s.pieces) {
+    const part = s.pieces[key]
     if (part.kind === 'block') continue
     const id = +key
     const { x, y, a, b, u, v, rise, base } = anchor(s, id)
@@ -43,10 +47,15 @@ export const grip = s => {
 export const grab = (s, jump) => {
   if (s.climb) {
     const { u, v, rise } = anchor(s, s.climb.id)
+    const speed = s.climb.speed || 0
+    if (speed) {
+      s.vx = -v * speed
+      s.vy = u * speed
+    }
     if (jump && s.climb.travel < rise) {
       s.velocity = .106
-      s.vx = .115 * u
-      s.vy = .115 * v
+      s.vx += .115 * u
+      s.vy += .115 * v
     }
     s.climb = null
     return true
@@ -58,18 +67,40 @@ export const grab = (s, jump) => {
   place(s, 0)
   return true
 }
-const place = (s, dir) => {
+const place = (s, dir, side = 0, solid) => {
   const c = s.climb
   const { x, y, u, v, base, rise, kind } = anchor(s, c.id)
   c.travel = climb(c.travel, kind, rise, dir, 0)
   const pose = channel => climb(c.travel, kind, rise, 0, channel)
   const out = 1.1 - pose(2)
-  const sway = pose(3)
+  let sway = pose(3)
+  let lift = 0
+  if (kind === 3 && solid) {
+    // The last part of a climb pulls the player over the edge. Shorten the arc
+    // as the hands approach the attachment point and stop at obstructions.
+    const length = Math.max(0, (rise - c.travel) / 100)
+    const limit = Math.min(1.35, length * .72)
+    let speed = swing(c.speed || 0, c.offset || 0, Math.max(.25, length), -side)
+    const desired = (c.offset || 0) + speed
+    let offset = Math.max(-limit, Math.min(limit, desired))
+    if (offset !== desired) speed *= -.22
+    const edge = offset + Math.sign(offset) * .18
+    const a = x + u * out - v * edge
+    const b = y + v * out + u * edge
+    if (solid(s, a, b) || stairs(a, b) || deck(a, b) || loftAt(s, a, b) || height(b) !== base) {
+      offset = Math.sign(offset) * Math.min(limit, Math.abs(c.offset || 0))
+      speed = 0
+    }
+    c.offset = offset
+    c.speed = limit ? speed : 0
+    sway = offset
+    lift = length - Math.sqrt(Math.max(0, length * length - offset * offset))
+  }
   const p = s.p
   p.x = x + u * out - v * sway
   p.y = y + v * out + u * sway
   p.z = support(s, p.x, p.y, base)
-  s.jump = Math.max(0, base + pose(1) - p.z)
+  s.jump = Math.max(0, base + pose(1) + lift - p.z)
   if (s.jump < 1e-8) s.jump = 0
   if ((dir > 0 && c.travel === rise + 56) || (dir < 0 && !c.travel)) s.climb = null
 }
@@ -78,7 +109,7 @@ export const movePlayer = (s, input, solid, jump, land, scrape) => {
   if (s.climb) {
     const before = s.climb.travel
     const kind = s.pieces[s.climb.id].kind
-    place(s, input.forward)
+    place(s, input.forward, input.side, solid)
     if (!s.climb || Math.floor(before / 48) !== Math.floor(s.climb.travel / 48)) scrape(kind)
     return
   }
@@ -93,6 +124,13 @@ export const movePlayer = (s, input, solid, jump, land, scrape) => {
   // A player dropping past a lip may already overlap the piece's margin.
   // Allow separation or sliding along it, never movement back into it.
   const corner = (x, y, cx, cy) => {
+    const loft = loftAt(s, x, y)
+    if (loft && floorLayer(loft, feet) === 2) {
+      // A slow drop may leave the trailing corner against the lip.
+      const a = Math.floor(x) + .5
+      const b = Math.floor(y) + .5
+      return Math.max(Math.abs(cx - a), Math.abs(cy - b)) >= Math.max(Math.abs(p.x - a), Math.abs(p.y - b))
+    }
     const part = pieceAt(s, x, y)
     if (!part) return !solid(s, x, y)
     if (top(part, y) <= feet + .19) return true
@@ -101,7 +139,12 @@ export const movePlayer = (s, input, solid, jump, land, scrape) => {
     const gap = (xx, yy) => Math.max(Math.abs(xx - a), Math.abs(yy - b))
     return gap(cx, cy) >= gap(p.x, p.y)
   }
-  const free = (x, y) => support(s, x, y, feet) <= feet + .19 &&
+  const clearBody = (x, y) => {
+    const loft = loftAt(s, x, y)
+    if (loft && floorLayer(loft, feet) === 2) return false
+    return support(s, x, y, feet) <= feet + .19
+  }
+  const free = (x, y) => clearBody(x, y) &&
     !(deck(x, y) && feet > upper - 1.7 && feet < upper - .18) &&
     !(y >= 6 && y < 10 && deck(p.x, p.y) && (x < 7.1 || x > 8.9) &&
       altitude(p) === upper && feet < upper + .68) &&
@@ -115,7 +158,9 @@ export const movePlayer = (s, input, solid, jump, land, scrape) => {
   if (!s.jump && !s.velocity && feet - floor > .2) s.velocity = -.012
   p.z = floor
   if (s.velocity || s.jump) {
-    const ceiling = deck(p.x, p.y) && floor < upper ? upper - .16 : 5.3
+    const loft = loftAt(s, p.x, p.y)
+    const over = loft ? loft.level / 100 : deck(p.x, p.y) ? upper : 0
+    const ceiling = floor < over ? over - .16 : 5.3
     s.jump = jump(feet * 100, s.velocity, floor, ceiling)
     s.velocity -= .012
     if (!s.jump) {

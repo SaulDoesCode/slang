@@ -8,10 +8,13 @@ import { solid } from './world.js'
 const $ = id => document.getElementById(id)
 const icons = { ladder: '≡', rope: '⋮', ledge: '▔', wall: '⁙', block: '■' }
 const titles = { ladder: 'Ladder', rope: 'Rope', ledge: 'Ledge', wall: 'Climb wall',
-  block: 'Block', fire: 'Brazier', paint: 'Texture', erase: 'Erase', pin: 'Test start' }
+  block: 'Block', fire: 'Brazier', paint: 'Texture', erase: 'Erase', pin: 'Test start', loft: 'Loft', lamp: 'Loft light', cut: 'Cut loft' }
 const hints = {
+  loft: 'Drag a floor at 2.4 or 3 m. Join a matching platform. Leave the grip side open. The striped cells have space underneath.',
+  lamp: 'Tap an upper floor to toggle a hanging light. It reveals you across connected tiles at the same height.',
+  cut: 'Drag to remove upper floors and lights. Ground tiles stay intact.',
   paint: 'Drag across floors, masonry or pieces. A finish changes appearance. Choose a floor tool for footstep sounds.',
-  pin: 'Pick an empty floor tile. Playtest starts here. Press M to return to your draft.',
+  pin: 'Tap a striped tile to start upstairs. Tap again to start underneath. M returns to the draft.',
   erase: 'Remove a piece, pillar, finish or brazier. Undo restores the stroke.',
   fire: 'Tap repeatedly for high flame, low flame, extinguished or removed.',
   block: 'Stack adjacent blocks at different heights. Jump up a low step or reach a higher block from a ladder.',
@@ -23,7 +26,7 @@ const preview = (tool, skin, tiles) => {
   const ctx = $('preview').getContext('2d')
   ctx.clearRect(0, 0, 288, 280)
   const part = { kind: kinds.includes(tool) ? tool : 'block', rise: +$('rise').value, skin }
-  if (!kinds.includes(tool)) part.rise = 60
+  if (!kinds.includes(tool)) part.rise = ['loft', 'lamp', 'cut'].includes(tool) ? 16 : 60
   const scale = Math.min(144, 240 / (part.rise / 100 + .65))
   const project = ([x, y, z]) => [144 + ((y - .5) * .86 - (x - .5) * .5) * scale,
     140 + ((x - .5) * .33 + (y - .5) * .19 + part.rise / 200 - z) * scale]
@@ -62,6 +65,8 @@ export const workshop = (state, replace, redraw, note, play) => {
   }
   const choose = tool => {
     brush.value = tool
+    for (const opt of $('rise').options) opt.disabled = tool === 'loft' && +opt.value < 240
+    if (tool === 'loft' && +$('rise').value < 240) $('rise').value = '240'
     preview(tool, skin, tiles)
     for (const b of $('palette').children) b.classList.toggle('active', b.dataset.tool === tool)
     $('help').textContent = hints[tool] || (kinds.includes(tool)
@@ -92,7 +97,7 @@ export const workshop = (state, replace, redraw, note, play) => {
     b.append(tiles[name])
     b.onclick = () => {
       finish(name)
-      if (!kinds.includes(brush.value)) choose('paint')
+      if (!kinds.includes(brush.value) && brush.value !== 'loft') choose('paint')
     }
     $('swatches').append(b)
   }
@@ -119,7 +124,7 @@ export const workshop = (state, replace, redraw, note, play) => {
   $('shuffle').onclick = () => {
     const s = state()
     if (s.end) return
-    const parts = Object.values(s.pieces)
+    const parts = [...Object.values(s.pieces), ...Object.values(s.lofts)]
     const keys = Object.keys(s.paint)
     const pick = old => skins[(skins.indexOf(old) + 1 + Math.floor(Math.random() * (skins.length - 1))) % skins.length]
     if (parts.length + keys.length) {
@@ -144,8 +149,9 @@ export const workshop = (state, replace, redraw, note, play) => {
     const tool = brush.value
     if (tool === 'pin') {
       if (solid(s, x, y) || stairs(x, y) || deck(x, y)) return note('Choose open ground')
-      pin = { x: x + .5, y: y + .5, z: height(y) }
-      note('Test start set · M ends the test')
+      const upstairs = s.lofts[i] && !(pin && index(pin.x, pin.y) === i && pin.z > height(y))
+      pin = { x: x + .5, y: y + .5, z: upstairs ? s.lofts[i].level / 100 : height(y) }
+      note((upstairs ? 'Loft' : 'Ground') + ' start · M ends the test')
     } else {
       const options = { skin, rise: +$('rise').value, face: +$('face').value }
       if (!edit(s, x, y, tool, options)) {
@@ -164,7 +170,7 @@ export const workshop = (state, replace, redraw, note, play) => {
     paint(e)
   }
   map.onpointermove = e => {
-    if (stroke && map.hasPointerCapture(e.pointerId) && ['paint', 'erase', 's', 'm', 'c', 'block'].includes(brush.value)) paint(e)
+    if (stroke && map.hasPointerCapture(e.pointerId) && ['paint', 'erase', 's', 'm', 'c', 'block', 'loft', 'cut'].includes(brush.value)) paint(e)
   }
   map.onlostpointercapture = () => { stroke = null }
   map.onclick = () => { if (!brush.value) $('chart').click() }
@@ -173,7 +179,9 @@ export const workshop = (state, replace, redraw, note, play) => {
     draft = snapshot(state())
     const test = restore(draft)
     if (pin && !solid(test, pin.x, pin.y)) {
-      Object.assign(test.p, pin, { pitch: 0 })
+      const loft = test.lofts[index(pin.x, pin.y)]
+      const upper = loft && pin.z > height(pin.y)
+      Object.assign(test.p, pin, { z: upper ? loft.level / 100 : height(pin.y), pitch: upper ? -.25 : 0 })
       for (const key of Object.keys(test.pieces)) {
         const { a, b, u, v, kind } = anchor(test, +key)
         if (kind !== 4 && a === pin.x && b === pin.y) {
@@ -208,7 +216,23 @@ export const workshop = (state, replace, redraw, note, play) => {
       const name = part?.skin || s.paint[i]
       const a = 15 + x * 30
       const b = 14 + y * 30
-      if (name) c.drawImage(tiles[name], a, b, 29, 29)
+      const loft = s.lofts[i]
+      if (loft) {
+        c.save()
+        c.drawImage(tiles[loft.skin], a, b, 29, 29)
+        c.fillStyle = '#0e183890'
+        c.fillRect(a, b, 29, 29)
+        c.fillStyle = '#8de1ef'
+        for (let t = 0; t < 27; t += 6) c.fillRect(a + t, b, 4, 3)
+        c.font = '12px monospace'
+        c.fillText((loft.level / 100).toFixed(1), a + 14, b + 24)
+        if (loft.lamp) {
+          c.fillStyle = '#ffd980'
+          c.fillText('◆', a + 14, b + 13)
+        }
+        c.restore()
+      }
+      if (!loft && name) c.drawImage(tiles[name], a, b, 29, 29)
       if (part) {
         c.save()
         c.fillStyle = '#090c16a8'

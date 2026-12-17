@@ -166,6 +166,7 @@ advance(30)
 assert.equal(s.jump, 0)
 assert.equal(s.p.z, .18)
 s = start()
+assert.ok(edit(s, 1, 2, 'cut'))
 assert.ok(edit(s, 1, 2, 'shelf'))
 assert.ok(!edit(s, 4, 5, 'pillar'))
 assert.ok(!edit(s, 8, 7, 'pillar'))
@@ -194,6 +195,7 @@ console.log('Upper watch route, descent, sight, patrol edits and room restore pa
 // Exercise the generated scalar ABI, including capture order and fractional outputs.
 let samples = 0
 for (const [name, cases] of Object.entries({
+  layer: [[240, 162], [300, 162]], swing: [[.4, 1.6, -1], [-.6, 1.2, 1]],
   motion: [[.7, 1, 0], [-.4, 2, 1]],
   traverse: [0, 1, 2, 3].flatMap(kind => [0, 1, 2, 3].map(channel => [kind, 240, 1, channel])),
   watch: [[.16, .24, 1, 0, 2], [.17, 0, 0, 1, 0], [.12, .25, 1, 1, 3], [0, 0, 1, 0, 1]],
@@ -312,6 +314,7 @@ advance(30)
 advance(10, 1)
 assert.ok(s.p.x > 2.35 && s.p.z === 0 && !s.jump)
 s = start()
+assert.ok(edit(s, 1, 1, 'cut'))
 assert.ok(edit(s, 1, 1, 'block', { rise: 60, face: 2 }))
 Object.assign(s.p, { x: 1.5, y: 1.5, z: .6 })
 Object.assign(s.guards[0], { x: 2.5, y: 1.5 })
@@ -319,5 +322,75 @@ emit(s, sound, s.p, 'metal', 8, 1)
 assert.ok(s.guards[0].target && !solid(s, s.guards[0].target.x, s.guards[0].target.y))
 assert.deepEqual(restore(snapshot(s)), s)
 const legacy = JSON.parse(snapshot(start()))
-for (const field of ['paint', 'pieces', 'climb', 'vx', 'vy']) delete legacy.state[field]
+for (const field of ['lofts', 'paint', 'pieces', 'climb', 'vx', 'vy']) delete legacy.state[field]
 assert.deepEqual(restore(JSON.stringify(legacy)).pieces, {})
+
+// Follow the west rope above a patrol, then walk under the same floor.
+s = start()
+for (const g of s.guards) {
+  const post = { x: 16.5, y: 1.5 }
+  Object.assign(g, post, { route: [post, post] })
+}
+Object.assign(s.p, { x: 2.5, y: 3.5, facing: Math.PI })
+press('q')
+advance(72, 1)
+assert.equal(s.p.z, 2.4)
+s.p.facing = -Math.PI / 2
+advance(22, 1)
+assert.equal(s.p.z, 2.4)
+assert.deepEqual(restore(snapshot(s)), s)
+assert.ok(!edit(s, 1, 1, 'cut'))
+const above = { x: 2.5, y: 1.5, z: 2.4 }
+const below = { ...above, z: 0, facing: 0 }
+assert.equal(lightAt(s, above), 15)
+assert.ok(lightAt(s, below) < 15)
+assert.ok(acoustic(s, above, below).transmission <= .36)
+assert.ok(edit(s, 2, 1, 'lamp'))
+assert.ok(lightAt(s, above) < 15)
+Object.assign(s.p, below)
+press('j')
+advance(10)
+assert.ok(s.jump > .5 && s.jump <= .621)
+advance(25)
+assert.equal(s.p.z, 0)
+assert.ok(edit(s, 4, 1, 'loft', { rise: 300, skin: 'ash' }))
+assert.ok(edit(s, 4, 1, 'lamp'))
+assert.ok(!edit(s, 4, 1, 'pillar'))
+assert.ok(!edit(s, 2, 3, 'loft'))
+assert.ok(!edit(s, 6, 13, 'loft', { rise: 240 }))
+assert.deepEqual(restore(snapshot(s)), s)
+const badFloor = JSON.parse(snapshot(s))
+badFloor.state.lofts[23].level = 150
+assert.throws(() => restore(JSON.stringify(badFloor)))
+assert.ok(edit(s, 4, 1, 'cut'))
+
+s = start()
+Object.assign(s.p, { x: 2.5, y: 3.5, facing: Math.PI })
+press('q')
+advance(10, 1)
+advance(12, 0, -1)
+assert.ok(s.climb.offset > .2 && s.climb.speed > .03)
+const arc = snapshot(s)
+advance(6, 0, -1)
+const later = snapshot(s)
+s = restore(arc)
+advance(6, 0, -1)
+assert.equal(snapshot(s), later)
+press('j')
+assert.ok(s.vy > .03 && s.vx > .1)
+advance(2)
+assert.ok(s.jump > 0)
+console.log('Loft crossing, head clearance, lamp layers, swing replay and release passed')
+
+// The same horizontal coordinates must not grant sight through the floor.
+s = start()
+Object.assign(s.p, { x: 2.5, y: 1.5, z: 2.4 })
+s.lamp = true
+Object.assign(s.guards[0], { x: 1.5, y: 1.5, z: 0, facing: 0 })
+advance(1)
+assert.equal(s.guards[0].alert, 0)
+const overheadSave = snapshot(s)
+s = restore(overheadSave)
+Object.assign(s.p, { z: 0 })
+advance(1)
+assert.ok(s.guards[0].alert > 0)

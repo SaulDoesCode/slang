@@ -1,6 +1,6 @@
 import { pieceAt, index, faces } from './pieces.js'
 import { anchor, grab, movePlayer, top } from './traversal.js'
-import { height, altitude, deck, stairs, surface, upper, intersects, waypoint } from './levels.js'
+import { height, altitude, onLoft, loftLight, stairs, surface, upper, intersects, waypoint } from './levels.js'
 export { height }
 import archive from '../../../target/gloam/archive.mjs'
 import { s3Lane as suspicion } from '../../../target/gloam/alert.mjs'
@@ -27,7 +27,7 @@ export const start = () => {
     if ('KBLDX'.includes(kind)) objects.push({ ...point(x, y), kind, low: false, lit: kind === 'L' })
   }))
   return {
-    pieces: structuredClone(archive.course), paint: {}, climb: null, vx: 0, vy: 0,
+    lofts: structuredClone(archive.lofts), pieces: structuredClone(archive.course), paint: {}, climb: null, vx: 0, vy: 0,
     jump: 0, velocity: 0, revision: 0, walls: {},
     floor: plan.map((row, y) => [...row].map((_, x) => y === 7 ? 'c' : y <= 4 && x >= 13 ? 'm' : 's')),
     p: { ...point(2, 7), facing: 0, pitch: 0.09, z: 0 }, objects,
@@ -67,11 +67,11 @@ export const shade = (patch, x, y) => {
 }
 export const lightAt = (s, p) => {
   if (s.lamp) return 15
-  let light = 0
+  let light = onLoft(s, p) ? loftLight(s, p.x, p.y) : 0
   for (const o of s.objects) {
     if (!o.lit) continue
     let level = exposure(100 * Math.hypot(p.x - o.x, p.y - o.y, altitude(p) - altitude(o)), +o.low)
-    if (level <= light || !clear(s, p, o) || intersects(p, o, altitude(p) + .75, altitude(o) + .85)) continue
+    if (level <= light || !clear(s, p, o) || intersects(p, o, altitude(p) + .75, altitude(o) + .85, s)) continue
     if (!altitude(p) && !s.jump) {
       for (const g of s.guards) {
         if (distance(g, p) > 1.65) continue
@@ -125,7 +125,7 @@ export const acoustic = (s, pos, listener) => {
       }
     }
   }
-  if (intersects(listener, pos, altitude(listener) + 1, altitude(pos) + .2)) transmission *= .36
+  if (intersects(listener, pos, altitude(listener) + 1, altitude(pos) + .2, s)) transmission *= .36
   const side = dy * Math.cos(listener.facing) - dx * Math.sin(listener.facing)
   return {
     d, transmission, pan: Math.min(1, Math.max(-1, side / Math.max(.5, d))),
@@ -283,7 +283,7 @@ export const step = (s, input, senses, sound) => {
     const view = sight(d * 100, facing * 100, senses[offset])
     const eye = altitude(g) + 1.43
     const head = altitude(p) + s.jump + (s.crouch ? .78 : 1.48)
-    const sees = view > 0 && clear(s, g, p, eye, head) && !intersects(g, p, eye, head)
+    const sees = view > 0 && clear(s, g, p, eye, head) && !intersects(g, p, eye, head, s)
     if (sees) {
       if (g.alert === 0) emit(s, sound, g, 'alert', 0, .95)
       g.alert = suspicion(g.alert, senses[offset + 1], Number(view === 2))

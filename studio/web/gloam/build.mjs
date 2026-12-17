@@ -1,4 +1,4 @@
-import { validPiece, index } from './pieces.js'
+import { validPiece, index, skins } from './pieces.js'
 import { execFileSync } from 'node:child_process'
 import { bank } from '../court/bank.mjs'
 import { build } from 'esbuild'
@@ -54,7 +54,7 @@ for (const line of profiles.trim().split(/\r?\n/)) {
 if (Object.values(forms).some(parts => !parts.length)) throw new Error('Missing model')
 const actions = readFileSync(path('examples/gloam-actions.s'), 'utf8')
 writeFileSync(path('target/gloam/actions.mjs'), 'export default ' + JSON.stringify(actions))
-for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow', 'motion', 'traverse']) {
+for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow', 'motion', 'traverse', 'layer', 'swing']) {
   execFileSync(compiler, ['lane-js', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.mjs')])
 }
@@ -67,7 +67,27 @@ for (const line of pieces.trim().split(/\r?\n/).filter(Boolean)) {
   if (!validPiece(part) || course[i] || plan[y]?.[x] !== '.') throw new Error('Invalid course ' + line)
   course[i] = part
 }
-writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery, forms, course }))
+const lofts = {}
+const rectangles = execFileSync(compiler, ['run', path('examples/gloam-lofts.s')], { encoding: 'utf8' })
+for (const line of rectangles.trim().split(/\r?\n/).filter(Boolean)) {
+  const [x, y, w, h, level, , lampX, lampY] = line.trim().split(/\s+/).map(Number)
+  const skin = line.trim().split(/\s+/)[5]
+  if (![x, y, w, h, level, lampX, lampY].every(Number.isInteger) || w < 1 || h < 1 ||
+      ![240, 300].includes(level) || !skins.includes(skin) ||
+      !((lampX === -1 && lampY === -1) || (lampX >= 0 && lampX < w && lampY >= 0 && lampY < h))) {
+    throw new Error('Invalid loft ' + line)
+  }
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const k = index(x + i, y + j)
+      if (lofts[k] || course[k] || !['.', 'L'].includes(plan[y + j]?.[x + i]) ||
+          gallery.some(g => x + i < g.x + g.w && x + i + 1 > g.x && y + j < g.y + g.d && y + j + 1 > g.y) ||
+          level - Math.min(4, Math.max(0, y + j - 9)) * 18 < 180) throw new Error('Blocked loft ' + line)
+      lofts[k] = { level, skin, lamp: i === lampX && j === lampY }
+    }
+  }
+}
+writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery, forms, course, lofts }))
 for (const name of ['fire']) {
   execFileSync(compiler, ['wgsl', '--fragment', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.wgsl'), '--cpu', path('target/gloam/' + name + '.mjs')])
