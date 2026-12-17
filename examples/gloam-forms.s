@@ -1,0 +1,26 @@
+{Model, material, bottom, lower and upper radii, height in millimeters, glow percent.} //
+stand wood 0 190 110 90 0 >
+stand brass 90 120 60 90 14 >
+stand wood 180 60 46 360 0 >
+stand brass 540 70 230 130 17 >
+stand wood 670 230 240 60 0 >
+stand brass 730 250 250 25 32 >
+plinth wood 0 250 210 90 9 >
+plinth brass 90 210 160 55 24 >
+plinth wood 145 160 145 515 14 >
+plinth brass 660 145 235 75 36 >
+plinth wood 735 245 245 35 20 >
+plinth wood 770 245 0 5 16 >
+bell brass 780 205 200 35 80 >
+bell brass 815 200 144 88 70 >
+bell brass 903 144 120 135 88 >
+bell brass 1038 120 55 55 95 >
+bell brass 1093 54 32 39 76 >
+bell brass 1132 32 0 20 56 >
+coat cloth 555 262 186 305 26 >
+coat brass 860 205 210 55 40 >
+coat cloth 910 210 280 340 22 >
+coat iron 1250 330 126 120 38 >
+coat wood 1370 110 160 160 18 >
+coat brass 1520 190 190 26 55 >
+coat iron 1545 173 0 140 43 >

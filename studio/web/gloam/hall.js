@@ -1,5 +1,5 @@
 import { software } from './software.js'
-import { box, balcony, brazier, watchman } from './models.js'
+import { box, balcony, brazier, choirBell, watchman } from './models.js'
 import { altitude } from './levels.js'
 import { glRenderer } from './webgl.js'
 import shader from './hall.wgsl'
@@ -233,6 +233,7 @@ export const hall = async (canvas, art, lost, cpu = false) => {
       }
       if (!o.kind) watchman(quad, o, base)
       else if (o.kind === 'L') brazier(quad, o, base)
+      else if (o.kind === 'B') choirBell(quad, o, base)
       else face(o.kind, base, h * .6, h, .54)
       if (o.lit) {
         const size = h * (o.low ? .2 : .4)

@@ -82,6 +82,19 @@ pub fn build_fragment(src: &str, title: &str) -> Result<(String, String), String
     Ok((k.ir, k.pixel_js.expect("requested CPU pixels")))
 }
 
+/// Export a scalar numeric map with its live captures as positional arguments.
+pub fn build_lane_js(src: &str, title: &str) -> Result<String, String> {
+    let options = llvm::Kernels { lane_js: true, ..Default::default() };
+    let (_, kernels) = build_host(src, title, None, Some(options), false)?;
+    if !kernels.skipped.is_empty() {
+        return Err(format!("unsupported JS maps: {}", kernels.skipped.join(", ")));
+    }
+    if kernels.count != 1 {
+        return Err(format!("lane-js requires one live numeric map, found {}", kernels.count));
+    }
+    Ok(kernels.ir)
+}
+
 fn shader(src: &str, title: &str, pixel_js: Option<String>) -> Result<llvm::Kernels, String> {
     let options = llvm::Kernels { wgsl: true, pixel_js, ..Default::default() };
     let (_, kernels) = build_host(src, title, None, Some(options), false)?;

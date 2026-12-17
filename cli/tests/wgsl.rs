@@ -50,3 +50,15 @@ fn fragment_inputs_are_coordinates_then_uniforms() {
     assert!(flat.contains("s3_lane(floor(pos.x))"));
     assert!(build_fragment(include_str!("../../tools/llvm/lane-double.s"), "two.s").is_err());
 }
+
+#[test]
+fn simulation_lanes_preserve_signed_results() {
+    use s3_core::bend::build_lane_js;
+    let code = build_lane_js(include_str!("../../examples/gloam-watch.s"), "watch.s").unwrap();
+    assert!(code.starts_with("export function s3Lane(v0, a0, a1, a2, a3, a4)"));
+    assert!(code.contains("0.076") && code.contains("(0.0) -"));
+    assert!(!code.contains("fround") && !code.contains("Math.floor"));
+    for src in ["3 4 + =~ >", include_str!("../../tools/llvm/lane-double.s")] {
+        assert!(build_lane_js(src, "invalid.s").is_err());
+    }
+}

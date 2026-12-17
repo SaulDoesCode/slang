@@ -1,13 +1,22 @@
 import { height, altitude, deck, stairs, surface, upper, intersects, waypoint } from './levels.js'
 export { height }
 import archive from '../../../target/gloam/archive.mjs'
-import { s3Pixel as suspicion } from '../../../target/gloam/alert.mjs'
-const contact = [[0], [1]]
+import { s3Lane as suspicion } from '../../../target/gloam/alert.mjs'
+import { Rt } from '../s.js'
+import actions from '../../../target/gloam/actions.mjs'
+import { s3Lane as jump } from '../../../target/gloam/jump.mjs'
+import { s3Lane as hearing } from '../../../target/gloam/hearing.mjs'
+import { s3Lane as sight } from '../../../target/gloam/sight.mjs'
+import { s3Lane as watch } from '../../../target/gloam/watch.mjs'
+import { s3Lane as exposure } from '../../../target/gloam/exposure.mjs'
+import { s3Lane as mix } from '../../../target/gloam/mix.mjs'
+import { s3Lane as path } from '../../../target/gloam/path.mjs'
+import { s3Lane as shadow } from '../../../target/gloam/shadow.mjs'
 // One unit per cell. The nave runs east from the entry seal.
 export const { plan } = archive
 export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const point = (x, y) => ({ x: x + .5, y: y + .5 })
-const watch = route => ({
+const patrol = route => ({
   ...route[0], route, steps: 0, index: 1, facing: Math.PI, alert: 0, wait: 0, target: null
 })
 export const start = () => {
@@ -19,7 +28,7 @@ export const start = () => {
     jump: 0, velocity: 0, revision: 0, walls: {},
     floor: plan.map((row, y) => [...row].map((_, x) => y === 7 ? 'c' : y <= 4 && x >= 13 ? 'm' : 's')),
     p: { ...point(2, 7), facing: 0, pitch: 0.09, z: 0 }, objects,
-    guards: archive.patrols.map(route => watch(route.map(([x, y]) => point(x, y)))),
+    guards: archive.patrols.map(route => patrol(route.map(([x, y]) => point(x, y)))),
     tick: 0, steps: 0, item: 0, coins: 4, crouch: false, open: false,
     lamp: false, key: false, bell: false, end: '', message: '', until: 0, mark: null
   }
@@ -37,13 +46,33 @@ export const clear = (s, a, b) => {
   }
   return true
 }
+export const cast = (s, o, g) => {
+  if (altitude(g) || altitude(o)) return null
+  const d = distance(g, o)
+  if (d < .05 || d >= (o.low ? 1.68 : 3.6) || !clear(s, o, g)) return null
+  return { x: g.x, y: g.y, u: (g.x - o.x) / d, v: (g.y - o.y) / d, length: Math.min(160, d * 82) }
+}
+export const shade = (patch, x, y) => {
+  const dx = (x - patch.x) * 100
+  const dy = (y - patch.y) * 100
+  const along = dx * patch.u + dy * patch.v
+  return along < 0 ? 0 : shadow(along, dx * patch.v - dy * patch.u, patch.length)
+}
 export const lightAt = (s, p) => {
   if (s.lamp) return 15
   let light = 0
   for (const o of s.objects) {
     if (!o.lit) continue
-    const level = (o.low ? 8 : 18) - 5 * Math.hypot(p.x - o.x, p.y - o.y, altitude(p) - altitude(o))
-    if (level > light && clear(s, p, o) && !intersects(p, o, altitude(p) + .75, altitude(o) + .85)) light = level
+    let level = exposure(100 * Math.hypot(p.x - o.x, p.y - o.y, altitude(p) - altitude(o)), +o.low)
+    if (level <= light || !clear(s, p, o) || intersects(p, o, altitude(p) + .75, altitude(o) + .85)) continue
+    if (!altitude(p) && !s.jump) {
+      for (const g of s.guards) {
+        if (distance(g, p) > 1.65) continue
+        const patch = cast(s, o, g)
+        if (patch) level *= 1 - shade(patch, p.x, p.y)
+      }
+    }
+    light = Math.max(light, level)
   }
   return Math.min(15, Math.floor(light))
 }
@@ -93,17 +122,18 @@ export const acoustic = (s, pos, listener) => {
   const side = dy * Math.cos(listener.facing) - dx * Math.sin(listener.facing)
   return {
     d, transmission, pan: Math.min(1, Math.max(-1, side / Math.max(.5, d))),
-    gain: transmission / (1 + .28 * d),
-    cutoff: 480 + 15520 * transmission * transmission / (1 + .12 * d)
+    gain: mix(0, transmission, d),
+    cutoff: mix(1, transmission, d)
   }
 }
 export const emit = (s, sound, pos, name, radius, level, rate = 1) => {
   if (radius) {
     for (const g of s.guards) {
       const path = acoustic(s, pos, g)
-      if (path.d <= radius * path.transmission && g.alert < 300) {
+      const ticks = hearing(100 * path.d, radius, path.transmission, g.alert)
+      if (ticks) {
         g.target = { x: pos.x, y: pos.y, ...(pos.z ? { z: pos.z } : {}) }
-        g.wait = 90
+        g.wait = ticks
       }
     }
   }
@@ -116,79 +146,80 @@ const footfall = (s, sound, actor, radius) => {
   const gain = player ? (s.crouch ? .085 : .29) : .63
   emit(s, sound, actor, name, radius * strength, gain * strength, player ? 1 : .78)
 }
+// Only command inputs run on the page machine. All durable state belongs to the game.
+let response = ''
+const machine = new Rt({ write: text => { response += text } })
+machine.runText('{' + actions + '} perform$')
+const volumes = { coin: .48, switch: .32, door: .54, bell: .68 }
 export const act = (s, key, sound) => {
-  if (s.end) return
-  if (key === 'j' && !s.jump && !s.velocity && !s.crouch) s.velocity = .127
-  if (key === 'c') s.crouch = !s.crouch
-  if (key === '1' || key === '2') {
-    s.item = Number(key) - 1
-    s.lamp = false
-  }
-  if (key === 'f') {
-    if (s.item === 1) {
-      s.lamp = !s.lamp
-      emit(s, sound, s.p, 'switch', 0, .32)
-    } else {
-      if (!s.coins) return say(s, 'Purse empty')
-      let pos = s.p
-      for (let i = .1; i <= 6; i += .1) {
-        const x = s.p.x + i * Math.cos(s.p.facing)
-        const y = s.p.y + i * Math.sin(s.p.facing)
-        if (solid(s, x, y)) break
-        pos = { x, y, z: surface(x, y, altitude(s.p)) }
-      }
-      s.coins--
-      s.mark = { x: pos.x, y: pos.y, z: pos.z, until: s.tick + 40 }
-      emit(s, sound, pos, 'coin', 7, .95)
+  if (s.end || !['j', 'c', '1', '2', 'f', 'r', 'e'].includes(key)) return
+  const o = key === 'r' || key === 'e' ? focus(s) : null
+  response = ''
+  machine.setArgv([key, o?.kind ?? '_', +(!s.jump && !s.velocity), +s.crouch, s.item, +s.lamp,
+    s.coins, +s.key, +s.open, +s.bell].map(String))
+  const result = machine.runText('perform..')
+  if (result !== 'done') throw new Error(result.error || 'Action did not finish')
+  const [stance, slot, lamp, coins, brass, open, bell, command, voice, ...message] = response.trim().split(/\s+/)
+  Object.assign(s, { crouch: stance === '1', item: +slot, lamp: lamp === '1', coins: +coins,
+    key: brass === '1', open: open === '1', bell: bell === '1' })
+  if (message[0] !== 'none') say(s, message.join(' '))
+  if (command === 'jump') s.velocity = .127
+  if (command === 'light') o.lit = !o.lit
+  if (command === 'wick') o.low = !o.low
+  if (command === 'take') o.taken = true
+  if (command === 'exit') s.end = 'Escaped'
+  if (command === 'throw') {
+    let pos = s.p
+    for (let i = .1; i <= 6; i += .1) {
+      const x = s.p.x + i * Math.cos(s.p.facing)
+      const y = s.p.y + i * Math.sin(s.p.facing)
+      if (solid(s, x, y)) break
+      pos = { x, y, z: surface(x, y, altitude(s.p)) }
     }
-  }
-  if (key === 'r') {
-    const o = focus(s)
-    if (o?.kind === 'L') { o.low = !o.low; emit(s, sound, o, 'switch', 0, .32) }
-  }
-  if (key !== 'e') return
-  const o = focus(s)
-  if (!o) return
-  switch (o.kind) {
-    case 'L': o.lit = !o.lit; emit(s, sound, o, 'switch', 0, .32); break
-    case 'K': s.key = o.taken = true; say(s, 'Brass key acquired'); emit(s, sound, o, 'coin', 0, .48); break
-    case 'D':
-      if (!s.key) return say(s, 'Find the brass key')
-      s.open = o.taken = true
-      emit(s, sound, o, 'door', 0, .54)
-      break
-    case 'B': s.bell = o.taken = true; say(s, 'Return to the western seal'); emit(s, sound, s.p, 'bell', 0, .68); break
-    case 'X':
-      if (!s.bell) return say(s, 'The bell is still inside')
-      s.end = 'Escaped'
-      emit(s, sound, s.p, 'bell', 0, .68)
+    s.mark = { x: pos.x, y: pos.y, z: pos.z, until: s.tick + 40 }
+    emit(s, sound, pos, voice, 7, .95)
+  } else if (voice !== 'quiet') {
+    emit(s, sound, voice === 'bell' ? s.p : o || s.p, voice, 0, volumes[voice])
   }
 }
 
-// Only search at cell boundaries or when an investigation changes destination.
+// Cache a reverse distance field per guard outside saved state.
 const width = plan[0].length
 const cell = p => Math.floor(p.y) * width + Math.floor(p.x)
 const queue = new Int16Array(width * plan.length)
-const parent = new Int16Array(queue.length)
+const fields = new WeakMap()
+const offsets = [0, 1, -1, width, -width]
+const field = (s, g, b) => {
+  const old = fields.get(g)
+  if (old && old.b === b && old.open === s.open && old.revision === s.revision) return old.cost
+  const cost = old?.cost || new Uint16Array(queue.length)
+  fields.set(g, { b, open: s.open, revision: s.revision, cost })
+  cost.fill(512)
+  const blocked = n => stairs(n % width, Math.floor(n / width)) || solid(s, n % width, Math.floor(n / width))
+  if (blocked(b)) return cost
+  queue[0] = b
+  cost[b] = 0
+  let tail = 1
+  for (let i = 0; i < tail; i++) {
+    const v = queue[i]
+    for (let j = 1; j <= 4; j++) {
+      const n = v + offsets[j]
+      if (cost[n] !== 512 || blocked(n)) continue
+      cost[n] = cost[v] + 1
+      queue[tail++] = n
+    }
+  }
+  return cost
+}
 const next = (s, g, dest) => {
   const a = cell(g)
   const b = cell(dest)
   if (a === b) return dest
   if (g.from === a && g.to === b && g.door === s.open) return g.via
-  parent.fill(-1)
-  queue[0] = parent[a] = a
-  let tail = 1
-  for (let i = 0; i < tail && parent[b] < 0; i++) {
-    const v = queue[i]
-    for (const n of [v + 1, v - 1, v + width, v - width]) {
-      if (parent[n] !== -1 || stairs(n % width, Math.floor(n / width)) || solid(s, n % width, Math.floor(n / width))) continue
-      parent[n] = v
-      queue[tail++] = n
-    }
-  }
-  if (parent[b] < 0) return g
-  let n = b
-  while (parent[n] !== a) n = parent[n]
+  const cost = field(s, g, b)
+  const turn = path(cost[a + 1], cost[a - 1], cost[a + width], cost[a - width])
+  if (!turn) return g
+  const n = a + offsets[turn]
   g.from = a
   g.to = b
   g.door = s.open
@@ -219,7 +250,7 @@ export const step = (s, input, senses, sound) => {
   p.z = floor
   if (s.velocity || s.jump) {
     const ceiling = deck(p.x, p.y) && floor < upper ? upper - .16 : 5.3
-    s.jump = Math.max(0, Math.min(feet + s.velocity, ceiling - 1.62) - floor)
+    s.jump = jump(feet * 100, s.velocity, floor, ceiling)
     s.velocity -= .012
     if (!s.jump) { s.velocity = 0; footfall(s, sound, p, 4.5) }
   }
@@ -232,30 +263,35 @@ export const step = (s, input, senses, sound) => {
   for (const g of s.guards) {
     const d = Math.hypot(g.x - p.x, g.y - p.y, altitude(g) - altitude(p) - s.jump)
     const facing = (p.x - g.x) * Math.cos(g.facing) + (p.y - g.y) * Math.sin(g.facing)
-    const sees = (d < .72 || (d <= senses[offset] / 100 && facing > .55 * d)) && clear(s, g, p) &&
+    const view = sight(d * 100, facing * 100, senses[offset])
+    const sees = view > 0 && clear(s, g, p) &&
       !intersects(g, p, altitude(g) + 1.43, altitude(p) + s.jump + (s.crouch ? .78 : 1.48))
     if (sees) {
       if (g.alert === 0) emit(s, sound, g, 'alert', 0, .95)
-      g.alert = suspicion(g.alert, senses[offset + 1], contact[Number(d < .72)])
+      g.alert = suspicion(g.alert, senses[offset + 1], Number(view === 2))
       g.target = { x: p.x, y: p.y, z: p.z }
       g.wait = 90
-      if (g.alert >= 900) { s.end = 'Discovered'; return }
-    } else g.alert = suspicion(g.alert, 0, contact[0])
+    } else g.alert = suspicion(g.alert, 0, 0)
     const dest = g.target || g.route[g.index]
-    if (distance(g, dest) < .17 && Math.abs(altitude(g) - altitude(dest)) < .25) {
-      if (!g.target) g.index = (g.index + 1) % g.route.length
-      else if (!sees && --g.wait <= 0) g.target = null
-      else if (!sees) g.facing += .06
+    const stride = watch(g.alert, distance(g, dest), Math.abs(altitude(g) - altitude(dest)),
+      +Boolean(g.target), +sees, g.wait)
+    g.walking = stride > 0
+    if (stride <= 0) {
+      if (!stride) { s.end = 'Discovered'; return }
+      if (stride === -1) g.index = (g.index + 1) % g.route.length
+      if (stride === -3) { g.wait--; g.facing += .06 }
+      if (stride === -4) { g.wait = 0; g.target = null }
       continue
     }
     const q = waypoint(g, dest, (actor, goal) => next(s, actor, goal))
+    if (q === g) { g.walking = false; continue }
     g.facing = Math.atan2(q.y - g.y, q.x - g.x)
-    const stride = g.alert >= 300 ? .076 : g.target ? .056 : .032
     g.x += stride * Math.cos(g.facing)
     g.y += stride * Math.sin(g.facing)
     g.z = surface(g.x, g.y, altitude(g))
     g.steps += stride
     if (g.steps >= .94) {
+      g.lead = !g.lead
       g.steps -= .94
       footfall(s, sound, g, 0)
     }

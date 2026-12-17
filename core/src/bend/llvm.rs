@@ -25,6 +25,7 @@ pub struct Kernels {
     pub ir: String,
     pub count: usize,
     pub skipped: Vec<String>,
+    pub(super) lane_js: bool,
     pub(super) wgsl: bool,
     pub(super) pixel_js: Option<String>,
     pub(super) stages: Option<PathBuf>,
@@ -341,6 +342,9 @@ impl Kernels {
             let tape = Tape::build(fun, funs, captures, output)
                 .map_err(|e| Failure::Unsupported(e.into()))?;
             let mut rows = lower_graph(self.stages.as_deref(), tape)?;
+            if self.lane_js {
+                return super::emit_wgsl::lane_js(rows, captures.len());
+            }
             if self.wgsl {
                 return super::emit_wgsl::emit(rows, captures.len(), self.pixel_js.as_mut());
             }

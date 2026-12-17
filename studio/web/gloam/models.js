@@ -1,3 +1,5 @@
+import archive from '../../../target/gloam/archive.mjs'
+import { s3Lane as gait } from '../../../target/gloam/gait.mjs'
 import { gallery } from './levels.js'
 
 const up = [0, 0, 1]
@@ -38,45 +40,59 @@ export const balcony = quad => {
   }
 }
 
-const ring = (quad, tex, x, y, z, lo, hi, h, glow = 0, count = 10) => {
+const ring = (quad, tex, x, y, z, lo, hi, h, glow = 0, count = 10, dx = 0, dy = 0) => {
   for (let i = 0; i < count; i++) {
     const a = i * 2 * Math.PI / count
     const b = (i + 1) * 2 * Math.PI / count
-    const point = (t, r, dz) => [x + r * Math.cos(t), y + r * Math.sin(t), z + dz]
+    const point = (t, r, dz) => [x + r * Math.cos(t) + (dz ? dx : 0), y + r * Math.sin(t) + (dz ? dy : 0), z + dz]
+    const nx = Math.cos((a + b) / 2)
+    const ny = Math.sin((a + b) / 2)
     quad(tex, point(a, hi, h), point(b, hi, h), point(b, lo, 0), point(a, lo, 0),
-      [Math.cos((a + b) / 2), Math.sin((a + b) / 2), (lo - hi) / h], glow)
+      [nx, ny, (lo - hi - dx * nx - dy * ny) / h], glow)
   }
+}
+const profile = (quad, name, x, y, base) => {
+  for (const [tex, z, lo, hi, h, glow] of archive.forms[name]) {
+    ring(quad, tex, x, y, base + z, lo, hi, h, glow)
+  }
+}
+export const choirBell = (quad, o, z) => {
+  profile(quad, 'plinth', o.x, o.y, z)
+  profile(quad, 'bell', o.x, o.y, z)
 }
 export const brazier = (quad, o, z) => {
   const { x, y } = o
-  ring(quad, 'wood', x, y, z, .19, .11, .09)
-  ring(quad, 'brass', x, y, z + .09, .12, .06, .09, .14)
-  ring(quad, 'wood', x, y, z + .18, .06, .046, .36)
-  ring(quad, 'brass', x, y, z + .54, .07, .23, .13, .17)
-  ring(quad, 'wood', x, y, z + .67, .23, .24, .06)
-  ring(quad, 'brass', x, y, z + .73, .25, .25, .025, .32)
+  profile(quad, 'stand', x, y, z)
   ring(quad, o.lit ? 'ember' : 'wood', x, y, z + .71, 0, .25, .045, o.lit ? .84 : 0)
 }
 export const watchman = (quad, g, z) => {
   const { x, y, facing, steps } = g
   const u = Math.cos(facing)
   const v = Math.sin(facing)
+  const phase = 50 * ((g.lead ? 1 : 0) + steps / .94)
+  const pose = (t, channel, rest = 0) => g.walking ? gait(t, channel) : rest
+  const bob = pose(phase, 4)
+  profile(quad, 'coat', x, y, z + bob)
   for (const side of [-1, 1]) {
-    const foot = side * Math.sin(steps * Math.PI * 2) * .09
-    const a = x - v * side * .105 + u * foot
-    const b = y + u * side * .105 + v * foot
-    ring(quad, 'wood', a, b, z, .08, .09, .51, .12, 6)
-    ring(quad, 'cloth', x - v * side * .239, y + u * side * .239, z + .75, .075, .106, .46, .19)
+    const t = phase + (side > 0 ? 50 : 0)
+    const limb = (tex, offset, a, b, bottom, top, lo, hi) =>
+      ring(quad, tex, x - v * offset * side + u * a, y + u * offset * side + v * a,
+        z + bottom, lo, hi, top - bottom, .2, 7, u * (b - a), v * (b - a))
+    const foot = pose(t, 0)
+    const lift = pose(t, 1)
+    const knee = foot * .5 + pose(t, 2, .055)
+    const wrist = side < 0 ? pose(t, 5, .15) : pose(t, 3)
+    limb('wood', .105, foot + .04, foot, lift, lift + .14, .103, .078)
+    limb('iron', .105, foot, knee, lift + .14, .39 + lift * .5, .072, .089)
+    limb('cloth', .105, knee, 0, .39 + lift * .5, .71 + bob, .09, .115)
+    limb('wood', .29, wrist, wrist, .78 + bob, .87 + bob, .061, .067)
+    limb('cloth', .29, wrist, wrist * .4 - .04, .86 + bob, 1 + bob, .076, .085)
+    limb('cloth', .29, wrist * .4 - .04, 0, 1 + bob, 1.22 + bob, .085, .101)
   }
-  ring(quad, 'cloth', x, y, z + .31, .32, .19, .56, .19)
-  ring(quad, 'brass', x, y, z + .86, .205, .21, .055, .32)
-  ring(quad, 'cloth', x, y, z + .91, .21, .28, .34, .18)
-  ring(quad, 'iron', x, y, z + 1.25, .33, .126, .12, .3)
-  ring(quad, 'wood', x, y, z + 1.37, .11, .16, .16, .15)
-  ring(quad, 'brass', x, y, z + 1.52, .19, .19, .026, .46)
-  ring(quad, 'iron', x, y, z + 1.545, .173, 0, .14, .37)
-  const a = x + u * .17 + v * .31
-  const b = y + v * .17 - u * .31
+  const sway = pose(phase, 5, .15)
+  const a = x + u * sway + v * .29
+  const b = y + v * sway - u * .29
+  z += bob
   box(quad, 'brass', a - .015, b - .015, z + .66, .03, .03, .18, .35)
   box(quad, 'ember', a - .07, b - .07, z + .53, .14, .14, .17, 1.2)
 }

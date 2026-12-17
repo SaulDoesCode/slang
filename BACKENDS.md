@@ -43,3 +43,14 @@ S_FORKS=1 target/choice scale
 ```
 
 The report counts both candidate kernels. The runtime trace on stderr records one dispatch. Generic Rust maps have no kernel trace. A kernel count alone cannot establish vector width or speed. Inspect emitted instructions and compare complete results with the machine before timing. See the [LLVM integration checks](tools/llvm/integration.py) and [Rust comparison](tools/parity/compare.py).
+
+## Scalar JavaScript
+
+```sh
+target/release/s3 lane-js examples/gloam-watch.s -o target/watch.mjs
+node --input-type=module -e "import {s3Lane} from './target/watch.mjs'; console.log(s3Lane(310, 2, 0, 1, 1, 90))"
+```
+
+The example returns a pursuit stride of 0.076. The compiler extracts exactly one live numeric map from the same scalar operations used for WGSL. The generated module exports `s3Lane(value, ...captures)`. Pass numeric arguments in live capture order. Unused or folded bindings have no argument. The host supplies inputs and handles effects outside the map.
+
+JavaScript Number arithmetic preserves signed and fractional results without pixel packing or float32 rounding. Check capture order and finite input ranges against the interpreter when editing maps. [Gloam's replay](tools/check_gloam.mjs) demonstrates this check.

@@ -39,6 +39,7 @@ const USAGE: &str = "usage:
                                           wires, zones, assemblies); runs and builds as a world
   s3 json w.world.s [-o world.json]       a world text as world JSON
   s3 export world.json [-o dir]           a world as s text, one file per zone
+  s3 lane-js file.s -o lane.mjs           export a numeric map as a scalar JS function
   s3 wgsl file.s -o kernel.wgsl           extract a single numeric lane as a WebGPU shader
   s3 wgsl --fragment file.s -o pixels.wgsl [--cpu pixels.mjs]
                                           export RGB24 pixels and an optional JavaScript fallback
@@ -181,6 +182,11 @@ fn main() {
         None => s_main(&INTERP, Entry::File("./main.s".into()), Vec::new()),
         Some("-h") | Some("--help") | Some("help") => {
             println!("{}", USAGE);
+        }
+        Some("lane-js") => {
+            if a.len() != 4 || a[2] != "-o" || a[1] == a[3] { die(USAGE); }
+            let code = s3_core::bend::build_lane_js(&read(&a[1]), &a[1]).unwrap_or_else(|e| die(&e));
+            std::fs::write(&a[3], code).unwrap_or_else(|e| die(&format!("{}: {e}", a[3])));
         }
         Some("wgsl") => {
             let fragment = a.get(1).map(String::as_str) == Some("--fragment");

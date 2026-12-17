@@ -60,26 +60,43 @@ The [Slang gallery](examples/gloam-gallery.s) supplies tread and platform geomet
 
 The [mesh renderer](studio/web/gloam/hall.js) uses a 960 × 540 WebGPU or [WebGL2](studio/web/gloam/webgl.js) surface. It batches the room and actors in one indexed draw. The [software renderer](studio/web/gloam/software.js) rasterizes the same triangles at 480 × 270 with perspective-correct texture coordinates, near-plane clipping and a depth buffer. To test a fallback, append `#gl` or `#cpu` to the page address before opening it.
 
-Guards and braziers have [modeled geometry](studio/web/gloam/models.js). Flames and pickups still use textured quads. The scene combines blue upper windows, a cached fire grid, a portable lantern and distance fog. The gallery is a specific two-level route. The editor works with that layout and does not yet create arbitrary stacked rooms.
+Edit [gloam-forms.s](examples/gloam-forms.s) to reshape the bell, plinth, watchmen and braziers. Each row describes a tapered ring in millimeters and its glow percentage. [Gait](examples/gloam-gait.s) drives legs, arms, shoulders and lantern from distance traveled. Flames, key and thrown coin still use textured quads.
+
+[Projected shadows](examples/gloam-shadow.s) lower exposure behind guards on the flat ground floor. The renderer shades the strongest cached fire at each eighth-tile. Gameplay checks each fire separately so a second light can still expose you. This approximation omits elevated shadows and uses a shared horizontal light grid across levels.
 
 ## Simulation and checks
 
-[Perception](examples/gloam-senses.s) supplies 32 light and stance combinations. [Suspicion](examples/gloam-alert.s) updates the score for each guard each tick via the compiler's generated CPU function. The game passes the previous score, exposure and close-contact flag. Path search, movement and sound propagation still run in JavaScript.
+[Actions](examples/gloam-actions.s) runs on the browser's Slang machine per button press. It receives the nearby object and inventory, then returns updated inventory, a command, sound and message. For example, try a locked door with no key.
+
+```sh
+target/release/s3 run examples/gloam-actions.s e D 1 0 0 0 4 0 0 0
+```
+
+The build compiles eleven numeric maps through [lane-js](BACKENDS.md#scalar-javascript). To change gameplay, edit the relevant source and rebuild.
+
+| Behavior | Slang sources |
+| --- | --- |
+| Exposure and perception | [fire distance](examples/gloam-exposure.s), [stance](examples/gloam-senses.s), [sight cone](examples/gloam-sight.s), [suspicion](examples/gloam-alert.s) |
+| Patrol, pursuit and search | [watch decisions](examples/gloam-watch.s), [floor transitions](examples/gloam-route.s), [shortest direction](examples/gloam-path.s) |
+| Sound and traversal | [hearing](examples/gloam-hearing.s), [gain and cutoff](examples/gloam-mix.s), [jump clearance](examples/gloam-jump.s) |
+
+JavaScript owns the tick loop, collision and ray tests, propagation geometry, rendering and saves. It builds a reverse distance field per guard when the destination cell, door or room revision changes. Slang chooses the next neighbor with stable tie breaking. The gallery still has one fixed connection.
 
 [Replay](tools/check_gloam.mjs) checks materials, door transmission, map edits, jumping, saved guard memory and the two outcomes from one restored checkpoint. Walking west leads to discovery. Tossing a coin north first allows escape at tick 1,186. The replay sets heading directly.
 
-Run `python3 -B tools/parity/gloam.py` with Rust and llvmlite to link the actual Slang LLVM map into a [Rust timing harness](tools/parity/gloam.rs). All 70,278 combinations of score, exposure and close contact matched. One local run measured these median nanoseconds per batch over eleven timed trials after warmup.
+Run `python3 -B tools/parity/gloam.py` with Rust and llvmlite to link three Slang LLVM maps into a [Rust harness](tools/parity/gloam.rs). The checks cover 110,808 neighbor choices, 243 floor transitions and 70,278 suspicion updates. One virtual machine run measured median nanoseconds per batch over eleven timed trials after warmup.
 
-| Scores per call | Slang LLVM | Rust |
-| ---: | ---: | ---: |
-| 2 | 4.99 | 4.80 |
-| 64 | 8.17 | 7.15 |
-| 4,096 | 422.76 | 419.49 |
+| Batch | Slang LLVM | Rust |
+| --- | ---: | ---: |
+| Two neighbor choices including input setup | 38.72 | 46.05 |
+| Two suspicion scores | 20.94 | 22.36 |
+| 64 scores | 37.62 | 25.33 |
+| 4,096 scores | 1,577.01 | 1,282.52 |
 
-The synthetic trace shares one exposure per batch. These numbers isolate the compiled update and call overhead. They exclude browser execution, pathfinding, rendering and allocation. Repeat on physical hardware before drawing performance conclusions.
+Suspicion shares one exposure per batch. These timings exclude building distance fields, browser execution and rendering.
 
 ## Next builds
 
-1. Move route selection into Slang and compare paths and timings against Rust on both floors.
-2. Add directional shadowing, articulated guard motion and modeled equipment. Measure frame times and upload traffic on physical GPUs.
-3. Author additional stacked spaces and connections as Slang data rather than fixed landing coordinates.
+1. Author stacked spaces and their connections in Slang. Derive traversal, collisions and light layers from the same room descriptions.
+2. Move movement resolution and guard memory into Slang and compare complete patrol traces against Rust.
+3. Measure frame times and shadow grid uploads on physical GPUs.

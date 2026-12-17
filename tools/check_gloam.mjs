@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { s3Pixel } from '../target/gloam/fire.mjs'
-import { s3Pixel as suspicion } from '../target/gloam/alert.mjs'
+import { s3Lane as suspicion } from '../target/gloam/alert.mjs'
 import { edit, snapshot, restore } from '../studio/web/gloam/rooms.js'
 import { acoustic, emit, height, start, step, act, lightAt, clear, plan, solid } from '../studio/web/gloam/world.js'
 
@@ -22,7 +22,7 @@ assert.ok(plan.every(row => row.length === 19))
 for (const rise of [0, 4, 16, 38]) {
   for (const near of [0, 1]) {
     const expected = run('alert', String(rise), String(near))
-    assert.deepEqual(Array.from({ length: 901 }, (_, i) => suspicion(i, rise, [near])), expected)
+    assert.deepEqual(Array.from({ length: 901 }, (_, i) => suspicion(i, rise, near)), expected)
   }
 }
 const door = start()
@@ -185,3 +185,48 @@ advance(550)
 assert.equal(watcher2.z, height(watcher2.y))
 assert.ok(watcher2.y > 9)
 console.log('Upper watch route, descent, sight, patrol edits and room restore passed')
+
+// Exercise the generated scalar ABI, including capture order and fractional outputs.
+let samples = 0
+for (const [name, cases] of Object.entries({
+  watch: [[.16, .24, 1, 0, 2], [.17, 0, 0, 1, 0], [.12, .25, 1, 1, 3], [0, 0, 1, 0, 1]],
+  route: [0, 1, 2].flatMap(goal => [[goal, .42, .18, .18], [goal, .43, .19, .2]]),
+  sight: [[110, 222], [0, 100]],
+  jump: [[.127, .15, 2.24], [-.04, 0, 5.3]],
+  path: [[512, 512, 512], [24, 3, 12], [3, 3, 3], [9, 10, 5]],
+  exposure: [[0], [1]], hearing: [[4.5, .32, 299], [7, 1, 300]],
+  mix: [[.32, 4.5]], shadow: [[9, 140], [18, 60]],
+  gait: Array.from({ length: 6 }, (_, channel) => [channel])
+})) {
+  const { s3Lane } = await import('../target/gloam/' + name + '.mjs')
+  for (const args of cases) {
+    const values = run(name, ...args.map(String))
+    assert.ok(values.length >= 128)
+    values.forEach((expected, i) => {
+      const actual = s3Lane(i, ...args)
+      assert.ok(Math.abs(actual - expected) < 1e-9, [name, i, ...args, actual, expected].join(' '))
+      samples++
+    })
+  }
+}
+const shadeRoom = start()
+shadeRoom.objects = [{ kind: 'L', lit: true, low: false, x: 2.5, y: 7.5 }]
+const spot = { x: 4, y: 7.5 }
+shadeRoom.guards = []
+const unshaded = lightAt(shadeRoom, spot)
+shadeRoom.guards.push({ x: 3.5, y: 7.5 })
+assert.ok(lightAt(shadeRoom, spot) < unshaded)
+shadeRoom.guards[0].z = 2.4
+assert.equal(lightAt(shadeRoom, spot), unshaded)
+console.log(samples, 'Slang interpreter samples matched compiled simulation')
+
+const first = start()
+const second = start()
+act(first, '2', sound)
+act(second, 'f', sound)
+act(first, 'f', sound)
+assert.deepEqual([first.lamp, first.coins, second.lamp, second.coins], [true, 4, false, 3])
+act(second, 'c', sound)
+act(second, 'j', sound)
+assert.equal(second.velocity, 0)
+assert.equal(first.crouch, false)

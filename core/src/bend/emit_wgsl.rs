@@ -3,17 +3,31 @@ use super::llvm::Failure;
 use std::collections::VecDeque;
 use std::fmt::Write;
 
-fn operand(word: &str, js: bool) -> Result<String, Failure> {
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Wgsl,
+    Pixel,
+    Number,
+}
+
+fn operand(word: &str, target: Target) -> Result<String, Failure> {
     if let Some(hex) = word.strip_prefix("0x") {
         let bits = u64::from_str_radix(hex, 16)
             .map_err(|_| Failure::Compiler("invalid numeric literal".into()))?;
-        let x = f64::from_bits(bits) as f32;
+        let number = f64::from_bits(bits);
+        if target == Target::Number {
+            if !number.is_finite() {
+                return Err(Failure::Unsupported("non-finite literal".into()));
+            }
+            return Ok(format!("({number:?})"));
+        }
+        let x = number as f32;
         if !x.is_finite() {
             return Err(Failure::Unsupported(
                 "literal outside finite f32 range".into(),
             ));
         }
-        if js {
+        if target == Target::Pixel {
             return Ok(format!("({:?})", f64::from(x)));
         }
         return Ok(format!("bitcast<f32>(0x{:08x}u)", x.to_bits()));
@@ -29,15 +43,15 @@ fn operand(word: &str, js: bool) -> Result<String, Failure> {
     Err(Failure::Compiler(format!("bad operand {word}")))
 }
 
-// Both targets consume the same validated scalar records. The JS version runs
+// All targets consume the same validated scalar records. The JS version runs
 // in a tight pixel loop, with no source parsing or interpreter calls per pixel.
 fn body(
     code: &mut String,
     rows: &VecDeque<String>,
     result: &str,
-    js: bool,
+    target: Target,
 ) -> Result<String, Failure> {
-    let operand = |word| operand(word, js);
+    let operand = |word| operand(word, target);
     for row in rows {
         let words: Vec<_> = row.split_whitespace().collect();
         let [op, dst, a, b, rest @ ..] = words.as_slice() else {
@@ -45,7 +59,7 @@ fn body(
         };
         let (dst, a, b) = (operand(dst)?, operand(a)?, operand(b)?);
         let rhs = match (*op, rest) {
-            ("pick" | "bit", [c]) if js => format!("{a} ? {b} : {}", operand(c)?),
+            ("pick" | "bit", [c]) if target != Target::Wgsl => format!("{a} ? {b} : {}", operand(c)?),
             ("pick" | "bit", [c]) => format!("select({}, {b}, {a})", operand(c)?),
             (op, []) => {
                 let token = match op {
@@ -63,7 +77,7 @@ fn body(
                     "xor" => "!=",
                     _ => return Err(Failure::Unsupported(format!("operation {op}"))),
                 };
-                if js && matches!(op, "add" | "sub" | "mul" | "div" | "rem") {
+                if target == Target::Pixel && matches!(op, "add" | "sub" | "mul" | "div" | "rem") {
                     format!("Math.fround({a} {token} {b})")
                 } else {
                     format!("{a} {token} {b}")
@@ -102,14 +116,14 @@ pub(super) fn emit(
         }
     }
     code.push_str(") -> f32 {\n");
-    let value = body(&mut code, &rows, &result, false)?;
+    let value = body(&mut code, &rows, &result, Target::Wgsl)?;
     writeln!(code, "  return {value};\n}}").unwrap();
     if let Some(cpu) = cpu {
         cpu.push_str("export function s3Pixel(v0, a0, params) {\n");
         for i in 0..uniforms {
             writeln!(cpu, "  const a{} = Math.fround(params[{i}]);", i + 1).unwrap();
         }
-        let value = body(cpu, &rows, &result, true)?;
+        let value = body(cpu, &rows, &result, Target::Pixel)?;
         writeln!(
             cpu,
             "  return Math.min(16777215, Math.max(0, {value})) >>> 0;\n}}"
@@ -142,5 +156,19 @@ pub(super) fn emit(
     }
     code.push_str("@compute @workgroup_size(256)\nfn s3_map(@builtin(global_invocation_id) id: vec3<u32>) {\n  if (id.x >= arrayLength(&items)) { return; }\n");
     writeln!(code, "  items[id.x] = s3_lane(items[id.x]{args});\n}}").unwrap();
+    Ok(code)
+}
+
+pub(super) fn lane_js(mut rows: VecDeque<String>, captures: usize) -> Result<String, Failure> {
+    let result = rows
+        .pop_back()
+        .ok_or_else(|| Failure::Compiler("missing result".into()))?;
+    let mut code = String::from("export function s3Lane(v0");
+    for i in 0..captures {
+        write!(code, ", a{i}").unwrap();
+    }
+    code.push_str(") {\n");
+    let value = body(&mut code, &rows, &result, Target::Number)?;
+    writeln!(code, "  return {value};\n}}").unwrap();
     Ok(code)
 }

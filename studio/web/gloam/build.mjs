@@ -39,8 +39,26 @@ const gallery = Array.from({ length: 21 }, (_, i) => {
   const [x, y, w, d, z, deck] = dimensions.slice(i * 6, i * 6 + 6)
   return { x: x / 100, y: y / 100, w: w / 100, d: d / 100, z: z / 100, deck }
 })
-writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery }))
-for (const name of ['fire', 'alert']) {
+const forms = { coat: [], stand: [], plinth: [], bell: [] }
+const profiles = execFileSync(compiler, ['run', path('examples/gloam-forms.s')], { encoding: 'utf8' })
+for (const line of profiles.trim().split(/\r?\n/)) {
+  const [model, tex, ...values] = line.trim().split(/\s+/)
+  const [z, lo, hi, h, glow] = values.map(Number)
+  if (!Object.hasOwn(forms, model) || !['wood', 'brass', 'cloth', 'iron'].includes(tex) ||
+      values.length !== 5 || !values.every(v => /^\d+$/.test(v)) || !h || glow > 100) {
+    throw new Error('Invalid model profile ' + line)
+  }
+  forms[model].push([tex, z / 1000, lo / 1000, hi / 1000, h / 1000, glow / 100])
+}
+if (Object.values(forms).some(parts => !parts.length)) throw new Error('Missing model')
+const actions = readFileSync(path('examples/gloam-actions.s'), 'utf8')
+writeFileSync(path('target/gloam/actions.mjs'), 'export default ' + JSON.stringify(actions))
+for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow']) {
+  execFileSync(compiler, ['lane-js', path('examples/gloam-' + name + '.s'),
+    '-o', path('target/gloam/' + name + '.mjs')])
+}
+writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery, forms }))
+for (const name of ['fire']) {
   execFileSync(compiler, ['wgsl', '--fragment', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.wgsl'), '--cpu', path('target/gloam/' + name + '.mjs')])
 }

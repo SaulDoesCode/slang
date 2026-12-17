@@ -1,14 +1,38 @@
 import { altitude, intersects } from './levels.js'
 import { hall } from './hall.js'
 import { artwork, held } from './art.js'
-import { clear, plan } from './world.js'
+import { clear, plan, cast, shade } from './world.js'
 
 const W = 480
 const H = 270
 const stride = plan[0].length * 8
 // Cache the strongest visible fire per eighth-tile, rebuilding on switches.
 const lights = new Float32Array(stride * plan.length * 8)
+const owner = new Array(lights.length)
+const projected = new Float32Array(lights.length)
+const project = s => {
+  let active = false
+  for (const o of s.objects) {
+    if (!o.lit) continue
+    for (const g of s.guards) {
+      const patch = cast(s, o, g)
+      if (!patch) continue
+      if (!active) projected.set(lights)
+      active = true
+      const cx = Math.round(g.x * 8)
+      const cy = Math.round(g.y * 8)
+      for (let y = Math.max(0, cy - 14); y <= Math.min(plan.length * 8 - 1, cy + 14); y++) {
+        for (let x = Math.max(0, cx - 14); x <= Math.min(stride - 1, cx + 14); x++) {
+          const i = y * stride + x
+          if (owner[i] === o) projected[i] *= 1 - shade(patch, x / 8, y / 8)
+        }
+      }
+    }
+  }
+  return active ? projected : lights
+}
 const bake = s => {
+  owner.fill(null)
   lights.fill(0)
   for (const o of s.objects) {
     if (!o.lit) continue
@@ -18,7 +42,10 @@ const bake = s => {
         const y = o.y + iy / 8
         const value = (o.low ? .75 : 1.6) - Math.hypot(ix, iy) / 18
         const i = (y * stride + x) * 8
-        if (value > lights[i] && x > 0 && y > 0 && x < 19 && y < 15 && clear(s, o, { x, y })) lights[i] = value
+        if (value > lights[i] && x > 0 && y > 0 && x < 19 && y < 15 && clear(s, o, { x, y })) {
+          lights[i] = value
+          owner[i] = o
+        }
       }
     }
   }
@@ -29,6 +56,7 @@ export const renderer = canvas => {
   const art = artwork()
   let mesh = document.getElementById('mesh')
   const backend = document.getElementById('backend')
+  let shaded = false
   let render, current, previous, version, door, lamps
   const init = async cpu => {
     const target = mesh
@@ -65,7 +93,9 @@ export const renderer = canvas => {
     }
     const flicker = 1 + .035 * Math.sin(time * .013) + .022 * Math.sin(time * .021)
     const eye = (s.crouch ? .74 : 1.36) + .018 * Math.sin(s.steps * Math.PI * 2)
-    render(s, time, lights, dirty, eye, flicker)
+    const field = project(s)
+    render(s, time, field, dirty || shaded || field !== lights, eye, flicker)
+    shaded = field !== lights
     ctx.clearRect(0, 0, W, H)
     const p = s.p
     const z = altitude(p) + s.jump + eye

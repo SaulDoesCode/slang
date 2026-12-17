@@ -1,3 +1,4 @@
+import { s3Lane as route } from '../../../target/gloam/route.mjs'
 import archive from '../../../target/gloam/archive.mjs'
 export const { gallery } = archive
 export const height = y => Math.min(4, Math.max(0, Math.floor(y) - 9)) * .18
@@ -25,18 +26,12 @@ export const intersects = (a, b, from, to) => {
 // The upper route is L-shaped. Only the west landing joins the lower graph.
 const landing = { x: 2.65, y: 5.5 }
 const corner = { x: 7.55, y: 5.5 }
+const zone = p => stairs(p.x, p.y) ? 1 : deck(p.x, p.y) && altitude(p) >= upper - .01 ? 2 : 0
 export const waypoint = (g, dest, lower) => {
-  const high = p => stairs(p.x, p.y) || (deck(p.x, p.y) && altitude(p) >= upper - .01)
-  if (!high(g) && !high(dest)) return lower(g, dest)
-  if (!high(g)) {
-    if (Math.hypot(g.x - landing.x, g.y - landing.y) > .42) return lower(g, landing)
-    return stairs(dest.x, dest.y) ? dest : corner
-  }
-  if (stairs(g.x, g.y)) {
-    if (!high(dest)) return landing
-    return stairs(dest.x, dest.y) ? dest : corner
-  }
-  if (high(dest) && !stairs(dest.x, dest.y)) return dest
-  if (Math.abs(g.y - corner.y) > .18 || g.x > corner.x + .18) return corner
-  return high(dest) ? dest : landing
+  const code = route(zone(g), zone(dest), Math.hypot(g.x - landing.x, g.y - landing.y),
+    Math.abs(g.y - corner.y), g.x - corner.x)
+  if (!code) return lower(g, dest)
+  if (code === 1) return lower(g, landing)
+  if (code === 2) return corner
+  return code === 3 ? dest : landing
 }
