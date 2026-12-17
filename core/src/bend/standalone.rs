@@ -33,13 +33,18 @@ fn predicate(op: P, reverse: bool) -> R<&'static str> {
 
 fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> {
     let jump = predicate(op, reverse)?;
+    let mut left = xs.clone();
     let rhs = match other {
-        Reduced(right) => return Ok(Test(Condition::Pair(xs.clone(), jump, right.clone()))),
-        Num(n) => Some(series::integer(*n)?),
-        Count => None,
+        Reduced(right) => {
+            let mut right = right.clone();
+            Series::align(&mut left, &mut right)?;
+            return Ok(Test(Condition::Pair(left, jump, right)));
+        }
+        Num(n) => Some(Rc::make_mut(&mut left).threshold(*n)?),
+        Count if xs.is_fold() => None,
         _ => return reject("compare a reduction with an integer or argc"),
     };
-    Ok(Test(Condition::Fold(xs.clone(), jump, rhs)))
+    Ok(Test(Condition::Fold(left, jump, rhs)))
 }
 
 #[derive(Clone)]
@@ -49,7 +54,6 @@ enum Value {
     Scratch,
     Length(Rc<Series>),
     Reduced(Rc<Series>),
-    Fraction(Rc<Series>),
     Formatted(Rc<Series>),
     Array(Rc<Series>),
     Item(Rc<Series>),
@@ -119,15 +123,17 @@ impl Path<'_> {
                 match (op, vs.as_slice()) {
                     (P::VX, []) => Ok(Unset),
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
-                    (P::Fmt, [Reduced(xs) | Fraction(xs)]) => Ok(Formatted(xs.clone())),
+                    (P::Fmt, [Reduced(xs)]) => {
+                        xs.printable()?;
+                        Ok(Formatted(xs.clone()))
+                    }
                     (P::Cat, [Text(start), Formatted(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
                     }
                     (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
-                    (
-                        P::VN | P::VNum,
-                        [x @ (Num(_) | Item(_) | Count | Reduced(_) | Fraction(_))],
-                    ) => Ok(x.clone()),
+                    (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count | Reduced(_))]) => {
+                        Ok(x.clone())
+                    }
                     (P::Join, [Array(xs), Text(sep)]) if sep == " " => Ok(Joined(xs.clone())),
                     (P::VOf | P::VText, [Joined(xs)]) => Ok(Joined(xs.clone())),
                     (P::Cat, [Text(start), Joined(xs)]) if start == "\n " => {
@@ -140,7 +146,7 @@ impl Path<'_> {
                         }
                         let mut data = xs.clone();
                         Rc::make_mut(&mut data).divide(*d)?;
-                        Ok(Fraction(data))
+                        Ok(Reduced(data))
                     }
                     (P::Div, [Num(x), Num(y)]) => Ok(Num(x / y)),
                     (P::NEq, [Num(x), Num(y)]) => Ok(Bool(x == y)),
@@ -150,7 +156,7 @@ impl Path<'_> {
                     (P::Ge, [Num(x), Num(y)]) => Ok(Bool(x >= y)),
                     (P::Add | P::Sub | P::Mul, [Reduced(xs), rhs]) => {
                         let mut data = xs.clone();
-                        Rc::make_mut(&mut data).apply(*op, rhs)?;
+                        Rc::make_mut(&mut data).scalar(*op, rhs)?;
                         Ok(Reduced(data))
                     }
                     (P::NEq | P::Lt | P::Gt | P::Le | P::Ge, [Reduced(xs), other]) => {
@@ -161,7 +167,7 @@ impl Path<'_> {
                     }
                     (P::Add | P::Mul, [lhs, Reduced(xs)]) => {
                         let mut data = xs.clone();
-                        Rc::make_mut(&mut data).apply(*op, lhs)?;
+                        Rc::make_mut(&mut data).scalar(*op, lhs)?;
                         Ok(Reduced(data))
                     }
                     (P::Add | P::Sub | P::Mul, [Item(xs), rhs]) => {
@@ -309,10 +315,10 @@ enum Tree {
 type Saved<'a> = (Option<&'a Series>, Option<&'a Series>);
 enum Output<'a> {
     Left,
-    Pair(&'a str, bool),
+    Pair(&'a str, u32),
     Print,
     Arm,
-    Guard(&'a str, Option<i32>, bool),
+    Guard(&'a str, Option<i32>, u32),
 }
 impl Tree {
     fn emit(&self, saved: Saved, rows: &mut VecDeque<String>) {
@@ -333,17 +339,20 @@ impl Tree {
                             saved.1
                         };
                         let next = (Some(xs.as_ref()), prior);
-                        let join = match (yes.as_ref(), no.as_ref()) {
-                            (Tree::Print(a), Tree::Print(b)) if a.is_fold() && b.is_fold() => {
-                                rows.push_back(a.row(next, Output::Arm));
-                                rows.push_back(b.row(next, Output::Arm));
-                                true
-                            }
-                            _ => {
-                                yes.emit(next, rows);
-                                no.emit(next, rows);
-                                false
-                            }
+                        // A nonzero join field carries the common denominator.
+                        // Share conversion and IO even when the arms start on different grids.
+                        let joined = match (yes.as_ref(), no.as_ref()) {
+                            (Tree::Print(a), Tree::Print(b)) => Series::join(a.clone(), b.clone()),
+                            _ => None,
+                        };
+                        let join = if let Some((a, b, d)) = joined {
+                            rows.push_back(a.row(next, Output::Arm));
+                            rows.push_back(b.row(next, Output::Arm));
+                            d
+                        } else {
+                            yes.emit(next, rows);
+                            no.emit(next, rows);
+                            0
                         };
                         match test {
                             Condition::Pair(left, j, right) => {
@@ -417,7 +426,8 @@ fn lower(
         return Err(error);
     }
     let mut main = result?;
-    let mut owned = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
+    let mut owned: Vec<_> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
+    super::constants::run(&mut owned, &mut main);
     opt::run(&mut owned, &mut main, &mut pe.tys);
     let result = tree(&owned, &main, &mut Vec::new(), &mut 127);
     // Preserve fully folded small lists (including non-integer results).

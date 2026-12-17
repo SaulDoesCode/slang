@@ -1,5 +1,6 @@
 // s → Bend 2: the residue of the machine's build-time run, written as Bend.
 mod choices;
+mod constants;
 pub mod emit;
 pub mod emit_rs;
 mod emit_wgsl;
@@ -136,6 +137,7 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
             let mut tys = pe.tys.clone();
             let mut made = Vec::new();
             if std::env::var("S3_NO_FOLD").is_err() {
+                constants::run(&mut owned, &mut main);
                 opt::run(&mut owned, &mut main, &mut tys);
                 choices::run(&mut main, &mut owned, &mut tys, &mut pe.fork_at);
                 if std::env::var("S3_NO_DRAINS").is_err() {

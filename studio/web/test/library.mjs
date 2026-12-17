@@ -16,6 +16,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   rt.setArgv(['a', 'b', 'c', 'd'])
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
+  output = ''
+  const money = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(money.runText(read('core/tests/cases/std_money.s'), 1000000), 'done', file)
+  assert.equal(output, read('core/tests/cases/std_money.out'), file)
   for (const n of [0, 1, 2, 3, 4, 17]) {
     output = ''
     const choice = new Rt({ lib: LIB, write: text => { output += text } })
@@ -28,6 +32,7 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     for (const [name, expected] of [
       ['pair', total > peak ? total * 2 : peak + 1],
       ['fraction', score / 8],
+      ['dyadic', score >= 2 ? score / 16 + 0.25 : score / 8],
     ]) {
       output = ''
       const rt = new Rt({ lib: LIB, write: text => { output += text } })

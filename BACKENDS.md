@@ -129,6 +129,14 @@ Irregular data streams through one register accumulator. For an arithmetic progr
 
 On x86-64 with rustc 1.100.1 and `-O`, [the iterator](tools/parity/odd_sum.rs) also lost its loop but retained a zero test, two address calculations, a multiply, masking and additions. Slang's 283-byte ELF computes the result with a register move and multiply after setup. The handwritten Rust square uses the same arithmetic. This compares instruction sequences only. The [integration check](tools/llvm/integration.py) retains optimized Rust IR and assembly and compares output across five execution paths.
 
+Run the [isolated microbenchmark](tools/parity/standalone.rs) from the repository root on Linux x86-64. It verifies the seven emitted bytes at compile time and compares every input from 0 through 2²⁰ before timing. All paths include the same indirect call. Startup and decimal formatting are excluded.
+
+```sh
+s3 standalone examples/standalone-sum.s -o target/odd-bench
+rustc --edition=2021 -O tools/parity/standalone.rs -o target/compare-odd
+target/compare-odd
+```
+
 ### Decisions after a reduction
 
 [standalone-choice.s](examples/standalone-choice.s) sums the first n odd numbers, subtracts seven and uses the score to choose the operator inside a nested script. Try the threshold and both neighbors.
@@ -140,18 +148,22 @@ target/choice a b c     # score  2, multiply by 3, print 6
 target/choice a b c d   # score  9, multiply by 3, print 27
 ```
 
-Use `==`, `<<`, `>>`, `<<=` or `>>=` with a checked reduction and a signed 32-bit integer or `argc~` in either order. Comparisons use the full signed result. Addition and multiplication also accept the scalar on the left. Subtraction still requires the reduction on the left. Two live reductions can also be compared directly. Fractional thresholds remain outside this profile.
+Use `==`, `<<`, `>>`, `<<=` or `>>=` with a checked reduction and a signed 32-bit integer or `argc~` in either order. Comparisons use the full signed result. Addition and multiplication also accept the scalar on the left. Subtraction still requires the reduction on the left. Two live reductions can also be compared directly. Exact binary fractional thresholds also work in either order.
 
 [standalone-pair.s](examples/standalone-pair.s) compares the sum and maximum of the same mapped list. The assembler preserves the left result and its tested value in R10 and R11 while computing the right side. Each branch can reuse either result without rerunning its loop. The Slang stage selects the inverse jump from the signed comparison.
 
-[standalone-fraction.s](examples/standalone-fraction.s) divides a checked integer score by eight. For a final division by a positive power of two up to 65,536, the compiler can emit SSE2 binary64 division and decimal printing. For a divisor of 2ᵏ the numerator bound times 5ᵏ must stay below 2⁵³. This keeps the scaled decimal exact. The empty input prints `-0.875` and three arguments print `0.25`. General floating-point lanes and further arithmetic on runtime fractions remain open.
+[standalone-fraction.s](examples/standalone-fraction.s) divides a checked integer score by eight. For a final division by a positive power of two up to 65,536, the compiler can emit SSE2 binary64 division and decimal printing. For a divisor of 2ᵏ the numerator bound times 5ᵏ must stay below 2⁵³. This keeps the scaled decimal exact. The empty input prints `-0.875` and three arguments print `0.25`. General floating-point lanes remain open.
 
-The compiler resolves the script alternatives before execution and removes branches whose continuations are equal. The Slang assembler keeps the raw reduction in RBX and the tested expression in RAX. Either arm can reuse the tested value or resume from the raw result. When both arms print a numeric reduction, they share decimal conversion, output and exit. The example occupies 323 bytes on Linux x86-64. Its one signed branch chooses between compiled arithmetic sequences. An unsupported alternative fails the build even if a particular invocation would skip it.
+[standalone-dyadic.s](examples/standalone-dyadic.s) carries a runtime fraction through addition, comparison and two alternative calculations. The compiler keeps the numerator in a register and tracks the denominator at compile time. Addition, subtraction and comparisons use a common power-of-two denominator. Multiplication by an exact binary literal and repeated division by powers of two can increase the denominator up to 65,536. Scaled literal coefficients must fit a signed 32-bit integer. Unsupported constants such as `0.1` fail compilation in this path. Use [money](README.md#money-in-minor-units) for decimal amounts in hosted Slang.
+
+The compiler resolves the script alternatives before execution and removes branches whose continuations are equal. The Slang assembler keeps the raw reduction in RBX and the tested expression in RAX. Either arm can reuse the tested value or resume from the raw result. When both results fit a common exact printing scale, the arms share decimal conversion, output and exit. The integer choice example occupies 319 bytes on Linux x86-64. Its one signed branch chooses between compiled arithmetic sequences. An unsupported alternative fails the build even if a particular invocation would skip it.
 
 Rebuild `s3 stages` after updating. The [integration checks](tools/llvm/integration.py) compare embedded and compiled assembler bytes and run the example in the interpreter, strict native, strict LLVM and standalone profiles. [Browser tests](studio/web/test/library.mjs) use the same source in Studio and the site. LLVM strict mode covers the map. The reduction and control flow in that profile still run in its Rust host.
 
 
 ## Folding after input
+
+The [native scalar pass](core/src/bend/constants.rs) tracks immutable numbers and booleans across input, bindings, straight-line calls of up to 32 statements, and matching branch results. It compares floating-point bit patterns at joins to preserve signed zero. Effectful statements remain subject to the ordinary liveness rules. Strict native, LLVM host generation and standalone share the pass.
 
 `s3 build` and `s3 rs` save the initial deterministic state and keep looking for independent literal arithmetic after runtime operations. A chain such as `3 4 + =~ 2 * =~` can use a precomputed 14. The compiler checks up to 64 operations per chain. If arguments are pending, names or commands have been replaced, or the result slot is shadowed, the generated code uses the original operations. Use `--no-fold` to disable both the snapshot and this optimization.
 

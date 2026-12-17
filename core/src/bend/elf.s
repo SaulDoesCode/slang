@@ -50,20 +50,39 @@
 { {~kind~} add = {4c01f0} inst@? 3 bytes#? //
   {~kind~} sub = {4c29f0} inst@? 3 bytes#? //
   {~kind~} mul = {490fafc6} inst@? 4 bytes#? // } capture$
-{One LEA computes scale and signed byte displacement together.} //
+{Select a compact immediate or combine a pending multiply and a
+ signed byte displacement in one LEA. Never cross a lane boundary.} //
 { operand~ 256 % =~ value# u8.
-  {~kind~} scale2 = {488d4400~hex~} inst@? 5 bytes#? <-? //
-  {~kind~} scale3 = {488d4440~hex~} inst@? 5 bytes#? <-? //
-  {~kind~} scale5 = {488d4480~hex~} inst@? 5 bytes#? <-? //
-  {~kind~} scale9 = {488d44c0~hex~} inst@? 5 bytes#? <-? //
-  operand~ 4294967296 % =~ value# le.
+  {~kind~} add = {4883c0~hex~} inst@? //
+  {~kind~} sub = {4883e8~hex~} inst@? //
+  {~kind~} mul = {486bc0~hex~} inst@? //
+  4 bytes# } compact$
+{ operand~ 4294967296 % =~ value# le.
   {~kind~} add = {4805~hex~} inst@? 6 bytes#? //
   {~kind~} sub = {482d~hex~} inst@? 6 bytes#? //
-  {~kind~} mul = {4869c0~hex~} inst@? 7 bytes#? // } immediate$
+  {~kind~} mul = {4869c0~hex~} inst@? 7 bytes#? // } wide$
+{ operand~ -128 << wide.? // operand~ -128 << <-? //
+  operand~ 127 >> wide.? // operand~ 127 >> <-? //
+  compact. } immediate$
+{ displacement~ 256 % =~ value# u8.
+  {488d44~sib~~hex~} inst@ 5 bytes# appendop. 0 pending# } lea$
+{ 0 displacement# lea. } flushscale$
+{ {~kind~} add != flushscale.? <-? //
+  {~operand~} argc = flushscale.? <-? //
+  operand~ -128 << flushscale.? <-? //
+  operand~ 127 >> flushscale.? <-? //
+  operand~ displacement# lea. 1 consumed# } combineadd$
+{ {2 00 3 40 5 80 9 c0} {~operand~} none ?) sib@
+  {~sib~} none != 1 pending#? // } scale$
 { fields pos~ kind [l] pos; fields pos~ operand [l] pos;
+  0 consumed# pending~ 1 == combineadd.? //
+  consumed~ 1 == <-? //
+  {~kind~} mul = scale.? //
+  pending~ 1 == <-? //
   {~operand~} argc = capture.? //
   {~operand~} argc = immediate.! //
   appendop. } operation$
+{ 0 pending# opcount~ operation &&& pending~ 1 == flushscale.? // } operations$
 { length~ value# le. {41bd~hex~} setup@ 6 size# } fixed$
 { length~ 4 * =~ value# le.
   {~setup~e8~hex~~data~415f} setup@
@@ -91,7 +110,7 @@
   foldloop. } reduction$
 {Reuse the lane encoder on the final rax, outside the fold loop.} //
 { fields pos~ extra [l] pos; {} work@ 0 width#
-  extra~ operation &&& {~kernel~~work~} kernel@ } postfold$
+  extra~ opcount# operations. {~kernel~~work~} kernel@ } postfold$
 {A guard preserves the raw fold in rbx and the comparison value in rax.
  Neither arm touches the entry stack until it reaches a terminal block.} //
 { {~mode~} prior = {4c89d34c89d8} kernel@? <-? //
@@ -107,14 +126,15 @@
  Keep the integer part in rax and the fraction in xmm0. xmm1 holds 10.
  Emit a point only for a nonzero fraction. Multiplication by ten removes
  at least one denominator bit at each iteration, at most 16 digits.} //
-{ fields pos~ denominator [l] denominator~ value# le.
+{ denominator~ value# le.
   {~signcode~b9~hex~f2480f2ac0f20f2ac9f20f5ec1f2480f2cc0f2480f2ac8f20f5cc1f2410f2ac8} signcode@
   {~decimal~660f57d2660f2ec2741fc6072e48ffc7f20f59c1f20f2cc0f20f2ad8f20f5cc30430aa660f2ec275e7} decimal@ } fraction$
 { {Print the sign, extract decimal digits backwards in scratch below rsp,
    then copy into the output buffer. No calls while scratch is live.} //
   {4885c07909c6072d48ffc748f7d84889e641b80a000000} signcode@
   {31d249f7f080c23048ffce88164885c075ee4889e14829f1f3a4} decimal@
-  {~op~} {binary64} = fraction.? //
+
+  withfraction~ 1 == fraction.? //
   {e80900000031ffb83c0000000f05} finish@
   {write(1, rsp+8, used). Account for the return address, retry EINTR and
    short writes, exit 1 on other errors, reset rdi after draining.} //
@@ -129,7 +149,10 @@
  then share one conversion, write and exit sequence.} //
 { rightsize~ value# le. {~left~e9~hex~} left@
   leftsize~ 5 + =~ leftsize# } joinjump$
-{ {~test~~left~~right~} kernel@ scalarinit. printcode. } joinedprint$
+{ {~test~~left~~right~} kernel@ scalarinit.
+  shared~ 1 >> 1 withfraction#? //
+  fields pos~ denominator [l]
+  printcode. } joinedprint$
 {The left operand runs first. Keep its raw and adjusted values in r10
  and r11 until the next pair. No syscalls occur between these blocks.} //
 { sizes -l // codes -l {~$~~kernel~} kernel@ {4939c3} compare@ } paircmp$
@@ -142,11 +165,11 @@
   {argc 0 pair 0} {~bound~} 1 ?) 1 == signedcmp.? //
   sizes -l $~ rightsize# codes -l {~$~} right@
   sizes -l $~ leftsize# codes -l {~$~} left@
-  shared~ 1 == joinjump.? //
+  shared~ 0 >> joinjump.? //
   {~kernel~~compare~} test@ {~test~} chars #s chars~ 2 / =~ width#
   far.
-  shared~ 1 == joinedprint.? //
-  shared~ 1 == <-? //
+  shared~ 0 >> joinedprint.? //
+  shared~ 0 >> <-? //
   {~test~~left~~right~} codes l
   leftsize~ rightsize~ + =~ width~ + =~ sizes l } guardfold$
 { compute.
@@ -158,6 +181,7 @@
   {~op~} {arm} = <-? //
   {~op~} {guard} = guardfold.? //
   {~op~} {guard} = <-? //
+  fields pos~ denominator [l]
   scalarinit. printcode. } scalar$
 { {Branch over the body for zero elements. Jump back after each batch.
    Both offsets span the same variable-length arithmetic and 79 fixed bytes.} //
@@ -174,10 +198,11 @@
   {4c89e0} work@ 3 width#
   {~mode~} quadratic = {4c89e8} work@? //
   {~data~} range = literals.! //
-  5 pos# steps~ operation &&&
+  5 pos# steps~ opcount# operations.
   {~mode~} loop = stream.? //
   {~mode~} loop = scalar.! // } series$
 { row <_ {~row~} fields /l fields 0 op [l]
+  0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
   {loop 1 post 1 arm 1 lhs 1 guard 1 binary64 1} {~op~} 0 ?) 1 == series.? //

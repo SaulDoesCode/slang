@@ -111,6 +111,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
 - [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
+- [money](core/std/money.s) — moneyparse moneyfmt moneyadd moneysub moneytimes moneyok
 - [curve](core/std/curve.s) — range conversion, easing, bounded motion and turns
 - [vec3](core/std/vec3.s) — v3dup v3add v3sub v3scale v3dot v3cross v3len2 v3len v3dist2 v3dist v3unit v3lerp v3project v3slide v3reflect v3closest
 - [vec](core/std/vec.s) — vdup vadd vsub vscale vperp · vdot vcross vlen2 vlen vdist vunit vlerp · vproject vslide vreflect vclosest
@@ -118,6 +119,20 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `sh` — pipelines over text lines: cat sh grep grepv sed head tail wc uniq nl shout put >file >>file
 - [gem](#gematria-and-factor-chains) — ord red rord gem ords · gpair gprofile vprice cprice · pfactors pfsum digitsum pfstep pfchain pfreport
 - `logic`, `datum` — words for the worlds studio
+
+### Money in minor units
+
+Use [std/money.s](core/std/money.s) for one currency with two decimal places. Keep amounts in integer minor units between parsing and display. Supply the original decimal text in braces to preserve all digits.
+
+```s
+std/money.s.
+{0.10} moneyparse {0.20} moneyparse moneyadd moneyfmt >
+{12.30} moneyparse 3 moneytimes {1.25} moneyparse moneysub moneyfmt >
+```
+
+These print `0.30` and `35.65`. The parser accepts an optional minus, one or more ASCII digits and an optional point followed by one or two digits. Input is limited to 17 characters. Amounts range from −9,999,999,999,999.99 to 9,999,999,999,999.99. Quantities must be whole numbers. The 15-digit minor-unit limit keeps every accepted integer result exact.
+
+Invalid text, excess precision, fractional quantities and overflow return `money-error`. The money operations propagate this value. Use `moneyok` on a result to set `ow` while leaving the value on the line. Check errors before using ordinary arithmetic, which can coerce text to zero. The caller tracks currency. There is no automatic exchange, tax rounding or allocation.
 
 ### Gematria and factor chains
 

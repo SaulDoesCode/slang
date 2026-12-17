@@ -234,6 +234,27 @@ fn standalone_matches_the_machine() {
     let folded = compare(&fixed, &[0, 1, 2]);
     assert_eq!(folded, compare("argc~ 1 == {ok} >? // 263169 >", &[0, 1]));
     let fraction = include_str!("../../examples/standalone-fraction.s");
+    let dyadic = include_str!("../../examples/standalone-dyadic.s");
+    let counts = &[0, 1, 2, 3, 4, 9, 257];
+    let shared = compare(dyadic, counts);
+    assert_eq!(
+        shared
+            .windows(4)
+            .filter(|b| *b == [0xf2, 0x0f, 0x5e, 0xc1])
+            .count(),
+        1
+    );
+    compare(&dyadic.replace("score~ 0.5 >>=", "0.5 score~ <<="), counts);
+    compare(&choice.replace("2 >>=", "2.5 >>="), counts);
+    compare(
+        &pair.replace(
+            "total~ peak~",
+            "total~ 2 / =~ half# peak~ 4 / =~ quarter# half~ quarter~",
+        ),
+        counts,
+    );
+    compare(&fraction.replace("8 /", "2 / =~ 4 /"), counts);
+    compare(&fraction.replace("8 /", "0.125 *"), counts);
     let decimal = compare(fraction, &[0, 1, 2, 3, 4, 5, 6, 7, 128]);
     assert!(decimal.windows(4).any(|b| b == [0xf2, 0x0f, 0x5e, 0xc1]));
     for d in [2, 4, 8, 16] {
@@ -249,9 +270,11 @@ fn standalone_matches_the_machine() {
     compare(&tiny, &[0, 1, 4]);
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        dyadic.replace("0.25 +", "0.1 +"),
+        dyadic.replace("0.5 *", "65536 /"),
         fraction.replace("8 /", "0 /"),
         fraction.replace("8 /", "65536 /"),
-        choice.replace("2 >>=", "2.5 >>="),
+        choice.replace("2 >>=", "2.1 >>="),
         choice.replace("2 >>=", "2147483648 >>="),
         choice.replace("{*} op", "{/} op"),
         sum.replace("lsum", "lsum 1000000 * =~ 0 * =~"),

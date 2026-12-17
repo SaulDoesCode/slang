@@ -179,21 +179,7 @@ impl Series {
 
     fn encode(operations: &[(P, Option<i32>)]) -> (usize, String) {
         let mut body = String::new();
-        let mut ops = operations.iter().copied().peekable();
-        let mut count = 0;
-        while let Some((op, arg)) = ops.next() {
-            count += 1;
-            if let (P::Mul, Some(k @ (2 | 3 | 5 | 9))) = (op, arg) {
-                let offset = match ops.peek().copied() {
-                    Some((P::Add, Some(b))) if i8::try_from(b).is_ok() => {
-                        ops.next();
-                        b
-                    }
-                    _ => 0,
-                };
-                write!(body, " scale{k} {offset}").unwrap();
-                continue;
-            }
+        for &(op, arg) in operations {
             let kind = match op {
                 P::Add => "add",
                 P::Sub => "sub",
@@ -207,7 +193,7 @@ impl Series {
             )
             .unwrap();
         }
-        (count, body)
+        (operations.len(), body)
     }
 
     // A fixed source with no live captures can fold even after an input or
@@ -246,18 +232,97 @@ impl Series {
         Some(acc)
     }
 
-    pub(super) fn divide(&mut self, k: f64) -> R<()> {
-        let d = integer(k)?;
-        if d <= 0 || !(d as u32).is_power_of_two() || d > 65536 {
+    // Keep a dyadic value as an integer numerator in the live registers.
+    // Scaling by powers of two is exact. apply() checks each numerator
+    // before it can be reassociated or merged with earlier operations.
+    fn scale(&self) -> u32 {
+        self.divisor.unwrap_or(1)
+    }
+
+    fn set_scale(&mut self, d: u32) -> R<()> {
+        if !d.is_power_of_two() || d > 65536 {
             return reject("expected a positive power of two up to 65536");
         }
+        self.divisor = (d > 1).then_some(d);
+        Ok(())
+    }
+
+    pub(super) fn divide(&mut self, k: f64) -> R<()> {
+        let d = integer(k)?;
+        self.set_scale(self.scale().saturating_mul(d as u32))
+    }
+
+    fn rescale(&mut self, target: u32) -> R<()> {
+        if target != self.scale() {
+            self.apply(P::Mul, &Value::Num((target / self.scale()) as f64))?;
+            self.set_scale(target)?;
+        }
+        Ok(())
+    }
+
+    // Find the smallest common binary grid, without rounding the literal.
+    fn grid(x: f64, mut d: u32) -> R<(i32, u32)> {
+        while d <= 65536 {
+            let n = x * d as f64;
+            if n.fract() == 0.0 {
+                return Ok((integer(n)?, d));
+            }
+            d *= 2;
+        }
+        reject("literal needs more than 16 binary fractional bits")
+    }
+
+    pub(super) fn scalar(&mut self, op: P, rhs: &Value) -> R<()> {
+        let Value::Num(x) = rhs else {
+            if self.divisor.is_some() && op != P::Mul {
+                return reject("expected literal offset for fractional result");
+            }
+            return self.apply(op, rhs);
+        };
+        if op == P::Mul {
+            let (n, d) = Self::grid(*x, 1)?;
+            self.set_scale(self.scale().saturating_mul(d))?;
+            self.apply(op, &Value::Num(n as f64))
+        } else {
+            let n = self.threshold(*x)?;
+            self.apply(op, &Value::Num(n as f64))
+        }
+    }
+
+    pub(super) fn threshold(&mut self, x: f64) -> R<i32> {
+        let (n, d) = Self::grid(x, self.scale())?;
+        self.rescale(d)?;
+        Ok(n)
+    }
+
+    pub(super) fn align(a: &mut Rc<Self>, b: &mut Rc<Self>) -> R<()> {
+        let d = a.scale().max(b.scale());
+        Rc::make_mut(a).rescale(d)?;
+        Rc::make_mut(b).rescale(d)
+    }
+
+    pub(super) fn join(mut a: Rc<Self>, mut b: Rc<Self>) -> Option<(Rc<Self>, Rc<Self>, u32)> {
+        if a.fold.is_none() || b.fold.is_none() {
+            return None;
+        }
+        Self::align(&mut a, &mut b).ok()?;
+        a.printable().ok()?;
+        b.printable().ok()?;
+        let d = a.scale();
+        Some((a, b, d))
+    }
+
+    pub(super) fn printable(&self) -> R<()> {
         // n / 2^k = n*5^k / 10^k. Below 2^53 scaled units, half an
-        // ulp is strictly less than one unit of the decimal grid. No
-        // shorter distinct decimal can round back to this binary64.
-        if self.bound.saturating_mul(5u64.pow(d.trailing_zeros())) >= MAX_EXACT {
+        // ulp is strictly less than one unit of the decimal grid.
+        if self
+            .bound
+            .saturating_mul(5u64.pow(self.scale().trailing_zeros()))
+            >= MAX_EXACT
+            && self.divisor.is_some()
+        {
             return reject("cannot prove exact decimal printing for this quotient");
         }
-        self.divisor = Some(d as u32);
         Ok(())
     }
 
@@ -290,18 +355,17 @@ impl Series {
             (self.pipeline(), self.after.as_slice())
         };
         let (n, tail) = Self::encode(after);
-        if let Some(d) = self.divisor {
-            debug_assert!(matches!(output, Output::Print));
+        if let (Some(d), Output::Print) = (self.divisor, &output) {
             return format!("binary64 {row} {n}{tail} {d}");
         }
         match output {
             Output::Guard(jump, rhs, join) => {
                 let bound = rhs.map_or("argc".to_owned(), |k| k.to_string());
-                format!("guard {row} {n}{tail} {jump} {bound} {}", u8::from(join))
+                format!("guard {row} {n}{tail} {jump} {bound} {join}")
             }
             Output::Left => format!("lhs {row} {n}{tail}"),
             Output::Pair(jump, join) => {
-                format!("guard {row} {n}{tail} {jump} pair {}", u8::from(join))
+                format!("guard {row} {n}{tail} {jump} pair {join}")
             }
             Output::Arm => format!("arm {row} {n}{tail}"),
             Output::Print if after.is_empty() => format!("loop {row}"),
