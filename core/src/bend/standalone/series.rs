@@ -22,6 +22,7 @@ pub(super) struct Series {
     source: Source,
     bound: u64,
     ops: Vec<(P, Option<i32>)>, // None selects argc
+    after: Vec<(P, Option<i32>)>,
     steps: usize,
     fold: Option<Fold>,
 }
@@ -40,6 +41,7 @@ impl Series {
             source: Source::Values(Vec::new()),
             bound: 0,
             ops: Vec::new(),
+            after: Vec::new(),
             steps: 0,
             fold: None,
         }
@@ -79,20 +81,26 @@ impl Series {
             (P::Sub, Some(k)) if k != i32::MIN => (P::Add, Some(-k)),
             pair => pair,
         };
-        if let (Some(&(prev, Some(x))), Some(y)) = (self.ops.last(), arg) {
+        // A scalar offset is applied once, never once per item.
+        let ops = if self.fold.is_some() {
+            &mut self.after
+        } else {
+            &mut self.ops
+        };
+        if let (Some(&(prev, Some(x))), Some(y)) = (ops.last(), arg) {
             let merged = match (prev, op) {
                 (P::Add, P::Add) => x.checked_add(y),
                 (P::Mul, P::Mul) => x.checked_mul(y),
                 _ => None,
             };
             if let Some(k) = merged {
-                self.ops.pop();
+                ops.pop();
                 op = prev;
                 arg = Some(k);
             }
         }
         if !matches!((op, arg), (P::Add, Some(0)) | (P::Mul, Some(1))) {
-            self.ops.push((op, arg));
+            ops.push((op, arg));
         }
         Ok(())
     }
@@ -130,6 +138,7 @@ impl Series {
         if limit > MAX_EXACT {
             return reject("reduction exceeds proven exact integer range");
         }
+        self.bound = limit;
         self.fold = Some(op);
         Ok(())
     }
@@ -166,38 +175,9 @@ impl Series {
         Some(result)
     }
 
-    pub(super) fn row(&self) -> String {
-        let (len, data) = match &self.source {
-            Source::Indices(len) => (
-                len.map_or("argc".into(), |n| n.to_string()),
-                "range".to_string(),
-            ),
-            Source::Values(xs) => {
-                let mut data = String::new();
-                if xs.iter().enumerate().all(|(i, x)| i as i32 == *x) {
-                    data.push_str("range");
-                } else {
-                    for x in xs {
-                        for b in x.to_le_bytes() {
-                            write!(data, "{b:02x}").unwrap();
-                        }
-                    }
-                }
-                (xs.len().to_string(), data)
-            }
-        };
+    fn encode(operations: &[(P, Option<i32>)]) -> (usize, String) {
         let mut body = String::new();
-        let quadratic = if self.fold == Some(Fold::Sum) && data == "range" {
-            self.quadratic()
-        } else {
-            None
-        };
-        let mut ops = quadratic
-            .as_ref()
-            .unwrap_or(&self.ops)
-            .iter()
-            .copied()
-            .peekable();
+        let mut ops = operations.iter().copied().peekable();
         let mut count = 0;
         while let Some((op, arg)) = ops.next() {
             count += 1;
@@ -225,6 +205,35 @@ impl Series {
             )
             .unwrap();
         }
+        (count, body)
+    }
+
+    pub(super) fn row(&self) -> String {
+        let (len, data) = match &self.source {
+            Source::Indices(len) => (
+                len.map_or("argc".into(), |n| n.to_string()),
+                "range".to_string(),
+            ),
+            Source::Values(xs) => {
+                let mut data = String::new();
+                if xs.iter().enumerate().all(|(i, x)| i as i32 == *x) {
+                    data.push_str("range");
+                } else {
+                    for x in xs {
+                        for b in x.to_le_bytes() {
+                            write!(data, "{b:02x}").unwrap();
+                        }
+                    }
+                }
+                (xs.len().to_string(), data)
+            }
+        };
+        let quadratic = if self.fold == Some(Fold::Sum) && data == "range" {
+            self.quadratic()
+        } else {
+            None
+        };
+        let (count, body) = Self::encode(quadratic.as_ref().unwrap_or(&self.ops));
         let mode = match self.fold {
             None => "loop",
             Some(Fold::Sum) if quadratic.is_some() => "quadratic",
@@ -234,7 +243,13 @@ impl Series {
             Some(Fold::Min) => "min",
             Some(Fold::Max) => "max",
         };
-        format!("loop {len} {data} {count} {mode}{body}")
+        let row = format!("{len} {data} {count} {mode}{body}");
+        if self.after.is_empty() {
+            format!("loop {row}")
+        } else {
+            let (n, tail) = Self::encode(&self.after);
+            format!("post {row} {n}{tail}")
+        }
     }
 }
 
@@ -337,6 +352,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
                 source: Source::Indices(len),
                 bound: len.map_or(MAX_COUNT, |n| n.saturating_sub(1) as u64),
                 ops: Vec::new(),
+                after: Vec::new(),
                 steps: 0,
                 fold: None,
             }))),
@@ -356,7 +372,12 @@ impl Path<'_> {
             if let Some((xs, op)) = fold::recognize(fun, f, &actual) {
                 let mut data = (*xs).clone();
                 data.reduce(op)?;
-                return Ok(vec![Value::Reduced(Rc::new(data))]);
+                let mut result = Vec::new();
+                if actual.iter().any(|v| matches!(v, Value::Count)) {
+                    result.push(Value::Count)
+                }
+                result.push(Value::Reduced(Rc::new(data)));
+                return Ok(result);
             }
         }
         reject("unrecognized loop or residual call")

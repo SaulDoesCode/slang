@@ -107,17 +107,38 @@ impl Case {
 }
 
 pub(super) fn recognize(f: &Fun, id: usize, actual: &[Value]) -> Option<(Rc<Series>, Fold)> {
+    // A later argc~ read keeps the count live across the recursive call.
+    // Exclude it from the fold proof only if it is returned unchanged.
+    if actual.len() != f.params.len() {
+        return None;
+    }
+    let live = actual.iter().position(|v| matches!(v, Value::Count));
+    let keep = |j: usize| Some(j) != live;
+    let values: Vec<_> = actual
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| keep(*j))
+        .map(|(_, v)| v)
+        .collect();
     let [Value::Unset, Value::Num(seed), Value::Array(xs), Value::Num(0.), Value::Length(len)] =
-        actual
+        values.as_slice()
     else {
         return None;
     };
     if !Rc::ptr_eq(xs, len) {
         return None;
     }
-    let [(_, _), (acc, _), (_, _), (i, _), (n, _)] = f.params.as_slice() else {
+    let params: Vec<_> = f
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| keep(*j))
+        .map(|(_, p)| *p)
+        .collect();
+    let [_, (acc, _), _, (i, _), (n, _)] = params.as_slice() else {
         return None;
     };
+    let arity = 1 + usize::from(live.is_some());
     let [Stmt::Let(test, _, Ex::App(P::Lt, cmp)), Stmt::Branch {
         c: Ex::Var(flag),
         t,
@@ -130,8 +151,7 @@ pub(super) fn recognize(f: &Fun, id: usize, actual: &[Value]) -> Option<(Rc<Seri
     if test != flag
         || !matches!(cmp.as_slice(),[Ex::Var(x),Ex::Var(y)] if x==i && y==n)
         || !e.stmts.is_empty()
-        || !matches!(&e.end,End::Yield(v) if matches!(v.as_slice(),[Ex::Var(x)] if x==acc))
-        || outs.len() != 1
+        || outs.len() != arity
         || !super::series::yields(&f.body, outs)
     {
         return None;
@@ -147,14 +167,28 @@ pub(super) fn recognize(f: &Fun, id: usize, actual: &[Value]) -> Option<(Rc<Seri
     else {
         return None;
     };
-    if *again != id || tail.len() != 1 || !super::series::yields(t, tail) {
+    if *again != id || tail.len() != arity || !super::series::yields(t, tail) {
         return None;
+    }
+    let End::Yield(base) = &e.end else {
+        return None;
+    };
+    if args.len() != actual.len()
+        || base.len() != arity
+        || !matches!(base.last(),Some(Ex::Var(v)) if v==acc)
+    {
+        return None;
+    }
+    if let Some(j) = live {
+        let unchanged = |x: &Ex| matches!(x,Ex::Var(v) if *v==f.params[j].0);
+        if !unchanged(&args[j]) || !unchanged(&base[0]) {
+            return None;
+        }
     }
     let mut candidates = vec![Fold::Sum, Fold::Product, Fold::Min, Fold::Max];
     for first in [true, false] {
         for order in [Ordering::Less, Ordering::Equal, Ordering::Greater] {
-            let vars = f
-                .params
+            let vars = params
                 .iter()
                 .map(|p| p.0)
                 .zip([Previous, Acc, List, Index, Length])
@@ -163,7 +197,9 @@ pub(super) fn recognize(f: &Fun, id: usize, actual: &[Value]) -> Option<(Rc<Seri
             case.run(body)?;
             let next = args
                 .iter()
-                .map(|e| case.expr(e))
+                .enumerate()
+                .filter(|(j, _)| keep(*j))
+                .map(|(_, e)| case.expr(e))
                 .collect::<Option<Vec<_>>>()?;
             let [Item, result, List, Next, Length] = next.as_slice() else {
                 return None;

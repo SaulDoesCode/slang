@@ -113,7 +113,7 @@ def scan_checks():
 
 def standalone_checks():
     sums = "examples/standalone-sum.s"
-    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums):
+    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums, "examples/standalone-score.s"):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)

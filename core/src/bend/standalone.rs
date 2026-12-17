@@ -94,13 +94,20 @@ impl Path<'_> {
                         Ok(Printed(xs.clone()))
                     }
                     (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
-                    (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count)]) => Ok(x.clone()),
+                    (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count | Reduced(_))]) => {
+                        Ok(x.clone())
+                    }
                     (P::Join, [Array(xs), Text(sep)]) if sep == " " => Ok(Joined(xs.clone())),
                     (P::VOf | P::VText, [Joined(xs)]) => Ok(Joined(xs.clone())),
                     (P::Cat, [Text(start), Joined(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
                     }
                     (P::SEq, [Text(a), Text(b)]) => Ok(Bool(a == b)),
+                    (P::Add | P::Sub | P::Mul, [Reduced(xs), rhs]) => {
+                        let mut data = xs.clone();
+                        Rc::make_mut(&mut data).apply(*op, rhs)?;
+                        Ok(Reduced(data))
+                    }
                     (P::Add | P::Sub | P::Mul, [Item(xs), rhs]) => {
                         let mut data = xs.clone();
                         Rc::make_mut(&mut data).apply(*op, rhs)?;

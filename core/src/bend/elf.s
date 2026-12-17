@@ -87,7 +87,11 @@
 { {~mode~} quadratic = {~work~490fafc5} kernel@? <-? //
   {~mode~} progression = progression.? <-? //
   foldloop. } reduction$
+{Reuse the lane encoder on the final rax, outside the fold loop.} //
+{ fields pos~ extra [l] pos; {} work@ 0 width#
+  extra~ operation &&& {~kernel~~work~} kernel@ } postfold$
 { reduction.
+  {~op~} post = postfold.? //
   {4c8b342449ffce~setup~4531e4~kernel~4883ec204889e766c7070a204883c702} init@
   {} work@ {} advance@ } scalar$
 { fields 1 length [l] fields 2 data [l] fields 3 steps [l] fields 4 mode [l]
@@ -120,7 +124,8 @@
 { row <_ {~row~} fields /l fields 0 op [l]
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {~op~} {loop} = series.? //
+  {~op~} {post} = {loop} category@? {~op~} category@! //
+  {~category~} {loop} = series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&

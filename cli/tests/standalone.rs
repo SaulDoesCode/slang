@@ -142,8 +142,26 @@ fn standalone_matches_the_machine() {
             .replace("lsum", "lproduct"),
         &[0, 1, 2, 129],
     );
+    let score = include_str!("../../examples/standalone-score.s");
+    let image = compare(score, &[0, 1, 2, 9, 128]);
+    // LEA rax,[rax+rax*2-7] immediately follows the square.
+    assert_eq!(&image[140..145], &[0x48, 0x8d, 0x44, 0x40, 0xf9]);
+    assert_eq!(image, compare(&score.replace("7 -", "3 - =~ 4 -"), &[0, 5]));
+    assert_eq!(
+        square,
+        compare(&sum.replace("lsum", "lsum 1 + =~ 1 - =~"), &[0, 7])
+    );
+    for word in ["lsum", "lproduct", "lmin", "lmax"] {
+        compare(
+            &literal.replace("lsum", &format!("{word} 2 * =~ argc~ + =~ 9 - =~")),
+            &[0, 1, 7],
+        );
+    }
+    compare(&signed.replace("lsum", "lsum 3 * =~ 7 - =~"), &[0, 2, 9]);
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        sum.replace("lsum", "lsum 1000000 * =~ 0 * =~"),
+        sum.replace("lsum", "lsum 2 / =~"),
         sum.replace("lsum", "lproduct"),
         sum.replace("2 *", "1000000 *"),
         sum.replace("odds lsum >", "0 acc# odds len #l\n{odds n~ v [l] acc~ {~v~} + =~ acc# acc~ >} step$ len~ step &&& acc~ >"),
