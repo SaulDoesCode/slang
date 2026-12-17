@@ -41,7 +41,11 @@ target/predict-map scale
 
 The scalar commands print 13 and −28. Inspect `target/predict-map.ll` for separate add and multiply loops. The Rust host tests the argument count once before choosing a loop.
 
-When `~` consumes a finite selection, the partial evaluator follows each distinct selector once per path. It reuses a dominating condition when both alternatives are literal texts or numbers. Other known choices use exact text comparisons. Each candidate goes through ordinary frame specialisation and folding. Repeated holes share their selector. A syntax error in a predicted body belongs to the branch that selects it. The product is capped at 64 per expansion, subject to the normal build budget and compatible branch exits.
+[Seven operator holes](correlated.s) come from the same branch. Independent enumeration counted 128 sequences and exceeded the 64-path limit. The compiler now groups literal outputs by the identity of their dominating condition, preserving true and false order for each output. Only two sequences remain. Matching spellings alone never establish that relationship.
+
+The [nested map](correlated-map.s) emits byte-identical LLVM IR to [two named functions](named-correlated.s) in the linked checks. Both versions generated 1,366 bytes of IR in the local check. Each invocation executed one kernel and matched the interpreter for all 101 values. This covers the loops. The executable still uses a Rust host.
+
+When `~` consumes a finite selection, the partial evaluator follows each distinct selector once per path. It reuses a dominating condition when both alternatives are literal texts or numbers. Other known choices use exact text comparisons. Each candidate goes through ordinary frame specialization and folding. Repeated holes share their selector. A syntax error in a predicted body belongs to the branch that selects it. The product is capped at 64 per expansion, subject to the normal build budget and compatible branch exits.
 
 For unrestricted source, `s3 native` can fall back to the machine. The machine keeps up to eight reference-counted eval targets per runtime. It tries the previous body's last successor first, checks source identity or exact content, then uses normal resolution on a miss. Every hit enters a fresh frame with live bindings. This runtime cache reuses a compiled chunk when available or a decoded unit otherwise. It does not generate new machine code at runtime. The LLVM command still requires a representable native host.
 

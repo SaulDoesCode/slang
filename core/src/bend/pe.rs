@@ -132,8 +132,8 @@ struct BufNode {
     prev: Buf,
 }
 struct ScriptChoice {
-    selector: D,
-    words: Vec<String>,
+    // The first selector drives the test. A shared guard aligns all rows by arm.
+    rows: Vec<(D, Vec<String>)>,
     guard: Option<u32>,
 }
 
@@ -1510,14 +1510,14 @@ impl Pe {
     }
     /// Predict only when ~ consumes a computed script. Branch on the original
     /// selectors so folding can remove the string construction. Repeated holes
-    /// share one choice. Bound the product before generating any paths.
+    /// and outputs of the same branch share one choice. Bound the product before generating any paths.
     fn predict_eval(&mut self, st: St, d: D) -> R<St> {
         let mut parts = self.texts.get(&d.v).cloned().unwrap_or_else(|| vec![A::D(d)]);
         let mut choices: Vec<ScriptChoice> = Vec::new();
         let mut count = 1;
         for part in &mut parts {
             let A::D(x) = *part else { continue };
-            if choices.iter().any(|choice| choice.selector.v == x.v) {
+            if choices.iter().any(|choice| choice.rows.iter().any(|(sel, _)| sel.v == x.v)) {
                 continue;
             }
             let Some(domain) = self.dom_of(part) else {
@@ -1534,12 +1534,21 @@ impl Pe {
                 *part = A::K(Val::of(words.pop().unwrap()));
                 continue;
             }
+            // script_guard orders literal outputs true first, false second.
+            // Only identical SSA conditions prove correlation. Two missing
+            // guards (or two equal domains) are still independent choices.
+            let guard = st.code.script_guard(x.v, &mut words);
+            if let Some(c) = guard {
+                if let Some(group) = choices.iter_mut().find(|group| group.guard == Some(c)) {
+                    group.rows.push((x, words));
+                    continue;
+                }
+            }
             count *= words.len();
             if count > DOM_MAX {
                 return self.no("too many predicted script combinations");
             }
-            let guard = st.code.script_guard(x.v, &mut words);
-            choices.push(ScriptChoice { selector: x, words, guard });
+            choices.push(ScriptChoice { rows: vec![(x, words)], guard });
         }
         self.eval_choices(st, &parts, &choices, 0)
     }
@@ -1558,18 +1567,20 @@ impl Pe {
             return self.frame_code(st, code, UNBOUND);
         };
         let mut selected = parts.to_vec();
-        let words = &choice.words;
-        let value = Val::of(words[i].clone());
-        for part in &mut selected {
-            if matches!(part, A::D(x) if x.v == choice.selector.v) {
-                *part = A::K(value.clone());
+        let (selector, words) = &choice.rows[0];
+        for (sel, variants) in &choice.rows {
+            let value = Val::of(variants[i].clone());
+            for part in &mut selected {
+                if matches!(part, A::D(x) if x.v == sel.v) {
+                    *part = A::K(value.clone());
+                }
             }
         }
         if i + 1 == words.len() {
             return self.eval_choices(st, &selected, rest, 0);
         }
         let c = choice.guard.unwrap_or_else(|| {
-            let selector = self.ex_text(&A::D(choice.selector));
+            let selector = self.ex_text(&A::D(*selector));
             let test = Ex::App(P::SEq, vec![selector, Ex::Str(Rc::from(words[i].as_str()))]);
             self.bind(&mut st, Ty::B, test)
         });
