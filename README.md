@@ -116,8 +116,26 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [vec](core/std/vec.s) — vdup vadd vsub vscale vperp · vdot vcross vlen2 vlen vdist vunit vlerp · vproject vslide vreflect vclosest
 - `check` — expect expectn assert checked: each check prints ok, or what it got against what it wanted, beside its line in the room
 - `sh` — pipelines over text lines: cat sh grep grepv sed head tail wc uniq nl shout put >file >>file
-- `gem` — ord red rord gem ords
+- [gem](#gematria-and-factor-chains) — ord red rord gem ords · gpair gprofile vprice cprice · pfactors pfsum digitsum pfstep pfchain pfreport
 - `logic`, `datum` — words for the worlds studio
+
+### Gematria and factor chains
+
+Load [std/gem.s](core/std/gem.s) explicitly. Results stay on the line for further arithmetic, searches or display.
+
+```s
+std/gem.s.
+{Saul vdw} gprofile >   {102 87 189 8874 15 5 60 2} //
+360 pfactors >          {2 2 2 3 3 5} //
+37 3 pfchain >          {440 176 266 392} //
+12 32 pfreport >        {7 3 21 37 10 13} //
+```
+
+- `gpair` returns the forward and reverse ordinal sums. `vprice` scores a e o u i y from 1 through 6. `cprice` follows the source table, including 16 for both t and v. Scoring ignores case and nonletters.
+- `gprofile` returns forward, reverse, sum, product, signed difference, vowel score, consonant score and word count.
+- Use nonnegative decimal integers for `pfactors`, `pfsum`, `digitsum` and `pfstep`. Trial division keeps repeated factors. Zero and one have an empty factor list. A step multiplies the factor sum by the digit sum.
+- `n limit pfchain` follows the JavaScript pfR recurrence. First multiply the factor sum of the initial step by the **original** digit sum. Apply `pfstep` thereafter. Stop before repeating a term. The inclusive limit allows up to limit + 1 terms.
+- `n limit pfreport` returns the original factor sum, digit sum, initial step, total, total's digit sum and combined digit sums. The total includes the original factor sum and unique chain terms. The initial step is displayed separately.
 
 ### Spatial geometry and motion
 
