@@ -28,7 +28,7 @@ const USAGE: &str = "usage:
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
   s3 query [--dry] store.s3db space file.s [args...]
-  s3 standalone [--stages dir] file.s -o bin  closed scalar Linux x86-64 ELF, no runtime
+  s3 standalone [--stages dir] file.s -o bin  scalar and integer map ELF for Linux x86-64
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
   s3 stages -o directory                  build the five s compiler stages

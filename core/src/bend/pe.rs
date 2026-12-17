@@ -322,8 +322,14 @@ const KLIST: usize = 256;
 /// Values a variable's known values hold at most.
 const DOM_MAX: usize = 64;
 
+/// Standalone gets one chance to preserve shared lanes if expanding a
+/// small constant list left a separate residual call per item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SmallMaps { Default, Track, Expanded, Preserve }
+
 pub struct Pe {
     pub native: bool,
+    pub(super) small_maps: SmallMaps,
     pub it: Interner,
     units: FxMap<String, Rc<Code>>,
     pub(super) scanner: Option<std::path::PathBuf>,
@@ -432,6 +438,7 @@ impl Pe {
     pub fn new(lib: Vec<(String, String)>, main_src: &str) -> Pe {
         Pe {
             native: false,
+            small_maps: SmallMaps::Default,
             it: Interner::new(),
             units: FxMap::default(),
             scanner: None,
@@ -3539,7 +3546,15 @@ impl Pe {
         };
         let items: Vec<A> = match spread {
             Some(k) => match self.list_of(&st, k) {
-                AL::K(xs) if xs.len() <= FORK_MAX => (*xs).clone(),
+                AL::K(xs) if xs.len() <= FORK_MAX => {
+                    if self.small_maps != SmallMaps::Default && !xs.is_empty() && xs.iter().all(|x| matches!(x, A::K(Val::N(_)))) {
+                        if self.small_maps == SmallMaps::Preserve {
+                            return self.lanes_map(st, &f, k, base);
+                        }
+                        self.small_maps = SmallMaps::Expanded;
+                    }
+                    (*xs).clone()
+                }
                 _ => return self.lanes_map(st, &f, k, base),
             },
             None => Vec::new(),

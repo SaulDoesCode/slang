@@ -110,6 +110,17 @@ def scan_checks():
     print("Unicode spans, adjacent literals and three unclosed delimiters passed")
 
 
+def standalone_checks():
+    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s"):
+        local = OUT / "embedded-elf"
+        compiled = OUT / "compiled-elf"
+        run(S3, "standalone", source, "-o", local)
+        run(S3, "standalone", "--stages", STAGES, source, "-o", compiled)
+        if local.read_bytes() != compiled.read_bytes():
+            raise SystemExit(f"ELF stages disagree on {source}")
+    print("Embedded and bootstrapped stages emitted identical numeric loops")
+
+
 def nested_checks():
     for name in ["named-map", "predict-map", "lane-choice"]:
         run(S3, "llvm", "--stages", STAGES, f"tools/llvm/{name}.s", "-o", OUT / f"{name}.ll")
@@ -296,6 +307,7 @@ def check(reference):
     OUT.mkdir(parents=True, exist_ok=True)
     run(S3, "stages", "-o", STAGES)
     scan_checks()
+    standalone_checks()
     nested_checks()
     block_checks()
     graph_checks()

@@ -1,14 +1,25 @@
-//! Closed scalar residue -> finite control tree -> Linux x86-64 ELF.
+//! Closed scalar and numeric map residue -> finite control tree -> Linux x86-64 ELF.
 //! Only compiler values cross the assembler boundary. No source enters the image.
-use super::{ir::*, llvm, opt, pe::Pe};
+mod series;
+use super::{
+    ir::*,
+    llvm, opt,
+    pe::{Pe, SmallMaps},
+};
 use crate::rt::fmt_num;
+use series::Series;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Condition(&'static str, u32); // inverse x86 condition, kernel argc (includes argv[0])
 #[derive(Clone)]
 enum Value {
     Count,
+    Array(Rc<Series>),
+    Item(Rc<Series>),
+    Joined(Rc<Series>),
+    Printed(Rc<Series>),
     Num(f64),
     Text(String),
     Bool(bool),
@@ -28,6 +39,8 @@ fn reject<T>(msg: &str) -> R<T> {
 
 struct Path<'a> {
     known: &'a [(Condition, bool)],
+    funs: &'a [Option<Fun>],
+    series: Option<Rc<Series>>,
     vars: HashMap<u32, Value>,
     output: String,
 }
@@ -43,9 +56,45 @@ impl Path<'_> {
             Ex::Num(n) => Ok(Num(*n)),
             Ex::Bool(b) => Ok(Bool(*b)),
             Ex::Strs(_) => reject("list operand"),
+            Ex::App(P::ValidCount, args) => {
+                if let [Ex::App(P::Fmt, inner)] = args.as_slice() {
+                    if let [n] = inner.as_slice() {
+                        if matches!(self.expr(n)?, Count) {
+                            return Ok(Bool(true));
+                        }
+                    }
+                }
+                reject("unproven iteration count")
+            }
+            Ex::App(P::LPush, args) => {
+                let [xs, x] = args.as_slice() else {
+                    return reject("malformed list");
+                };
+                let Array(mut data) = self.expr(xs)? else {
+                    return reject("expected numeric list");
+                };
+                let Num(n) = self.expr(x)? else {
+                    return reject("expected constant numeric list");
+                };
+                Rc::make_mut(&mut data).push(n)?;
+                Ok(Array(data))
+            }
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
+                    (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
+                    (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count)]) => Ok(x.clone()),
+                    (P::Join, [Array(xs), Text(sep)]) if sep == " " => Ok(Joined(xs.clone())),
+                    (P::VOf | P::VText, [Joined(xs)]) => Ok(Joined(xs.clone())),
+                    (P::Cat, [Text(start), Joined(xs)]) if start == "\n " => {
+                        Ok(Printed(xs.clone()))
+                    }
+                    (P::SEq, [Text(a), Text(b)]) => Ok(Bool(a == b)),
+                    (P::Add | P::Sub | P::Mul, [Item(xs), rhs]) => {
+                        let mut data = xs.clone();
+                        Rc::make_mut(&mut data).apply(*op, rhs)?;
+                        Ok(Item(data))
+                    }
                     (P::Fmt, [Num(n)]) => Ok(Text(fmt_num(*n))),
                     (P::Cat, [Text(a), Text(b)]) if a.len() + b.len() <= 4096 => {
                         Ok(Text(format!("{a}{b}")))
@@ -107,9 +156,31 @@ impl Path<'_> {
                 Stmt::Let(v, _, ex) => {
                     self.vars.insert(*v, self.expr(ex)?);
                 }
+                Stmt::Call { f, args, outs } => {
+                    let vals = self.fill(*f, args)?;
+                    if vals.len() != outs.len() {
+                        return reject("loop arity");
+                    }
+                    for ((id, _), val) in outs.iter().zip(vals) {
+                        self.vars.insert(*id, val);
+                    }
+                }
+                Stmt::Map { f, xs, args, outs } => {
+                    let [(id, _)] = outs.as_slice() else {
+                        return reject("map needs one result");
+                    };
+                    self.vars.insert(*id, self.map(*f, xs, args)?);
+                }
                 Stmt::Write(x) => {
-                    let Text(text) = self.expr(x)? else {
-                        return reject("dynamic output");
+                    let text = match self.expr(x)? {
+                        Text(text) if self.series.is_none() => text,
+                        Printed(xs) if self.series.is_none() && self.output.is_empty() => {
+                            self.series = Some(xs);
+                            continue;
+                        }
+                        _ => {
+                            return reject("expected a single numeric list print or constant text")
+                        }
                     };
                     if self.output.len() + text.len() > 4096 {
                         return reject("output exceeds 4096 bytes");
@@ -130,11 +201,7 @@ impl Path<'_> {
                     }
                 }
                 Stmt::Fx(name, ..) => return reject(&format!("effect {name}")),
-                _ => {
-                    return reject(
-                        "requires a closed scalar program without residual calls, input or maps",
-                    )
-                }
+                _ => return reject("unsupported input, worker or parallel call"),
             }
         }
         match &block.end {
@@ -146,7 +213,13 @@ impl Path<'_> {
     }
     fn leaf(&mut self, block: &Block) -> R<String> {
         let rc = match self.block(block)? {
-            Ok(v) if v.is_empty() => 0,
+            Ok(v) if v.is_empty() => {
+                if let Some(series) = &self.series {
+                    return Ok(series.row());
+                }
+                0
+            }
+            Err(_) if self.series.is_some() => return reject("explicit exit after list output"),
             Err(Num(n)) => n as i32 as u8,
             Err(Linear(a, b)) if self.output.is_empty() => {
                 return Ok(format!("affine {} {}", a as u8, (b - a) as u8))
@@ -159,6 +232,7 @@ impl Path<'_> {
 }
 
 fn tree(
+    funs: &[Option<Fun>],
     main: &Block,
     known: &mut Vec<(Condition, bool)>,
     budget: &mut usize,
@@ -169,6 +243,8 @@ fn tree(
     *budget -= 1;
     let mut path = Path {
         known,
+        funs,
+        series: None,
         vars: HashMap::new(),
         output: String::new(),
     };
@@ -177,9 +253,9 @@ fn tree(
         Err(Stop::Error(e)) => Err(e),
         Err(Stop::Split(t)) => {
             known.push((t, true));
-            let mut yes = tree(main, known, budget)?;
+            let mut yes = tree(funs, main, known, budget)?;
             known.last_mut().unwrap().1 = false;
-            let mut no = tree(main, known, budget)?;
+            let mut no = tree(funs, main, known, budget)?;
             known.pop();
             if yes != no {
                 yes.append(&mut no);
@@ -190,13 +266,22 @@ fn tree(
     }
 }
 
-pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
+fn lower(
+    src: &str,
+    stages: Option<&std::path::Path>,
+    keep_maps: bool,
+) -> Result<VecDeque<String>, String> {
     let lib = crate::LIB
         .iter()
         .map(|(p, s)| (p.to_string(), s.to_string()))
         .collect();
     let mut pe = Pe::new(lib, src);
     pe.native = true;
+    pe.small_maps = if keep_maps {
+        SmallMaps::Preserve
+    } else {
+        SmallMaps::Track
+    };
     pe.scanner = stages.map(std::path::Path::to_path_buf);
     let result = pe.run_main(src);
     if let Some(error) = pe.scan_error.take() {
@@ -205,7 +290,18 @@ pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, Str
     let mut main = result?;
     let mut owned = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
     opt::run(&mut owned, &mut main, &mut pe.tys);
-    let mut rows = tree(&main, &mut Vec::new(), &mut 127)?;
+    let result = tree(&owned, &main, &mut Vec::new(), &mut 127);
+    // Preserve fully folded small lists (including non-integer results).
+    // If expansion left individual parallel calls, keep the original map
+    // instead. Both forms must pass the same closed-program checks.
+    if result.is_err() && pe.small_maps == SmallMaps::Expanded {
+        return lower(src, stages, true);
+    }
+    result
+}
+
+pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
+    let mut rows = lower(src, stages, false)?;
     rows.push_front(rows.len().to_string());
     let output = llvm::run_stage(stages, llvm::ELF, rows).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,

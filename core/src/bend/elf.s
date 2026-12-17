@@ -41,9 +41,61 @@
   scale~ 5 == {8d7c80} math@? 14 size#? //
   scale~ 9 == {8d7cc0} math@? 14 size#? //
   {8b0424~math~~displacement~b83c0000000f05} codes l size~ sizes l } affine$
+{Integer stream. r14 = Slang argc, r13 = length, r12 = index.
+ Literals are signed dwords addressed through r15. Keep the evolving
+ item in rax across every lane. Bytes and lengths advance together.} //
+{ {~work~~inst~} work@ width~ bytes~ + =~ width# } appendop$
+{ {~kind~} add = {4c01f0} inst@? 3 bytes#? //
+  {~kind~} sub = {4c29f0} inst@? 3 bytes#? //
+  {~kind~} mul = {490fafc6} inst@? 4 bytes#? // } capture$
+{One LEA computes scale and signed byte displacement together.} //
+{ operand~ 256 % =~ value# u8.
+  {~kind~} scale2 = {488d4400~hex~} inst@? 5 bytes#? <-? //
+  {~kind~} scale3 = {488d4440~hex~} inst@? 5 bytes#? <-? //
+  {~kind~} scale5 = {488d4480~hex~} inst@? 5 bytes#? <-? //
+  {~kind~} scale9 = {488d44c0~hex~} inst@? 5 bytes#? <-? //
+  operand~ 4294967296 % =~ value# le.
+  {~kind~} add = {4805~hex~} inst@? 6 bytes#? //
+  {~kind~} sub = {482d~hex~} inst@? 6 bytes#? //
+  {~kind~} mul = {4869c0~hex~} inst@? 7 bytes#? // } immediate$
+{ fields pos~ kind [l] pos; fields pos~ operand [l] pos;
+  {~operand~} argc = capture.? //
+  {~operand~} argc = immediate.! //
+  appendop. } operation$
+{ length~ value# le. {41bd~hex~} setup@ 6 size# } fixed$
+{ length~ 4 * =~ value# le.
+  {~setup~e8~hex~~data~415f} setup@
+  length~ 4 * =~ 7 + =~ size~ + =~ size#
+  {4b6304a7} work@ 4 width# } literals$
+{ fields 1 length [l] fields 2 data [l] fields 3 steps [l]
+  {4d89f5} setup@ 3 size#
+  {~length~} argc = fixed.! //
+  {4c89e0} work@ 3 width#
+  {~data~} range = literals.! //
+  4 pos# steps~ operation &&&
+  {Branch over the body for zero elements. Jump back after each batch.
+   Both offsets span the same variable-length arithmetic and 79 fixed bytes.} //
+  width~ 79 + =~ value# le. {~hex~} skip@
+  4294967296 width~ - =~ 79 - =~ value# le. {~hex~} back@
+  {Reserve 4 KiB. Begin a printed line with newline and space.} //
+  {4c8b342449ffce~setup~4531e44881ec001000004889e766b80a2066ab4d85ed0f84~skip~} init@
+  {Print the sign, extract decimal digits backwards in scratch below rsp,
+   then copy into the output buffer. No calls while scratch is live.} //
+  {4885c07909c6072d48ffc748f7d84889e641b80a000000} signcode@
+  {31d249f7f080c23048ffce88164885c075ee4889e14829f1f3a4} decimal@
+  {Count, space between items, flush every 128. At most 18 bytes per item.} //
+  {49ffc44d39ec7416c6072048ffc741f6c47f7505e813000000e9~back~} advance@
+  {e80900000031ffb83c0000000f05} finish@
+  {write(1, rsp+8, used). Account for the return address, retry EINTR and
+   short writes, exit 1 on other errors, reset rdi after draining.} //
+  {4889fa4829e2488d7424084883ea08bf01000000} flush@
+  {b8010000000f054883f8fc74f34885c07e0e4801c64829c275e6488d7c2408c3bf01000000b83c0000000f05} retry@
+  {~init~~work~~signcode~~decimal~~advance~~finish~~flush~~retry~} codes l
+  size~ width~ + =~ 192 + =~ sizes l } series$
 { row <_ {~row~} fields /l fields 0 op [l]
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
+  {~op~} {loop} = series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&

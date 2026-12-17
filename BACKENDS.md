@@ -70,10 +70,38 @@ objdump -D -b binary -m i386:x86-64 --start-address=120 target/choice
 
 The [numeric example](examples/standalone.s) returns 6 with two arguments. Its nested script selects multiplication by three for that case and addition of three otherwise. The [printing example](tools/llvm/correlated.s) prints 6 with one argument and 14 otherwise.
 
-This experimental profile accepts closed scalar programs after partial evaluation. Its runtime inputs are the argument count and the low byte of that count. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
+This experimental profile accepts closed scalar programs and [integer list pipelines](#integer-list-pipelines) after partial evaluation. Its runtime inputs are the argument count and the low byte of that count. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
 
-The compiler follows each condition through the remaining statements, reuses known decisions and merges identical alternatives. It stops after 127 tree nodes or 32 nested decisions. Unresolved script text, dynamic argument strings, residual calls, maps, input and unsupported effects fail compilation. There is no interpreter fallback. The output gets replaced only after a successful build.
+The compiler follows each condition through the remaining statements, reuses known decisions and merges identical alternatives. It stops after 127 tree nodes or 32 nested decisions. Unresolved script text, dynamic argument strings, unrecognized calls and maps, input and unsupported effects fail compilation. There is no interpreter fallback. The output gets replaced only after a successful build.
 
-[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls. Each printing path uses one write and assumes a writable blocking stdout. Short writes and errors are not retried. The fixed-address image has no section or symbol table.
+[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls. Scalar printing uses one write to blocking stdout. Only the list writer retries interrupted or short writes. The fixed-address image has no section or symbol table.
 
 The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner and assembler, run `s3 stages -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The bootstrap still uses rustc. Full compiler self-hosting remains open.
+
+### Integer list pipelines
+
+[standalone-loop.s](examples/standalone-loop.s) takes the argument count as its length. The first map produces odd numbers and the second subtracts three.
+
+```sh
+target/release/s3 standalone examples/standalone-loop.s -o target/series
+target/series a b c d
+readelf -l target/series
+objdump -D -b binary -m i386:x86-64 -Mintel --start-address=120 target/series
+```
+
+The four arguments produce `-2 0 2 4`. With zero arguments the printed line is empty. The same executable handles both cases.
+
+```s
+{n~ xs l} fill$ argc~ fill &&&
+⟪xs…⟫ 2 * =~ 1 + =~ ⨝ odds into
+⟪odds…⟫ 3 - =~ ⨝ shifted into
+shifted line l/ {~line~} >
+```
+
+The [standalone lowerer](core/src/bend/standalone/series.rs) checks the generated loop's initial index, bound, appended item, increment, forwarded arguments and return paths. A regular zero-based range needs only a counter. Irregular numeric lists use signed 32-bit values embedded in the read-only segment. For example, replace the first line with `-7 2 -3 11 0 xs l`. Small constant programs may fold completely.
+
+Supported streaming programs have one printed list per path. The input can be a constant list of up to 4,096 signed 32-bit integers or a recognized index fill with a fixed length or `argc~`. Each map must return one value per lane. The accumulator supports addition, subtraction and multiplication with a signed 32-bit literal or argument count on the right. The compiler proves a conservative magnitude bound of 2⁵³ for each intermediate so integer instructions preserve Slang's double arithmetic. An unproven bound, more than 128 arithmetic steps, a residual division or an unrecognized loop stops compilation. Fully folded small programs keep their existing scalar behavior.
+
+The two maps above emit the same bytes as a single map computing `2 * =~ 2 - =~`. The [Slang assembler](core/src/bend/elf.s) emits one backward jump for the item loop and combines the multiply and displacement in `lea rax,[rax+rax-2]`. The complete image is 323 bytes with the current encoder. [Correlated operators](tools/llvm/lane-correlated.s) select one of two loops before iteration. Neither path builds temporary result lists.
+
+The list writer uses a 4 KiB stack buffer, flushes every 128 items and retries interrupted and partial writes. Other write failures exit with status 1. Rebuild your stage directory with `s3 stages` before using `--stages` with this profile.

@@ -54,6 +54,7 @@ fn standalone_matches_the_machine() {
                 .args(&args)
                 .output()
                 .unwrap();
+            assert!(expected.status.code().is_some());
             assert_eq!(
                 (got.status.code(), got.stdout),
                 (expected.status.code(), expected.stdout),
@@ -80,6 +81,47 @@ fn standalone_matches_the_machine() {
             &format!("{{{{{msg}}} >}} printit$ argc~ 128 {cmp} printit.? //"),
             &[127, 128, 129],
         );
+    }
+    // Runtime extent, empty join, boundaries on both sides of a flush,
+    // and at least two writes. Unrolling would lose the shared loop.
+    let pipeline = include_str!("../../examples/standalone-loop.s");
+    let fused = compare(pipeline, &[0, 1, 4, 127, 128, 129, 256, 257]);
+    assert!(fused
+        .windows(5)
+        .any(|x| x == [0x48, 0x8d, 0x44, 0x00, 0xfe]));
+    let one = "{n~ xs l} fill$ argc~ fill &&&\n⟪xs…⟫ 2 * =~ 2 - =~ ⨝ ys into\nys o l/ {~o~} >";
+    assert_eq!(fused, compare(one, &[0, 8]));
+    for (scale, offset) in [(2, -128), (3, 127), (5, 128), (9, -129), (-7, 42)] {
+        compare(
+            &one.replace("2 * =~ 2 -", &format!("{scale} * =~ {offset} +")),
+            &[1, 8],
+        );
+    }
+    // The first 256 indices can be unrolled in the PE. They must be
+    // checked before recognizing the residual recursive fill.
+    let fixed = compare(&one.replace("argc~ fill", "1024 fill"), &[0]);
+    assert_eq!(fixed.len(), fused.len() + 3);
+    compare(
+        include_str!("../../tools/llvm/lane-correlated.s"),
+        &[0, 1, 2],
+    );
+    compare(
+        "-2147483648 0 2147483647 xs l\n⟪xs…⟫ 1000000 * =~ argc~ + =~ ⨝ ys into\nys o l/ {~o~} >",
+        &[0, 3],
+    );
+    // Existing short, fully folded fractional programs remain valid.
+    compare("1 2 3 xs l\n⟪xs…⟫ 2 / =~ ⨝ ys into\nys o l/ {~o~} >", &[0]);
+    let before = fs::read(dir.join("image")).unwrap();
+    for src in [
+        one.replace("2 * =~ 2 -", "2147483647 *"),
+        one.replace("2 * =~ 2 -", "2 /"),
+        one.replace("n~ xs l", "n~ > n~ xs l"),
+        one.replace("n~ xs l", "n~ 2 + =~ xs l"),
+    ] {
+        fs::write(dir.join("main.s"), &src).unwrap();
+        let out = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(!out.status.success(), "unexpected acceptance: {src}");
+        assert_eq!(fs::read(dir.join("image")).unwrap(), before);
     }
     fs::remove_dir_all(dir).unwrap();
 }
