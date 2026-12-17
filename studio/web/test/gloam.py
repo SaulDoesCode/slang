@@ -31,6 +31,38 @@ with sync_playwright() as pw:
     # Build a west-facing rope, change its finish and test it from the approach.
     page.click("#chart")
 
+    # Exercise actual perspective picking before switching to the floor plan.
+    assert page.text_content("#mode") == "Plan"
+    def pixels():
+        return page.eval_on_selector("#map", "c => c.toDataURL().length")
+    initial = pixels()
+    page.mouse.move(310, 310)
+    page.mouse.down()
+    page.mouse.move(395, 350)
+    page.mouse.up()
+    page.wait_for_function("n => document.querySelector('#map').toDataURL().length !== n", arg=initial)
+    page.click("#closer")
+    page.click("#home")
+    page.click("#ground")
+    assert pixels() != initial
+    page.click("#ground")
+    page.click('[data-tool="block"]')
+    page.keyboard.press("r")
+    assert page.input_value("#face") == "1"
+    page.mouse.click(210, 545)
+    assert "Edited" in page.text_content("#note"), page.text_content("#coords")
+    page.click("#undo")
+    assert page.locator("#adjust input").count() == 5
+    light = page.get_by_label("Light", exact=True)
+    light.press("End")
+    assert light.input_value() == "80"
+    page.click("#undo")
+    assert light.input_value() == "0"
+    page.click("#redo")
+    page.click("#save")
+    assert page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.2')).state.finishes.oak[0]") == 80
+    page.click("#mode")
+
     def tile(x, y):
         rect = page.locator("#map").bounding_box()
         page.mouse.click(rect["x"] + rect["width"] * (30 + x * 30) / 600,
@@ -98,7 +130,8 @@ with sync_playwright() as pw:
     page.click("#chart")
     page.click("#load")
     assert page.text_content("#note") == f"Restored tick {saved['tick']}"
-    page.click("#map")
+    assert light.input_value() == "80"
+    page.click("#back")
     page.click("#go")
     page.keyboard.press("c")
     page.keyboard.press("2")

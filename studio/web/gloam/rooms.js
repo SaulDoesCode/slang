@@ -1,3 +1,4 @@
+import { validFinishes } from './finishes.js'
 import { anchor, support } from './traversal.js'
 import { kinds, validPiece, skins, maxPieces, pieceAt } from './pieces.js'
 import { stairs, deck, surface, upper, loftAt, height, floorLayer } from './levels.js'
@@ -68,7 +69,8 @@ export const edit = (s, x, y, brush, options = {}) => {
   if (loft && (kinds.includes(brush) || brush === 'pillar' || brush === 'shelf')) return false
   if (brush === 'paint') {
     if (!skins.includes(skin) || !'.L#'.includes(plan[y][x]) || stairs(x, y)) return false
-    if (part) part.skin = skin
+    if (loft && options.high) loft.skin = skin
+    else if (part) part.skin = skin
     else s.paint[i] = skin
     return changed(s)
   }
@@ -149,6 +151,8 @@ export const restore = text => {
   if (!s || typeof s !== 'object') invalid()
   // Older v2 saves have no modular geometry.
   s.lofts ??= {}
+  s.finishes ??= {}
+  if (!validFinishes(s.finishes)) invalid()
   s.pieces ??= {}
   s.paint ??= {}
   s.climb ??= null
@@ -224,4 +228,19 @@ export const restore = text => {
         (!rope && (offset || speed)) || distance(s.p, { x, y }) > Math.hypot(1.12, offset)) invalid()
   }
   return s
+}
+
+// Validate the whole gesture on a copy so rejected moves leave both cells intact.
+export const relocate = (s, from, to, face) => {
+  if (!to || !from) return
+  const i = cell(from.x, from.y)
+  const j = cell(to.x, to.y)
+  const part = from.high ? s.lofts[i] : s.pieces[i]
+  if (!part || (i !== j && (s.pieces[j] || s.lofts[j]))) return
+  const next = restore(snapshot(s))
+  if (!edit(next, from.x, from.y, from.high ? 'cut' : 'erase')) return
+  if (!edit(next, to.x, to.y, from.high ? 'loft' : part.kind,
+    { skin: part.skin, rise: part.level ?? part.rise, face: face ?? part.face })) return
+  if (part.lamp) next.lofts[j].lamp = true
+  return next
 }

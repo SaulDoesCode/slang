@@ -68,14 +68,42 @@ body:has(.editing) nav{display:none}
 footer{flex-wrap:wrap;justify-content:center;gap:6px 18px;color:#a5a4ac;padding-top:15px;font-size:11px}b{color:#ebc889}
 nav{display:none;flex-wrap:wrap;justify-content:center;margin-top:14px;gap:6px}
 @media(pointer:coarse),(max-width:760px){nav{display:flex}header span,footer{display:none}header strong{margin-right:auto}button{padding:10px 8px}#go{font-size:2.4cqw}p{font-size:2.6cqw;max-width:43cqw}#cover{padding:4%}#meter,#gear,#task,#prompt{font-size:2cqw}header{gap:5px}}
+#camera{position:absolute;z-index:3;top:1.3%;left:1%;width:58%;display:flex;align-items:center;gap:.35cqw;pointer-events:none}
+#camera button{pointer-events:auto;background:#0c1222e8;font-size:1.12cqw;padding:.65cqw .8cqw}
+#camera button.active{background:#e5c182;color:#191825}
+#camera #ground{margin-left:auto}
+#coords{position:absolute;bottom:1.3%;left:1%;z-index:2;font:1.16cqw monospace;padding:.55cqw .85cqw;background:#060b16df;color:#98e0da;pointer-events:none}
+#tools{gap:.68cqw;padding:1.1cqw 1.3cqw}
+#tools h2{font-size:1.95cqw}
+#tools button,#tools select{padding:.5cqw}
+#sample{padding-top:.5cqw;flex:0}
+#preview{width:22%}
+#help{font-size:1.18cqw}
+#adjust{display:grid;grid-template-columns:1fr 1fr;gap:.3cqw 1cqw}
+#adjust label{display:grid;grid-template-columns:6.4cqw 1fr 2.6cqw;align-items:center;letter-spacing:0;font-size:1.07cqw}
+#adjust output{text-align:right;color:#f4d497}
+#adjust input{width:100%;margin:0;accent-color:#d5ac6f;min-width:0}
+#tools .row:last-child{margin-top:auto}
+@media(max-width:760px){
+#camera{width:98%;top:1vw}
+#camera button,#coords,#adjust label,#tools button,#tools select,#help{font-size:clamp(10px,2.95vw,15px)}
+#camera button,#tools button,#tools select{padding:1.3vw}
+#coords{top:82vw;bottom:auto}
+#tools{padding:2vw;gap:1.5vw}
+#tools h2{font-size:4.2vw}
+#adjust label{grid-template-columns:14vw 1fr 7vw}
+#adjust{gap:1.2vw}
+}
 </style>
 <main>
-<header><strong>◇ GLOAM</strong><span>The Bell Archive · <small id="backend">CPU</small></span><button id="audio">Sound on</button><button id="chart">Map / Edit</button><button id="pause">Pause</button></header>
+<header><strong>◇ GLOAM</strong><span>The Bell Archive · <small id="backend">CPU</small></span><button id="audio">Sound on</button><button id="chart">3D Editor</button><button id="pause">Pause</button></header>
 <div id="stage">
 <canvas id="mesh" width="960" height="540" hidden></canvas><canvas id="view" width="480" height="270"></canvas>
 <div id="hud" hidden><span id="aim"></span><div id="task"></div><div id="alert"></div><div id="prompt"></div><div id="meter"></div><div id="gear"></div></div>
 <div id="cover"><div class="caps">I &nbsp; / &nbsp; The Bell Archive</div><h1>GLOAM</h1><p>Find the brass key. Steal the choir bell.<br>Slip back through the western seal.<br>Turn left for the west stair. Look back left for the ladder.</p><button id="go">Enter archive &nbsp; →</button></div>
 <canvas id="map" width="600" height="534" hidden></canvas>
+<div id="camera" hidden><button id="mode">Plan</button><button id="orbit">Orbit</button><button id="pan">Pan</button><button id="closer" aria-label="Zoom in">+</button><button id="farther" aria-label="Zoom out">−</button><button id="home">Reset</button><button id="ground">Ground only</button></div>
+<span id="coords" hidden></span>
 <aside id="tools" hidden>
 <div class="line"><h2>Room workshop</h2><div class="row"><button id="undo" title="Undo (Ctrl+Z)">↶ Undo</button><button id="redo" title="Redo (Ctrl+Y)">↷ Redo</button></div></div>
 <div id="palette"></div>
@@ -87,6 +115,7 @@ nav{display:none;flex-wrap:wrap;justify-content:center;margin-top:14px;gap:6px}
 <label>Face<select id="face"><option value="0">East →</option><option value="1">South ↓</option><option value="2">West ←</option><option value="3">North ↑</option></select></label></div>
 <div class="line"><span class="label" id="finish">Finish</span><button id="shuffle">Shuffle finishes</button></div>
 <div id="swatches"></div>
+<div id="adjust"></div>
 <div id="sample"><canvas id="preview" width="288" height="280" aria-label="Piece preview"></canvas><div id="help"></div></div>
 <div class="row"><button id="test">Playtest ↗</button><button id="back">Back · M</button></div>
 </aside>

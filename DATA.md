@@ -84,7 +84,7 @@ Timeouts are positive whole milliseconds. Receive waits on the calling thread. A
 | `store dest db_rollback` | Discard the batch |
 | `store dest db_close` | Close the handle and discard uncommitted writes |
 
-Use a new `.s3db` path. The first line is `s3-snapshot-v1` and the remaining text is a JSON object of strings. This is an experimental implementation of the documented FlatsDB words. The original engine and file format remain unknown. No migration is attempted. Unrecognised files are refused.
+Use a new `.s3db` path. The first line is `s3-snapshot-v1` and the remaining text is a JSON object of strings. This is an experimental implementation of the documented FlatsDB words. The [recovered FlatsDB engine](RECOVERY.md#december-17-archive-audit) uses binary FLATSDB2 pages. Keep those files separate. This snapshot implementation refuses unrecognized files and performs no migration.
 
 Each open handle keeps its own snapshot. Writes outside a transaction commit immediately. A commit checks the on-disk contents against the base snapshot. On `store changed`, close, reopen and reconcile the changes. Successful mutations return empty text. An unsuccessful commit leaves the transaction available for rollback.
 

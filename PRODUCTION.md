@@ -85,7 +85,7 @@ Use [the parity suite](tools/parity/compare.py) with identical inputs, flags, CP
 
 Include scalar arithmetic, vector tails, branching, repeated maps, reference reuse, dynamic text, data parsing and pixel workloads. Record a Rust baseline per workload and explain major differences at the instruction or allocation level. Set performance budgets from repeated measurements on a dedicated runner. Require an explanation and an explicit decision for regressions outside the measured noise band. A smaller object alone cannot establish speed parity.
 
-For nested scripts, keep prediction bounded and preserve the interpreter for unknown text. [Three gains](tools/llvm/lane-word-many.s) and [four gains](tools/llvm/lane-word-four.s) now share one loop matching [the direct numeric capture](tools/llvm/named-param.s). [Measurements](RECOVERY.md#sharing-loops-across-predicted-alternatives) separate host selection and compile time from kernel size. Keep special arithmetic constants, source errors and evaluation order intact as coverage expands.
+For nested scripts, bound specialization and fail standalone builds on unresolved text. Use the interpreter as a separate correctness oracle. [Three gains](tools/llvm/lane-word-many.s) and [four gains](tools/llvm/lane-word-four.s) now share one loop matching [the direct numeric capture](tools/llvm/named-param.s). [Measurements](RECOVERY.md#sharing-loops-across-predicted-alternatives) separate host selection and compile time from kernel size. Keep special arithmetic constants, source errors and evaluation order intact as coverage expands.
 
 ### Data, networking and persistence
 
@@ -94,7 +94,7 @@ For nested scripts, keep prediction bounded and preserve the interpreter for unk
 - Specify encoding, message framing, partial reads and writes, EOF, timeouts, cancellation, queue bounds and reconnect behavior. Test empty datagrams, binary payloads, truncation and peer disconnect during a frame. Prevent the compiler from performing effects during folding. Check handles close on errors.
 - Preserve missing, null, empty, 404 and large numeric identifiers distinctly. Test duplicate keys, Unicode, size limits and malformed input across supported runtimes. Define a save schema version and a deterministic migration command with a dry run.
 - [The current store](core/src/flat.rs) rewrites the snapshot and uses a pending file. Define the crash model and durability contract before promising durable commits. Test process termination before and after each write, sync and rename, disk full, stale writers, interrupted recovery and simultaneous readers. Verify the reopened store contains a complete old or new transaction. Test directory synchronization and recovery on each supported filesystem. Keep backups and rehearse restore.
-- Treat any recovered original FlatsDB file as an unknown format. Require read-only fixtures and expected query results before offering import. Benchmark snapshot sizes and update rates before choosing an indexed or journaled implementation.
+- Verify the FLATSDB2 version and integrity on a copy before reading recovered data. Require read-only fixtures and expected query results before offering import. Benchmark snapshot sizes and update rates before choosing an indexed or journaled implementation.
 
 ### One end-to-end creative project
 

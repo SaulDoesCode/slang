@@ -1,9 +1,11 @@
 // Perspective-correct rasterization for machines without either graphics API.
 // Clip convex faces against the near plane before projection.
-export const software = (canvas, pixels) => {
-  const width = canvas.width = 480
-  const height = canvas.height = 270
+export const software = (canvas, pixels, editor) => {
+  const width = canvas.width = editor ? editor.width : 480
+  const height = canvas.height = editor ? editor.height : 270
   const ctx = canvas.getContext('2d', { alpha: false })
+  const focal = editor ? editor.focal : 246
+  let tag = 0
   const frame = ctx.createImageData(width, height)
   const rgb = frame.data
   const depth = new Float32Array(width * height)
@@ -36,6 +38,7 @@ export const software = (canvas, pixels) => {
         const k = (ty * 512 + tx) * 4
         if (pixels[k + 3] < 128) continue
         depth[index] = iz
+        if (editor) editor.hits[index] = tag
         for (let j = 0; j < 3; j++) {
           const gain = (a[j + 5] * u + b[j + 5] * v + c[j + 5] * w) * z
           rgb[index * 4 + j] = pixels[k + j] * gain + (j + 1) * (3 + Math.min(z, 10))
@@ -47,9 +50,13 @@ export const software = (canvas, pixels) => {
   return (data, start, end, cam, lights) => {
     if (lights) field = lights
     depth.fill(0)
-    rgb.fill(0)
+    if (editor) {
+      editor.hits.fill(0)
+      new Uint32Array(rgb.buffer).fill(0xff1c130d)
+    } else rgb.fill(0)
     const [x, y, z, lamp, u, v, cp, sp, flicker] = cam
     for (let i = 0; i < end; i += 36) {
+      if (editor) tag = editor.tags[i / 36]
       let visible = false
       for (let j = 0; j < 4; j++) {
         const t = vertices[j]
@@ -64,6 +71,13 @@ export const software = (canvas, pixels) => {
         if (t[2] >= .035) visible = true
         t[3] = data[k + 3]
         t[4] = data[k + 4]
+        if (editor) {
+          const gain = .72 + .27 * data[k + 7] + .16 * data[k + 5] - .09 * data[k + 6] + data[k + 8] * .55
+          t[5] = gain
+          t[6] = gain
+          t[7] = gain * 1.06
+          continue
+        }
         const ix = Math.floor((data[k] + data[k + 5] * .14) * 8)
         const iy = Math.floor((data[k + 1] + data[k + 6] * .14) * 8)
         const d = dx * dx + dy * dy + dz * dz
@@ -88,8 +102,8 @@ export const software = (canvas, pixels) => {
       for (let j = 0; j < n; j++) {
         const q = clipped[j]
         q[2] = 1 / q[2]
-        q[0] = width / 2 + q[0] * 246 * q[2]
-        q[1] = height / 2 + q[1] * 246 * q[2]
+        q[0] = width / 2 + q[0] * focal * q[2]
+        q[1] = height / 2 + q[1] * focal * q[2]
         for (let k = 3; k < 8; k++) q[k] *= q[2]
       }
       for (let j = 2; j < n; j++) triangle(clipped[0], clipped[j - 1], clipped[j])

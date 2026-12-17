@@ -1,16 +1,16 @@
-# Building s³ as a language for play
+# Slang compiler and self-hosting roadmap
 
-**Proposed direction from 0.3.** Make it possible to write a small game in right-aligned s, inspect how it compiles, reopen it as a world, and replay a saved session on another machine. Use the same program to expose missing language features and to measure the cost of abstractions. Keep the command-line language independently releasable.
+## Next project work
 
-[Recovery](RECOVERY.md) records working code and measurements. [Production](PRODUCTION.md) defines release gates. This plan orders future work. The project name, workloads and targets below are proposals.
+1. **Prove closed execution for nested scripts.** Start with a changing selector inside two nested calls. Propagate sets of possible bodies, successor sequences, captures, shapes and effects through branches to a fixed point. Share equivalent continuations. Bound specialization by code size and report the unresolved site when a set remains open. Lower singleton choices to direct calls and finite alternatives to branches over compiled functions. Use prediction to order paths. A wrong prediction must still execute compiled code. Reject unbounded text in the standalone profile at build time. Test rare arms, recursion, aliasing, observable errors and mutations against the reference machine.
+2. **Remove the host from that executable.** Today's [LLVM strict mode](BACKENDS.md) checks map coverage. The host still uses Rust. Extend the check through the full reachable call graph, startup and imports. First emit a freestanding numeric executable with an explicit entry and exit. Inspect the link map, undefined symbols, disassembly and artifacts for any evaluator, source parsing, Rust support or linked language runtime. Keep the reference interpreter in the test harness. Require direct OS interfaces for any later standalone I/O.
+3. **Optimize one trace at a time.** Compare identical inputs with optimized Rust on the same CPU, flags and target features. Save raw and optimized LLVM IR, assembly, code size, allocations, branch misses where available, cold time and repeated warm distributions. Check results before timing. Manually remove redundant bounds checks, dispatch, copies and retain/release pairs only when range, alias and last-use proofs permit. Turn each winning rewrite into a Slang lowering rule with a regression fixture. Report losses too.
+4. **Bootstrap from Slang source.** Extend the [existing Slang LLVM stages](tools/llvm/README.md) through scanning, block formation, name resolution, typing, partial evaluation, ownership and native emission. Compare stage outputs against Rust fixtures. Use the seed compiler to build stage one, stage one to rebuild itself and stage two to reproduce stage three. Compare normalized binaries and run the corpus. Track remaining external assembler, linker, LLVM and library dependencies separately. Finish with Slang object emission and linking and a clean rebuild from the seed binary and Slang sources alone.
+5. **Restore persistent names and database queries.** Use the [recovered engine](RECOVERY.md#december-17-archive-audit) as an independent oracle for bindings, rollback, reopen and ordered reads. Port the semantics into Slang and preserve strict compilation for known query programs.
 
-## Creative priorities
+## Creative backlog
 
-Use [Gloam](GLOAM.md) as the first-person test project. It now combines spatial audio, editable rooms, saved patrol state and a WebGPU mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
-
-1. **Stacked rooms.** [Gloam](GLOAM.md) now supports Slang loft rectangles, overlapping player routes, upper lights and swinging ropes. Add editable stairs and upper patrol graphs, then compare complete patrols with Rust.
-2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
-3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
+Resume [Gloam's separate queue](GLOAM.md#next-builds) when returning to the game. Echo Court remains the small cross-backend reference. Studio shader hot replacement and physical frame-time measurements follow the same correctness and measurement rules.
 
 Echo Court now combines the [Slang pixel shader](WGSL.md#pixel-shaders) with instanced sprites and collision particles. The [HTTP scoreboard](HTTP.md#shared-state-and-live-scores) demonstrates live state updates. Revisit independently paced multiplayer once the local game can sustain its frame budget.
 
@@ -35,7 +35,7 @@ Alongside the first change, rehearse restoring a full Git bundle and separate pr
 | 5. Two peers | Exchange a versioned snapshot over framed TCP, then tick-numbered input over UDP. Bound queued input and define late, duplicate and missing packet handling. | Two loopback peers converge after a recorded loss and reorder sequence. Test partial frames and reconnect. Replay the received inputs offline to reproduce a divergence. |
 | 6. Studio | Show the same project as [world text and spatial elements](WORLDS.md). Inspect a lane, a decision and the event that produced a frame. Reload edits at tick boundaries. | Edit a script, undo it, save, reopen and export. The exported project reproduces the replay outside the checkout. Failed edits preserve the last running version. |
 
-Audio, graphics and peer work can proceed independently once the event and snapshot formats settle. Keep the original FlatsDB format an open recovery question. Add range scans, indexes or a journal only after measuring save sizes, update frequency and reopen latency. Require original files and expected reads before claiming compatibility.
+Audio, graphics and peer work can proceed independently once the event and snapshot formats settle. Check the recovered FLATSDB2 engine against disposable fixtures. Add range scans, indexes or a journal only after measuring save sizes, update frequency and reopen latency. Require original files and expected reads before claiming compatibility.
 
 ## Language features that earn their place
 

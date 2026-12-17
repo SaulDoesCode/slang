@@ -76,7 +76,12 @@ export const glRenderer = (canvas, pixels, indices, size, lost) => {
     gl.enableVertexAttribArray(i)
     gl.vertexAttribPointer(i, stride, gl.FLOAT, false, 36, [0, 12, 20, 32][i])
   }
-  return (data, start, end, params, lights) => {
+  return (data, start, end, params, lights, repaint) => {
+    if (repaint) {
+      gl.activeTexture(gl.TEXTURE0)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 768, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      gl.activeTexture(gl.TEXTURE1)
+    }
     if (lights) {
       for (let i = 0; i < field.length; i++) field[i] = Math.round(lights[i] * 127.5)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 152, 120, 0, gl.RED, gl.UNSIGNED_BYTE, field)

@@ -54,7 +54,7 @@ for (const line of profiles.trim().split(/\r?\n/)) {
 if (Object.values(forms).some(parts => !parts.length)) throw new Error('Missing model')
 const actions = readFileSync(path('examples/gloam-actions.s'), 'utf8')
 writeFileSync(path('target/gloam/actions.mjs'), 'export default ' + JSON.stringify(actions))
-for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow', 'motion', 'traverse', 'layer', 'swing']) {
+for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow', 'motion', 'traverse', 'layer', 'swing', 'finish']) {
   execFileSync(compiler, ['lane-js', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.mjs')])
 }

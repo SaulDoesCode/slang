@@ -56,7 +56,13 @@ From the entrance, strafe left two tiles until the stair is straight ahead. Walk
 
 Press **M** to pause and open **Room workshop**. The workshop edits the existing 19 × 15 archive. Objective positions, the gallery and the outer shell are fixed.
 
-Use **Loft** to drag out an upper room or walkway at 2.4 or 3 m. Connect it to the top of a matching climbable piece. Keep the approach tile free. **Loft light** toggles a lamp, and **Cut loft** removes the upper tile while preserving the floor below. Cyan stripes identify overhead floors and a gold diamond marks a lamp. Select **Test start**, tap a striped tile once to start upstairs or twice to start below, then choose **Playtest**. M restores the draft.
+The workshop opens in a 3D cutaway. Drag to orbit, Shift-drag to pan, scroll to zoom and use **Reset** to recenter. With a brush active, right-drag to orbit or select **Orbit** or **Pan**. Select that button again to resume placing. **Plan** switches to the overhead view.
+
+Point at a rendered surface to see the snapped cell and height. **R** turns the approach side. Alt-click copies a piece into the brush. Ctrl-drag moves a piece or loft, including its lamp, in one undo step. Blocked destinations preserve the original. Use **Ground only** to reach under a loft. **Test start** picks the visible layer in 3D.
+
+Select a swatch to adjust **Light**, **Contrast**, **Warmth**, **Grain** and **Repeat** for every surface using that swatch. The [Slang channel calculation](examples/gloam-finish.s) runs when generating the texture. The editor and all three game renderers use the same recipe. **Reset finish** restores that swatch. Save or export to keep the adjustments.
+
+Use **Loft** to drag out an upper room or walkway at 2.4 or 3 m. Connect it to the top of a matching climbable piece. Keep the approach tile free. **Loft light** toggles a lamp, and **Cut loft** removes the upper tile while preserving the floor below. In Plan view, cyan stripes identify overhead floors and a gold diamond marks a lamp. Select **Test start**, tap a striped tile once to start upstairs or twice to start below, then choose **Playtest**. M restores the draft.
 
 The [Slang loft plan](examples/gloam-lofts.s) supplies variable-size rectangles inside the archive. Each has a tile origin, width, depth, absolute elevation, material and a lamp position relative to the origin. [Layer selection](examples/gloam-layer.s) decides whether the player can step onto a slab, pass beneath it or must stop. One suspended floor fits above each ground tile. The editor checks head clearance and protects climb approaches. It allows disconnected platforms for jump routes.
 
@@ -132,6 +138,6 @@ For the default room, the measured subset drops from 4,328 vertices (155,808 byt
 
 ## Next builds
 
-1. Extend upper-floor navigation to guards through multiple stair connections and support resizing the archive boundary.
+1. Add editable stair modules. Extend upper-floor navigation to guards through multiple stair connections and support resizing the archive boundary.
 2. Move movement resolution and guard memory into Slang and compare complete patrol traces against Rust.
 3. Measure frame times and shadow grid uploads on physical GPUs.

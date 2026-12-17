@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { s3Pixel } from '../target/gloam/fire.mjs'
 import { s3Lane as suspicion } from '../target/gloam/alert.mjs'
-import { edit, snapshot, restore } from '../studio/web/gloam/rooms.js'
+import { edit, snapshot, restore, relocate } from '../studio/web/gloam/rooms.js'
 import { acoustic, emit, height, start, step, act, lightAt, clear, plan, solid } from '../studio/web/gloam/world.js'
 
 const run = (name, ...args) => execFileSync('target/release/s3', ['run', 'examples/gloam-' + name + '.s', ...args],
@@ -62,6 +62,13 @@ assert.ok(edited.objects.at(-1).low)
 assert.ok(edit(edited, 1, 1, 'm'))
 assert.deepEqual(restore(snapshot(edited)), edited)
 assert.throws(() => restore('{}'))
+const recipe = JSON.parse(snapshot(edited))
+delete recipe.state.finishes
+assert.deepEqual(restore(JSON.stringify(recipe)).finishes, {})
+recipe.state.finishes = { oak: [0, 110, -30, 12, 4] }
+assert.deepEqual(restore(JSON.stringify(recipe)).finishes, recipe.state.finishes)
+recipe.state.finishes.oak[4] = 5
+assert.throws(() => restore(JSON.stringify(recipe)))
 assert.ok(edit(edited, 5, 6, 'pillar') && !solid(edited, 5, 6))
 assert.equal(height(13.5), .72)
 const sound = () => {}
@@ -195,6 +202,7 @@ console.log('Upper watch route, descent, sight, patrol edits and room restore pa
 // Exercise the generated scalar ABI, including capture order and fractional outputs.
 let samples = 0
 for (const [name, cases] of Object.entries({
+  finish: [[100, 0], [150, -35], [60, 100]],
   layer: [[240, 162], [300, 162]], swing: [[.4, 1.6, -1], [-.6, 1.2, 1]],
   motion: [[.7, 1, 0], [-.4, 2, 1]],
   traverse: [0, 1, 2, 3].flatMap(kind => [0, 1, 2, 3].map(channel => [kind, 240, 1, channel])),
@@ -359,6 +367,12 @@ assert.ok(!edit(s, 4, 1, 'pillar'))
 assert.ok(!edit(s, 2, 3, 'loft'))
 assert.ok(!edit(s, 6, 13, 'loft', { rise: 240 }))
 assert.deepEqual(restore(snapshot(s)), s)
+const source = { x: 4, y: 1, high: true }
+const moved = relocate(s, source, { x: 4, y: 2 })
+assert.deepEqual(moved.lofts[42], s.lofts[23])
+assert.equal(moved.lofts[23], undefined)
+assert.equal(relocate(s, source, { x: 2, y: 1 }), undefined)
+assert.ok(s.lofts[23].lamp)
 const badFloor = JSON.parse(snapshot(s))
 badFloor.state.lofts[23].level = 150
 assert.throws(() => restore(JSON.stringify(badFloor)))

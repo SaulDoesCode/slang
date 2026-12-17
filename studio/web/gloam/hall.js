@@ -1,3 +1,4 @@
+import { refreshTiles } from './finishes.js'
 import { anchor } from './traversal.js'
 import { faces, skins, texture, index } from './pieces.js'
 import { software } from './software.js'
@@ -13,7 +14,7 @@ const down = [0, 0, -1]
 const ceiling = 5.3
 
 // Pixel coordinates keep the small sprite artwork crisp without mip bleeding.
-const textureSheet = ( { tiles, sprites, flames }) => {
+export const textureSheet = ( { tiles, sprites, flames }) => {
   const regions = {}
   const sheet = document.createElement('canvas')
   sheet.width = 512
@@ -90,39 +91,7 @@ export const room = (s, quad) => {
       }
     }
   }
-  balcony(quad)
-  for (const [id, loft] of Object.entries(s.lofts)) {
-    const x = id % 19
-    const y = Math.floor(id / 19)
-    const z = loft.level / 100
-    const glow = loftLight(s, x, y) * .035
-    box(quad, 'wood', x, y, z - .16, 1, 1, .14, .065)
-    box(quad, loft.skin, x, y, z - .02, 1, 1, .02, glow)
-    for (const [dx, dy] of faces) {
-      if (s.lofts[index(x + dx, y + dy)]?.level === loft.level) continue
-      box(quad, 'brass', x + (dx === 1 ? .97 : 0), y + (dy === 1 ? .97 : 0),
-        z, dx ? .03 : 1, dy ? .03 : 1, .012, .26 + glow)
-    }
-    if (loft.lamp) {
-      box(quad, 'iron', x + .485, y + .485, 4.97, .03, .03, .33)
-      box(quad, 'brass', x + .32, y + .32, 4.93, .36, .36, .05, .42)
-      box(quad, 'ember', x + .38, y + .38, 4.74, .24, .24, .2, 1.3)
-      box(quad, 'brass', x + .35, y + .35, 4.7, .3, .3, .04, .55)
-    }
-  }
-  for (const [id, part] of Object.entries(s.pieces)) {
-    const y = Math.floor(id / 19)
-    moduleMesh(quad, part, id % 19, y, height(y), ...faces[part.face], +id !== s.climb?.id)
-  }
-  for (const [key, kind] of Object.entries(s.walls)) {
-    if (kind !== 'shelf') continue
-    const x = Number(key) % 19
-    const y = Math.floor(Number(key) / 19)
-    box(quad, s.paint[key] || 'wood', x - .012, y - .012, height(y), 1.024, 1.024, 2.58)
-    for (let i = 0; i < 6; i++) {
-      box(quad, 'brass', x - .024, y - .024, height(y) + .1 + i * .41, 1.048, 1.048, .035, .18)
-    }
-  }
+  structures(s, quad)
   // Vault ribs above the nave. Eight sloped facets per crossing.
   for (const x of [6.5, 9.5, 12.5, 15.5]) {
     for (let i = 0; i < 8; i++) {
@@ -177,7 +146,8 @@ const gpuRenderer = async (canvas, pixels, indices, size, lost) => {
   const vertices = buffer(size, GPUBufferUsage.VERTEX)
   const index = buffer(indices.byteLength, GPUBufferUsage.INDEX)
   device.queue.writeBuffer(index, 0, indices)
-  return (data, fixed, offset, params, lights) => {
+  return (data, fixed, offset, params, lights, repaint) => {
+    if (repaint) device.queue.writeTexture({ texture: atlas }, pixels, { bytesPerRow: 2048 }, [512, 768])
     device.queue.writeBuffer(camera, 0, params)
     if (lights) device.queue.writeBuffer(fire, 0, lights)
     device.queue.writeBuffer(vertices, fixed * 4, data, fixed, offset - fixed)
@@ -213,6 +183,7 @@ export const hall = async (canvas, art, lost, cpu = false) => {
   let offset = 0
   let fixed = 0
   let previous, version, door, rope, bell, lamps
+  let palette = '{}'
   const quad = (name, a, b, c, d, n, glow = 0) => {
     const [l, t, r, bottom] = regions[name]
     const vertex = (p, u, v) => {
@@ -232,7 +203,14 @@ export const hall = async (canvas, art, lost, cpu = false) => {
     const active = s.climb && s.pieces[s.climb.id].kind === 'rope' ? s.climb.id : null
     const upload = previous !== s || s.revision !== version || s.open !== door ||
       active !== rope || s.bell !== bell || lampKey !== lamps
+    let repaint = false
     if (upload) {
+      const next = JSON.stringify(s.finishes)
+      if (next !== palette) {
+        refreshTiles({ pixels, regions }, s.finishes)
+        palette = next
+        repaint = true
+      }
       offset = 0
       room(s, quad)
       // Only billboards, moving ropes and articulated guards change every frame.
@@ -280,6 +258,45 @@ export const hall = async (canvas, art, lost, cpu = false) => {
     s.objects.forEach(actor)
     s.guards.forEach(actor)
     if (s.mark && s.mark.until > s.tick) actor({ ...s.mark, kind: 'coin' })
-    submit(data, upload ? 0 : fixed, offset, params, dirty ? lights : null)
+    submit(data, upload ? 0 : fixed, offset, params, dirty ? lights : null, repaint)
+  }
+}
+
+export const structures = (s, quad, groundOnly = false, tag) => {
+  if (!groundOnly) balcony(quad)
+  for (const [id, loft] of Object.entries(groundOnly ? {} : s.lofts)) {
+    tag?.(+id, true)
+    const x = id % 19
+    const y = Math.floor(id / 19)
+    const z = loft.level / 100
+    const glow = loftLight(s, x, y) * .035
+    box(quad, 'wood', x, y, z - .16, 1, 1, .14, .065)
+    box(quad, loft.skin, x, y, z - .02, 1, 1, .02, glow)
+    for (const [dx, dy] of faces) {
+      if (s.lofts[index(x + dx, y + dy)]?.level === loft.level) continue
+      box(quad, 'brass', x + (dx === 1 ? .97 : 0), y + (dy === 1 ? .97 : 0),
+        z, dx ? .03 : 1, dy ? .03 : 1, .012, .26 + glow)
+    }
+    if (loft.lamp) {
+      box(quad, 'iron', x + .485, y + .485, 4.97, .03, .03, .33)
+      box(quad, 'brass', x + .32, y + .32, 4.93, .36, .36, .05, .42)
+      box(quad, 'ember', x + .38, y + .38, 4.74, .24, .24, .2, 1.3)
+      box(quad, 'brass', x + .35, y + .35, 4.7, .3, .3, .04, .55)
+    }
+  }
+  for (const [id, part] of Object.entries(s.pieces)) {
+    const y = Math.floor(id / 19)
+    tag?.(+id, false)
+    moduleMesh(quad, part, id % 19, y, height(y), ...faces[part.face], groundOnly || +id !== s.climb?.id)
+  }
+  for (const [key, kind] of Object.entries(s.walls)) {
+    if (kind !== 'shelf') continue
+    tag?.(+key, false)
+    const x = Number(key) % 19
+    const y = Math.floor(Number(key) / 19)
+    box(quad, s.paint[key] || 'wood', x - .012, y - .012, height(y), 1.024, 1.024, 2.58)
+    for (let i = 0; i < 6; i++) {
+      box(quad, 'brass', x - .024, y - .024, height(y) + .1 + i * .41, 1.048, 1.048, .035, .18)
+    }
   }
 }

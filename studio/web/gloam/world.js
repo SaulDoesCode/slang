@@ -27,7 +27,7 @@ export const start = () => {
     if ('KBLDX'.includes(kind)) objects.push({ ...point(x, y), kind, low: false, lit: kind === 'L' })
   }))
   return {
-    lofts: structuredClone(archive.lofts), pieces: structuredClone(archive.course), paint: {}, climb: null, vx: 0, vy: 0,
+    finishes: {}, lofts: structuredClone(archive.lofts), pieces: structuredClone(archive.course), paint: {}, climb: null, vx: 0, vy: 0,
     jump: 0, velocity: 0, revision: 0, walls: {},
     floor: plan.map((row, y) => [...row].map((_, x) => y === 7 ? 'c' : y <= 4 && x >= 13 ? 'm' : 's')),
     p: { ...point(2, 7), facing: 0, pitch: 0.09, z: 0 }, objects,

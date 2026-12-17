@@ -16,6 +16,7 @@ let muted = false
 let audio, mix
 const sound = event => { if (!muted) mix?.(event) }
 const showMap = () => {
+  if (editor.scene()) return
   const c = $('map').getContext('2d')
   c.clearRect(0, 0, 600, 534)
   c.font = 'bold 21px monospace'
@@ -30,7 +31,6 @@ const showMap = () => {
       if (!stairs(x, y) && !deck(x, y)) continue
       c.fillStyle = '#b2854370'
       c.fillRect(15 + 30 * x, 14 + 30 * y, 29, 29)
-    editor.draw(c, s, x, y)
       if (stairs(x, y)) {
         c.fillStyle = '#f2d694'
         c.fillText('›', 30 + 30 * x, 36 + 30 * y)
@@ -90,12 +90,14 @@ let elapsed = 0
 const display = () => {
   if (!running && document.pointerLockElement) document.exitPointerLock()
   keys.clear()
+  $('camera').hidden = $('map').hidden
+  $('coords').hidden = $('map').hidden || $('mode').textContent !== 'Plan'
   $('tools').hidden = $('files').hidden = $('map').hidden
   $('stage').classList.toggle('editing', !$('map').hidden)
   $('hud').hidden = !running
   $('cover').hidden = running || !$('map').hidden
   $('pause').textContent = running ? 'Pause' : s.end ? 'Retry' : 'Play'
-  $('chart').textContent = editor.testing() ? 'End test · M' : $('map').hidden ? 'Map / Edit' : 'Back'
+  $('chart').textContent = editor.testing() ? 'End test · M' : $('map').hidden ? '3D Editor' : 'Back'
   if (!running && !s.tick && document.querySelector('h1').textContent !== 'GLOAM') {
     document.querySelector('h1').textContent = 'GLOAM'
     document.querySelector('p').textContent = 'Find the brass key. Steal the choir bell. Slip back through the western seal.'
@@ -202,6 +204,7 @@ const press = key => {
   if (s.end) { running = false; display() }
 }
 window.onkeydown = e => {
+  if (!$('map').hidden && e.key === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) return editor.rotate()
   if (!$('map').hidden && (e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase())) {
     e.preventDefault()
     $(e.key.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo').click()

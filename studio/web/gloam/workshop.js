@@ -1,6 +1,8 @@
+import { viewport } from './viewport.js'
+import { finishTile, ranges, defaults } from './finishes.js'
 import { anchor } from './traversal.js'
 import { moduleMesh } from './models.js'
-import { edit, snapshot, restore } from './rooms.js'
+import { edit, snapshot, restore, relocate } from './rooms.js'
 import { finishes, skins, kinds, texture, index, pieceAt } from './pieces.js'
 import { stairs, deck, height } from './levels.js'
 import { solid } from './world.js'
@@ -19,7 +21,7 @@ const hints = {
   fire: 'Tap repeatedly for high flame, low flame, extinguished or removed.',
   block: 'Stack adjacent blocks at different heights. Jump up a low step or reach a higher block from a ladder.',
   ledge: 'Face the lip and grip with Q. Jump first for higher ledges. Up to 1.8 m above your feet.',
-  '': 'Choose a tool, then paint the map. Use the Tool menu for floors, furniture and guard patrols.'
+  '': 'Drag to orbit. Shift-drag to pan. Wheel to zoom. Click to copy. Ctrl-drag to move a piece or loft. R rotates the brush.'
 }
 // Draw the actual piece from the approach side, with a small angle to show depth.
 const preview = (tool, skin, tiles) => {
@@ -58,6 +60,60 @@ export const workshop = (state, replace, redraw, note, play) => {
   let pin
   let draft
   let stroke
+  let scene, cameraDrag, hover, moving, redrawPending
+  let perspective = true
+  let ground = false
+  let navigation = ''
+  const nav = mode => {
+    navigation = mode
+    for (const name of ['pan', 'orbit']) $(name).classList.toggle('active', name === mode)
+    map.style.cursor = perspective && (mode || !brush.value) ? 'grab' : 'crosshair'
+  }
+  const overlay = () => {
+    if (!perspective || !scene) return
+    const tool = brush.value
+    scene.overlay(state(), hover, tool, +$('rise').value, +$('face').value, pin)
+    $('coords').textContent = hover ? (hover.high ? 'LOFT' : 'CELL') + '  ' + hover.x + ' / ' + hover.y +
+      (tool ? '  ·  ' + brush.selectedOptions[0].text : '') : tool ? 'R · TURN   ALT · COPY   CTRL-DRAG · MOVE' : 'DRAG · ORBIT    SHIFT · PAN    SCROLL · ZOOM'
+  }
+  const sceneView = () => {
+    if (!perspective) return false
+    scene ??= viewport(map)
+    if (map.width !== 800) { map.width = 800; map.height = 712 }
+    scene.draw(state(), ground)
+    overlay()
+    return true
+  }
+  const toggle = () => {
+    perspective = !perspective
+    hover = null
+    $('mode').textContent = perspective ? 'Plan' : '3D'
+    $('coords').hidden = !perspective
+    for (const key of ['pan', 'orbit', 'closer', 'farther', 'home', 'ground']) $(key).hidden = !perspective
+    if (!perspective) { map.width = 600; map.height = 534 }
+    nav('')
+    redraw()
+  }
+  $('mode').onclick = toggle
+  for (const name of ['orbit', 'pan']) $(name).onclick = () => nav(navigation === name ? '' : name)
+  for (const [id, factor] of [['closer', .8], ['farther', 1.25]]) {
+    $(id).onclick = () => { scene.zoom(factor); redraw() }
+  }
+  $('home').onclick = () => { scene.reset(); redraw() }
+  $('ground').onclick = () => {
+    ground = !ground
+    hover = null
+    $('ground').classList.toggle('active', ground)
+    redraw()
+  }
+  map.onwheel = e => {
+    if (!perspective) return
+    e.preventDefault()
+    scene.zoom(Math.exp(Math.sign(e.deltaY) * .12))
+    hover = null
+    redraw()
+  }
+  map.oncontextmenu = e => e.preventDefault()
   const buttons = () => {
     $('undo').disabled = !undo.length
     $('redo').disabled = !redo.length
@@ -65,6 +121,7 @@ export const workshop = (state, replace, redraw, note, play) => {
   }
   const choose = tool => {
     brush.value = tool
+    nav('')
     for (const opt of $('rise').options) opt.disabled = tool === 'loft' && +opt.value < 240
     if (tool === 'loft' && +$('rise').value < 240) $('rise').value = '240'
     preview(tool, skin, tiles)
@@ -75,9 +132,19 @@ export const workshop = (state, replace, redraw, note, play) => {
     buttons()
     redraw()
   }
+  const sliders = []
+  const refresh = () => {
+    for (const name of skins) {
+      const next = finishTile(name, state().finishes)
+      tiles[name].getContext('2d').drawImage(next, 0, 0)
+    }
+    const values = state().finishes[skin] || defaults
+    sliders.forEach(([input, output], i) => { input.value = values[i]; output.value = values[i] })
+    preview(brush.value, skin, tiles)
+  }
   const finish = name => {
     skin = name
-    preview(brush.value, skin, tiles)
+    refresh()
     $('finish').textContent = 'Finish · ' + finishes[name][0]
     for (const b of $('swatches').children) b.setAttribute('aria-pressed', String(b.dataset.skin === name))
   }
@@ -102,7 +169,8 @@ export const workshop = (state, replace, redraw, note, play) => {
     $('swatches').append(b)
   }
   finish(skin)
-  $('rise').onchange = () => preview(brush.value, skin, tiles)
+  $('rise').onchange = () => { preview(brush.value, skin, tiles); overlay() }
+  $('face').onchange = overlay
   brush.onchange = () => choose(brush.value)
   $('back').onclick = () => $('chart').click()
   const remember = text => {
@@ -111,10 +179,50 @@ export const workshop = (state, replace, redraw, note, play) => {
     redo.length = 0
     buttons()
   }
+  ranges.forEach(([name, min, max], i) => {
+    const label = document.createElement('label')
+    label.textContent = name
+    const input = document.createElement('input')
+    const output = document.createElement('output')
+    input.type = 'range'
+    input.min = min
+    input.max = max
+    input.setAttribute('aria-label', name)
+    label.append(input, output)
+    $('adjust').append(label)
+    sliders.push([input, output])
+    let saved = false
+    input.oninput = () => {
+      if (state().end) return
+      if (!saved) remember(snapshot(state()))
+      saved = true
+      const values = state().finishes[skin] ??= [...defaults]
+      values[i] = +input.value
+      output.value = input.value
+      state().revision++
+      tiles[skin].getContext('2d').drawImage(finishTile(skin, state().finishes), 0, 0)
+      preview(brush.value, skin, tiles)
+      redraw()
+      note('Updated every ' + finishes[skin][0] + ' surface')
+    }
+    input.onchange = () => { saved = false }
+  })
+  const reset = document.createElement('button')
+  reset.textContent = 'Reset finish'
+  reset.onclick = () => {
+    if (!state().finishes[skin] || state().end) return
+    remember(snapshot(state()))
+    delete state().finishes[skin]
+    state().revision++
+    refresh()
+    redraw()
+  }
+  $('adjust').append(reset)
   const revert = (from, to) => {
     if (!from.length) return
     to.push(snapshot(state()))
     replace(restore(from.pop()))
+    refresh()
     buttons()
     redraw()
     note('Draft updated')
@@ -139,9 +247,9 @@ export const workshop = (state, replace, redraw, note, play) => {
   }
   const paint = e => {
     const box = map.getBoundingClientRect()
-    const x = Math.floor(((e.clientX - box.left) * 600 / box.width - 15) / 30)
-    const y = Math.floor(((e.clientY - box.top) * 534 / box.height - 14) / 30)
-    if (x < 0 || x > 18 || y < 0 || y > 14) return
+    const x = perspective ? hover?.x : Math.floor(((e.clientX - box.left) * 600 / box.width - 15) / 30)
+    const y = perspective ? hover?.y : Math.floor(((e.clientY - box.top) * 534 / box.height - 14) / 30)
+    if (x == null || x < 0 || x > 18 || y < 0 || y > 14) return
     const i = index(x, y)
     if (stroke.seen.has(i)) return
     stroke.seen.add(i)
@@ -149,11 +257,11 @@ export const workshop = (state, replace, redraw, note, play) => {
     const tool = brush.value
     if (tool === 'pin') {
       if (solid(s, x, y) || stairs(x, y) || deck(x, y)) return note('Choose open ground')
-      const upstairs = s.lofts[i] && !(pin && index(pin.x, pin.y) === i && pin.z > height(y))
+      const upstairs = s.lofts[i] && (perspective ? hover.high : !(pin && index(pin.x, pin.y) === i && pin.z > height(y)))
       pin = { x: x + .5, y: y + .5, z: upstairs ? s.lofts[i].level / 100 : height(y) }
       note((upstairs ? 'Loft' : 'Ground') + ' start · M ends the test')
     } else {
-      const options = { skin, rise: +$('rise').value, face: +$('face').value }
+      const options = { skin, high: perspective && hover.high, rise: +$('rise').value, face: +$('face').value }
       if (!edit(s, x, y, tool, options)) {
         return note(s.climb ? 'Release your grip first' : 'Blocked · Leave the arrow side clear and avoid patrol stops')
       }
@@ -163,17 +271,84 @@ export const workshop = (state, replace, redraw, note, play) => {
     }
     redraw()
   }
+  const sample = hit => {
+    if (!hit) return
+    const i = index(hit.x, hit.y)
+    const s = state()
+    const part = hit.high ? s.lofts[i] : s.pieces[i]
+    if (part) {
+      $('rise').value = part.level || part.rise
+      $('face').value = part.face ?? 0
+      finish(part.skin)
+      choose(hit.high ? 'loft' : part.kind)
+      note('Copied · Click a tile to place another')
+    } else if (s.paint[i]) { finish(s.paint[i]); choose('paint') }
+  }
+  const rotate = () => {
+    $('face').value = (+$('face').value + 1) % 4
+    overlay()
+  }
   map.onpointerdown = e => {
+    if (!e.isPrimary) return
+    if (perspective) hover = scene.pick(e)
+    if (perspective && e.ctrlKey && e.button === 0) {
+      if (!hover) return
+      const i = index(hover.x, hover.y)
+      if (!(hover.high ? state().lofts[i] : state().pieces[i])) return note('Select a piece or loft')
+      moving = hover
+      sample(hover)
+      map.setPointerCapture(e.pointerId)
+      note('Release to move · R turns the piece')
+      return
+    }
+    if (perspective && (navigation || !brush.value || e.button !== 0 || e.shiftKey || e.altKey)) {
+      map.setPointerCapture(e.pointerId)
+      cameraDrag = { x: e.clientX, y: e.clientY, pan: navigation === 'pan' || e.shiftKey || e.button === 1, moved: false }
+      return
+    }
     if (!brush.value) return
     map.setPointerCapture(e.pointerId)
     stroke = { seen: new Set(), before: snapshot(state()) }
     paint(e)
   }
   map.onpointermove = e => {
+    if (!e.isPrimary) return
+    if (cameraDrag) {
+      const dx = e.clientX - cameraDrag.x
+      const dy = e.clientY - cameraDrag.y
+      if (!cameraDrag.moved && Math.abs(dx) + Math.abs(dy) < 3) return
+      cameraDrag.moved = true
+      cameraDrag.x = e.clientX
+      cameraDrag.y = e.clientY
+      hover = null
+      scene.drag(dx, dy, cameraDrag.pan)
+      if (!redrawPending) redrawPending = requestAnimationFrame(() => {
+        redrawPending = null
+        if (!map.hidden) redraw()
+      })
+      return
+    }
+    if (perspective) { hover = scene.pick(e); overlay() }
     if (stroke && map.hasPointerCapture(e.pointerId) && ['paint', 'erase', 's', 'm', 'c', 'block', 'loft', 'cut'].includes(brush.value)) paint(e)
   }
-  map.onlostpointercapture = () => { stroke = null }
-  map.onclick = () => { if (!brush.value) $('chart').click() }
+  map.onpointerup = e => {
+    if (moving) {
+      const next = relocate(state(), moving, scene.pick(e), +$('face').value)
+      moving = null
+      if (!next) return note('Move canceled · Choose a clear cell')
+      remember(snapshot(state()))
+      replace(next)
+      if (pin && solid(next, pin.x, pin.y)) pin = null
+      redraw()
+      note('Moved · Undo restores the original position')
+    }
+    if (cameraDrag && !cameraDrag.moved && e.button === 0 && !navigation) sample(hover)
+    cameraDrag = null
+    stroke = null
+  }
+  map.onlostpointercapture = () => { stroke = cameraDrag = moving = null }
+  map.onpointerleave = () => { hover = null; overlay() }
+  map.onclick = () => { if (!perspective && !brush.value) $('chart').click() }
   $('test').onclick = () => {
     if (state().end) return
     draft = snapshot(state())
@@ -198,6 +373,7 @@ export const workshop = (state, replace, redraw, note, play) => {
     play()
   }
   return {
+    rotate, scene: sceneView,
     open (reset) {
       if (draft) {
         replace(restore(draft))
@@ -207,6 +383,8 @@ export const workshop = (state, replace, redraw, note, play) => {
         pin = null
         undo.length = redo.length = 0
       }
+      hover = null
+      refresh()
       choose('')
     },
     testing: () => !!draft,

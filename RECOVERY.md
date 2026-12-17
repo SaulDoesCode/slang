@@ -4,9 +4,40 @@ Start with a program that the machine can run. Keep its line, names, flags, effe
 
 ## Rebuilt since the import
 
-- [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB format is still unknown.
+- [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB engine was located in a separate archive.
 - [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. Three s programs resolve blocks, select numeric instructions and write LLVM IR. The Rust host links the compiled loops. [Repeated map measurements](#repeated-maps-and-block-traversal) cover ownership and worker scheduling.
 - The corpus now has 28 output fixtures, of which 26 run on the page machine. The counts below describe the original import.
+
+## December 17 archive audit
+
+Compared with Slang `8e699a5`. The two uploads contain independent Git histories. The original archives and their private Git metadata remain separate from this repository.
+
+| Archive | SHA-256 | Head | Reachable / unreachable commits |
+| --- | --- | --- | --- |
+| `s3-0.3-bend(11).tar.gz` | `e26f1e8f866ce12356cd2484a35a95468ee2b6bd1153ddd6c1a6f19ab1550265` | `3269e81` | 79 / 4 |
+| `flats(19).tar.gz` | `8ebd39e363d36eb0ac7d90e56cfdd0c376a95c901ac23f6315b8bcf4a1a96955` | `65fe3b6` | 32 / 10 |
+
+All 285 tracked paths from the November 10 Slang tree still exist. 243 match byte for byte. Its last core change is `0bd9d77`, also present in the December import. The unreferenced revisions include earlier compiler and numeric experiments. No later compiler surfaced in this archive.
+
+The November 9 Flats tree contains 126 tracked files. Its unreferenced revisions include staging, table and commit relocation work. Three parts matter for Slang recovery.
+
+- `vendor/s3-core/VENDORED.md` identifies `names-store` at `8b7919a`, a line absent from the other upload. See `src/store.rs` and `src/rt.rs` under that vendor directory for `NameStore`, `FileStore`, `S_STORE`, dirty persistent names and `^sync`. Use this older core as a behavioral reference. Replacing the active compiler would discard later work.
+- `src/sq.rs` binds a query to a transaction, including permissions, dry runs, stored programs, result rows and persistent names under `s/<space>/`. An implicit transaction differs from the current named snapshot handles.
+- `src/store/` and `SPEC.md` document binary `FLATSDB2` version 11. Reading older metadata versions 4 through 10 can lead to a version upgrade on commit. Never use an original file for these tests. Keep the [JSON snapshot store](DATA.md) separate.
+
+### Reopen fixture and storage failure
+
+Copy [slang_reopen.rs](tools/recovery/slang_reopen.rs) to `tests/slang_reopen.rs` in a disposable Flats checkout. Run these commands there with the original dependencies available.
+
+```sh
+cargo test --locked -p flatsdb --features s --lib sq::tests
+cargo test --locked -p flatsdb --features s --test slang_reopen
+cargo test --locked -p flatsdb --features s --lib model_operations_with_gematria_queries
+```
+
+The local offline check isolated the library and vendored core. A temporary read-only Linux shared mapping replaced unavailable memmap2 in the scratch pager. The server was excluded. All seven query tests passed. The additional fixture committed `^seen = 7` and `p/a = alpha`, observed `beta` during a dry run and recovered both original values after reopening.
+
+The wider debug suite aborted after 95 passes. The model test reproduced the failure alone with default seeds. Vacuum commits reached `encode_free` at `src/store/mod.rs:343`. The sorted free-page ranges overlapped, so `s - prev` underflowed at line 316. Cleanup then panicked on a poisoned lock. Reproduce on the stock pager and trace duplicate page ownership before enabling writes. Silently deduplicating the list could hide a reclamation error.
 
 ## What survived at import
 
@@ -207,7 +238,7 @@ A [captured numeric word](tools/llvm/README.md#numeric-words-inside-a-script) no
 
 [Control words](CONTROL.md) add protected value comparisons, guards, ordered matches and paired script accessors on the machine, page and compiler paths. The numeric fixture lowers to one LLVM kernel. The input-driven match fixture exercises three choices and a default.
 
-Next, generate seeded differential tests for the language and reduce mismatches to permanent fixtures. Start with nested control, proxy writes, aliases and fallback. The next compiler experiment is sharing a single numeric kernel across three or more gains. Check the JSON counts and runtime trace independently.
+Next, generate seeded differential tests for the language and reduce mismatches to permanent fixtures. Start with nested control, proxy writes, aliases and fallback. For the next compiler experiment, see the [project roadmap](ROADMAP.md). Check the JSON counts and runtime trace independently.
 
 ## Original rebuild order
 
@@ -215,7 +246,7 @@ These are proposed milestones. Only the surviving fixtures and documented names 
 
 1. **Recover data semantics.** Start with a nested game save containing arrays, empty text, `null`, a missing key and the literal `404`. Distinguish absence from every storable value. Specify key order, duplicates, Unicode escapes and the precision limit of f64. Round-trip the fixture through the machine, native code and page. Keep the world serializer compatible.
 2. **Complete sockets.** Preserve the TCP fixture. Give UDP a datagram operation that returns bytes, sender and length together. A zero-byte datagram must survive. Exercise loopback on ephemeral ports, binary payloads, timeouts, truncation, close and errors. Mark I/O as an outside effect so folding stops before it. Check native lowering in `pe.rs` and the I/O prelude.
-3. **Reconnect FlatsDB.** First seek a source snapshot, an old store and a known query result. Freeze read-only fixtures before choosing a format. Behind a small adapter, test put/get/keys, ordered iteration, deletion, rollback and reopen. Save dirty persistent names in one transaction per sync. Run an s query interpreted and native against the same snapshot. Require a compatibility test before writing any legacy file.
+3. **Reconnect FlatsDB.** The source and query examples are recovered. Seek an old store with known results. Freeze read-only fixtures before choosing a format. Behind a small adapter, test put/get/keys, ordered iteration, deletion, rollback and reopen. Save dirty persistent names in one transaction per sync. Run an s query interpreted and native against the same snapshot. Require a compatibility test before writing any legacy file.
 4. **Sound and games.** Replace the WAV helper with a native PCM sink and a reference encoder. Keep sample generation in s. Split continuous audio into blocks and verify the same samples across block boundaries. At 48 kHz and 60 simulation ticks per second, render 800 samples per tick. Replay a seeded input log at different display rates. Compare world state, PCM and frame hashes. Add a small playable scene that saves and resumes halfway through the replay.
 5. **GPU.** Follow [WEB.md](WEB.md) from the existing residue. Emit a JS f64 reference first, then lower one numeric fork to WGSL. Test odd lane counts and bounds. Fuse `px=` into the texture only if the columns have no other reader. Present with `px>`, read back on demand and verify a frame against `shade.s`. Use exact bytes for the CPU path. Set explicit per-fixture tolerances for f32 and fall back when a precision-sensitive branch changes the result.
 6. **Self-host in stages.** Start in parallel with a stable text dump of the typed residue, including effects and source positions. Write a small s program emitting LLVM IR for the parity loop. Compare that third executable with both existing binaries. Then move the reader, name resolution, partial evaluation and lowering into s one component at a time. Use the Rust compiler to build stage 1, stage 1 to build stage 2 and stage 2 to build stage 3. Compare normalized IR and observable behavior at stages 2 and 3. Track any Rust runtime dependencies separately from compiler independence.
