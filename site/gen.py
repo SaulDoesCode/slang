@@ -281,7 +281,7 @@ G.append(("pictures", "Pictures", P(
     + P(c("x y cr cg cb @px") + " reads a pixel back into three names. " + c("r") + " is the read command, so colour names here are spelled cr, cg and cb.")))
 
 G.append(("loading", "Loading files", P(
-    "A call of a name with no script runs the file of that name: " + c("std/line.s.") + " loads the line library, " + c("helpers.s.") + " runs helpers.s from the program's folder. Each library file loads once however often it is called. " + c("std/all.s.") + " loads core, line, text, math and check.")
+    "A call of a name with no script runs the file of that name: " + c("std/line.s.") + " loads the line library, " + c("helpers.s.") + " runs helpers.s from the program's folder. Each library file loads once however often it is called. " + c("std/all.s.") + " loads core, line, text, math, vec and check.")
     + ex("std/line.s.\n1 2 3 4 sum >\n1 2 3 4 5 {2 mul} map >\n1 2 3 4 5 6 {2 mod 0 eq} filter >")))
 
 docpage("guide.html", "s Guide", "Guide", "The language from the first line to threads and lanes. Every example runs here; change it and run it again.", G, "The s guide: the line, names, scripts, replacements, lists, input and output, threads and lanes.")
@@ -421,7 +421,7 @@ L = []
 keep = ['core', 'line', 'text', 'math', 'check', 'sh', 'gem']
 ex_for = {
     'core': "std/core.s.\n3 4 swap >\n2 3 add 4 mul >",
-    'line': "std/line.s.\n5 iota {dup mul} map >\n3 1 2 sort >",
+    'line': "std/line.s.\n5 iota {dup mul} map >\n3 1 2 sort >\n-3 7 -3 2 xs l\nxs lsum xs lproduct xs lmin xs lmax >",
     'text': "std/text.s.\n{one two three} words count >\n{a,b,c} {,} split rev glue >\n{shout} upper >",
     'math': "std/math.s.\n12 18 gcd >\n10 fact >\n2 sqrt 3 places >",
     'check': "std/check.s.\n2 2 add 4 expectn\n{ab} {a} expect\nchecked",
@@ -445,11 +445,12 @@ for m in std:
     if m['mod'] in ex_for:
         body += ex(ex_for[m['mod']])
     if m['mod'] == 'line':
+        body += P("Use lsum, lproduct, lmin and lmax on a named numeric list. Each keeps the list and returns one number. For an empty list lproduct returns 1 and the others return 0.")
         body += P("s3 native builds these words over a line read from input as well as over a known one. Their walks over the line run as single operations: a drain moves every item at once, a spill copies the rest of a list in one pass, and " + c("map") + " is a fork over the items. 300,000 numbers on one input line reversed with " + c("rev") + " take 45 ms in s3 native, read and split included.")
     if m['mod'] == 'sh':
         body += ex("std/sh.s.\n{echo one; echo two; echo one} sh |> uniq |> nl |> put", out="1  one\n2  two\n3  one\n")
     L.append((m['mod'], m['mod'], body))
-docpage("std.html", "s Library", "Standard library", "The library is written in s. Each word shows the line it takes and what it leaves, left to right, the top of the line last. " + c("std/all.s.") + " loads core, line, text, math and check.", L, "The s standard library: core, line, text, math, check, sh and gem, each word with the line it takes and leaves.")
+docpage("std.html", "s Library", "Standard library", "The library is written in s. Each word shows the line it takes and what it leaves, left to right, the top of the line last. " + c("std/all.s.") + " loads core, line, text, math, vec and check.", L, "The s standard library: core, line, text, math, check, sh and gem, each word with the line it takes and leaves.")
 
 # ---------------------------------------------------------------- building
 

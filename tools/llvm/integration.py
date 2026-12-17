@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 
@@ -111,14 +112,29 @@ def scan_checks():
 
 
 def standalone_checks():
-    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s"):
+    sums = "examples/standalone-sum.s"
+    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums):
         local = OUT / "embedded-elf"
-        compiled = OUT / "compiled-elf"
+        compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)
         run(S3, "standalone", "--stages", STAGES, source, "-o", compiled)
         if local.read_bytes() != compiled.read_bytes():
             raise SystemExit(f"ELF stages disagree on {source}")
-    print("Embedded and bootstrapped stages emitted identical numeric loops")
+    print("Embedded and bootstrapped stages emitted identical numeric loops and sums")
+    if platform.system() == "Linux" and platform.machine() == "x86_64":
+        # Save both optimized IR and assembly alongside executable comparisons.
+        rust = OUT / "odd_sum"
+        run("rustc", "-O", "--emit=link,asm,llvm-ir", "--out-dir", OUT, "tools/parity/odd_sum.rs")
+        native, linked = OUT / "sum-native", OUT / "sum-llvm"
+        build_report("native", sums, native, "native")
+        build_report("llvm", sums, linked, "llvm")
+        for n in (0, 1, 2, 17, 257):
+            args = ["x"] * n
+            expected = run(S3, "run", sums, *args).stdout
+            for exe in (OUT / "compiled-standalone-sum", rust, native, linked):
+                if run(exe, *args).stdout != expected:
+                    raise SystemExit(f"Odd sum mismatch for {exe} at {n}")
+        print("Odd sums matched across interpreter, native, LLVM, standalone and optimized Rust")
 
 
 def nested_checks():

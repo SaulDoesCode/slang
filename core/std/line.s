@@ -18,6 +18,16 @@ std/core.s.
 {_shw gather 0 \( _shw spill \> \) _shw spill}       'show' ><   {… → … : print the line, keep it} //
 {\## _d@ \// {~_d~}}                                  'count' ><  {… → n} //
 
+{Numeric list folds. Read the named list without spilling it onto the line.} //
+{{~_lsrc~} n~ _litem \[l] _lacc~ {~_litem~} \+ =~ _lacc#} _lsum$
+{{~_lsrc~} n~ _litem \[l] _lacc~ {~_litem~} \* =~ _lacc#} _lproduct$
+{{~_lsrc~} n~ _litem \[l] {~_litem~} _lacc~ \<< {~_litem~} _lacc#? \// n~ 0 \== {~_litem~} _lacc#? \//} _lmin$
+{{~_lsrc~} n~ _litem \[l] {~_litem~} _lacc~ \>> {~_litem~} _lacc#? \// n~ 0 \== {~_litem~} _lacc#? \//} _lmax$
+{1 \( _lsrc@ 0 _lacc# {~_lsrc~} _llen \#l _llen~ _lsum \&&& _lacc~ \)} 'lsum' ><
+{1 \( _lsrc@ 1 _lacc# {~_lsrc~} _llen \#l _llen~ _lproduct \&&& _lacc~ \)} 'lproduct' ><
+{1 \( _lsrc@ 0 _lacc# {~_lsrc~} _llen \#l _llen~ _lmin \&&& _lacc~ \)} 'lmin' ><
+{1 \( _lsrc@ 0 _lacc# {~_lsrc~} _llen \#l _llen~ _lmax \&&& _lacc~ \)} 'lmax' ><
+
 {map, filter, fold, scan} //
 {0 \( {_dl~_lv~} _N \#l {~_N~} 0 \>> \) _map1..?} _map$
 {0 \( _mq -1 _c \[l] {_dl~_lv~} \-l \) {~$~} 1 \( {~_c~} \~ \) _map..} _map1$

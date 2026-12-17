@@ -6,7 +6,7 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Write Slang pixel shaders](WGSL.md#pixel-shaders) · [Compile compute lanes to WGSL](WGSL.md) · [Play Gloam](GLOAM.md) · [Play Echo Court](ECHO.md#play-offline) · [Sound bench and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
-[Build a freestanding Linux executable](BACKENDS.md#standalone-linux-x86-64) · [Compile a list pipeline into one loop](BACKENDS.md#integer-list-pipelines) · [Run a query with persistent names](DATA.md#query-programs)
+[Build a freestanding Linux executable](BACKENDS.md#standalone-linux-x86-64) · [Compile a list pipeline into one loop](BACKENDS.md#integer-list-pipelines) · [Sum a numeric pipeline](BACKENDS.md#numeric-list-reductions) · [Run a query with persistent names](DATA.md#query-programs)
 
 ## The line
 
@@ -107,7 +107,7 @@ Every paragraph of a file is a page; W A S D, Space, C fly, Q E roll, the wheel 
 The standard library, loaded with `std/name.s.` (or everything general with `std/all.s.`):
 
 - `core` — drop dup swap over rot nip tuck clear depth · add sub mul div mod pow neg inc dec abs min max · lt gt le ge eq ne same differ not yes no · call if when unless test and or dip keep bi · times while until
-- `line` — the line as an array: gather spill show count · map filter fold foldr scan · rev sum product most least iota til take skip sort
+- `line` — the line as an array: gather spill show count · map filter fold foldr scan · rev sum product most least iota til take skip sort · [lsum lproduct lmin lmax](BACKENDS.md#numeric-list-reductions)
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
 - [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed

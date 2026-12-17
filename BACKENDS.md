@@ -105,3 +105,22 @@ Supported streaming programs have one printed list per path. The input can be a 
 The two maps above emit the same bytes as a single map computing `2 * =~ 2 - =~`. The [Slang assembler](core/src/bend/elf.s) emits one backward jump for the item loop and combines the multiply and displacement in `lea rax,[rax+rax-2]`. The complete image is 323 bytes with the current encoder. [Correlated operators](tools/llvm/lane-correlated.s) select one of two loops before iteration. Neither path builds temporary result lists.
 
 The list writer uses a 4 KiB stack buffer, flushes every 128 items and retries interrupted and partial writes. Other write failures exit with status 1. Rebuild your stage directory with `s3 stages` before using `--stages` with this profile.
+
+### Numeric list reductions
+
+[standalone-sum.s](examples/standalone-sum.s) sums the first n odd numbers. Try four arguments for 16, or none for 0.
+
+```sh
+s3 standalone examples/standalone-sum.s -o target/odd
+target/odd a b c d
+objdump -D -b binary -m i386:x86-64 -Mintel --start-address=120 target/odd
+rustc -O --emit=link,asm,llvm-ir --out-dir target tools/parity/odd_sum.rs
+```
+
+[std/line.s](core/std/line.s) defines four words in Slang. Each consumes one list name, preserves the list and earlier stack values, and returns one number. An empty list gives 0 for `lsum`, `lmin` and `lmax`, or 1 for `lproduct`. On nonempty lists the first item initializes either extremum. The existing line words and arbitrary quotation `reduce` retain their original behavior.
+
+The standalone backend accepts one final printed reduction over a supported numeric pipeline. The [recognizer](core/src/bend/standalone/fold.rs) checks the residual loop, including the length source, index, recursive arguments and result. It verifies the first and later iterations for each ordering of item and accumulator. It never selects an optimization from the spelling of a word. The magnitude proof bounds the sum by count times maximum absolute item and the product by that maximum raised to the count. A conservative ceiling of 2²⁰ argument pointers covers the Linux x86-64 exec argument budget. Products that might exceed 2⁵³ are rejected even if a particular invocation would fit.
+
+Irregular data streams through one register accumulator. For an arithmetic progression the compiler uses the endpoints and count, checking the empty case before computing the last index. For integer coefficients it rewrites the sum of `2k*i + b` for indices 0 through n−1 as `n*(k*n + b-k)` when the coefficients fit. This removes the loop and division.
+
+On x86-64 with rustc 1.100.1 and `-O`, [the iterator](tools/parity/odd_sum.rs) also lost its loop but retained a zero test, two address calculations, a multiply, masking and additions. Slang's 283-byte ELF computes the result with a register move and multiply after setup. The handwritten Rust square uses the same arithmetic. This compares instruction sequences only. The [integration check](tools/llvm/integration.py) retains optimized Rust IR and assembly and compares output across five execution paths.

@@ -111,8 +111,42 @@ fn standalone_matches_the_machine() {
     );
     // Existing short, fully folded fractional programs remain valid.
     compare("1 2 3 xs l\n⟪xs…⟫ 2 / =~ ⨝ ys into\nys o l/ {~o~} >", &[0]);
+    let sum = include_str!("../../examples/standalone-sum.s");
+    let square = compare(sum, &[0, 1, 2, 17, 257]);
+    // Sum of odd numbers. mov rax,r13 / imul rax,r13 without a loop.
+    assert_eq!(
+        &square[133..140],
+        &[0x4c, 0x89, 0xe8, 0x49, 0x0f, 0xaf, 0xc5]
+    );
+    for (k, b) in [(-6, 5), (4, -3), (10, 1), (0, 7)] {
+        compare(
+            &sum.replace("2 * =~ 1 +", &format!("{k} * =~ {b} +")),
+            &[0, 1, 3, 127],
+        );
+    }
+    let signed = sum.replace("2 * =~ 1 +", "-3 * =~ 7 +");
+    for word in ["lsum", "lmin", "lmax"] {
+        compare(&signed.replace("lsum", word), &[0, 1, 2, 9, 129]);
+    }
+    compare(&sum.replace("2 * =~ 1 +", "argc~ + =~ 5 -"), &[0, 1, 6]);
+    compare(&signed.replace("argc~ fill", "513 fill"), &[0]);
+    // A runtime coefficient keeps the irregular list live after specialization.
+    let literal = sum
+        .replace("{n~ xs l} fill$ argc~ fill &&&", "-3 5 xs l")
+        .replace("2 *", "argc~ *");
+    for word in ["lsum", "lproduct", "lmin", "lmax"] {
+        compare(&literal.replace("lsum", word), &[0, 1, 7, 128]);
+    }
+    compare(
+        &sum.replace("2 * =~ 1 +", "0 * =~ 1 -")
+            .replace("lsum", "lproduct"),
+        &[0, 1, 2, 129],
+    );
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        sum.replace("lsum", "lproduct"),
+        sum.replace("2 *", "1000000 *"),
+        sum.replace("odds lsum >", "0 acc# odds len #l\n{odds n~ v [l] acc~ {~v~} + =~ acc# acc~ >} step$ len~ step &&& acc~ >"),
         one.replace("2 * =~ 2 -", "2147483647 *"),
         one.replace("2 * =~ 2 -", "2 /"),
         one.replace("n~ xs l", "n~ > n~ xs l"),

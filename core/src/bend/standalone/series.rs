@@ -1,6 +1,9 @@
 //! One source, one accumulator. Preserve the exact-integer subset of Slang's
 //! double arithmetic. Prove every intermediate before combining adjacent maps.
-use super::{reject, Path, Value, R};
+use super::{
+    fold::{self, Fold},
+    reject, Path, Value, R,
+};
 use crate::bend::ir::{Block, End, Ex, Fun, Stmt, P};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -20,6 +23,7 @@ pub(super) struct Series {
     bound: u64,
     ops: Vec<(P, Option<i32>)>, // None selects argc
     steps: usize,
+    fold: Option<Fold>,
 }
 
 fn integer(x: f64) -> R<i32> {
@@ -37,6 +41,7 @@ impl Series {
             bound: 0,
             ops: Vec::new(),
             steps: 0,
+            fold: None,
         }
     }
 
@@ -92,6 +97,75 @@ impl Series {
         Ok(())
     }
 
+    fn reduce(&mut self, op: Fold) -> R<()> {
+        // Linux x86-64 caps exec argument storage at 6 MiB including
+        // eight-byte pointers. Round the resulting count up conservatively.
+        const ARGS: u64 = 1 << 20;
+        let (len, mut bound) = match &self.source {
+            Source::Indices(n) => {
+                let len = n.map_or(ARGS, u64::from);
+                (len, len.saturating_sub(1))
+            }
+            Source::Values(xs) => (
+                xs.len() as u64,
+                xs.iter()
+                    .map(|x| x.unsigned_abs() as u64)
+                    .max()
+                    .unwrap_or(0),
+            ),
+        };
+        for (kind, arg) in &self.ops {
+            let k = arg.map_or(ARGS, |x| x.unsigned_abs() as u64);
+            bound = if *kind == P::Mul {
+                bound.saturating_mul(k)
+            } else {
+                bound.saturating_add(k)
+            };
+        }
+        let limit = match op {
+            Fold::Sum => bound.saturating_mul(len),
+            Fold::Product => bound.saturating_pow(len as u32),
+            _ => bound,
+        };
+        if limit > MAX_EXACT {
+            return reject("reduction exceeds proven exact integer range");
+        }
+        self.fold = Some(op);
+        Ok(())
+    }
+
+    // Sum (2k*i+b) over i=0..n as n*(k*n+b-k). This also works
+    // for negative slopes and n=0. Fall back to endpoints for wide
+    // coefficients, odd slopes or captures.
+    fn quadratic(&self) -> Option<Vec<(P, Option<i32>)>> {
+        let (mut slope, mut bias) = (1i32, 0i32);
+        for &(op, value) in &self.ops {
+            let k = value?;
+            match op {
+                P::Add => bias = bias.checked_add(k)?,
+                P::Sub => bias = bias.checked_sub(k)?,
+                P::Mul => {
+                    slope = slope.checked_mul(k)?;
+                    bias = bias.checked_mul(k)?;
+                }
+                _ => return None,
+            }
+        }
+        if slope % 2 != 0 {
+            return None;
+        }
+        let k = slope / 2;
+        let b = bias.checked_sub(k)?;
+        let mut result = Vec::new();
+        if k != 1 {
+            result.push((P::Mul, Some(k)))
+        }
+        if b != 0 {
+            result.push((P::Add, Some(b)))
+        }
+        Some(result)
+    }
+
     pub(super) fn row(&self) -> String {
         let (len, data) = match &self.source {
             Source::Indices(len) => (
@@ -113,7 +187,17 @@ impl Series {
             }
         };
         let mut body = String::new();
-        let mut ops = self.ops.iter().copied().peekable();
+        let quadratic = if self.fold == Some(Fold::Sum) && data == "range" {
+            self.quadratic()
+        } else {
+            None
+        };
+        let mut ops = quadratic
+            .as_ref()
+            .unwrap_or(&self.ops)
+            .iter()
+            .copied()
+            .peekable();
         let mut count = 0;
         while let Some((op, arg)) = ops.next() {
             count += 1;
@@ -141,14 +225,23 @@ impl Series {
             )
             .unwrap();
         }
-        format!("loop {len} {data} {count}{body}")
+        let mode = match self.fold {
+            None => "loop",
+            Some(Fold::Sum) if quadratic.is_some() => "quadratic",
+            Some(Fold::Sum) if data == "range" => "progression",
+            Some(Fold::Sum) => "sum",
+            Some(Fold::Product) => "product",
+            Some(Fold::Min) => "min",
+            Some(Fold::Max) => "max",
+        };
+        format!("loop {len} {data} {count} {mode}{body}")
     }
 }
 
 // Match the complete tail-recursive residue of {n~ xs l} fill$ ... fill &&&.
 // A prefix of indices may have been unrolled. Other live values must be
 // returned unchanged on both paths, including captures for later lanes.
-fn yields(block: &Block, expected: &[(u32, crate::bend::ir::Ty)]) -> bool {
+pub(super) fn yields(block: &Block, expected: &[(u32, crate::bend::ir::Ty)]) -> bool {
     matches!(&block.end, End::Yield(v) if v.len()==expected.len() &&
         v.iter().zip(expected).all(|(x,(id,_))|matches!(x,Ex::Var(k) if k==id)))
 }
@@ -245,6 +338,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
                 bound: len.map_or(MAX_COUNT, |n| n.saturating_sub(1) as u64),
                 ops: Vec::new(),
                 steps: 0,
+                fold: None,
             }))),
             Ex::Var(v) if v != i => Some(actual[param(v)?].clone()),
             _ => None,
@@ -253,17 +347,19 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
 }
 
 impl Path<'_> {
-    pub(super) fn fill(&self, f: usize, args: &[Ex]) -> R<Vec<Value>> {
+    pub(super) fn counted_loop(&self, f: usize, args: &[Ex]) -> R<Vec<Value>> {
         let actual = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
-        match self
-            .funs
-            .get(f)
-            .and_then(Option::as_ref)
-            .and_then(|fun| indices(fun, f, &actual))
-        {
-            Some(v) => Ok(v),
-            None => reject("unrecognized loop or residual call"),
+        if let Some(Some(fun)) = self.funs.get(f) {
+            if let Some(vals) = indices(fun, f, &actual) {
+                return Ok(vals);
+            }
+            if let Some((xs, op)) = fold::recognize(fun, f, &actual) {
+                let mut data = (*xs).clone();
+                data.reduce(op)?;
+                return Ok(vec![Value::Reduced(Rc::new(data))]);
+            }
         }
+        reject("unrecognized loop or residual call")
     }
 
     pub(super) fn map(&self, f: usize, xs: &Ex, args: &[Ex]) -> R<Value> {

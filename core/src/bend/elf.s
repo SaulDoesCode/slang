@@ -67,12 +67,36 @@
   {~setup~e8~hex~~data~415f} setup@
   length~ 4 * =~ 7 + =~ size~ + =~ size#
   {4b6304a7} work@ 4 width# } literals$
-{ fields 1 length [l] fields 2 data [l] fields 3 steps [l]
+{r9 accumulates the fold. On the first min/max iteration select the
+ item unconditionally. Later iterations use a signed comparison.} //
+{ {4531c9} seed@
+  {~mode~} sum = {4901c1} combine@? //
+  {~mode~} product = {41b901000000} seed@? {4c0fafc8} combine@? //
+  {~mode~} min = {4d85e44c0f44c84939c14c0f4fc8} combine@? //
+  {~mode~} max = {4d85e44c0f44c84939c14c0f4cc8} combine@? //
+  {~work~~combine~49ffc44d39ec0f85} body@
+  {~body~} chars #s chars~ 2 / =~ 4 + =~ span#
+  span~ value# le. {~hex~} skip@
+  4294967296 span~ - =~ value# le.
+  {~seed~4d85ed0f84~skip~~body~~hex~4c89c8} kernel@ } foldloop$
+{Sum an arithmetic progression from its endpoints. The checked total
+ makes the doubled sum safe. The zero-length arm skips both reads.} //
+{ {~work~4989c14d8d65ff~work~4c01c8490fafc548d1f8} body@
+  {~body~} chars #s chars~ 2 / =~ value# le.
+  {31c04d85ed0f84~hex~~body~} kernel@ } progression$
+{ {~mode~} quadratic = {~work~490fafc5} kernel@? <-? //
+  {~mode~} progression = progression.? <-? //
+  foldloop. } reduction$
+{ reduction.
+  {4c8b342449ffce~setup~4531e4~kernel~4883ec204889e766c7070a204883c702} init@
+  {} work@ {} advance@ } scalar$
+{ fields 1 length [l] fields 2 data [l] fields 3 steps [l] fields 4 mode [l]
   {4d89f5} setup@ 3 size#
   {~length~} argc = fixed.! //
   {4c89e0} work@ 3 width#
+  {~mode~} quadratic = {4c89e8} work@? //
   {~data~} range = literals.! //
-  4 pos# steps~ operation &&&
+  5 pos# steps~ operation &&&
   {Branch over the body for zero elements. Jump back after each batch.
    Both offsets span the same variable-length arithmetic and 79 fixed bytes.} //
   width~ 79 + =~ value# le. {~hex~} skip@
@@ -90,8 +114,9 @@
    short writes, exit 1 on other errors, reset rdi after draining.} //
   {4889fa4829e2488d7424084883ea08bf01000000} flush@
   {b8010000000f054883f8fc74f34885c07e0e4801c64829c275e6488d7c2408c3bf01000000b83c0000000f05} retry@
-  {~init~~work~~signcode~~decimal~~advance~~finish~~flush~~retry~} codes l
-  size~ width~ + =~ 192 + =~ sizes l } series$
+  {~mode~} loop = scalar.! //
+  {~init~~work~~signcode~~decimal~~advance~~finish~~flush~~retry~} image@
+  {~image~} codes l {~image~} chars #s chars~ 2 / =~ sizes l } series$
 { row <_ {~row~} fields /l fields 0 op [l]
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //

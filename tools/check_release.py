@@ -24,7 +24,7 @@ def check(reference):
         print("EXCLUDED: external Bend execution (bend absent)", flush=True)
     run("cargo", "test", "--workspace", "--locked", "--release", "--target-dir", target,
         "--", "--test-threads=1")
-    for name in ("corpus", "beads", "blodra", "mixture"):
+    for name in ("library", "corpus", "beads", "blodra", "mixture"):
         run("node", f"studio/web/test/{name}.mjs")
     for name in ("datum", "walk"):
         run("node", f"studio/test/{name}.test.mjs")

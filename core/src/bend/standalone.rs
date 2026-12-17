@@ -1,5 +1,6 @@
 //! Closed scalar and numeric map residue -> finite control tree -> Linux x86-64 ELF.
 //! Only compiler values cross the assembler boundary. No source enters the image.
+mod fold;
 mod series;
 use super::{
     ir::*,
@@ -16,6 +17,10 @@ struct Condition(&'static str, u32); // inverse x86 condition, kernel argc (incl
 #[derive(Clone)]
 enum Value {
     Count,
+    Unset,
+    Length(Rc<Series>),
+    Reduced(Rc<Series>),
+    Formatted(Rc<Series>),
     Array(Rc<Series>),
     Item(Rc<Series>),
     Joined(Rc<Series>),
@@ -59,7 +64,7 @@ impl Path<'_> {
             Ex::App(P::ValidCount, args) => {
                 if let [Ex::App(P::Fmt, inner)] = args.as_slice() {
                     if let [n] = inner.as_slice() {
-                        if matches!(self.expr(n)?, Count) {
+                        if matches!(self.expr(n)?, Count | Length(_)) {
                             return Ok(Bool(true));
                         }
                     }
@@ -82,6 +87,12 @@ impl Path<'_> {
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
+                    (P::VX, []) => Ok(Unset),
+                    (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
+                    (P::Fmt, [Reduced(xs)]) => Ok(Formatted(xs.clone())),
+                    (P::Cat, [Text(start), Formatted(xs)]) if start == "\n " => {
+                        Ok(Printed(xs.clone()))
+                    }
                     (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
                     (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count)]) => Ok(x.clone()),
                     (P::Join, [Array(xs), Text(sep)]) if sep == " " => Ok(Joined(xs.clone())),
@@ -157,7 +168,7 @@ impl Path<'_> {
                     self.vars.insert(*v, self.expr(ex)?);
                 }
                 Stmt::Call { f, args, outs } => {
-                    let vals = self.fill(*f, args)?;
+                    let vals = self.counted_loop(*f, args)?;
                     if vals.len() != outs.len() {
                         return reject("loop arity");
                     }

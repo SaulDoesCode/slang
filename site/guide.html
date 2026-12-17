@@ -105,7 +105,7 @@ rs gs bs px=
  mb~ 0 != mx~ my~ 4 4 120 200 256 px[]? //
  60 px&gt;  step.?} step$
 step.
-'live.png' &gt;px</pre></div><p><code>x y cr cg cb @px</code> reads a pixel back into three names. <code>r</code> is the read command, so colour names here are spelled cr, cg and cb.</p></section><section id="loading"><h2>Loading files</h2><p>A call of a name with no script runs the file of that name: <code>std/line.s.</code> loads the line library, <code>helpers.s.</code> runs helpers.s from the program's folder. Each library file loads once however often it is called. <code>std/all.s.</code> loads core, line, text, math and check.</p><div class="ex" id="ex31"><pre class="s">std/line.s.
+'live.png' &gt;px</pre></div><p><code>x y cr cg cb @px</code> reads a pixel back into three names. <code>r</code> is the read command, so colour names here are spelled cr, cg and cb.</p></section><section id="loading"><h2>Loading files</h2><p>A call of a name with no script runs the file of that name: <code>std/line.s.</code> loads the line library, <code>helpers.s.</code> runs helpers.s from the program's folder. Each library file loads once however often it is called. <code>std/all.s.</code> loads core, line, text, math, vec and check.</p><div class="ex" id="ex31"><pre class="s">std/line.s.
 1 2 3 4 sum &gt;
 1 2 3 4 5 {2 mul} map &gt;
 1 2 3 4 5 6 {2 mod 0 eq} filter &gt;</pre></div></section></div></main><footer class="foot gutter"><div class="in"><span>s3 0.3</span><a href="guide.html">Guide</a><a href="reference.html">Reference</a><a href="std.html">Library</a><a href="build.html">Building</a><a href="plan.html">Plans</a><span>The examples run on the s machine in this page.</span></div></footer>

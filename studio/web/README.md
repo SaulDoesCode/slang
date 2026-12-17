@@ -11,7 +11,7 @@ s describes a page, and the page is built from the description. You can use it t
 - `s.js`: the s machine, ported from `core/src/rt.rs`. It adds bead lanes (BEADS.md §3) and `try`.
 - `beads.js`: reading and minting bead lines, and mutualize.
 - `s5.js`: the 5-bit encoding (BEADS.md §1).
-- `std.js`: the standard library as text, generated from `core/std`.
+- `std.js`: the standard library as text, generated from `core/std`. After changing a library, install the locked dependencies with `npm ci` in this directory and run `node build.mjs` followed by `node test/library.mjs`. This also rebuilds the documentation playground in `site/machine.js`.
 - `dom.js`: the page words, and the rule that makes a brace run again.
 - `compile.js`: the compiler.
 - `ed.js`: the editor.
