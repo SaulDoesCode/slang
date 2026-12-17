@@ -109,10 +109,25 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
 - [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
+- [vec](core/std/vec.s) — vdup vadd vsub vscale vperp · vdot vcross vlen2 vlen vdist vunit vlerp · vproject vslide vreflect vclosest
 - `check` — expect expectn assert checked: each check prints ok, or what it got against what it wanted, beside its line in the room
 - `sh` — pipelines over text lines: cat sh grep grepv sed head tail wc uniq nl shout put >file >>file
 - `gem` — ord red rord gem ords
 - `logic`, `datum` — words for the worlds studio
+
+### Planar geometry
+
+A vector is two adjacent numbers, x then y. The words consume their operands from the right and preserve earlier values on the line. Import `std/vec.s.` directly or use `std/all.s.`.
+
+```s
+std/vec.s.
+3 -4  0 2 vreflect >        {3 4    bounce off a horizontal surface} //
+3 -4  0 2 vslide >          {3 0    keep only motion along the surface} //
+2 4  0 0  5 0 vclosest >    {2 0    nearest point on a segment} //
+1 2  3 4  0.5 vlerp >       {2 3    halfway between two points} //
+```
+
+`vproject` takes a vector and a direction. `vslide` and `vreflect` take a velocity and a surface normal. The normal can have any ordinary length. A zero direction gives zero projection and leaves velocity unchanged. `vunit` preserves the zero vector. `vclosest` clamps to the endpoints, while `vlerp` allows extrapolation. Use `vlen2` for squared-distance comparisons without a square root.
 
 Docs: `BEADS.md` lanes and s5, `SPEC.md` the language and runtime, `STUDIO.md` the room, the server and the worlds studio, `WORLDS.md` the 0.3 design of the worlds, `HAUL.md` the plan this version of lanes was built from, `BEVY.md` a design for a Bevy studio.
 
