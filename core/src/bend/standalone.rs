@@ -15,20 +15,26 @@ use std::rc::Rc;
 #[derive(Clone, PartialEq, Eq)]
 enum Condition {
     Argc(&'static str, u32),
+    Pair(Rc<Series>, &'static str, Rc<Series>),
     Fold(Rc<Series>, &'static str, Option<i32>),
 }
 
+// Keep the stage protocol independent of x86 condition codes.
+fn predicate(op: P, reverse: bool) -> R<&'static str> {
+    Ok(match (op, reverse) {
+        (P::NEq, _) => "eq",
+        (P::Lt, false) | (P::Gt, true) => "lt",
+        (P::Gt, false) | (P::Lt, true) => "gt",
+        (P::Le, false) | (P::Ge, true) => "le",
+        (P::Ge, false) | (P::Le, true) => "ge",
+        _ => return reject("unsupported numeric predicate"),
+    })
+}
+
 fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> {
-    // Inverse signed jumps. Slang NEq denotes numeric equality.
-    let jump = match (op, reverse) {
-        (P::NEq, _) => "85",
-        (P::Lt, false) | (P::Gt, true) => "8d",
-        (P::Gt, false) | (P::Lt, true) => "8e",
-        (P::Le, false) | (P::Ge, true) => "8f",
-        (P::Ge, false) | (P::Le, true) => "8c",
-        _ => return reject("unsupported reduction comparison"),
-    };
+    let jump = predicate(op, reverse)?;
     let rhs = match other {
+        Reduced(right) => return Ok(Test(Condition::Pair(xs.clone(), jump, right.clone()))),
         Num(n) => Some(series::integer(*n)?),
         Count => None,
         _ => return reject("compare a reduction with an integer or argc"),
@@ -40,8 +46,10 @@ fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> 
 enum Value {
     Count,
     Unset,
+    Scratch,
     Length(Rc<Series>),
     Reduced(Rc<Series>),
+    Fraction(Rc<Series>),
     Formatted(Rc<Series>),
     Array(Rc<Series>),
     Item(Rc<Series>),
@@ -111,20 +119,35 @@ impl Path<'_> {
                 match (op, vs.as_slice()) {
                     (P::VX, []) => Ok(Unset),
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
-                    (P::Fmt, [Reduced(xs)]) => Ok(Formatted(xs.clone())),
+                    (P::Fmt, [Reduced(xs) | Fraction(xs)]) => Ok(Formatted(xs.clone())),
                     (P::Cat, [Text(start), Formatted(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
                     }
                     (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
-                    (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count | Reduced(_))]) => {
-                        Ok(x.clone())
-                    }
+                    (
+                        P::VN | P::VNum,
+                        [x @ (Num(_) | Item(_) | Count | Reduced(_) | Fraction(_))],
+                    ) => Ok(x.clone()),
                     (P::Join, [Array(xs), Text(sep)]) if sep == " " => Ok(Joined(xs.clone())),
                     (P::VOf | P::VText, [Joined(xs)]) => Ok(Joined(xs.clone())),
                     (P::Cat, [Text(start), Joined(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
                     }
                     (P::SEq, [Text(a), Text(b)]) => Ok(Bool(a == b)),
+                    (P::Div, [Reduced(xs), Num(d)]) => {
+                        if *d == 1.0 {
+                            return Ok(Reduced(xs.clone()));
+                        }
+                        let mut data = xs.clone();
+                        Rc::make_mut(&mut data).divide(*d)?;
+                        Ok(Fraction(data))
+                    }
+                    (P::Div, [Num(x), Num(y)]) => Ok(Num(x / y)),
+                    (P::NEq, [Num(x), Num(y)]) => Ok(Bool(x == y)),
+                    (P::Lt, [Num(x), Num(y)]) => Ok(Bool(x < y)),
+                    (P::Gt, [Num(x), Num(y)]) => Ok(Bool(x > y)),
+                    (P::Le, [Num(x), Num(y)]) => Ok(Bool(x <= y)),
+                    (P::Ge, [Num(x), Num(y)]) => Ok(Bool(x >= y)),
                     (P::Add | P::Sub | P::Mul, [Reduced(xs), rhs]) => {
                         let mut data = xs.clone();
                         Rc::make_mut(&mut data).apply(*op, rhs)?;
@@ -171,14 +194,7 @@ impl Path<'_> {
                         Ok(Linear(a, b))
                     }
                     (_, [Count, Num(n)]) if n.fract() == 0. && (0.0..=2147483646.).contains(n) => {
-                        let jump = match op {
-                            P::NEq => "85",
-                            P::Lt => "83",
-                            P::Gt => "86",
-                            P::Le => "87",
-                            P::Ge => "82",
-                            _ => return reject("unsupported argc operation"),
-                        };
+                        let jump = predicate(*op, false)?;
                         Ok(Test(Condition::Argc(jump, *n as u32 + 1)))
                     }
                     _ => reject(&format!("unsupported operands for {op:?}")),
@@ -290,13 +306,16 @@ enum Tree {
     Print(Rc<Series>),
     Branch(Condition, Box<Tree>, Box<Tree>),
 }
+type Saved<'a> = (Option<&'a Series>, Option<&'a Series>);
 enum Output<'a> {
+    Left,
+    Pair(&'a str, bool),
     Print,
     Arm,
     Guard(&'a str, Option<i32>, bool),
 }
 impl Tree {
-    fn emit(&self, saved: Option<&Series>, rows: &mut VecDeque<String>) {
+    fn emit(&self, saved: Saved, rows: &mut VecDeque<String>) {
         match self {
             Tree::Row(row) => rows.push_back(row.clone()),
             Tree::Print(xs) => rows.push_back(xs.row(saved, Output::Print)),
@@ -307,8 +326,13 @@ impl Tree {
                         no.emit(saved, rows);
                         format!("branch {j} {n}")
                     }
-                    Condition::Fold(xs, j, k) => {
-                        let next = Some(xs.as_ref());
+                    Condition::Fold(xs, _, _) | Condition::Pair(_, _, xs) => {
+                        let prior = if let Condition::Pair(left, _, _) = test {
+                            Some(left.as_ref())
+                        } else {
+                            saved.1
+                        };
+                        let next = (Some(xs.as_ref()), prior);
                         let join = match (yes.as_ref(), no.as_ref()) {
                             (Tree::Print(a), Tree::Print(b)) if a.is_fold() && b.is_fold() => {
                                 rows.push_back(a.row(next, Output::Arm));
@@ -321,7 +345,14 @@ impl Tree {
                                 false
                             }
                         };
-                        xs.row(saved, Output::Guard(j, *k, join))
+                        match test {
+                            Condition::Pair(left, j, right) => {
+                                rows.push_back(left.row(saved, Output::Left));
+                                right.row((None, Some(left)), Output::Pair(j, join))
+                            }
+                            Condition::Fold(_, j, k) => xs.row(saved, Output::Guard(j, *k, join)),
+                            _ => unreachable!(),
+                        }
                     }
                 };
                 rows.push_back(row);
@@ -396,7 +427,7 @@ fn lower(
         return lower(src, stages, true);
     }
     let mut rows = VecDeque::new();
-    result?.emit(None, &mut rows);
+    result?.emit((None, None), &mut rows);
     Ok(rows)
 }
 

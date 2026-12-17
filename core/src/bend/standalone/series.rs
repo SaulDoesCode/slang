@@ -25,6 +25,7 @@ pub(super) struct Series {
     after: Vec<(P, Option<i32>)>,
     steps: usize,
     fold: Option<Fold>,
+    divisor: Option<u32>,
 }
 
 pub(super) fn integer(x: f64) -> R<i32> {
@@ -44,6 +45,7 @@ impl Series {
             after: Vec::new(),
             steps: 0,
             fold: None,
+            divisor: None,
         }
     }
 
@@ -208,31 +210,98 @@ impl Series {
         (count, body)
     }
 
-    pub(super) fn is_fold(&self) -> bool {
-        self.fold.is_some()
+    // A fixed source with no live captures can fold even after an input or
+    // a previously unresolved loop. Bound compile time for long ranges.
+    fn constant(&self, op: Fold) -> Option<f64> {
+        let len = match &self.source {
+            Source::Indices(n) => (*n)? as usize,
+            Source::Values(xs) => xs.len(),
+        };
+        if len.saturating_mul(self.ops.len() + 1) > 65536 {
+            return None;
+        }
+        let mut acc = if op == Fold::Product { 1.0 } else { 0.0 };
+        for i in 0..len {
+            let mut x = match &self.source {
+                Source::Indices(_) => i as f64,
+                Source::Values(xs) => xs[i] as f64,
+            };
+            for &(kind, arg) in &self.ops {
+                let y = arg? as f64;
+                x = match kind {
+                    P::Add => x + y,
+                    P::Sub => x - y,
+                    P::Mul => x * y,
+                    _ => return None,
+                };
+            }
+            acc = match op {
+                Fold::Sum => acc + x,
+                Fold::Product => acc * x,
+                Fold::Min if i == 0 || x < acc => x,
+                Fold::Max if i == 0 || x > acc => x,
+                _ => acc,
+            };
+        }
+        Some(acc)
     }
 
-    pub(super) fn row(&self, saved: Option<&Series>, output: Output<'_>) -> String {
+    pub(super) fn divide(&mut self, k: f64) -> R<()> {
+        let d = integer(k)?;
+        if d <= 0 || !(d as u32).is_power_of_two() || d > 65536 {
+            return reject("expected a positive power of two up to 65536");
+        }
+        // n / 2^k = n*5^k / 10^k. Below 2^53 scaled units, half an
+        // ulp is strictly less than one unit of the decimal grid. No
+        // shorter distinct decimal can round back to this binary64.
+        if self.bound.saturating_mul(5u64.pow(d.trailing_zeros())) >= MAX_EXACT {
+            return reject("cannot prove exact decimal printing for this quotient");
+        }
+        self.divisor = Some(d as u32);
+        Ok(())
+    }
+
+    pub(super) fn is_fold(&self) -> bool {
+        self.fold.is_some() && self.divisor.is_none()
+    }
+
+    pub(super) fn row(&self, saved: super::Saved, output: Output<'_>) -> String {
         // rbx holds the last tested raw fold. rax still holds its transformed
         // value until a new fold is evaluated. argc guards touch neither.
-        let reuse = saved.filter(|s| {
+        let same = |s: &&Series| {
             self.fold.is_some()
                 && self.fold == s.fold
                 && self.source == s.source
                 && self.ops == s.ops
-        });
-        let (row, after) = match reuse {
-            Some(s) if self.after.starts_with(&s.after) => {
+        };
+        let (row, after) = if let Some(s) = saved.0.filter(same) {
+            if self.after.starts_with(&s.after) {
                 ("0 range 0 current".to_owned(), &self.after[s.after.len()..])
+            } else {
+                ("0 range 0 saved".to_owned(), self.after.as_slice())
             }
-            Some(_) => ("0 range 0 saved".to_owned(), self.after.as_slice()),
-            None => (self.pipeline(), self.after.as_slice()),
+        } else if let Some(s) = saved.1.filter(same) {
+            if self.after.starts_with(&s.after) {
+                ("0 range 0 prior".to_owned(), &self.after[s.after.len()..])
+            } else {
+                ("0 range 0 rawprior".to_owned(), self.after.as_slice())
+            }
+        } else {
+            (self.pipeline(), self.after.as_slice())
         };
         let (n, tail) = Self::encode(after);
+        if let Some(d) = self.divisor {
+            debug_assert!(matches!(output, Output::Print));
+            return format!("binary64 {row} {n}{tail} {d}");
+        }
         match output {
             Output::Guard(jump, rhs, join) => {
                 let bound = rhs.map_or("argc".to_owned(), |k| k.to_string());
                 format!("guard {row} {n}{tail} {jump} {bound} {}", u8::from(join))
+            }
+            Output::Left => format!("lhs {row} {n}{tail}"),
+            Output::Pair(jump, join) => {
+                format!("guard {row} {n}{tail} {jump} pair {}", u8::from(join))
             }
             Output::Arm => format!("arm {row} {n}{tail}"),
             Output::Print if after.is_empty() => format!("loop {row}"),
@@ -381,6 +450,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
                 after: Vec::new(),
                 steps: 0,
                 fold: None,
+                divisor: None,
             }))),
             Ex::Var(v) if v != i => Some(actual[param(v)?].clone()),
             _ => None,
@@ -395,14 +465,17 @@ impl Path<'_> {
             if let Some(vals) = indices(fun, f, &actual) {
                 return Ok(vals);
             }
-            if let Some((xs, op)) = fold::recognize(fun, f, &actual) {
+            if let Some((xs, op, outputs)) = fold::recognize(fun, f, &actual) {
                 let mut data = (*xs).clone();
                 data.reduce(op)?;
-                let mut result = Vec::new();
-                if actual.iter().any(|v| matches!(v, Value::Count)) {
-                    result.push(Value::Count)
-                }
-                result.push(Value::Reduced(Rc::new(data)));
+                let value = match data.constant(op) {
+                    Some(n) => Value::Num(n),
+                    None => Value::Reduced(Rc::new(data)),
+                };
+                let result = outputs
+                    .into_iter()
+                    .map(|v| v.unwrap_or_else(|| value.clone()))
+                    .collect();
                 return Ok(result);
             }
         }

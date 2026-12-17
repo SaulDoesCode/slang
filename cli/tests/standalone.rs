@@ -207,13 +207,55 @@ fn standalone_matches_the_machine() {
         compare(&irregular, &[0, 1, 2, 8]);
     }
     compare(&format!("{prefix}3 score~ * =~ 2 + =~ >"), &[0, 1, 4]);
+    let pair = include_str!("../../examples/standalone-pair.s");
+    let both = compare(pair, &[0, 1, 2, 3, 4, 5, 6, 7, 127]);
+    // One maximum loop and one sum formula. Both arms reuse live registers.
+    for code in [
+        &[0x4c, 0x0f, 0x4c, 0xc8][..],
+        &[0x49, 0x0f, 0xaf, 0xc5][..],
+        &[0x49, 0x39, 0xc3][..],
+    ] {
+        assert_eq!(both.windows(code.len()).filter(|x| *x == code).count(), 1);
+    }
+    for op in ["==", "<<", ">>", "<<=", ">>="] {
+        compare(
+            &pair.replace("peak~ >>", &format!("peak~ {op}")),
+            &[0, 1, 3, 4, 5, 6, 7],
+        );
+    }
+    compare(&pair.replace("values lsum", "xs lsum"), &[0, 1, 3, 6]);
+    compare(
+        &pair.replace("total~ peak~", "total~ 7 + =~ peak~"),
+        &[0, 1, 5],
+    );
+    let fixed = sum
+        .replace("std/line.s.", "std/line.s.\nargc~ 1 == {ok} >? //")
+        .replace("argc~ fill", "513 fill");
+    let folded = compare(&fixed, &[0, 1, 2]);
+    assert_eq!(folded, compare("argc~ 1 == {ok} >? // 263169 >", &[0, 1]));
+    let fraction = include_str!("../../examples/standalone-fraction.s");
+    let decimal = compare(fraction, &[0, 1, 2, 3, 4, 5, 6, 7, 128]);
+    assert!(decimal.windows(4).any(|b| b == [0xf2, 0x0f, 0x5e, 0xc1]));
+    for d in [2, 4, 8, 16] {
+        compare(
+            &sum.replace("lsum", &format!("lsum {d} / =~")),
+            &[0, 1, 2, 3, 4, 17, 257],
+        );
+    }
+    compare(&literal.replace("lsum", "lsum 256 / =~"), &[0, 1, 4, 9]);
+    let tiny = sum
+        .replace("2 * =~ 1 +", "0 * =~ 1 -")
+        .replace("lsum", "lmin 65536 / =~");
+    compare(&tiny, &[0, 1, 4]);
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        fraction.replace("8 /", "0 /"),
+        fraction.replace("8 /", "65536 /"),
         choice.replace("2 >>=", "2.5 >>="),
         choice.replace("2 >>=", "2147483648 >>="),
         choice.replace("{*} op", "{/} op"),
         sum.replace("lsum", "lsum 1000000 * =~ 0 * =~"),
-        sum.replace("lsum", "lsum 2 / =~"),
+        sum.replace("lsum", "lsum 3 / =~"),
         sum.replace("lsum", "lproduct"),
         sum.replace("2 *", "1000000 *"),
         sum.replace("odds lsum >", "0 acc# odds len #l\n{odds n~ v [l] acc~ {~v~} + =~ acc# acc~ >} step$ len~ step &&& acc~ >"),

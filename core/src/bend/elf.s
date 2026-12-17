@@ -16,7 +16,9 @@
   {~test~0f~jump~~hex~} test@ width~ 6 + =~ width# } far$
 { sizes -l $~ rightsize# codes -l {~$~} right@
   sizes -l $~ leftsize# codes -l {~$~} left@
-  fields 1 jump [l] fields 2 bound [l]
+  {Unsigned kernel argc. Jump on the inverse predicate.} //
+  fields 1 predicate [l] fields 2 bound [l]
+  {eq 85 lt 83 gt 86 le 87 ge 82} {~predicate~} bad ?) jump@
   bound~ 128 << cmp8.? //
   bound~ 128 >>= cmp32.? //
   leftsize~ 128 << near.? //
@@ -92,16 +94,27 @@
   extra~ operation &&& {~kernel~~work~} kernel@ } postfold$
 {A guard preserves the raw fold in rbx and the comparison value in rax.
  Neither arm touches the entry stack until it reaches a terminal block.} //
-{ {~mode~} current = {} kernel@? <-? //
+{ {~mode~} prior = {4c89d34c89d8} kernel@? <-? //
+  {~mode~} rawprior = {4c89d34c89d0} kernel@? <-? //
+  {~mode~} current = {} kernel@? <-? //
   {~mode~} saved = {4889d8} kernel@? <-? //
   reduction.
   {4c8b342449ffce~setup~4531e4~kernel~} kernel@
+  {~op~} {lhs} = {~kernel~4889c3} kernel@? //
   {~op~} {guard} = {~kernel~4889c3} kernel@? // } compute$
 { bound~ 4294967296 % =~ value# le. {483d~hex~} compare@ } signedcmp$
+{SSE2 on the absolute value. Divide by the checked power of two.
+ Keep the integer part in rax and the fraction in xmm0. xmm1 holds 10.
+ Emit a point only for a nonzero fraction. Multiplication by ten removes
+ at least one denominator bit at each iteration, at most 16 digits.} //
+{ fields pos~ denominator [l] denominator~ value# le.
+  {~signcode~b9~hex~f2480f2ac0f20f2ac9f20f5ec1f2480f2cc0f2480f2ac8f20f5cc1f2410f2ac8} signcode@
+  {~decimal~660f57d2660f2ec2741fc6072e48ffc7f20f59c1f20f2cc0f20f2ad8f20f5cc30430aa660f2ec275e7} decimal@ } fraction$
 { {Print the sign, extract decimal digits backwards in scratch below rsp,
    then copy into the output buffer. No calls while scratch is live.} //
   {4885c07909c6072d48ffc748f7d84889e641b80a000000} signcode@
   {31d249f7f080c23048ffce88164885c075ee4889e14829f1f3a4} decimal@
+  {~op~} {binary64} = fraction.? //
   {e80900000031ffb83c0000000f05} finish@
   {write(1, rsp+8, used). Account for the return address, retry EINTR and
    short writes, exit 1 on other errors, reset rdi after draining.} //
@@ -117,9 +130,16 @@
 { rightsize~ value# le. {~left~e9~hex~} left@
   leftsize~ 5 + =~ leftsize# } joinjump$
 { {~test~~left~~right~} kernel@ scalarinit. printcode. } joinedprint$
-{ fields pos~ jump [l] pos; fields pos~ bound [l] pos; fields pos~ shared [l]
+{The left operand runs first. Keep its raw and adjusted values in r10
+ and r11 until the next pair. No syscalls occur between these blocks.} //
+{ sizes -l // codes -l {~$~~kernel~} kernel@ {4939c3} compare@ } paircmp$
+{ {Signed comparisons, including two live reductions.} //
+  fields pos~ predicate [l] pos;
+  {eq 85 lt 8d gt 8e le 8f ge 8c} {~predicate~} bad ?) jump@
+  fields pos~ bound [l] pos; fields pos~ shared [l]
   {~bound~} argc = {4c39f0} compare@? //
-  {~bound~} argc = signedcmp.! //
+  {~bound~} pair = paircmp.? //
+  {argc 0 pair 0} {~bound~} 1 ?) 1 == signedcmp.? //
   sizes -l $~ rightsize# codes -l {~$~} right@
   sizes -l $~ leftsize# codes -l {~$~} left@
   shared~ 1 == joinjump.? //
@@ -131,6 +151,9 @@
   leftsize~ rightsize~ + =~ width~ + =~ sizes l } guardfold$
 { compute.
   {~op~} {loop} = postfold.! //
+  {~op~} {lhs} = {~kernel~4989da4989c3} kernel@? //
+  {~op~} {lhs} = armcode.? //
+  {~op~} {lhs} = <-? //
   {~op~} {arm} = armcode.? //
   {~op~} {arm} = <-? //
   {~op~} {guard} = guardfold.? //
@@ -157,7 +180,7 @@
 { row <_ {~row~} fields /l fields 0 op [l]
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {loop 1 post 1 arm 1 guard 1} {~op~} 0 ?) 1 == series.? //
+  {loop 1 post 1 arm 1 lhs 1 guard 1 binary64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&

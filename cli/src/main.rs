@@ -21,10 +21,9 @@ const USAGE: &str = "usage:
   s3 serve addr world.json                host the net zones of a world for programs
                                           that run it elsewhere
   s3 rs file.s|world.json [-o out.rs] [-e file]... [-n native.rs] [--no-fold]
-                                          emit one Rust program; what the program does
-                                          before it reaches outside (input, files, shell,
-                                          threads, network, randomness, the arguments) is
-                                          done at build time, unless --no-fold
+                                          emit one Rust program. Fold the deterministic
+                                          prefix and independent literal arithmetic
+                                          after input unless --no-fold is set
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
   s3 query [--dry] store.s3db space file.s [args...]

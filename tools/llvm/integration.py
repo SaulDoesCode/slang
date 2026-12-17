@@ -114,8 +114,9 @@ def scan_checks():
 def standalone_checks():
     sums = "examples/standalone-sum.s"
     choice = "examples/standalone-choice.s"
+    extra = ("examples/standalone-pair.s", "examples/standalone-fraction.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
-                   "examples/standalone-score.s", choice):
+                   "examples/standalone-score.s", choice, *extra):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)
@@ -149,6 +150,18 @@ def standalone_checks():
                 if run(OUT / name, *args).stdout != expected:
                     raise SystemExit(f"Incorrect predicted script in {name} at {n}")
         print("Reduction-driven script choices matched on both sides of the threshold")
+        for source in extra:
+            stem = Path(source).stem
+            native, llvm = OUT / (stem + "-native"), OUT / (stem + "-llvm")
+            build_report("native", source, native, "native")
+            build_report("llvm", source, llvm, "llvm")
+            for n in (0, 1, 2, 3, 4, 5, 6, 7, 128, 257):
+                args = ["x"] * n
+                expected = run(S3, "run", source, *args).stdout
+                for exe in (native, llvm, OUT / ("compiled-" + stem)):
+                    if run(exe, *args).stdout != expected:
+                        raise SystemExit(f"Incorrect result in {exe} at {n}")
+            print(f"{stem} matched across machine, native, LLVM and standalone")
 
 
 def nested_checks():

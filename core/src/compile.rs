@@ -19,6 +19,7 @@ pub const PIX_SRC: &str = include_str!("pix.rs");
 type St = Option<Vec<Option<String>>>;
 
 struct Gen {
+    fold_arithmetic: bool,
     it: Interner,
     srcs: Vec<String>,
     idx: HashMap<String, usize>,
@@ -212,9 +213,63 @@ impl Gen {
         })
     }
 
+    /// Fold a fresh literal expression anywhere in a chunk. A nonempty
+    /// line, a shadow of the result slot or a replacement invalidates the
+    /// shortcut. The ordinary op sequence remains the authoritative path.
+    fn literal_chain(&mut self, ops: &[Op], a: &mut Arms) -> Option<usize> {
+        let number = |op: &Op| match op {
+            Op::Push(Val::N(x)) | Op::Word(_, _, Some(x)) => Some(*x),
+            _ => None,
+        };
+        let mut value = number(ops.first()?)?;
+        let mut end = 0;
+        let mut cmds = Vec::new();
+        for chunk in ops.chunks_exact(3).take(64) {
+            if end != 0 && !matches!(chunk[0], Op::Lookup(S_EQ)) { break; }
+            let Some(rhs) = number(&chunk[1]) else { break };
+            let Op::Cmd(c) = chunk[2] else { break };
+            let next = match c {
+                Cmd::Add => value + rhs,
+                Cmd::Sub => value - rhs,
+                Cmd::Mul => value * rhs,
+                Cmd::Div => value / rhs,
+                Cmd::Mod => value.rem_euclid(rhs),
+                _ => break,
+            };
+            if !next.is_finite() { break; }
+            value = next;
+            cmds.push(format!("Cmd::{:?}", c));
+            end += 3;
+        }
+        if end < 6 || self.local_any(&ops[..end]) { return None; }
+        let words = ops[..end].iter().filter_map(|op| match op {
+            Op::Word(t, k, _) => Some(format!("(Sym({}), {:?})", k.0, &**t)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        a.open_fresh();
+        let fast = a.idx();
+        self.sites += 1;
+        let _ = writeln!(a.cur, "{IND}// folded literal chain: {} operations", end / 3);
+        let _ = writeln!(a.cur, "{IND}if rt.args.is_empty() && !rt.repl_num && !matches!(rt.mem.get(S_EQ.0 as usize), Some(Some(_))) && rt.unreplaced({}, &[{}], &[{}]) {{", self.sites, words.join(", "), cmds.join(", "));
+        let _ = writeln!(a.cur, "{IND}    rt.nset(S_EQ, {}); @GOTO(@AFTER@)@", f64_lit(value));
+        let _ = writeln!(a.cur, "{IND}}}");
+        a.close();
+        let mut st = Some(Vec::new());
+        for op in &ops[..end] {
+            self.emit(op, false, &mut st, a);
+        }
+        if !a.cur.is_empty() || a.closed { a.close(); }
+        let after = a.idx();
+        a.arms[fast] = a.arms[fast].replace("@AFTER@", &after.to_string());
+        Some(end)
+    }
+
     /// Guarded superinstruction for `operands... command` on an empty stack.
     /// The fast path computes directly; the slow path is the plain op sequence.
     fn fuse(&mut self, ops: &[Op], a: &mut Arms) -> Option<usize> {
+        if self.fold_arithmetic {
+            if let Some(n) = self.literal_chain(ops, a) { return Some(n); }
+        }
         let m = ops.iter().take(4).take_while(|op| matches!(op, Op::Push(_) | Op::Word(..) | Op::Lookup(_))).count();
         let c = ops.get(m)?;
         let numeric = |c: &Op| match c {
@@ -532,7 +587,18 @@ pub fn compile_units(
     extra: &[String],
     lib: &[(&str, &str)],
 ) -> Result<Compiled, String> {
+    compile_units_mode(main, embeds, extra, lib, false)
+}
+
+fn compile_units_mode(
+    main: (&str, &str),
+    embeds: &[(String, String)],
+    extra: &[String],
+    lib: &[(&str, &str)],
+    fold_arithmetic: bool,
+) -> Result<Compiled, String> {
     let mut g = Gen {
+        fold_arithmetic,
         it: Interner::new(),
         srcs: Vec::new(),
         idx: HashMap::new(),
@@ -624,7 +690,7 @@ pub fn compile(
     lib: &[(&str, &str)],
     native: Option<&str>,
 ) -> Result<String, String> {
-    emit(main, embeds, lib, native, false, None)
+    emit(main, embeds, lib, native, false, None, false)
 }
 
 /// The same program as `compile`, linked against the prebuilt s3-core library in place of
@@ -635,7 +701,7 @@ pub fn compile_linked(
     lib: &[(&str, &str)],
     native: Option<&str>,
 ) -> Result<String, String> {
-    emit(main, embeds, lib, native, true, None)
+    emit(main, embeds, lib, native, true, None, false)
 }
 
 /// `compile`, folded when `fold` is on: the program starts where it first reaches outside.
@@ -643,23 +709,23 @@ pub fn compile_linked(
 pub fn compile_with(main: (&str, &str), embeds: &[(String, String)], lib: &[(&str, &str)], native: Option<&str>, fold: bool) -> Result<(String, String), String> {
     let f = if fold && native.is_none() { self::fold(main, lib) } else { None };
     let note = f.as_ref().map(|f| f.note.clone()).unwrap_or_default();
-    Ok((emit(main, embeds, lib, native, false, f.as_ref())?, note))
+    Ok((emit(main, embeds, lib, native, false, f.as_ref(), fold && native.is_none())?, note))
 }
 
 /// `compile_linked`, folded when `fold` is on.
 pub fn compile_linked_with(main: (&str, &str), embeds: &[(String, String)], lib: &[(&str, &str)], native: Option<&str>, fold: bool) -> Result<(String, String), String> {
     let f = if fold && native.is_none() { self::fold(main, lib) } else { None };
     let note = f.as_ref().map(|f| f.note.clone()).unwrap_or_default();
-    Ok((emit(main, embeds, lib, native, true, f.as_ref())?, note))
+    Ok((emit(main, embeds, lib, native, true, f.as_ref(), fold && native.is_none())?, note))
 }
 
-fn emit(main: (&str, &str), embeds: &[(String, String)], lib: &[(&str, &str)], native: Option<&str>, linked: bool, fold: Option<&Folded>) -> Result<String, String> {
+fn emit(main: (&str, &str), embeds: &[(String, String)], lib: &[(&str, &str)], native: Option<&str>, linked: bool, fold: Option<&Folded>, fold_arithmetic: bool) -> Result<String, String> {
     if let Some(w) = fold.and_then(|f| f.whole.as_ref()) {
         return Ok(w.clone());
     }
     let c = match fold {
-        Some(f) => compile_units((main.0, &f.rest), embeds, &f.units, lib)?,
-        None => compile_units(main, embeds, &[], lib)?,
+        Some(f) => compile_units_mode((main.0, &f.rest), embeds, &f.units, lib, fold_arithmetic)?,
+        None => compile_units_mode(main, embeds, &[], lib, fold_arithmetic)?,
     };
     let mut out = String::new();
     let _ = writeln!(out, "// generated by s3 from {}{}{}", main.0, if linked { ", linked against s3-core" } else { "" }, if fold.is_some() { ", folded" } else { "" });

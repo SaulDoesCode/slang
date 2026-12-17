@@ -91,3 +91,27 @@ fn blodra_folds_whole() {
     assert!(note.starts_with("folded whole"), "{}", note);
     assert_eq!(binary(&b, &[], ""), want);
 }
+
+#[test]
+fn literal_arithmetic_resumes_after_each_read() {
+    let src = "<_ _~ > 6 7 * =~ 2 + =~ > <_ _~ > 8 4 / =~ 3 * =~ >";
+    let emit = |enabled| s3_core::compile::compile_linked_with(
+        ("resume.s", src), &[], s3_core::LIB, None, enabled
+    ).unwrap().0;
+    let generated = emit(true);
+    assert!(generated.contains("rt.nset(S_EQ, 44.0)"));
+    assert!(generated.contains("rt.nset(S_EQ, 6.0)"));
+    assert!(!emit(false).contains("folded literal chain"));
+    for (i, code) in [
+        src,
+        "<_ _~ > {9} '7' >< 6 7 * =~ 2 + =~ >",
+        "<_ _~ > {9} '42' >< 6 7 * =~ 2 + =~ >",
+        "<_ _~ > {9} =@ 6 7 * =~ 2 + =~ >",
+        "<_ _~ 6 7 * =~ 2 + =~ >",
+        "<_ _~ > {6 7 * =~ 2 + =~ >} again$ again. again.",
+    ].iter().enumerate() {
+        let input = "11\n13\n";
+        let (bin, _) = build(code, true, &format!("resumed{i}"));
+        assert_eq!(binary(&bin, &[], input), machine(code, &[], input), "{code}");
+    }
+}

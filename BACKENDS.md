@@ -100,7 +100,7 @@ shifted line l/ {~line~} >
 
 The [standalone lowerer](core/src/bend/standalone/series.rs) checks the generated loop's initial index, bound, appended item, increment, forwarded arguments and return paths. A regular zero-based range needs only a counter. Irregular numeric lists use signed 32-bit values embedded in the read-only segment. For example, replace the first line with `-7 2 -3 11 0 xs l`. Small constant programs may fold completely.
 
-Supported streaming programs have one printed list per path. The input can be a constant list of up to 4,096 signed 32-bit integers or a recognized index fill with a fixed length or `argc~`. Each map must return one value per lane. The accumulator supports addition, subtraction and multiplication with a signed 32-bit literal or argument count on the right. The compiler proves a conservative magnitude bound of 2⁵³ for each intermediate so integer instructions preserve Slang's double arithmetic. An unproven bound, more than 128 arithmetic steps, a residual division or an unrecognized loop stops compilation. Fully folded small programs keep their existing scalar behavior.
+Supported streaming programs have one printed list per path. The input can be a constant list of up to 4,096 signed 32-bit integers or a recognized index fill with a fixed length or `argc~`. Each map must return one value per lane. The accumulator supports addition, subtraction and multiplication with a signed 32-bit literal or argument count on the right. The compiler proves a conservative magnitude bound of 2⁵³ for each intermediate so integer instructions preserve Slang's double arithmetic. An unproven bound, more than 128 arithmetic steps, a residual per-lane division or an unrecognized loop stops compilation. Fully folded small programs keep their existing scalar behavior.
 
 The two maps above emit the same bytes as a single map computing `2 * =~ 2 - =~`. The [Slang assembler](core/src/bend/elf.s) emits one backward jump for the item loop and combines the multiply and displacement in `lea rax,[rax+rax-2]`. The complete image is 323 bytes with the current encoder. [Correlated operators](tools/llvm/lane-correlated.s) select one of two loops before iteration. Neither path builds temporary result lists.
 
@@ -140,8 +140,19 @@ target/choice a b c     # score  2, multiply by 3, print 6
 target/choice a b c d   # score  9, multiply by 3, print 27
 ```
 
-Use `==`, `<<`, `>>`, `<<=` or `>>=` with a checked reduction and a signed 32-bit integer or `argc~` in either order. Comparisons use the full signed result. Addition and multiplication also accept the scalar on the left. Subtraction still requires the reduction on the left. Comparisons between two dynamic reductions and fractional thresholds remain outside this profile.
+Use `==`, `<<`, `>>`, `<<=` or `>>=` with a checked reduction and a signed 32-bit integer or `argc~` in either order. Comparisons use the full signed result. Addition and multiplication also accept the scalar on the left. Subtraction still requires the reduction on the left. Two live reductions can also be compared directly. Fractional thresholds remain outside this profile.
+
+[standalone-pair.s](examples/standalone-pair.s) compares the sum and maximum of the same mapped list. The assembler preserves the left result and its tested value in R10 and R11 while computing the right side. Each branch can reuse either result without rerunning its loop. The Slang stage selects the inverse jump from the signed comparison.
+
+[standalone-fraction.s](examples/standalone-fraction.s) divides a checked integer score by eight. For a final division by a positive power of two up to 65,536, the compiler can emit SSE2 binary64 division and decimal printing. For a divisor of 2ᵏ the numerator bound times 5ᵏ must stay below 2⁵³. This keeps the scaled decimal exact. The empty input prints `-0.875` and three arguments print `0.25`. General floating-point lanes and further arithmetic on runtime fractions remain open.
 
 The compiler resolves the script alternatives before execution and removes branches whose continuations are equal. The Slang assembler keeps the raw reduction in RBX and the tested expression in RAX. Either arm can reuse the tested value or resume from the raw result. When both arms print a numeric reduction, they share decimal conversion, output and exit. The example occupies 323 bytes on Linux x86-64. Its one signed branch chooses between compiled arithmetic sequences. An unsupported alternative fails the build even if a particular invocation would skip it.
 
 Rebuild `s3 stages` after updating. The [integration checks](tools/llvm/integration.py) compare embedded and compiled assembler bytes and run the example in the interpreter, strict native, strict LLVM and standalone profiles. [Browser tests](studio/web/test/library.mjs) use the same source in Studio and the site. LLVM strict mode covers the map. The reduction and control flow in that profile still run in its Rust host.
+
+
+## Folding after input
+
+`s3 build` and `s3 rs` save the initial deterministic state and keep looking for independent literal arithmetic after runtime operations. A chain such as `3 4 + =~ 2 * =~` can use a precomputed 14. The compiler checks up to 64 operations per chain. If arguments are pending, names or commands have been replaced, or the result slot is shadowed, the generated code uses the original operations. Use `--no-fold` to disable both the snapshot and this optimization.
+
+Standalone compilation can also evaluate a fixed reduction inside a runtime branch when its inputs are known and the work fits the compile-time budget. Dynamic reductions still compile to native arithmetic or loops.

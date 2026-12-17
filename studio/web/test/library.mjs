@@ -23,6 +23,18 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     assert.equal(choice.runText(read('examples/standalone-choice.s'), 1000000), 'done', file)
     const score = n * n - 7
     assert.equal(output, '\n ' + (score >= 2 ? score * 3 : score + 3), file)
+    const total = n * (n - 4)
+    const peak = n ? 2 * n - 5 : 0
+    for (const [name, expected] of [
+      ['pair', total > peak ? total * 2 : peak + 1],
+      ['fraction', score / 8],
+    ]) {
+      output = ''
+      const rt = new Rt({ lib: LIB, write: text => { output += text } })
+      rt.setArgv(Array(n).fill('x'))
+      assert.equal(rt.runText(read(`examples/standalone-${name}.s`), 1000000), 'done', file)
+      assert.equal(output, '\n ' + expected, file)
+    }
   }
 }
 console.log('Studio and site match core/std and execute the numeric pipeline')
