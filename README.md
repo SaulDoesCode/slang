@@ -6,7 +6,7 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Write Slang pixel shaders](WGSL.md#pixel-shaders) · [Compile compute lanes to WGSL](WGSL.md) · [Play Gloam](GLOAM.md) · [Play Echo Court](ECHO.md#play-offline) · [Sound bench and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
-[Build a freestanding Linux executable](BACKENDS.md#standalone-linux-x86-64) · [Compile a list pipeline into one loop](BACKENDS.md#integer-list-pipelines) · [Sum a numeric pipeline](BACKENDS.md#numeric-list-reductions) · [Run a query with persistent names](DATA.md#query-programs)
+[Build a freestanding Linux executable](BACKENDS.md#standalone-linux-x86-64) · [Compile a list pipeline into one loop](BACKENDS.md#integer-list-pipelines) · [Sum a numeric pipeline](BACKENDS.md#numeric-list-reductions) · [Choose a script from a score](BACKENDS.md#decisions-after-a-reduction) · [Run a query with persistent names](DATA.md#query-programs)
 
 ## The line
 

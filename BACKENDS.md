@@ -128,3 +128,20 @@ The [recognizer](core/src/bend/standalone/fold.rs) checks the residual loop, inc
 Irregular data streams through one register accumulator. For an arithmetic progression the compiler uses the endpoints and count, checking the empty case before computing the last index. For integer coefficients it rewrites the sum of `2k*i + b` for indices 0 through n−1 as `n*(k*n + b-k)` when the coefficients fit. This removes the loop and division.
 
 On x86-64 with rustc 1.100.1 and `-O`, [the iterator](tools/parity/odd_sum.rs) also lost its loop but retained a zero test, two address calculations, a multiply, masking and additions. Slang's 283-byte ELF computes the result with a register move and multiply after setup. The handwritten Rust square uses the same arithmetic. This compares instruction sequences only. The [integration check](tools/llvm/integration.py) retains optimized Rust IR and assembly and compares output across five execution paths.
+
+### Decisions after a reduction
+
+[standalone-choice.s](examples/standalone-choice.s) sums the first n odd numbers, subtracts seven and uses the score to choose the operator inside a nested script. Try the threshold and both neighbors.
+
+```sh
+s3 standalone examples/standalone-choice.s -o target/choice
+target/choice a b       # score -3, add 3, print 0
+target/choice a b c     # score  2, multiply by 3, print 6
+target/choice a b c d   # score  9, multiply by 3, print 27
+```
+
+Use `==`, `<<`, `>>`, `<<=` or `>>=` with a checked reduction and a signed 32-bit integer or `argc~` in either order. Comparisons use the full signed result. Addition and multiplication also accept the scalar on the left. Subtraction still requires the reduction on the left. Comparisons between two dynamic reductions and fractional thresholds remain outside this profile.
+
+The compiler resolves the script alternatives before execution and removes branches whose continuations are equal. The Slang assembler keeps the raw reduction in RBX and the tested expression in RAX. Either arm can reuse the tested value or resume from the raw result. When both arms print a numeric reduction, they share decimal conversion, output and exit. The example occupies 323 bytes on Linux x86-64. Its one signed branch chooses between compiled arithmetic sequences. An unsupported alternative fails the build even if a particular invocation would skip it.
+
+Rebuild `s3 stages` after updating. The [integration checks](tools/llvm/integration.py) compare embedded and compiled assembler bytes and run the example in the interpreter, strict native, strict LLVM and standalone profiles. [Browser tests](studio/web/test/library.mjs) use the same source in Studio and the site. LLVM strict mode covers the map. The reduction and control flow in that profile still run in its Rust host.

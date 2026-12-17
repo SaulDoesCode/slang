@@ -16,5 +16,13 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   rt.setArgv(['a', 'b', 'c', 'd'])
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
+  for (const n of [0, 1, 2, 3, 4, 17]) {
+    output = ''
+    const choice = new Rt({ lib: LIB, write: text => { output += text } })
+    choice.setArgv(Array(n).fill('x'))
+    assert.equal(choice.runText(read('examples/standalone-choice.s'), 1000000), 'done', file)
+    const score = n * n - 7
+    assert.equal(output, '\n ' + (score >= 2 ? score * 3 : score + 3), file)
+  }
 }
 console.log('Studio and site match core/std and execute the numeric pipeline')

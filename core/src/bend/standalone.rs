@@ -12,8 +12,30 @@ use series::Series;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Condition(&'static str, u32); // inverse x86 condition, kernel argc (includes argv[0])
+#[derive(Clone, PartialEq, Eq)]
+enum Condition {
+    Argc(&'static str, u32),
+    Fold(Rc<Series>, &'static str, Option<i32>),
+}
+
+fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> {
+    // Inverse signed jumps. Slang NEq denotes numeric equality.
+    let jump = match (op, reverse) {
+        (P::NEq, _) => "85",
+        (P::Lt, false) | (P::Gt, true) => "8d",
+        (P::Gt, false) | (P::Lt, true) => "8e",
+        (P::Le, false) | (P::Ge, true) => "8f",
+        (P::Ge, false) | (P::Le, true) => "8c",
+        _ => return reject("unsupported reduction comparison"),
+    };
+    let rhs = match other {
+        Num(n) => Some(series::integer(*n)?),
+        Count => None,
+        _ => return reject("compare a reduction with an integer or argc"),
+    };
+    Ok(Test(Condition::Fold(xs.clone(), jump, rhs)))
+}
+
 #[derive(Clone)]
 enum Value {
     Count,
@@ -108,6 +130,17 @@ impl Path<'_> {
                         Rc::make_mut(&mut data).apply(*op, rhs)?;
                         Ok(Reduced(data))
                     }
+                    (P::NEq | P::Lt | P::Gt | P::Le | P::Ge, [Reduced(xs), other]) => {
+                        comparison(*op, xs, other, false)
+                    }
+                    (P::NEq | P::Lt | P::Gt | P::Le | P::Ge, [other, Reduced(xs)]) => {
+                        comparison(*op, xs, other, true)
+                    }
+                    (P::Add | P::Mul, [lhs, Reduced(xs)]) => {
+                        let mut data = xs.clone();
+                        Rc::make_mut(&mut data).apply(*op, lhs)?;
+                        Ok(Reduced(data))
+                    }
                     (P::Add | P::Sub | P::Mul, [Item(xs), rhs]) => {
                         let mut data = xs.clone();
                         Rc::make_mut(&mut data).apply(*op, rhs)?;
@@ -146,7 +179,7 @@ impl Path<'_> {
                             P::Ge => "82",
                             _ => return reject("unsupported argc operation"),
                         };
-                        Ok(Test(Condition(jump, *n as u32 + 1)))
+                        Ok(Test(Condition::Argc(jump, *n as u32 + 1)))
                     }
                     _ => reject(&format!("unsupported operands for {op:?}")),
                 }
@@ -161,7 +194,7 @@ impl Path<'_> {
                 .iter()
                 .find(|(k, _)| k == t)
                 .map(|x| x.1)
-                .ok_or(Stop::Split(*t)),
+                .ok_or_else(|| Stop::Split(t.clone())),
             _ => reject("expected a condition"),
         }
     }
@@ -229,23 +262,71 @@ impl Path<'_> {
             _ => reject("unresolved termination"),
         }
     }
-    fn leaf(&mut self, block: &Block) -> R<String> {
+    fn leaf(&mut self, block: &Block) -> R<Tree> {
         let rc = match self.block(block)? {
             Ok(v) if v.is_empty() => {
                 if let Some(series) = &self.series {
-                    return Ok(series.row());
+                    return Ok(Tree::Print(series.clone()));
                 }
                 0
             }
             Err(_) if self.series.is_some() => return reject("explicit exit after list output"),
             Err(Num(n)) => n as i32 as u8,
             Err(Linear(a, b)) if self.output.is_empty() => {
-                return Ok(format!("affine {} {}", a as u8, (b - a) as u8))
+                return Ok(Tree::Row(format!("affine {} {}", a as u8, (b - a) as u8)))
             }
             _ => return reject("unsupported exit value"),
         };
         let hex: String = self.output.bytes().map(|b| format!("{b:02x}")).collect();
-        Ok(format!("leaf {rc} {} {hex}", self.output.len()))
+        Ok(Tree::Row(format!("leaf {rc} {} {hex}", self.output.len())))
+    }
+}
+
+// Prune equal continuations before deciding which registers are live.
+// Otherwise a deleted guard could leave a child reading an uninitialized fold.
+#[derive(PartialEq, Eq)]
+enum Tree {
+    Row(String),
+    Print(Rc<Series>),
+    Branch(Condition, Box<Tree>, Box<Tree>),
+}
+enum Output<'a> {
+    Print,
+    Arm,
+    Guard(&'a str, Option<i32>, bool),
+}
+impl Tree {
+    fn emit(&self, saved: Option<&Series>, rows: &mut VecDeque<String>) {
+        match self {
+            Tree::Row(row) => rows.push_back(row.clone()),
+            Tree::Print(xs) => rows.push_back(xs.row(saved, Output::Print)),
+            Tree::Branch(test, yes, no) => {
+                let row = match test {
+                    Condition::Argc(j, n) => {
+                        yes.emit(saved, rows);
+                        no.emit(saved, rows);
+                        format!("branch {j} {n}")
+                    }
+                    Condition::Fold(xs, j, k) => {
+                        let next = Some(xs.as_ref());
+                        let join = match (yes.as_ref(), no.as_ref()) {
+                            (Tree::Print(a), Tree::Print(b)) if a.is_fold() && b.is_fold() => {
+                                rows.push_back(a.row(next, Output::Arm));
+                                rows.push_back(b.row(next, Output::Arm));
+                                true
+                            }
+                            _ => {
+                                yes.emit(next, rows);
+                                no.emit(next, rows);
+                                false
+                            }
+                        };
+                        xs.row(saved, Output::Guard(j, *k, join))
+                    }
+                };
+                rows.push_back(row);
+            }
+        }
     }
 }
 
@@ -254,7 +335,7 @@ fn tree(
     main: &Block,
     known: &mut Vec<(Condition, bool)>,
     budget: &mut usize,
-) -> Result<VecDeque<String>, String> {
+) -> Result<Tree, String> {
     if *budget == 0 || known.len() > 32 {
         return Err("standalone: decision budget exceeded".into());
     }
@@ -267,17 +348,16 @@ fn tree(
         output: String::new(),
     };
     match path.leaf(main) {
-        Ok(row) => Ok(VecDeque::from([row])),
+        Ok(row) => Ok(row),
         Err(Stop::Error(e)) => Err(e),
         Err(Stop::Split(t)) => {
-            known.push((t, true));
-            let mut yes = tree(funs, main, known, budget)?;
+            known.push((t.clone(), true));
+            let yes = tree(funs, main, known, budget)?;
             known.last_mut().unwrap().1 = false;
-            let mut no = tree(funs, main, known, budget)?;
+            let no = tree(funs, main, known, budget)?;
             known.pop();
             if yes != no {
-                yes.append(&mut no);
-                yes.push_back(format!("branch {} {}", t.0, t.1));
+                return Ok(Tree::Branch(t, Box::new(yes), Box::new(no)));
             }
             Ok(yes)
         }
@@ -315,7 +395,9 @@ fn lower(
     if result.is_err() && pe.small_maps == SmallMaps::Expanded {
         return lower(src, stages, true);
     }
-    result
+    let mut rows = VecDeque::new();
+    result?.emit(None, &mut rows);
+    Ok(rows)
 }
 
 pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {

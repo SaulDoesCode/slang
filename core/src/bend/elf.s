@@ -90,10 +90,61 @@
 {Reuse the lane encoder on the final rax, outside the fold loop.} //
 { fields pos~ extra [l] pos; {} work@ 0 width#
   extra~ operation &&& {~kernel~~work~} kernel@ } postfold$
-{ reduction.
-  {~op~} post = postfold.? //
-  {4c8b342449ffce~setup~4531e4~kernel~4883ec204889e766c7070a204883c702} init@
-  {} work@ {} advance@ } scalar$
+{A guard preserves the raw fold in rbx and the comparison value in rax.
+ Neither arm touches the entry stack until it reaches a terminal block.} //
+{ {~mode~} current = {} kernel@? <-? //
+  {~mode~} saved = {4889d8} kernel@? <-? //
+  reduction.
+  {4c8b342449ffce~setup~4531e4~kernel~} kernel@
+  {~op~} {guard} = {~kernel~4889c3} kernel@? // } compute$
+{ bound~ 4294967296 % =~ value# le. {483d~hex~} compare@ } signedcmp$
+{ {Print the sign, extract decimal digits backwards in scratch below rsp,
+   then copy into the output buffer. No calls while scratch is live.} //
+  {4885c07909c6072d48ffc748f7d84889e641b80a000000} signcode@
+  {31d249f7f080c23048ffce88164885c075ee4889e14829f1f3a4} decimal@
+  {e80900000031ffb83c0000000f05} finish@
+  {write(1, rsp+8, used). Account for the return address, retry EINTR and
+   short writes, exit 1 on other errors, reset rdi after draining.} //
+  {4889fa4829e2488d7424084883ea08bf01000000} flush@
+  {b8010000000f054883f8fc74f34885c07e0e4801c64829c275e6488d7c2408c3bf01000000b83c0000000f05} retry@
+  {~init~~work~~signcode~~decimal~~advance~~finish~~flush~~retry~} image@
+  {~image~} codes l {~image~} chars #s chars~ 2 / =~ sizes l } printcode$
+{ {~kernel~4883ec204889e766c7070a204883c702} init@
+  {} work@ {} advance@ } scalarinit$
+{ {~kernel~} codes l {~kernel~} chars #s chars~ 2 / =~ sizes l } armcode$
+{Both arms leave a result in rax. Skip the second arm after the first,
+ then share one conversion, write and exit sequence.} //
+{ rightsize~ value# le. {~left~e9~hex~} left@
+  leftsize~ 5 + =~ leftsize# } joinjump$
+{ {~test~~left~~right~} kernel@ scalarinit. printcode. } joinedprint$
+{ fields pos~ jump [l] pos; fields pos~ bound [l] pos; fields pos~ shared [l]
+  {~bound~} argc = {4c39f0} compare@? //
+  {~bound~} argc = signedcmp.! //
+  sizes -l $~ rightsize# codes -l {~$~} right@
+  sizes -l $~ leftsize# codes -l {~$~} left@
+  shared~ 1 == joinjump.? //
+  {~kernel~~compare~} test@ {~test~} chars #s chars~ 2 / =~ width#
+  far.
+  shared~ 1 == joinedprint.? //
+  shared~ 1 == <-? //
+  {~test~~left~~right~} codes l
+  leftsize~ rightsize~ + =~ width~ + =~ sizes l } guardfold$
+{ compute.
+  {~op~} {loop} = postfold.! //
+  {~op~} {arm} = armcode.? //
+  {~op~} {arm} = <-? //
+  {~op~} {guard} = guardfold.? //
+  {~op~} {guard} = <-? //
+  scalarinit. printcode. } scalar$
+{ {Branch over the body for zero elements. Jump back after each batch.
+   Both offsets span the same variable-length arithmetic and 79 fixed bytes.} //
+  width~ 79 + =~ value# le. {~hex~} skip@
+  4294967296 width~ - =~ 79 - =~ value# le. {~hex~} back@
+  {Reserve 4 KiB. Begin a printed line with newline and space.} //
+  {4c8b342449ffce~setup~4531e44881ec001000004889e766b80a2066ab4d85ed0f84~skip~} init@
+  {Count, space between items, flush every 128. At most 18 bytes per item.} //
+  {49ffc44d39ec7416c6072048ffc741f6c47f7505e813000000e9~back~} advance@
+  printcode. } stream$
 { fields 1 length [l] fields 2 data [l] fields 3 steps [l] fields 4 mode [l]
   {4d89f5} setup@ 3 size#
   {~length~} argc = fixed.! //
@@ -101,34 +152,16 @@
   {~mode~} quadratic = {4c89e8} work@? //
   {~data~} range = literals.! //
   5 pos# steps~ operation &&&
-  {Branch over the body for zero elements. Jump back after each batch.
-   Both offsets span the same variable-length arithmetic and 79 fixed bytes.} //
-  width~ 79 + =~ value# le. {~hex~} skip@
-  4294967296 width~ - =~ 79 - =~ value# le. {~hex~} back@
-  {Reserve 4 KiB. Begin a printed line with newline and space.} //
-  {4c8b342449ffce~setup~4531e44881ec001000004889e766b80a2066ab4d85ed0f84~skip~} init@
-  {Print the sign, extract decimal digits backwards in scratch below rsp,
-   then copy into the output buffer. No calls while scratch is live.} //
-  {4885c07909c6072d48ffc748f7d84889e641b80a000000} signcode@
-  {31d249f7f080c23048ffce88164885c075ee4889e14829f1f3a4} decimal@
-  {Count, space between items, flush every 128. At most 18 bytes per item.} //
-  {49ffc44d39ec7416c6072048ffc741f6c47f7505e813000000e9~back~} advance@
-  {e80900000031ffb83c0000000f05} finish@
-  {write(1, rsp+8, used). Account for the return address, retry EINTR and
-   short writes, exit 1 on other errors, reset rdi after draining.} //
-  {4889fa4829e2488d7424084883ea08bf01000000} flush@
-  {b8010000000f054883f8fc74f34885c07e0e4801c64829c275e6488d7c2408c3bf01000000b83c0000000f05} retry@
-  {~mode~} loop = scalar.! //
-  {~init~~work~~signcode~~decimal~~advance~~finish~~flush~~retry~} image@
-  {~image~} codes l {~image~} chars #s chars~ 2 / =~ sizes l } series$
+  {~mode~} loop = stream.? //
+  {~mode~} loop = scalar.! // } series$
 { row <_ {~row~} fields /l fields 0 op [l]
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {~op~} {post} = {loop} category@? {~op~} category@! //
-  {~category~} {loop} = series.? //
+  {loop 1 post 1 arm 1 guard 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&
+sizes depth #l depth~ 1 == 1 <--! //
 sizes 0 length [l] codes 0 code [l]
 length~ 120 + =~ value# le.
 {7f454c4602010100000000000000000002003e00010000007800400000000000} >

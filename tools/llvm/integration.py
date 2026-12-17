@@ -113,7 +113,9 @@ def scan_checks():
 
 def standalone_checks():
     sums = "examples/standalone-sum.s"
-    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums, "examples/standalone-score.s"):
+    choice = "examples/standalone-choice.s"
+    for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
+                   "examples/standalone-score.s", choice):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)
@@ -135,6 +137,18 @@ def standalone_checks():
                 if run(exe, *args).stdout != expected:
                     raise SystemExit(f"Odd sum mismatch for {exe} at {n}")
         print("Odd sums matched across interpreter, native, LLVM, standalone and optimized Rust")
+        build_report("native", choice, OUT / "choice-native", "native")
+        build_report("llvm", choice, OUT / "choice-llvm", "llvm")
+        for n in (0, 1, 2, 3, 4, 17, 257):
+            args = ["x"] * n
+            score = n * n - 7
+            expected = f"\n {score * 3 if score >= 2 else score + 3}".encode()
+            if run(S3, "run", choice, *args).stdout != expected:
+                raise SystemExit(f"Incorrect machine choice at {n}")
+            for name in ("compiled-standalone-choice", "choice-native", "choice-llvm"):
+                if run(OUT / name, *args).stdout != expected:
+                    raise SystemExit(f"Incorrect predicted script in {name} at {n}")
+        print("Reduction-driven script choices matched on both sides of the threshold")
 
 
 def nested_checks():

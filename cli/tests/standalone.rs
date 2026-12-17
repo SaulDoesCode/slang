@@ -40,7 +40,7 @@ fn standalone_matches_the_machine() {
         let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
         assert!(
             built.status.success(),
-            "{}",
+            "{src}\n{}",
             String::from_utf8_lossy(&built.stderr)
         );
         let image = fs::read(dir.join("image")).unwrap();
@@ -158,8 +158,60 @@ fn standalone_matches_the_machine() {
         );
     }
     compare(&signed.replace("lsum", "lsum 3 * =~ 7 - =~"), &[0, 2, 9]);
+    let choice = include_str!("../../examples/standalone-choice.s");
+    let chosen = compare(choice, &[0, 1, 2, 3, 4, 17, 257]);
+    // One square, one decimal conversion, both arithmetic arms compiled.
+    for bytes in [&[0x49, 0x0f, 0xaf, 0xc5][..], &[0x49, 0xf7, 0xf0][..]] {
+        assert_eq!(
+            chosen.windows(bytes.len()).filter(|x| *x == bytes).count(),
+            1
+        );
+    }
+    let prefix = choice.split("{+} op").next().unwrap();
+    let labels = "{{low} >} low$ {{high} >} high$";
+    for op in ["==", "<<", ">>", "<<=", ">>="] {
+        for args in ["score~ -3", "-3 score~", "score~ argc~", "argc~ score~"] {
+            compare(
+                &format!("{prefix}{labels}\n{args} {op} low.? high.! //"),
+                &[0, 1, 2, 3, 4],
+            );
+        }
+    }
+    for n in ["-2147483648", "2147483647"] {
+        compare(
+            &format!("{prefix}{labels}\nscore~ {n} << low.? high.! //"),
+            &[0, 3],
+        );
+    }
+    // Discarding an equal-arm test must not discard the producer of the result.
+    compare(
+        &format!("{prefix}{{score~ >}} same$ score~ 0 << same.? same.! //"),
+        &[0, 3],
+    );
+    let nested = format!(
+        "{prefix}{{score~ 1 + =~ >}} more$ {{score~ 2 * =~ >}} twice$\n\
+         {{score~ -3 << more.? twice.! //}} small$ score~ 2 >>= more.? <-? // small."
+    );
+    compare(&nested, &[0, 1, 2, 3, 4]);
+    // A branch that keeps RAX contributes zero bytes before the shared print.
+    for (a, b) in [("score~", "score~ 3 * =~"), ("score~ 3 * =~", "score~")] {
+        let src =
+            format!("{prefix}{{{a} >}} first$ {{{b} >}} second$ score~ 2 >>= first.? second.! //");
+        compare(&src, &[0, 2, 3, 4]);
+    }
+    for word in ["lsum", "lmin", "lmax", "lproduct"] {
+        let irregular = literal.replace(
+            "lsum >",
+            &format!("{word} score#\n{labels}\nscore~ 0 << low.? high.! //"),
+        );
+        compare(&irregular, &[0, 1, 2, 8]);
+    }
+    compare(&format!("{prefix}3 score~ * =~ 2 + =~ >"), &[0, 1, 4]);
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        choice.replace("2 >>=", "2.5 >>="),
+        choice.replace("2 >>=", "2147483648 >>="),
+        choice.replace("{*} op", "{/} op"),
         sum.replace("lsum", "lsum 1000000 * =~ 0 * =~"),
         sum.replace("lsum", "lsum 2 / =~"),
         sum.replace("lsum", "lproduct"),

@@ -2,7 +2,7 @@
 //! double arithmetic. Prove every intermediate before combining adjacent maps.
 use super::{
     fold::{self, Fold},
-    reject, Path, Value, R,
+    reject, Output, Path, Value, R,
 };
 use crate::bend::ir::{Block, End, Ex, Fun, Stmt, P};
 use std::fmt::Write;
@@ -11,13 +11,13 @@ use std::rc::Rc;
 const MAX_EXACT: u64 = 1 << 53;
 const MAX_COUNT: u64 = i32::MAX as u64;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Source {
     Values(Vec<i32>),
     Indices(Option<u32>), // None means the actual argument count
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Series {
     source: Source,
     bound: u64,
@@ -27,7 +27,7 @@ pub(super) struct Series {
     fold: Option<Fold>,
 }
 
-fn integer(x: f64) -> R<i32> {
+pub(super) fn integer(x: f64) -> R<i32> {
     if x.fract() == 0. && x >= i32::MIN as f64 && x <= i32::MAX as f64 {
         Ok(x as i32)
     } else {
@@ -208,7 +208,39 @@ impl Series {
         (count, body)
     }
 
-    pub(super) fn row(&self) -> String {
+    pub(super) fn is_fold(&self) -> bool {
+        self.fold.is_some()
+    }
+
+    pub(super) fn row(&self, saved: Option<&Series>, output: Output<'_>) -> String {
+        // rbx holds the last tested raw fold. rax still holds its transformed
+        // value until a new fold is evaluated. argc guards touch neither.
+        let reuse = saved.filter(|s| {
+            self.fold.is_some()
+                && self.fold == s.fold
+                && self.source == s.source
+                && self.ops == s.ops
+        });
+        let (row, after) = match reuse {
+            Some(s) if self.after.starts_with(&s.after) => {
+                ("0 range 0 current".to_owned(), &self.after[s.after.len()..])
+            }
+            Some(_) => ("0 range 0 saved".to_owned(), self.after.as_slice()),
+            None => (self.pipeline(), self.after.as_slice()),
+        };
+        let (n, tail) = Self::encode(after);
+        match output {
+            Output::Guard(jump, rhs, join) => {
+                let bound = rhs.map_or("argc".to_owned(), |k| k.to_string());
+                format!("guard {row} {n}{tail} {jump} {bound} {}", u8::from(join))
+            }
+            Output::Arm => format!("arm {row} {n}{tail}"),
+            Output::Print if after.is_empty() => format!("loop {row}"),
+            Output::Print => format!("post {row} {n}{tail}"),
+        }
+    }
+
+    fn pipeline(&self) -> String {
         let (len, data) = match &self.source {
             Source::Indices(len) => (
                 len.map_or("argc".into(), |n| n.to_string()),
@@ -243,13 +275,7 @@ impl Series {
             Some(Fold::Min) => "min",
             Some(Fold::Max) => "max",
         };
-        let row = format!("{len} {data} {count} {mode}{body}");
-        if self.after.is_empty() {
-            format!("loop {row}")
-        } else {
-            let (n, tail) = Self::encode(&self.after);
-            format!("post {row} {n}{tail}")
-        }
+        format!("{len} {data} {count} {mode}{body}")
     }
 }
 
