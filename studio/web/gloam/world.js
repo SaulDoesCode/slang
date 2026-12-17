@@ -1,3 +1,5 @@
+import { pieceAt, index, faces } from './pieces.js'
+import { anchor, grab, movePlayer, top } from './traversal.js'
 import { height, altitude, deck, stairs, surface, upper, intersects, waypoint } from './levels.js'
 export { height }
 import archive from '../../../target/gloam/archive.mjs'
@@ -25,6 +27,7 @@ export const start = () => {
     if ('KBLDX'.includes(kind)) objects.push({ ...point(x, y), kind, low: false, lit: kind === 'L' })
   }))
   return {
+    pieces: structuredClone(archive.course), paint: {}, climb: null, vx: 0, vy: 0,
     jump: 0, velocity: 0, revision: 0, walls: {},
     floor: plan.map((row, y) => [...row].map((_, x) => y === 7 ? 'c' : y <= 4 && x >= 13 ? 'm' : 's')),
     p: { ...point(2, 7), facing: 0, pitch: 0.09, z: 0 }, objects,
@@ -38,11 +41,15 @@ export const tile = (s, x, y) => {
   const c = plan[Math.floor(y)]?.[Math.floor(x)] ?? '#'
   return c === 'D' && s.open ? '.' : c
 }
-export const solid = (s, x, y) => '#WXD'.includes(tile(s, x, y))
-export const clear = (s, a, b) => {
+export const masonry = (s, x, y) => '#WXD'.includes(tile(s, x, y))
+export const solid = (s, x, y) => masonry(s, x, y) || !!pieceAt(s, x, y)
+export const clear = (s, a, b, from = altitude(a) + .85, to = altitude(b) + .85) => {
   const n = Math.ceil(distance(a, b) * 12)
   for (let i = 1; i < n; i++) {
-    if (solid(s, a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false
+    const x = a.x + (b.x - a.x) * i / n
+    const y = a.y + (b.y - a.y) * i / n
+    const part = pieceAt(s, x, y)
+    if (masonry(s, x, y) || (part && top(part, y) > from + (to - from) * i / n)) return false
   }
   return true
 }
@@ -126,14 +133,38 @@ export const acoustic = (s, pos, listener) => {
     cutoff: mix(1, transmission, d)
   }
 }
+// The watch searches at the foot of a climb when the player is out of reach.
+const investigate = (s, pos) => {
+  if (pieceAt(s, pos.x, pos.y)) {
+    const { a, b, kind } = anchor(s, index(pos.x, pos.y))
+    if (kind !== 4) return { x: a, y: b }
+    // Find the edge of a group of blocks, even for a perch in its center.
+    const queue = [point(Math.floor(pos.x), Math.floor(pos.y))]
+    const seen = new Set([index(pos.x, pos.y)])
+    for (const p of queue) {
+      for (const [u, v] of faces) {
+        const x = p.x + u
+        const y = p.y + v
+        if (!solid(s, x, y) && !stairs(x, y)) return { x, y }
+        const id = index(x, y)
+        if (pieceAt(s, x, y) && !seen.has(id)) {
+          seen.add(id)
+          queue.push({ x, y })
+        }
+      }
+    }
+    return null
+  }
+  return { x: pos.x, y: pos.y, ...(pos.z ? { z: pos.z } : {}) }
+}
 export const emit = (s, sound, pos, name, radius, level, rate = 1) => {
   if (radius) {
     for (const g of s.guards) {
       const path = acoustic(s, pos, g)
       const ticks = hearing(100 * path.d, radius, path.transmission, g.alert)
       if (ticks) {
-        g.target = { x: pos.x, y: pos.y, ...(pos.z ? { z: pos.z } : {}) }
-        g.wait = ticks
+        g.target = investigate(s, pos)
+        g.wait = g.target ? ticks : 0
       }
     }
   }
@@ -152,7 +183,12 @@ const machine = new Rt({ write: text => { response += text } })
 machine.runText('{' + actions + '} perform$')
 const volumes = { coin: .48, switch: .32, door: .54, bell: .68 }
 export const act = (s, key, sound) => {
-  if (s.end || !['j', 'c', '1', '2', 'f', 'r', 'e'].includes(key)) return
+  if (s.end) return
+  if (key === 'q' || key === 'j') {
+    if (grab(s, key === 'j')) return
+    if (key === 'q') return say(s, 'Stand near the marked face to climb')
+  }
+  if (s.climb || !['j', 'c', '1', '2', 'f', 'r', 'e'].includes(key)) return
   const o = key === 'r' || key === 'e' ? focus(s) : null
   response = ''
   machine.setArgv([key, o?.kind ?? '_', +(!s.jump && !s.velocity), +s.crouch, s.item, +s.lamp,
@@ -230,46 +266,28 @@ export const step = (s, input, senses, sound) => {
   s.tick++
   const p = s.p
   p.facing += input.turn * .069
-  const u = Math.cos(p.facing)
-  const v = Math.sin(p.facing)
-  const speed = (s.crouch ? .043 : .088) / Math.max(1, Math.hypot(input.forward, input.side))
-  const dx = (input.forward * u - input.side * v) * speed
-  const dy = (input.forward * v + input.side * u) * speed
-  const feet = altitude(p) + s.jump
-  const free = (x, y) => surface(x, y, feet) <= feet + .19 &&
-    !(deck(x, y) && feet > upper - 1.7 && feet < upper - .18) &&
-    !(y >= 6 && y < 10 && deck(p.x, p.y) && (x < 7.1 || x > 8.9) &&
-      altitude(p) === upper && feet < upper + .68) &&
-    !solid(s, x - .18, y - .18) && !solid(s, x + .18, y - .18) &&
-    !solid(s, x - .18, y + .18) && !solid(s, x + .18, y + .18)
   const { x, y } = p
-  if (free(x + dx, y)) p.x += dx
-  if (free(p.x, y + dy)) p.y += dy
-  const floor = surface(p.x, p.y, feet)
-  if (!s.jump && !s.velocity && feet - floor > .2) s.velocity = -.012
-  p.z = floor
-  if (s.velocity || s.jump) {
-    const ceiling = deck(p.x, p.y) && floor < upper ? upper - .16 : 5.3
-    s.jump = jump(feet * 100, s.velocity, floor, ceiling)
-    s.velocity -= .012
-    if (!s.jump) { s.velocity = 0; footfall(s, sound, p, 4.5) }
-  }
+  const climbing = !!s.climb
+  movePlayer(s, input, solid, jump, radius => footfall(s, sound, p, radius),
+    kind => emit(s, sound, p, kind === 'ladder' ? 'metal' : kind === 'rope' ? 'carpet' : 'stone',
+      kind === 'rope' ? .8 : 2.4, .2, .86))
   const offset = (lightAt(s, p) + (s.crouch && !s.jump ? 16 : 0)) * 3
-  if (!s.jump) s.steps += Math.hypot(p.x - x, p.y - y)
+  if (!s.jump && !climbing) s.steps += Math.hypot(p.x - x, p.y - y)
   if (s.steps >= .94) {
     s.steps -= .94
-    footfall(s, sound, p, senses[offset + 2] / 100)
+    footfall(s, sound, p, senses[offset + 2] / 100 * (input.run && !s.crouch ? 1.65 : 1))
   }
   for (const g of s.guards) {
     const d = Math.hypot(g.x - p.x, g.y - p.y, altitude(g) - altitude(p) - s.jump)
     const facing = (p.x - g.x) * Math.cos(g.facing) + (p.y - g.y) * Math.sin(g.facing)
     const view = sight(d * 100, facing * 100, senses[offset])
-    const sees = view > 0 && clear(s, g, p) &&
-      !intersects(g, p, altitude(g) + 1.43, altitude(p) + s.jump + (s.crouch ? .78 : 1.48))
+    const eye = altitude(g) + 1.43
+    const head = altitude(p) + s.jump + (s.crouch ? .78 : 1.48)
+    const sees = view > 0 && clear(s, g, p, eye, head) && !intersects(g, p, eye, head)
     if (sees) {
       if (g.alert === 0) emit(s, sound, g, 'alert', 0, .95)
       g.alert = suspicion(g.alert, senses[offset + 1], Number(view === 2))
-      g.target = { x: p.x, y: p.y, z: p.z }
+      g.target = investigate(s, p)
       g.wait = 90
     } else g.alert = suspicion(g.alert, 0, 0)
     const dest = g.target || g.route[g.index]

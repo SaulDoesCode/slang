@@ -1,3 +1,5 @@
+import { pieceAt } from '../studio/web/gloam/pieces.js'
+import { top } from '../studio/web/gloam/traversal.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { s3Pixel } from '../target/gloam/fire.mjs'
@@ -68,7 +70,10 @@ const press = k => act(s, k, sound)
 const advance = (n, forward = 0, side = 0, turn = 0) => {
   for (let i = 0; i < n; i++) {
     step(s, { forward, side, turn }, senses, sound)
-    for (const p of [s.p, ...s.guards]) assert.ok(!solid(s, p.x, p.y))
+    for (const p of s.guards) assert.ok(!solid(s, p.x, p.y))
+    const support = pieceAt(s, s.p.x, s.p.y)
+    if (support) assert.equal(s.p.z, top(support, s.p.y))
+    else assert.ok(!solid(s, s.p.x, s.p.y))
   }
 }
 press('j')
@@ -189,6 +194,8 @@ console.log('Upper watch route, descent, sight, patrol edits and room restore pa
 // Exercise the generated scalar ABI, including capture order and fractional outputs.
 let samples = 0
 for (const [name, cases] of Object.entries({
+  motion: [[.7, 1, 0], [-.4, 2, 1]],
+  traverse: [0, 1, 2, 3].flatMap(kind => [0, 1, 2, 3].map(channel => [kind, 240, 1, channel])),
   watch: [[.16, .24, 1, 0, 2], [.17, 0, 0, 1, 0], [.12, .25, 1, 1, 3], [0, 0, 1, 0, 1]],
   route: [0, 1, 2].flatMap(goal => [[goal, .42, .18, .18], [goal, .43, .19, .2]]),
   sight: [[110, 222], [0, 100]],
@@ -230,3 +237,87 @@ act(second, 'c', sound)
 act(second, 'j', sound)
 assert.equal(second.velocity, 0)
 assert.equal(first.crouch, false)
+
+// Test each climb in both directions, pausing and resuming on the face.
+for (const [y, kind] of [[6, 'ladder'], [5, 'ledge'], [4, 'wall'], [3, 'rope']]) {
+  s = start()
+  s.p = { x: 2.5, y: y + .5, z: 0, pitch: 0, facing: Math.PI }
+  assert.equal(s.pieces[y * 19 + 1].kind, kind)
+  // Park both guards in the vault to isolate traversal from discovery.
+  for (const g of s.guards) {
+    const post = { x: 16.5, y: 1.5 }
+    Object.assign(g, post, { route: [post, post] })
+  }
+  if (kind === 'ledge') {
+    press('q')
+    assert.equal(s.climb, null)
+    press('j')
+    advance(9)
+  }
+  press('q')
+  assert.ok(s.climb, kind)
+  advance(12, 1)
+  const mid = snapshot(s)
+  s = restore(mid)
+  assert.equal(snapshot(s), mid)
+  const at = s.jump
+  advance(2)
+  assert.equal(at, s.jump)
+  for (let i = 0; s.climb && i < 100; i++) advance(1, 1)
+  assert.equal(s.climb, null)
+  assert.equal(s.p.z, 2.4)
+  assert.equal(s.jump, 0)
+  assert.deepEqual(restore(snapshot(s)), s)
+  press('q')
+  assert.ok(s.climb?.down)
+  for (let i = 0; s.climb && i < 100; i++) advance(1, -1)
+  assert.equal(s.climb, null)
+  assert.equal(s.p.z, 0)
+  assert.equal(s.jump, 0)
+}
+s = start()
+Object.assign(s.p, { y: 6.5, facing: Math.PI })
+press('q')
+advance(20, 1)
+press('j')
+assert.ok(!s.climb && s.vx > 0 && s.velocity > 0)
+advance(32)
+assert.ok(s.p.x > 2.5 && !s.jump)
+s = start()
+const sprint = { run: true, forward: 1, side: 0, turn: 0 }
+step(s, sprint, senses, sound)
+const initial = s.vx
+for (let i = 0; i < 9; i++) step(s, sprint, senses, sound)
+assert.ok(initial > 0 && initial < .088 && s.vx > .14)
+s = start()
+assert.ok(edit(s, 4, 1, 'ladder', { rise: 180, face: 1, skin: 'jade' }))
+assert.ok(!edit(s, 4, 2, 'block'))
+assert.ok(edit(s, 4, 1, 'paint', { skin: 'wine' }))
+assert.ok(edit(s, 3, 3, 'paint', { skin: 'oak' }))
+assert.ok(!edit(s, 4, 1, 'wall', { rise: 450 }))
+assert.deepEqual(restore(snapshot(s)), s)
+const broken = JSON.parse(snapshot(s))
+broken.state.pieces[23].skin = 'unknown'
+assert.throws(() => restore(JSON.stringify(broken)))
+assert.ok(edit(s, 4, 1, 'erase'))
+assert.ok(edit(s, 4, 2, 'block', { rise: 60 }))
+console.log('Climbs, release, sprint, modular editing and texture saves passed')
+
+// A slow drop must let the trailing edge of the body clear the lip.
+s = start()
+Object.assign(s.p, { x: 1.99, y: 6.5, z: 2.4, facing: 0 })
+press('c')
+advance(1, 1)
+advance(30)
+advance(10, 1)
+assert.ok(s.p.x > 2.35 && s.p.z === 0 && !s.jump)
+s = start()
+assert.ok(edit(s, 1, 1, 'block', { rise: 60, face: 2 }))
+Object.assign(s.p, { x: 1.5, y: 1.5, z: .6 })
+Object.assign(s.guards[0], { x: 2.5, y: 1.5 })
+emit(s, sound, s.p, 'metal', 8, 1)
+assert.ok(s.guards[0].target && !solid(s, s.guards[0].target.x, s.guards[0].target.y))
+assert.deepEqual(restore(snapshot(s)), s)
+const legacy = JSON.parse(snapshot(start()))
+for (const field of ['paint', 'pieces', 'climb', 'vx', 'vy']) delete legacy.state[field]
+assert.deepEqual(restore(JSON.stringify(legacy)).pieces, {})

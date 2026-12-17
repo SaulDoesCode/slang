@@ -8,7 +8,7 @@
 
 Use [Gloam](GLOAM.md) as the first-person test project. It now combines spatial audio, editable rooms, saved patrol state and a WebGPU mesh renderer. Run its paired distraction replay after changes to perception or navigation. Echo Court remains the small cross-backend reference.
 
-1. **Stacked rooms.** [Gloam](GLOAM.md) now checks Slang route choices against Rust. Define room connections and light layers in Slang, then replay complete patrols across multiple staircases.
+1. **Stacked rooms.** [Gloam](GLOAM.md) now has editable climbing pieces, Slang movement and route parity against Rust. Define room connections and light layers in Slang, then replay complete patrols across multiple staircases.
 2. **Fast iteration.** Preview a shader edit in Studio, replace the running effect at a frame boundary and preserve the last working version on errors.
 3. **Frame budget.** Compare steady-state CPU lanes with Rust. Measure shader build latency, allocations and frame times on physical devices using the [sprite replay](ECHO.md#sprite-batches-and-impacts).
 

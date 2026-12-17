@@ -1,3 +1,4 @@
+import { validPiece, index } from './pieces.js'
 import { execFileSync } from 'node:child_process'
 import { bank } from '../court/bank.mjs'
 import { build } from 'esbuild'
@@ -53,11 +54,20 @@ for (const line of profiles.trim().split(/\r?\n/)) {
 if (Object.values(forms).some(parts => !parts.length)) throw new Error('Missing model')
 const actions = readFileSync(path('examples/gloam-actions.s'), 'utf8')
 writeFileSync(path('target/gloam/actions.mjs'), 'export default ' + JSON.stringify(actions))
-for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow']) {
+for (const name of ['alert', 'route', 'watch', 'sight', 'jump', 'exposure', 'hearing', 'mix', 'gait', 'path', 'shadow', 'motion', 'traverse']) {
   execFileSync(compiler, ['lane-js', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.mjs')])
 }
-writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery, forms }))
+const course = {}
+const pieces = execFileSync(compiler, ['run', path('examples/gloam-course.s')], { encoding: 'utf8' })
+for (const line of pieces.trim().split(/\r?\n/).filter(Boolean)) {
+  const [x, y, kind, rise, face, skin] = line.trim().split(/\s+/)
+  const part = { kind, rise: +rise, face: +face, skin }
+  const i = index(+x, +y)
+  if (!validPiece(part) || course[i] || plan[y]?.[x] !== '.') throw new Error('Invalid course ' + line)
+  course[i] = part
+}
+writeFileSync(path('target/gloam/archive.mjs'), 'export default ' + JSON.stringify({ plan, patrols, gallery, forms, course }))
 for (const name of ['fire']) {
   execFileSync(compiler, ['wgsl', '--fragment', path('examples/gloam-' + name + '.s'),
     '-o', path('target/gloam/' + name + '.wgsl'), '--cpu', path('target/gloam/' + name + '.mjs')])

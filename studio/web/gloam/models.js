@@ -96,3 +96,35 @@ export const watchman = (quad, g, z) => {
   box(quad, 'brass', a - .015, b - .015, z + .66, .03, .03, .18, .35)
   box(quad, 'ember', a - .07, b - .07, z + .53, .14, .14, .17, 1.2)
 }
+
+// All four rotations share local coordinates along and away from the climbing face.
+export const moduleMesh = (quad, part, x, y, z, u, v) => {
+  const h = part.rise / 100
+  const beam = (tex, side, out, bottom, w, d, length, glow = .15) => {
+    const a = u ? d : w
+    const b = u ? w : d
+    box(quad, tex, x + .5 + out * u - side * v - a / 2,
+      y + .5 + out * v + side * u - b / 2, z + bottom, a, b, length, glow)
+  }
+  const rows = Math.ceil(h)
+  for (let i = 0; i < rows; i++) {
+    box(quad, part.skin, x, y, z + h * i / rows, 1, 1, h / rows, .12)
+  }
+  if (part.kind === 'block') return
+  beam('brass', 0, .515, h - .065, .94, .055, .06, .36)
+  if (part.kind === 'ladder') {
+    for (const side of [-.29, .29]) {
+      beam('wood', side, .59, 0, .07, .09, h + .1)
+      beam('brass', side, .59, h, .08, .1, .105, .45)
+    }
+    for (let r = .15; r < h; r += .3) beam('iron', 0, .59, r, .55, .068, .056, .32)
+  } else if (part.kind === 'rope') {
+    beam('wood', 0, .6, h - .1, .18, .28, .1)
+    beam('ivory', 0, .68, .08, .046, .046, h - .08, .32)
+    for (let r = .1; r < h - .1; r += .35) beam('oak', 0, .68, r, .088, .088, .075, .44)
+  } else if (part.kind === 'wall') {
+    for (let i = 0; i * .32 + .18 < h; i++) {
+      beam('ivory', i % 2 ? .17 : -.17, .53, i * .32 + .12, .25, .09, .07, .14)
+    }
+  } else beam('wood', 0, .536, h - .16, .94, .092, .09)
+}

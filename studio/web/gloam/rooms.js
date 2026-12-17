@@ -1,3 +1,5 @@
+import { anchor, support } from './traversal.js'
+import { kinds, validPiece, skins, maxPieces, pieceAt } from './pieces.js'
 import { stairs, deck, surface, upper } from './levels.js'
 import { plan, start, solid, distance } from './world.js'
 
@@ -20,10 +22,56 @@ const connected = s => {
   }
   return plan.every((row, y) => [...row].every((_, x) => occupied(x, y) || seen.has(cell(x, y))))
 }
-export const edit = (s, x, y, brush) => {
-  if (!Number.isInteger(x) || !Number.isInteger(y) || !['.', 'L'].includes(plan[y]?.[x])) return false
+const entriesClear = s => Object.keys(s.pieces).every(key => {
+  const { a, b, kind } = anchor(s, +key)
+  return kind === 4 || (!solid(s, a, b) && !stairs(a, b) && !deck(a, b) &&
+    !s.objects.some(o => same(o, a, b)))
+})
+const changed = s => {
+  for (const g of s.guards) delete g.from
+  s.revision++
+  return true
+}
+const protectedTile = (x, y) => stairs(x, y) || deck(x, y) || (x === 2 && (y === 5 || y === 7)) ||
+  (x === 14 && (y === 2 || y === 4))
+export const edit = (s, x, y, brush, options = {}) => {
+  if (!Number.isInteger(x) || !Number.isInteger(y) || !plan[y]?.[x] || s.end) return false
   const i = cell(x, y)
+  const part = s.pieces[i]
+  const { skin = 'oak', rise = 240, face = 0 } = options
+  if (brush === 'paint') {
+    if (!skins.includes(skin) || !'.L#'.includes(plan[y][x]) || stairs(x, y)) return false
+    if (part) part.skin = skin
+    else s.paint[i] = skin
+    return changed(s)
+  }
+  if (s.climb) return false
   const o = s.objects.find(o => same(o, x, y))
+  if (brush === 'erase') {
+    if (part && same(s.p, x, y)) return false
+    if (part) delete s.pieces[i]
+    else if (s.walls[i]) delete s.walls[i]
+    else if (s.paint[i]) delete s.paint[i]
+    else if (o?.kind === 'L') s.objects.splice(s.objects.indexOf(o), 1)
+    else return false
+    return changed(s)
+  }
+  if (!['.', 'L'].includes(plan[y][x])) return false
+  if (kinds.includes(brush)) {
+    const next = { kind: brush, rise, face, skin }
+    if (!validPiece(next) || protectedTile(x, y) || s.walls[i] || o ||
+        (!part && Object.keys(s.pieces).length >= maxPieces) ||
+        [s.p, ...s.guards].some(p => Math.max(Math.abs(x + .5 - p.x), Math.abs(y + .5 - p.y)) < .7) ||
+        s.guards.some(g => [...g.route, g.target].some(p => p && same(p, x, y)))) return false
+    s.pieces[i] = next
+    if (!entriesClear(s) || !connected(s)) {
+      if (part) s.pieces[i] = part
+      else delete s.pieces[i]
+      return false
+    }
+    return changed(s)
+  }
+  if (part) return false
   if (stairs(x, y) || (x === 2 && y === 5)) return false
   if (brush === 'watch0' || brush === 'watch1') {
     if (solid(s, x, y) || (!s.open && y < 3 && x > 12)) return false
@@ -46,16 +94,22 @@ export const edit = (s, x, y, brush) => {
           protectedCells.some(p => same(p, x, y)) ||
           [s.p, ...s.guards].some(p => distance(p, { x: x + .5, y: y + .5 }) < 1)) return false
       s.walls[i] = brush === 'pillar' ? true : 'shelf'
-      if (!connected(s)) { delete s.walls[i]; return false }
+      if (!entriesClear(s) || !connected(s)) { delete s.walls[i]; return false }
     }
     for (const g of s.guards) delete g.from
   } else if (s.walls[i]) return false
   else if (brush === 'fire') {
-    if (!o) s.objects.push({ kind: 'L', x: x + .5, y: y + .5, lit: true, low: false })
+    if (!o) {
+      s.objects.push({ kind: 'L', x: x + .5, y: y + .5, lit: true, low: false })
+      if (!entriesClear(s)) { s.objects.pop(); return false }
+    }
     else if (o.lit && !o.low) o.low = true
     else if (o.lit) o.lit = false
     else s.objects.splice(s.objects.indexOf(o), 1)
-  } else if (['c', 's', 'm'].includes(brush)) s.floor[y][x] = brush
+  } else if (['c', 's', 'm'].includes(brush)) {
+    s.floor[y][x] = brush
+    delete s.paint[i]
+  }
   else return false
   s.revision++
   return true
@@ -65,7 +119,30 @@ export const snapshot = s => JSON.stringify({ version: 2, layout, state: s })
 export const restore = text => {
   const { version, layout: saved, state: s } = JSON.parse(text)
   const invalid = () => { throw new Error('Invalid Gloam save') }
-  const valid = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
+  if (!s || typeof s !== 'object') invalid()
+  // Older v2 saves have no modular geometry.
+  s.pieces ??= {}
+  s.paint ??= {}
+  s.climb ??= null
+  s.vx ??= 0
+  s.vy ??= 0
+  if (![s.vx, s.vy].every(v => Number.isFinite(v) && Math.abs(v) <= .16)) invalid()
+  for (const map of [s.pieces, s.paint]) {
+    if (typeof map !== 'object' || Array.isArray(map)) invalid()
+    for (const [key, value] of Object.entries(map)) {
+      const i = Number(key)
+      const x = i % 19
+      const y = Math.floor(i / 19)
+      if (!Number.isInteger(i) || String(i) !== key || !plan[y]?.[x]) invalid()
+      if (map === s.paint) {
+        if (!skins.includes(value)) invalid()
+      } else if (!validPiece(value) || !'.L'.includes(plan[y][x]) || protectedTile(x, y) || s.walls?.[i]) invalid()
+    }
+  }
+  if (Object.keys(s.pieces).length > maxPieces) invalid()
+  const inBounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
+    p.x >= 1 && p.x < 18 && p.y >= 1 && p.y < 14
+  const valid = p => inBounds(p) &&
     (p.z == null || (Number.isFinite(p.z) && p.z === surface(p.x, p.y, p.z))) &&
     !solid(s, p.x, p.y)
   if (typeof s?.walls !== 'object' || !s.walls || Array.isArray(s.walls)) invalid()
@@ -79,7 +156,8 @@ export const restore = text => {
   if (version !== 2 || saved !== layout || !s || s.end || !s.walls || !Number.isSafeInteger(s.tick) ||
       !Array.isArray(s.floor) || s.floor.length !== plan.length ||
       !s.floor.every(row => Array.isArray(row) && row.length === 19 && row.every(c => ['s', 'c', 'm'].includes(c))) ||
-      !valid(s.p) || !Number.isFinite(s.p.facing) || !Number.isFinite(s.p.pitch) ||
+      !(valid(s.p) || (inBounds(s.p) &&
+        pieceAt(s, s.p.x, s.p.y) && s.p.z === support(s, s.p.x, s.p.y, s.p.z))) || !Number.isFinite(s.p.facing) || !Number.isFinite(s.p.pitch) ||
       !Array.isArray(s.guards) || s.guards.length !== 2 || !Array.isArray(s.objects)) invalid()
   if (s.jump < 0 || s.jump > 5.3 || Math.abs(s.velocity) > 1 || Math.abs(s.p.pitch) > 1.32 ||
       (s.mark && (!Number.isFinite(s.mark.until) || !Number.isFinite(s.mark.x) || !Number.isFinite(s.mark.y))) ||
@@ -98,6 +176,14 @@ export const restore = text => {
   const required = start().objects.filter(o => o.kind !== 'L')
   if (!required.every(o => s.objects.some(v => v.kind === o.kind && v.x === o.x && v.y === o.y)) ||
       !s.objects.every(o => ['K', 'B', 'L', 'D', 'X'].includes(o.kind) && Number.isFinite(o.x) && Number.isFinite(o.y)) ||
-      !connected(s)) invalid()
+      !connected(s) || !entriesClear(s)) invalid()
+  if (s.climb !== null) {
+    const { id, travel, down } = s.climb
+    if (!Number.isInteger(id) || !s.pieces[id] || s.pieces[id].kind === 'block' ||
+        !Number.isFinite(travel) || travel < 0 || travel > anchor(s, id).rise + 56 ||
+        typeof down !== 'boolean' || s.crouch || s.velocity !== 0) invalid()
+    const { x, y } = anchor(s, id)
+    if (distance(s.p, { x, y }) > 1.12) invalid()
+  }
   return s
 }

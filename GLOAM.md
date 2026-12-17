@@ -20,7 +20,10 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 | WASD, left/right arrows or drag | Move, strafe and turn |
 | Click the scene, then move the mouse | Capture the pointer and look freely. Escape releases it |
 | Drag vertically or Page Up / Down | Look up and down without pointer capture |
-| Space or J | Jump while standing. Landing can attract guards |
+| Shift | Hold to accelerate into a louder sprint |
+| Q | Grip or release a marked face. From the top, grip to descend |
+| W / S while gripping | Climb up or down. Release both to hang |
+| Space or J | Jump, mantle a reachable lip or push off mid-climb. Hard landings carry farther |
 | C | Toggle crouch to reduce sight range and footstep noise |
 | E | Interact with an object ahead, including extinguishing or relighting a brazier |
 | R | Switch a nearby brazier between low and high. Each remembers its wick setting |
@@ -30,17 +33,32 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 
 With the mouse captured, click to use the equipped item. Narrow screens have touch buttons. The map pauses patrols. A question mark means investigation. Break line of sight before suspicion reaches 100%. Darkness still permits detection at close range.
 
+## Try the climbing route
+
+At the entrance, strafe left one tile, turn around and face the oak ladder. Press **Q** and hold **W** until you pull over the lip. Turn right and walk along the top toward the rope. Press **Q**, then hold **S** to descend. To practice safely, open **M**, select **Test start**, tap the square immediately right of the ladder and press **Playtest**. The camera faces the marked climb automatically. Press **M** to recover the draft, even if the watch catches you.
+
+Ladders are fast and audible. Rope is quieter and sways. Rough walls climb more slowly. A ledge needs a lip reachable from 1.8 m above your feet. Jump and press **Q** near the apex for the 2.4 m lip. The approach tile must be clear. Only the marked side takes a grip. The watch investigates from the ground and can still see you above cover.
+
+[Course](examples/gloam-course.s) places the four pieces. [Traversal](examples/gloam-traverse.s) evaluates grip travel, elevation, pull-over motion and rope sway. [Motion](examples/gloam-motion.s) controls horizontal speed, sprint acceleration and limited steering in flight. The host checks the facing direction, clearance, footholds and physical contacts.
+
 ## Crossing the gallery
 
 From the entrance, strafe left two tiles until the stair is straight ahead. Walk east up the sixteen treads, turn right and look down through the railing. The watch can cross underneath, then climb after you. The floor blocks sight and muffles noise. Drop from the open south end to bypass the central patrol. Landing makes noise. The gold strip on the map marks the stair and gallery.
 
 ## Room editing and saves
 
-Press **M** to pause and select a map tool. Tap floor tiles to paint stone, carpet (red) or metal (blue). The brazier brush cycles through high, low, extinguished and removed. The pillar brush adds or removes a solid column on an editable tile. It protects actors, objectives and patrol points, and checks connectivity on both sides of the locked door before accepting a new column.
+Press **M** to pause and open **Room workshop**. The workshop edits the existing 19 × 15 archive. Objective positions, the gallery and the outer shell are fixed.
+
+1. Choose **Ladder**, **Rope**, **Ledge**, **Climb wall** or **Block**. Set height and face. The preview shows the approach side. Place a piece on the map. Its arrow points to the approach tile. Adjacent pieces can form a continuous elevated walk. Blocks have no grip.
+2. Select a finish before placing, or choose **Texture** and paint existing pieces, floors or masonry. **Shuffle finishes** changes all pieces and painted tiles. Floor sounds are set separately. Drag to paint a stroke with texture, block, floor or eraser tools.
+3. Use **Undo** and **Redo** for up to 50 strokes per editing session. **Test start** and **Playtest** run a temporary copy. **M** restores the draft and its undo history. **Back** applies edits to the current game. Save or export to keep them across runs.
+4. The workshop allows 48 modular pieces, one per tile. It reserves the stairs, gallery, actors, objectives and patrol stops. Keep the arrow side clear of geometry and braziers. A block can serve as a jump target. Wall grips, ropes and ladders attach to their own supporting blocks.
+
+Use the **Tool** menu for the other brushes. Tap floor tiles to paint stone, carpet (red) or metal (blue). The brazier brush cycles through high, low, extinguished and removed. The pillar brush adds or removes a solid column on an editable tile. It protects actors, objectives and patrol points, and checks connectivity on both sides of the locked door before accepting a new column.
 
 Use **Bookcase** to place a solid shelving unit. Tap it again to remove it and place it elsewhere. Select **Watch I** or **Watch II** to display the numbered patrol. Tap to append a stop or remove an existing one. Keep at least two stops. New stops on the gold bridge use the upper surface.
 
-**Export** downloads a version 2 JSON snapshot. **Import** checks it against the authored layout and loads it into the paused game. Use Save afterward to keep it locally. The previous version 1 slot is separate and incompatible.
+**Export** downloads a version 2 JSON snapshot. **Import** checks it against the authored layout and loads it into the paused game. Use Save afterward to keep it locally. Older version 2 saves load without added pieces. Climb progress and velocity survive saving. The previous version 1 slot is separate and incompatible.
 
 **Save** replaces one browser-local slot with the current run, including edits, inventory, movement, light settings, guard targets and investigation timers. Use **Load** on the map to resume after a reload. A new run starts with the authored map. Saves require local storage and the same layout and patrol paths. File storage can depend on the browser and file location. The game reports blocked storage and missing saves.
 
@@ -72,7 +90,7 @@ Edit [gloam-forms.s](examples/gloam-forms.s) to reshape the bell, plinth, watchm
 target/release/s3 run examples/gloam-actions.s e D 1 0 0 0 4 0 0 0
 ```
 
-The build compiles eleven numeric maps through [lane-js](BACKENDS.md#scalar-javascript). To change gameplay, edit the relevant source and rebuild.
+The build compiles thirteen numeric maps through [lane-js](BACKENDS.md#scalar-javascript). To change gameplay, edit the relevant source and rebuild.
 
 | Behavior | Slang sources |
 | --- | --- |

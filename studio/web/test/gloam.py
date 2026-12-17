@@ -28,6 +28,40 @@ with sync_playwright() as pw:
     """)
     page.goto(game.as_uri())
     page.wait_for_function("document.querySelector('#backend').textContent === 'WebGPU'")
+    # Build a west-facing rope, change its finish and test it from the approach.
+    page.click("#chart")
+
+    def tile(x, y):
+        rect = page.locator("#map").bounding_box()
+        page.mouse.click(rect["x"] + rect["width"] * (30 + x * 30) / 600,
+                         rect["y"] + rect["height"] * (29 + y * 30) / 534)
+
+    page.click('[data-tool="rope"]')
+    page.select_option("#face", "2")
+    page.select_option("#rise", "180")
+    page.click('[data-skin="jade"]')
+    tile(4, 1)
+    assert "Edited" in page.text_content("#note")
+    page.click("#shuffle")
+    page.click("#undo")
+    page.click("#redo")
+    page.click("#undo")
+    page.click('[data-tool="pin"]')
+    tile(3, 1)
+    page.click("#test")
+    page.wait_for_function("document.querySelector('#prompt').textContent.includes('Grip rope')")
+    page.keyboard.press("q")
+    page.keyboard.down("w")
+    page.wait_for_function("document.querySelector('#meter').textContent.includes('Climbing')")
+    page.keyboard.up("w")
+    page.keyboard.press("m")
+    assert "draft" in page.text_content("#note")
+    page.click("#save")
+    draft = page.evaluate("JSON.parse(localStorage.getItem('gloam.archive.2')).state")
+    assert draft["pieces"]["23"] == {"kind": "rope", "rise": 180, "face": 2, "skin": "jade"}
+    assert draft["tick"] == 0 and draft["climb"] is None
+    page.click("#undo")
+    page.click("#back")
     page.click("#go")
     page.keyboard.down("PageUp")
     page.wait_for_timeout(250)

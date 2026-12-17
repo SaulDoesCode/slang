@@ -26,7 +26,7 @@ uniform float flicker;
 uniform sampler2D atlas, field;
 out vec4 color;
 void main() {
-  vec4 c = texture(atlas, tex / vec2(512.,640.));
+  vec4 c = texture(atlas, tex / vec2(512.,768.));
   if (c.a < .45) discard;
   vec3 ray = eye.xyz - world;
   float d = length(ray);
@@ -65,7 +65,7 @@ export const glRenderer = (canvas, pixels, indices, size, lost) => {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.uniform1i(uniform(name), i)
-    if (!i) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 640, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    if (!i) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 768, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
   }
   const field = new Uint8Array(152 * 120)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
@@ -86,6 +86,6 @@ export const glRenderer = (canvas, pixels, indices, size, lost) => {
     gl.uniform1f(flicker, params[8])
     gl.bufferSubData(gl.ARRAY_BUFFER, start * 4, data, start, end - start)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    gl.drawElements(gl.TRIANGLES, end / 6, gl.UNSIGNED_SHORT, 0)
+    gl.drawElements(gl.TRIANGLES, end / 6, gl.UNSIGNED_INT, 0)
   }
 }

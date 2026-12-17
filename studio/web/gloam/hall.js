@@ -1,9 +1,10 @@
+import { faces, skins, texture, index } from './pieces.js'
 import { software } from './software.js'
-import { box, balcony, brazier, choirBell, watchman } from './models.js'
+import { box, moduleMesh, balcony, brazier, choirBell, watchman } from './models.js'
 import { altitude } from './levels.js'
 import { glRenderer } from './webgl.js'
 import shader from './hall.wgsl'
-import { height, solid, tile, plan } from './world.js'
+import { height, masonry, tile, plan } from './world.js'
 
 const floats = 9
 const up = [0, 0, 1]
@@ -15,7 +16,7 @@ const textureSheet = ( { tiles, sprites, flames }) => {
   const regions = {}
   const sheet = document.createElement('canvas')
   sheet.width = 512
-  sheet.height = 640
+  sheet.height = 768
   const pen = sheet.getContext('2d')
   const add = (name, source) => {
     const index = Object.keys(regions).length
@@ -52,26 +53,27 @@ const textureSheet = ( { tiles, sprites, flames }) => {
     }
     add(key, c)
   }
-  return { pixels: pen.getImageData(0, 0, 512, 640).data, regions }
+  for (const name of skins) add(name, texture(name))
+  return { pixels: pen.getImageData(0, 0, 512, 768).data, regions }
 }
 
 export const room = (s, quad) => {
   for (let y = 1; y < plan.length - 1; y++) {
     for (let x = 1; x < plan[y].length - 1; x++) {
-      if (solid(s, x, y)) continue
+      if (masonry(s, x, y)) continue
       const z = height(y)
       const slab = (h, name, normal) => quad(name, [x, y, h], [x + 1, y, h],
         [x + 1, y + 1, h], [x, y + 1, h], normal)
-      slab(z, { c: 'rug', s: 'floor', m: 'metal' }[s.floor[y][x]], up)
+      slab(z, s.paint[index(x, y)] || { c: 'rug', s: 'floor', m: 'metal' }[s.floor[y][x]], up)
       slab(ceiling, 'floor', down)
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const a = x + dx
         const b = y + dy
-        const wall = solid(s, a, b)
+        const wall = masonry(s, a, b)
         const top = wall ? ceiling : height(b)
         if (top <= z) continue
         const k = wall ? tile(s, a, b) : 'metal'
-        const name = k === '#' && (a + b) % 3 === 0 ? 'banner' : k
+        const name = k === '#' ? s.paint[index(a, b)] || ((a + b) % 3 === 0 ? 'banner' : k) : k
         const x0 = x + (dx === 1 ? 1 : 0)
         const y0 = y + (dy === 1 ? 1 : 0)
         const x1 = x0 + Math.abs(dy)
@@ -88,11 +90,15 @@ export const room = (s, quad) => {
     }
   }
   balcony(quad)
+  for (const [id, part] of Object.entries(s.pieces)) {
+    const y = Math.floor(id / 19)
+    moduleMesh(quad, part, id % 19, y, height(y), ...faces[part.face])
+  }
   for (const [key, kind] of Object.entries(s.walls)) {
     if (kind !== 'shelf') continue
     const x = Number(key) % 19
     const y = Math.floor(Number(key) / 19)
-    box(quad, 'wood', x - .012, y - .012, height(y), 1.024, 1.024, 2.58)
+    box(quad, s.paint[key] || 'wood', x - .012, y - .012, height(y), 1.024, 1.024, 2.58)
     for (let i = 0; i < 6; i++) {
       box(quad, 'brass', x - .024, y - .024, height(y) + .1 + i * .41, 1.048, 1.048, .035, .18)
     }
@@ -137,9 +143,9 @@ const gpuRenderer = async (canvas, pixels, indices, size, lost) => {
   })
   const depth = device.createTexture({ size: [canvas.width, canvas.height], format: 'depth24plus',
     usage: GPUTextureUsage.RENDER_ATTACHMENT }).createView()
-  const atlas = device.createTexture({ size: [512, 640], format: 'rgba8unorm',
+  const atlas = device.createTexture({ size: [512, 768], format: 'rgba8unorm',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
-  device.queue.writeTexture({ texture: atlas }, pixels, { bytesPerRow: 2048 }, [512, 640])
+  device.queue.writeTexture({ texture: atlas }, pixels, { bytesPerRow: 2048 }, [512, 768])
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST })
   const camera = buffer(48, GPUBufferUsage.UNIFORM)
@@ -164,7 +170,7 @@ const gpuRenderer = async (canvas, pixels, indices, size, lost) => {
     pass.setPipeline(pipeline)
     pass.setBindGroup(0, group)
     pass.setVertexBuffer(0, vertices)
-    pass.setIndexBuffer(index, 'uint16')
+    pass.setIndexBuffer(index, 'uint32')
     pass.drawIndexed(offset / (4 * floats) * 6)
     pass.end()
     device.queue.submit([encoder.finish()])
@@ -173,9 +179,9 @@ const gpuRenderer = async (canvas, pixels, indices, size, lost) => {
 
 export const hall = async (canvas, art, lost, cpu = false) => {
   const { pixels, regions } = textureSheet(art)
-  const max = 16384
+  const max = 32768
   const data = new Float32Array(max * 4 * floats)
-  const indices = new Uint16Array(max * 6)
+  const indices = new Uint32Array(max * 6)
   for (let i = 0; i < max; i++) {
     const j = i * 4
     indices.set([j, j + 1, j + 2, j, j + 2, j + 3], 6 * i)

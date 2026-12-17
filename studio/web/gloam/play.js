@@ -1,5 +1,7 @@
+import { workshop } from './workshop.js'
+import { grip } from './traversal.js'
 import { stairs, deck, upper } from './levels.js'
-import { edit, snapshot, restore } from './rooms.js'
+import { snapshot, restore } from './rooms.js'
 import { mixer } from './audio.js'
 import { start, act, step, lightAt, focus, plan, solid } from './world.js'
 import { renderer } from './render.js'
@@ -21,12 +23,14 @@ const showMap = () => {
   plan.forEach((row, y) => [...row].forEach((k, x) => {
     c.fillStyle = solid(s, x, y) ? '#494752' : { c: '#68263e', s: '#14192a', m: '#256177' }[s.floor[y][x]]
     c.fillRect(15 + 30 * x, 14 + 30 * y, 29, 29)
+    editor.draw(c, s, x, y)
   }))
   for (let y = 5; y < 10; y++) {
     for (let x = 3; x < 9; x++) {
       if (!stairs(x, y) && !deck(x, y)) continue
       c.fillStyle = '#b2854370'
       c.fillRect(15 + 30 * x, 14 + 30 * y, 29, 29)
+    editor.draw(c, s, x, y)
       if (stairs(x, y)) {
         c.fillStyle = '#f2d694'
         c.fillText('›', 30 + 30 * x, 36 + 30 * y)
@@ -60,17 +64,22 @@ const showMap = () => {
   c.restore()
   c.fillStyle = '#ffda9f'
   c.fillText('K key   D door   B bell   X exit', 300, 490)
-  c.fillText('Gold stair › gallery · M back', 300, 519)
+  c.font = '16px monospace'
+  c.fillText('≡ ladder   ⋮ rope   ⁙ wall   ▔ ledge   ■ block   ·   meters', 300, 519)
 }
 const labels = { K: 'Take key', D: 'Unlock', B: 'Take bell', X: 'Leave' }
 const update = () => {
   const o = focus(s)
   const hint = o?.kind === 'L' ? (o.lit ? 'Snuff' : 'Ignite') + '   R · Wick ' + (o.low ? 'low' : 'high') : labels[o?.kind]
-  $('prompt').textContent = s.until > s.tick ? s.message : hint ? 'E · ' + hint : ''
+  const nearby = grip(s)
+  $('prompt').textContent = s.climb ? 'W / S · Climb   Q · Release   Space · Push off'
+    : s.until > s.tick ? s.message : nearby ? 'Q · ' + (nearby.down ? 'Descend ' : 'Grip ') + s.pieces[nearby.id].kind
+      : hint ? 'E · ' + hint : ''
   $('task').textContent = s.bell ? 'Return west to the seal' : s.open ? 'Take the bell' :
     s.key ? 'Unlock the northeast vault' : 'Find the key · North gallery'
   const light = lightAt(s, s.p)
-  $('meter').textContent = (s.crouch ? 'Crouched' : 'Standing') + (s.p.z === upper ? ' · Gallery' : '') + '  ◈ ' + (light ? 'Light ' + light + '/15' : 'Dark')
+  const stance = s.climb ? 'Climbing' : s.crouch ? (s.jump ? 'Crouched · Airborne' : 'Crouched') : s.jump ? 'Airborne' : keys.has('shift') ? 'Running' : 'Standing'
+  $('meter').textContent = stance + (deck(s.p.x, s.p.y) && s.p.z === upper ? ' · Gallery' : '') + '  ◈ ' + (light ? 'Light ' + light + '/15' : 'Dark')
   $('gear').textContent = s.item ? '2  Lantern · ' + (s.lamp ? 'On' : 'Off') : '1  Toss coin × ' + s.coins
   const danger = Math.max(...s.guards.map(g => g.alert))
   $('alert').textContent = danger ? 'SEEN ' + Math.ceil(danger / 9) + '%' : s.guards.some(g => g.target) ? 'SEARCHING' : ''
@@ -80,11 +89,12 @@ let elapsed = 0
 const display = () => {
   if (!running && document.pointerLockElement) document.exitPointerLock()
   keys.clear()
-  $('tools').hidden = $('map').hidden
+  $('tools').hidden = $('files').hidden = $('map').hidden
+  $('stage').classList.toggle('editing', !$('map').hidden)
   $('hud').hidden = !running
   $('cover').hidden = running || !$('map').hidden
   $('pause').textContent = running ? 'Pause' : s.end ? 'Retry' : 'Play'
-  $('chart').textContent = $('map').hidden ? 'Map' : 'Back'
+  $('chart').textContent = editor.testing() ? 'End test · M' : $('map').hidden ? 'Map / Edit' : 'Back'
   if (!running && !s.tick && document.querySelector('h1').textContent !== 'GLOAM') {
     document.querySelector('h1').textContent = 'GLOAM'
     document.querySelector('p').textContent = 'Find the brass key. Steal the choir bell. Slip back through the western seal.'
@@ -109,6 +119,7 @@ const resume = () => {
     mix = mixer(audio, VOICES)
   }
   audio?.resume()
+  if (s.end && editor.testing()) return $('chart').click()
   if (s.end) s = start()
   $('map').hidden = true
   running = true
@@ -135,7 +146,7 @@ $('load').onclick = () => {
     const data = localStorage.getItem(slot)
     if (!data) return note('No saved run')
     s = restore(data)
-    showMap()
+    editor.open(true)
     display()
     note('Restored tick ' + s.tick)
   } catch { note('Cannot read saved run') }
@@ -158,34 +169,19 @@ $('file').onchange = async () => {
     const result = restore(await file.text())
     if ($('map').hidden) return
     s = result
-    showMap()
+    editor.open(true)
     display()
     note('Imported · Save to keep')
   } catch { note('Incompatible or damaged save') }
 }
-$('brush').onchange = () => {
-  showMap()
-  note($('brush').value.startsWith('watch') ? 'Tap to add or remove a stop' :
-    $('brush').value ? 'Tap a tile to edit' : 'Tap to return')
-}
-$('map').onclick = e => {
-  const tool = $('brush').value
-  if (!tool) return $('chart').click()
-  const box = $('map').getBoundingClientRect()
-  const x = Math.floor(((e.clientX - box.left) * 600 / box.width - 15) / 30)
-  const y = Math.floor(((e.clientY - box.top) * 534 / box.height - 14) / 30)
-  if (s.end || !edit(s, x, y, tool)) return note('Protected or blocked tile')
-  showMap()
-  note('Edited · Save to keep')
-}
+const editor = workshop(() => s, next => { s = next }, showMap, note, resume)
 $('chart').onclick = () => {
   if ($('map').hidden) {
-    $('brush').value = ''
     note('Choose a tool to edit')
-    wasPlaying = running
+    if (!editor.testing()) wasPlaying = running
     running = false
     $('map').hidden = false
-    showMap()
+    editor.open(true)
   } else {
     $('map').hidden = true
     running = wasPlaying
@@ -205,7 +201,12 @@ const press = key => {
   if (s.end) { running = false; display() }
 }
 window.onkeydown = e => {
-  if (!$('map').hidden && e.target === $('brush') && e.key !== 'm' && e.key !== 'Escape') return
+  if (!$('map').hidden && (e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase())) {
+    e.preventDefault()
+    $(e.key.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo').click()
+    return
+  }
+  if (!$('map').hidden && e.key !== 'm' && e.key !== 'Escape') return
   if (e.ctrlKey || e.metaKey || e.altKey) return
   const k = e.key.toLowerCase()
   if ([' ', 'pageup', 'pagedown', 'arrowup', 'arrowdown', 'arrowright', 'arrowleft'].includes(k)) e.preventDefault()
@@ -248,6 +249,7 @@ const loop = now => {
       const input = {
         forward: (keys.has('w') || keys.has('arrowup')) - (keys.has('s') || keys.has('arrowdown')),
         side: keys.has('d') - keys.has('a'),
+        run: keys.has('shift'),
         turn: keys.has('arrowright') - keys.has('arrowleft')
       }
       while (elapsed >= 1000 / 30) {

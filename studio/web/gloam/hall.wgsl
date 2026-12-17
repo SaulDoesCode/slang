@@ -27,7 +27,7 @@ struct Vertex {
   return Vertex(clip, p, uv, n, glow);
 }
 @fragment fn illuminate(v: Vertex) -> @location(0) vec4f {
-  let c = textureSample(atlas, smoothAtlas, v.uv / vec2f(512.0,640.0));
+  let c = textureSample(atlas, smoothAtlas, v.uv / vec2f(512.0,768.0));
   if (c.a < 0.5) { discard; }
   let ray = cam.eye.xyz - v.world;
   let d = length(ray);
