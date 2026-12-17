@@ -281,7 +281,7 @@ G.append(("pictures", "Pictures", P(
     + P(c("x y cr cg cb @px") + " reads a pixel back into three names. " + c("r") + " is the read command, so colour names here are spelled cr, cg and cb.")))
 
 G.append(("loading", "Loading files", P(
-    "A call of a name with no script runs the file of that name: " + c("std/line.s.") + " loads the line library, " + c("helpers.s.") + " runs helpers.s from the program's folder. Each library file loads once however often it is called. " + c("std/all.s.") + " loads core, line, text, math, vec and check.")
+    "A call of a name with no script runs the file of that name: " + c("std/line.s.") + " loads the line library, " + c("helpers.s.") + " runs helpers.s from the program's folder. Each library file loads once however often it is called. " + c("std/all.s.") + " loads core, line, text, math, vec, vec3, curve and check. Use v3cross and v3reflect on x y z triples, smoothstep for easing and turnlerp for headings in turns.")
     + ex("std/line.s.\n1 2 3 4 sum >\n1 2 3 4 5 {2 mul} map >\n1 2 3 4 5 6 {2 mod 0 eq} filter >")))
 
 docpage("guide.html", "s Guide", "Guide", "The language from the first line to threads and lanes. Every example runs here; change it and run it again.", G, "The s guide: the line, names, scripts, replacements, lists, input and output, threads and lanes.")
@@ -450,7 +450,7 @@ for m in std:
     if m['mod'] == 'sh':
         body += ex("std/sh.s.\n{echo one; echo two; echo one} sh |> uniq |> nl |> put", out="1  one\n2  two\n3  one\n")
     L.append((m['mod'], m['mod'], body))
-docpage("std.html", "s Library", "Standard library", "The library is written in s. Each word shows the line it takes and what it leaves, left to right, the top of the line last. " + c("std/all.s.") + " loads core, line, text, math, vec and check.", L, "The s standard library: core, line, text, math, check, sh and gem, each word with the line it takes and leaves.")
+docpage("std.html", "s Library", "Standard library", "The library is written in s. Each word shows the line it takes and what it leaves, left to right, the top of the line last. " + c("std/all.s.") + " loads core, line, text, math, vec, vec3, curve and check. Use v3cross and v3reflect on x y z triples, smoothstep for easing and turnlerp for headings in turns.", L, "The s standard library: core, line, text, math, check, sh and gem, each word with the line it takes and leaves.")
 
 # ---------------------------------------------------------------- building
 

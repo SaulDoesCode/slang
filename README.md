@@ -111,11 +111,42 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
 - [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
+- [curve](core/std/curve.s) — range conversion, easing, bounded motion and turns
+- [vec3](core/std/vec3.s) — v3dup v3add v3sub v3scale v3dot v3cross v3len2 v3len v3dist2 v3dist v3unit v3lerp v3project v3slide v3reflect v3closest
 - [vec](core/std/vec.s) — vdup vadd vsub vscale vperp · vdot vcross vlen2 vlen vdist vunit vlerp · vproject vslide vreflect vclosest
 - `check` — expect expectn assert checked: each check prints ok, or what it got against what it wanted, beside its line in the room
 - `sh` — pipelines over text lines: cat sh grep grepv sed head tail wc uniq nl shout put >file >>file
 - `gem` — ord red rord gem ords
 - `logic`, `datum` — words for the worlds studio
+
+### Spatial geometry and motion
+
+[Try the motion example](examples/motion3.s) with `s3 examples/motion3.s x x`. Two ticks put the point halfway along the path at `4 2 6`. The heading crosses zero and the velocity slides along a slope.
+
+```s
+std/all.s.
+1 0 0  0 1 0 v3cross >                {0 0 1} //
+3 -4 2  0 2 0 v3reflect >             {3 4 2} //
+0 0 0  8 4 12  2 0 4 smoothstep v3lerp >  {4 2 6} //
+0.875 0.125 0.5 turnlerp >             {0} //
+```
+
+`std/vec3.s.` uses right-handed x y z triples. The words follow the planar conventions below. `v3dist2` compares distances without a square root. A zero vector stays zero under normalization. A zero normal preserves the original velocity on reflection or sliding. Coincident segment endpoints give that endpoint.
+
+`std/curve.s.` uses the following operand order. One turn equals a full rotation.
+
+| Input | Words | Result |
+|---|---|---|
+| x | `saturate` | Clip to [0, 1] |
+| x a b | `unlerp` | Fraction along a to b, including reversed ranges. Equal endpoints give 0 |
+| x a b c d | `remap`, `remapclamp` | Convert to c through d, extrapolating or clipping |
+| t | `smooth`, `smoother` | Clamped cubic or quintic easing |
+| x a b | `smoothstep`, `smootherstep` | Normalize then ease |
+| current target step | `approach` | Move at most step toward target. Negative steps hold position |
+| phase | `pingpong` | Triangle from 0 to 1 and back each cycle |
+| turns | `wrapturn` | Signed rotation in [−0.5, 0.5) |
+| from to | `turndelta` | Shortest signed rotation, choosing −0.5 for ties |
+| from to t | `turnlerp` | Follow the shortest rotation and wrap to [0, 1) |
 
 ### Planar geometry
 
