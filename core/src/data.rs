@@ -13,6 +13,7 @@ pub struct Data {
     tcp: HashMap<String, Endpoint>,
     sockets: HashMap<String, UdpSocket>,
     stores: HashMap<String, Store>,
+    pub(crate) query: Option<Store>,
 }
 
 fn io(e: std::io::Error) -> String {

@@ -82,6 +82,28 @@ fn publish(path: &Path, base: Option<&Rows>, next: &Rows) -> Result<(), String> 
 }
 
 impl Store {
+    // Defer even file creation until successful completion of the query.
+    pub(crate) fn query(name: &str) -> Result<(Self, bool), String> {
+        let path = PathBuf::from(name);
+        if path.extension().and_then(|e| e.to_str()) != Some("s3db") {
+            return Err("expected .s3db path".into());
+        }
+        let base = load(&path)?;
+        let exists = base.is_some();
+        let rows = base.unwrap_or_default();
+        Ok((Self { path, pending: Some(rows.clone()), rows }, exists))
+    }
+
+    pub(crate) fn staged(&mut self) -> &mut Rows {
+        self.pending.as_mut().expect("active query")
+    }
+
+    pub(crate) fn finish(self, existed: bool) -> Result<(), String> {
+        let next = self.pending.expect("active query");
+        if next == self.rows { return Ok(()) }
+        publish(&self.path, existed.then_some(&self.rows), &next)
+    }
+
     pub fn open(name: &str) -> Result<Self, String> {
         let path = PathBuf::from(name);
         if path.extension().and_then(|e| e.to_str()) != Some("s3db") {

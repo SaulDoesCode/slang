@@ -116,11 +116,13 @@ def nested_checks():
         if (OUT / "named-map.ll").read_bytes() != (OUT / f"{name}.ll").read_bytes():
             raise SystemExit(f"{name} arithmetic differs from named functions")
     # Seven interpolations selected together must lower like two direct calls.
-    for name in ("named-correlated", "correlated-map"):
+    for name in ("named-correlated", "correlated-map", "lane-correlated"):
         run(S3, "llvm", "--strict", "--stages", STAGES, f"tools/llvm/{name}.s", "-o", OUT / f"{name}.ll")
     direct = (OUT / "named-correlated.ll").read_bytes()
     if direct.count(b"define void @s3_map_") != 2 or direct != (OUT / "correlated-map.ll").read_bytes():
         raise SystemExit("Shared script guard changed the two named loops")
+    if direct != (OUT / "lane-correlated.ll").read_bytes():
+        raise SystemExit("Map captures lost their shared selector")
     # An invalid candidate has a diagnostic only when selected.
     src = OUT / "selected-error.s"
     src.write_text("{⟨é a⟩#} source` {{'bad} source`} bad$ argc~ 1 == bad.? //\n"
@@ -316,6 +318,8 @@ def check(reference):
     compare("tools/parity/invariant.s", [(17, 9, 0.5, -2), (65, 3, 2, 1)], [b"LLVM kernel"])
     compare("tools/llvm/predict.s", [(7,), (7, "scale"), (-7,), (-7, "scale")], [], mode="native")
     compare("tools/llvm/correlated.s", [(), ("flip",)], [], mode="native")
+    compare("tools/llvm/lane-correlated.s", [(), ("flip",)], [b"LLVM kernel"], single_map=True)
+    compare("tools/llvm/unit-rem.s", [()], [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/correlated-map.s", [(), ("flip",)], [b"LLVM kernel"], single_map=True)
     compare("tools/llvm/predict-map.s", [(), ("scale",)], [b"LLVM kernel"])
     compare("tools/llvm/shared-prefix.s", [(7,), (-2, "scale"), (0.25,)], [], mode="native")

@@ -369,3 +369,18 @@ fn many_gains_preserve_special_constants_and_text() {
         assert_eq!(kernels.skipped.len(), 1);
     }
 }
+
+#[test]
+fn correlated_captures_and_unit_remainder() {
+    let (ok, report, direct) = emit("tools/llvm/named-correlated.s", "direct-guards.ll");
+    assert!(ok, "{report}");
+    let (ok, report, nested) = emit("tools/llvm/lane-correlated.s", "lane-guards.ll");
+    assert!(ok, "{report}");
+    assert_eq!(nested, direct);
+    assert_eq!(nested.matches("define void").count(), 2);
+    let (ok, report, unit) = emit("tools/llvm/unit-rem.s", "unit-rem.ll");
+    assert!(ok, "{report}");
+    assert!(unit.contains("call double @llvm.trunc.f64"));
+    assert!(unit.contains("call double @llvm.copysign.f64"));
+    assert!(!unit.contains("frem double"));
+}

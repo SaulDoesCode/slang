@@ -192,6 +192,7 @@ const WRITER: Stage = Stage {
     name: "writer",
     source: include_str!("llvm.s"),
 };
+pub const ELF: Stage = Stage { name: "elf", source: include_str!("elf.s") };
 pub const STAGES: [Stage; 4] = [SCAN, BLOCKS, LOWER, WRITER];
 
 fn compiled_stage(dir: &Path, stage: Stage, input: VecDeque<String>) -> Result<String, Failure> {
@@ -242,7 +243,7 @@ fn compiled_stage(dir: &Path, stage: Stage, input: VecDeque<String>) -> Result<S
     )))
 }
 
-fn run_stage(dir: Option<&Path>, stage: Stage, input: VecDeque<String>) -> Result<String, Failure> {
+pub(super) fn run_stage(dir: Option<&Path>, stage: Stage, input: VecDeque<String>) -> Result<String, Failure> {
     if let Some(dir) = dir {
         return compiled_stage(dir, stage, input);
     }
@@ -353,6 +354,9 @@ impl Kernels {
         };
         match compile() {
             Ok(ir) => {
+                if ir.contains("@llvm.trunc.f64(") && !self.ir.contains("declare double @llvm.trunc.f64(") {
+                    self.ir.push_str("declare double @llvm.trunc.f64(double)\ndeclare double @llvm.copysign.f64(double, double)\n");
+                }
                 self.ir.push_str(&ir);
                 self.ir.push('\n');
                 self.count += 1;

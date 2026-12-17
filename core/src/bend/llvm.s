@@ -13,8 +13,16 @@ captures~ param &&&
 '%i = phi i64 [ 0, %entry ], [ %next, %loop ]' >
 '%p = getelementptr double, ptr %xs, i64 %i' >
 '%v0 = load double, ptr %p' >
+{For a unit divisor the fractional part is exact. Restore the sign of
+ zero for negative integer inputs before the Euclidean correction.} //
+{ {~dest~.int = call double @llvm.trunc.f64(double ~x~)} >
+  {~dest~.frac = fsub double ~x~, ~dest~.int} >
+  {~dest~ = call double @llvm.copysign.f64(double ~dest~.frac, double ~x~)} > } fraction$
+{ {~op~} {rem} = <-! //
+  {~y~} {0x3FF0000000000000} = 1 unit#? // } unitrem$
 {line <_  {~line~} parts /l
  parts 0 op [l]  parts 1 dest [l]  parts 2 x [l]  parts 3 y [l]  parts 4 z [l]
+ 0 unit# unitrem. unit~ 1 == fraction.? unit~ 1 == <-? //
  decode.
  {~inst~ ~x~, ~y~} rhs@
  {~op~} {pick} = {select i1 ~x~, double ~y~, double ~z~} rhs@? //

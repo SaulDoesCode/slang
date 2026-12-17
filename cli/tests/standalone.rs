@@ -1,0 +1,140 @@
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+fn sandbox(name: &str) -> PathBuf {
+    let p =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn run(dir: &PathBuf, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_s3"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn unresolved_text_never_replaces_a_binary() {
+    let dir = sandbox("closed");
+    fs::write(dir.join("open.s"), "args 0 input [l] input~ ~").unwrap();
+    fs::write(dir.join("out"), "previous").unwrap();
+    let result = run(&dir, &["standalone", "open.s", "-o", "out"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("finite set"));
+    assert_eq!(fs::read(dir.join("out")).unwrap(), b"previous");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn standalone_matches_the_machine() {
+    let dir = sandbox("elf");
+    let compare = |src: &str, counts: &[usize]| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let image = fs::read(dir.join("image")).unwrap();
+        assert_eq!(&image[..4], b"\x7fELF");
+        assert_eq!(&image[56..58], &[1, 0]); // one program header
+        assert_eq!(&image[64..72], &[1, 0, 0, 0, 5, 0, 0, 0]); // PT_LOAD RX
+        for &n in counts {
+            let args = vec!["x"; n];
+            let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+            let got = Command::new(dir.join("image"))
+                .args(&args)
+                .output()
+                .unwrap();
+            assert_eq!(
+                (got.status.code(), got.stdout),
+                (expected.status.code(), expected.stdout),
+                "{src} with {n} arguments"
+            );
+        }
+        image
+    };
+    let small = compare(
+        include_str!("../../examples/standalone.s"),
+        &[0, 1, 2, 3, 255, 256, 257],
+    );
+    assert!(small.len() <= 153);
+    compare(include_str!("../../tools/llvm/correlated.s"), &[0, 1, 2]);
+    for k in [0, 1, 2, 3, 5, 9, 7, 255, 300] {
+        compare(
+            &format!("argc~ 256 % =~ {k} * =~ 17 - =~ <--"),
+            &[0, 7, 255, 256],
+        );
+    }
+    let msg = "é".repeat(140);
+    for cmp in ["==", "<<", ">>", "<<=", ">>="] {
+        compare(
+            &format!("{{{{{msg}}} >}} printit$ argc~ 128 {cmp} printit.? //"),
+            &[127, 128, 129],
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn query_slots_commit_together_and_preview_rolls_back() {
+    let dir = sandbox("query");
+    let path = dir.join("db.s3db");
+    let query = |src: &str, space: &str, dry: bool| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        let mut args = vec!["query"];
+        if dry {
+            args.push("--dry")
+        }
+        args.extend(["db.s3db", space, "main.s"]);
+        run(&dir, &args)
+    };
+    let seed="7 ^seen# {hé llo} ^label@ {α β} ^items l 5 ^items l 42 ^nums l p/b beta db_put p/a alpha db_put";
+    assert!(query(seed, "q", true).status.success());
+    assert!(!path.exists());
+    assert!(query(seed, "q", false).status.success());
+    let before = fs::read(&path).unwrap();
+    let result = query("key value cols p/ db_keys emit_kvs ^seen~ emit", "q", false);
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        r#"{"cols":["key","value"]}
+{"row":["p/a","alpha"]}
+{"row":["p/b","beta"]}
+{"row":[7]}
+"#
+    );
+    assert!(String::from_utf8_lossy(&before).contains("V6 tα β2 n5"));
+    let change = "9 ^seen# p/a gamma db_put p/a db_get >";
+    assert_eq!(query(change, "q", true).stdout, b"\n gamma");
+    assert!(!query(&format!("{change} 2 <--"), "q", false)
+        .status
+        .success());
+    assert!(!query("p/a bad db_put db_commit", "q", false)
+        .status
+        .success());
+    assert!(!query("s/q/n^seen bad db_put", "q", false).status.success());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let read = query(
+        "^seen~ ^label~ > ^items o l/ o~ > ^nums o l/ o~ > p/ db_keys > p/a db_get >",
+        "q",
+        false,
+    );
+    assert_eq!(
+        read.stdout,
+        "\n 7 hé llo\n α β 5\n 42\n p/a p/b\n alpha".as_bytes()
+    );
+    assert_eq!(
+        query("^seen; ^seen~ > p/b db_del > p/b db_del >", "other", false).stdout,
+        b"\n 1\n 1\n 0"
+    );
+    assert_eq!(query("^seen~ >", "q", false).stdout, b"\n 7");
+    fs::remove_dir_all(dir).unwrap();
+}

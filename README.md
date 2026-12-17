@@ -6,6 +6,8 @@ s is a right-aligned postfix language. Its one idea is the lane: a line of s spl
 
 [Write Slang pixel shaders](WGSL.md#pixel-shaders) · [Compile compute lanes to WGSL](WGSL.md) · [Play Gloam](GLOAM.md) · [Play Echo Court](ECHO.md#play-offline) · [Sound bench and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
+[Build a freestanding Linux executable](BACKENDS.md#standalone-linux-x86-64) · [Run a query with persistent names](DATA.md#query-programs)
+
 ## The line
 
 A line of s is a sentence built and then consumed by a command. Words push onto the line from left to right: a number, a text in braces, a name, the value of a name (`x~`). A command consumes the whole line as its arguments, in order, and the line is empty after it.

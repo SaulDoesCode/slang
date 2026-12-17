@@ -12,6 +12,7 @@ pub mod ops;
 pub mod part;
 pub mod pix;
 pub mod query;
+pub mod stored;
 pub mod rt;
 pub mod session;
 pub mod strike;

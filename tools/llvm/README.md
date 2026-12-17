@@ -23,7 +23,7 @@ target/release/s3 llvm --stages target/stages tools/parity/invariant.s -o target
 target/invariant 17 9 0.5 -2
 ```
 
-The first command uses the native backend and rustc to compile four embedded s programs into a directory. Use a trusted directory and rebuild it after changing the compiler. The second command executes those files as child processes during compilation. Put `--stages DIR` before the source path. The resulting binary runs independently of the directory. Without this flag the compiler uses the Rust parser and interprets the three backend programs in process, avoiding subprocess startup.
+The first command uses the native backend and rustc to compile five embedded s programs into a directory. Four belong to LLVM and the fifth writes [standalone ELF images](../../BACKENDS.md#standalone-linux-x86-64). Use a trusted directory and rebuild it after changing the compiler. The second command executes the four LLVM stages as child processes during compilation. Put `--stages DIR` before the source path. The resulting binary runs independently of the directory. Without this flag the compiler uses the Rust parser and interprets the three backend programs in process, avoiding subprocess startup.
 
 For each distinct plain source body, including nested definitions and predicted scripts, [scan.s](../../core/src/bend/scan.s) reads a line of space-separated decimal Unicode scalar values. Each output row gives the start and exclusive end of a token in scalar positions. Rust checks the ranges and gaps, classifies words and decodes interpolation. Bodies with active bead marks still use the Rust parser. The partial evaluator caches decoded bodies by exact source for the duration of a build. The backend passes compiler-generated tapes through `blocks`, `lower` and `writer`. An unsupported map can still use Rust. Missing executables and process failures stop the build.
 
@@ -48,6 +48,16 @@ The [nested map](correlated-map.s) emits byte-identical LLVM IR to [two named fu
 When `~` consumes a finite selection, the partial evaluator follows each distinct selector once per path. It reuses a dominating condition when both alternatives are literal texts or numbers. Other known choices use exact text comparisons. Each candidate goes through ordinary frame specialization and folding. Repeated holes share their selector. A syntax error in a predicted body belongs to the branch that selects it. The product is capped at 64 per expansion, subject to the normal build budget and compatible branch exits.
 
 For unrestricted source, `s3 native` can fall back to the machine. The machine keeps up to eight reference-counted eval targets per runtime. It tries the previous body's last successor first, checks source identity or exact content, then uses normal resolution on a miss. Every hit enters a fresh frame with live bindings. This runtime cache reuses a compiled chunk when available or a decoded unit otherwise. It does not generate new machine code at runtime. The LLVM command still requires a representable native host.
+
+[Nested calls inside a lane](lane-correlated.s) capture seven operator choices made by one caller condition. The partial evaluator records each map parameter’s original SSA source. Shared conditions prove correlation across the boundary. Only a local comparison is legal inside the lane. The map pass lifts that comparison and recovers the original condition before dispatch. Both loops match [named functions](named-correlated.s) byte for byte.
+
+## Unit remainder
+
+For a literal positive divisor of one, the Slang LLVM writer replaces `frem` with subtraction of the truncated value and restores the dividend sign with `llvm.copysign`. This preserves negative zero for whole negative inputs. The usual Euclidean correction still follows. For finite doubles the fractional subtraction is exact. Magnitudes below one subtract zero, and larger values differ from their truncated values by less than one. Other divisors retain the general path.
+
+Run `python3 tools/parity/unit_rem.py` after a release build with llvmlite, rustc and a Linux C linker available. Optionally pass the module emitted by the previous compiler for [unit-rem.s](unit-rem.s). The benchmark validates 8,203 values including signed zero, subnormals, infinities and random bit patterns. NaNs compare by classification. Each measurement transforms 65,536 fresh doubles, excluding compilation and buffer reset. Six warmups precede 60 timed passes with rotating order.
+
+On one AMD EPYC 7763 host, the medians of five run medians were 0.212 ns/value for Slang, 0.229 for the previous lowering and 0.230 for optimized Rust 1.100.1 with the native CPU target. Disassembly showed four vector groups per main iteration versus one previously. GNU size reported 627 versus 339 text bytes including constants for the two Slang objects. This is a throughput win for this kernel with a code size cost. Neither startup nor the surrounding program was timed.
 
 ## Choices inside a lane
 

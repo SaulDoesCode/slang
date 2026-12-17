@@ -1176,7 +1176,7 @@ pub struct Rt {
     pub quiet: Vec<u64>,
     pub quiet_cmd: Vec<u64>,
     pub quiet_site: Vec<u64>,
-    data: crate::data::Data,
+    pub(crate) data: crate::data::Data,
     pub files: HashMap<u32, FileH>,
     pub workers: Vec<Option<Worker>>,
     pub units: FxMap<String, Rc<Code>>,
@@ -3151,6 +3151,36 @@ impl Rt {
                 }
             }
             JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
+                if self.data.query.is_some() && c.word().starts_with("db_") {
+                    // Query programs use the original implicit transaction and stack ABI.
+                    // The ordinary machine retains its explicit handles and destinations.
+                    let value = if c == DbPut { Some(self.pop_text("db_put")) } else { None };
+                    if !matches!(c, DbGet | DbPut | DbDel | DbKeys) {
+                        self.fail("query owns its transaction".into())
+                    }
+                    let key = self.pop_text(c.word());
+                    if matches!(c, DbPut | DbDel) && key.starts_with("s/") {
+                        self.fail("reserved persistent name".into())
+                    }
+                    let rows = self.data.query.as_mut().unwrap().staged();
+                    match c {
+                        DbGet => {
+                            if let Some(v) = rows.get(&key).cloned() { self.push_text(v); }
+                        }
+                        DbPut => { rows.insert(key, value.unwrap()); }
+                        DbDel => {
+                            let had = rows.remove(&key).is_some();
+                            self.push_num(had as u8 as f64);
+                        }
+                        DbKeys => {
+                            for (k, _) in rows.range(key.clone()..).take_while(|(k, _)| k.starts_with(&key)) {
+                                self.args.push(Val::of(k.clone()));
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                    return false;
+                }
                 let n = c.data_arity().unwrap();
                 self.need(n + 1, c);
                 if self.args.len() != n + 1 {

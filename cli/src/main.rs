@@ -27,9 +27,11 @@ const USAGE: &str = "usage:
                                           done at build time, unless --no-fold
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
+  s3 query [--dry] store.s3db space file.s [args...]
+  s3 standalone [--stages dir] file.s -o bin  closed scalar Linux x86-64 ELF, no runtime
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
-  s3 stages -o directory                  build the four s compiler stages
+  s3 stages -o directory                  build the five s compiler stages
   s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep] [--strict] [--report]
                                           compile numeric forks with LLVM or emit their IR
     --report                              print the backend decision as JSON on stdout
@@ -309,6 +311,50 @@ fn main() {
         }
         Some("stages") => llvm::bootstrap(&a[1..]),
         Some("llvm") => llvm::build(parse_opts(&a[1..], "llvm")),
+        Some("query") => {
+            let dry = a.get(1).map(String::as_str) == Some("--dry");
+            let [store, space, file, args @ ..] = &a[1 + usize::from(dry)..] else { die(USAGE) };
+            let (store, space, src, args) = (store.clone(), space.clone(), read(file), args.to_vec());
+            if let Some(dir) = Path::new(file).parent() {
+                let _ = s3_core::rt::BASE.set(dir.to_path_buf());
+            }
+            std::thread::Builder::new().stack_size(s3_core::rt::MAIN_STACK)
+                .spawn(move || s3_core::stored::run(&store, &space, &src, args, dry))
+                .unwrap_or_else(|e| die(&e.to_string())).join()
+                .unwrap_or_else(|_| die("query failed")).unwrap_or_else(|e| die(&e));
+        }
+        Some("standalone") => {
+            let (stages, args) = match &a[1..] {
+                [opt, dir, rest @ ..] if opt == "--stages" => (Some(std::path::PathBuf::from(dir)), rest),
+                rest => (None, rest),
+            };
+            let [file, flag, out] = args else { die(USAGE) };
+            if flag != "-o" { die(USAGE) }
+            let src = read(file);
+            let image = std::thread::Builder::new().stack_size(s3_core::rt::MAIN_STACK)
+                .spawn(move || s3_core::bend::standalone::build(&src, stages.as_deref()))
+                .unwrap_or_else(|e| die(&e.to_string())).join()
+                .unwrap_or_else(|_| die("standalone compiler failed")).unwrap_or_else(|e| die(&e));
+            if Path::new(file).canonicalize().ok() == Path::new(out).canonicalize().ok() {
+                die("output must differ from input")
+            }
+            let tmp = format!("{out}.{}.tmp", std::process::id());
+            let mut f = std::fs::File::create_new(&tmp).unwrap_or_else(|e| die(&e.to_string()));
+            let publish = || -> std::io::Result<()> {
+                use std::io::Write;
+                f.write_all(&image)?;
+                #[cfg(unix)] {
+                    use std::os::unix::fs::PermissionsExt;
+                    f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+                }
+                drop(f);
+                std::fs::rename(&tmp, out)
+            };
+            if let Err(e) = publish() {
+                let _ = std::fs::remove_file(tmp);
+                die(&e.to_string())
+            }
+        }
         Some("native") => {
             let o = parse_opts(&a[1..], "native");
             // what the machine-free build cannot write is built with the machine in it, as

@@ -45,7 +45,7 @@ pub fn bootstrap(args: &[String]) {
     }
     fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
     let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
-    for stage in s3_core::bend::llvm::STAGES {
+    for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::ELF]) {
         let title = format!("<s3-{}.s>", stage.name);
         let host = s3_core::bend::build_rs(stage.source, &title, None)
             .unwrap_or_else(|e| die(&format!("{title}: {e}")));

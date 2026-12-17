@@ -135,6 +135,7 @@ struct ScriptChoice {
     // The first selector drives the test. A shared guard aligns all rows by arm.
     rows: Vec<(D, Vec<String>)>,
     guard: Option<u32>,
+    correlation: Option<u32>,
 }
 
 impl Buf {
@@ -229,6 +230,9 @@ pub struct St {
     /// the counter and the count of each running repeat
     reps: Vec<(A, A)>,
     code: Buf,
+    // Map-local parameter -> caller SSA value. The caller's condition can
+    // prove correlation but is never a legal operand inside the lane.
+    lane_sources: Option<Rc<(Buf, BTreeMap<u32, u32>)>>,
     end: Option<End>,
     /// the workers of `t`, by index; a closed one is None
     workers: Rc<Vec<Option<Rc<Wk>>>>,
@@ -1538,8 +1542,12 @@ impl Pe {
             // Only identical SSA conditions prove correlation. Two missing
             // guards (or two equal domains) are still independent choices.
             let guard = st.code.script_guard(x.v, &mut words);
-            if let Some(c) = guard {
-                if let Some(group) = choices.iter_mut().find(|group| group.guard == Some(c)) {
+            let correlation = guard.or_else(|| {
+                let (prefix, sources) = st.lane_sources.as_deref()?;
+                prefix.script_guard(*sources.get(&x.v)?, &mut words)
+            });
+            if let Some(c) = correlation {
+                if let Some(group) = choices.iter_mut().find(|group| group.correlation == Some(c)) {
                     group.rows.push((x, words));
                     continue;
                 }
@@ -1548,7 +1556,7 @@ impl Pe {
             if count > DOM_MAX {
                 return self.no("too many predicted script combinations");
             }
-            choices.push(ScriptChoice { rows: vec![(x, words)], guard });
+            choices.push(ScriptChoice { rows: vec![(x, words)], guard, correlation });
         }
         self.eval_choices(st, &parts, &choices, 0)
     }
@@ -3655,6 +3663,10 @@ impl Pe {
         };
         let mut g = z.st;
         self.strip(&mut g, b);
+        let sources = z.outs.iter().zip(&z.vals[0]).filter_map(|((param, _), arg)| {
+            if let Ex::Var(source) = arg { Some((*param, *source)) } else { None }
+        }).collect();
+        g.lane_sources = Some(Rc::new((st.code.clone(), sources)));
         let iv = self.var(Ty::V);
         g.args.push(A::D(D { v: iv, k: Kind::Any, m: 0 }));
         let mut ex = match self.frame_src(g.clone(), &f.shared) {
@@ -4959,6 +4971,7 @@ impl Pe {
             lane_at: None,
             reps: Vec::new(),
             code: Buf::default(),
+            lane_sources: None,
             end: None,
             workers: Rc::new(Vec::new()),
             gone: false,

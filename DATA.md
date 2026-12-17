@@ -100,3 +100,28 @@ node studio/web/test/corpus.mjs
 ```
 
 The Python check compares expected output in separate temporary folders for all three execution modes. It rejects native fallback and checks that compilation did not create a store. Rust tests cover malformed JSON, pointer escapes, packet bounds, stale writers, rollback and unknown files.
+
+## Query programs
+
+```sh
+s3 query visitors.s3db lobby examples/visits.s
+s3 query --dry visitors.s3db lobby examples/visits.s
+s3 query visitors.s3db lobby examples/visits.s
+```
+
+Starting from a missing file, [visits.s](examples/visits.s) prints Visit 1, Visit 2, Visit 2. A query loads the selected space's persistent names and stages ordinary keys and names in the same transaction. Completion or exit zero publishes changes. An error, nonzero exit or dry run discards them. A dry run also skips initial file creation. Use trusted programs. This is a database rollback only. File, network, shell and printed effects remain observable.
+
+Query mode uses the recovered implicit stack interface. Ordinary `s3 run` keeps the explicit handle and destination syntax. The query owns its transaction. Opening, closing or committing a handle from that query fails.
+
+| Query expression | Result on the line |
+| --- | --- |
+| `p/a alpha db_put` | Stores alpha and pops the two operands |
+| `p/a db_get` | Pushes the value when present, otherwise leaves no result |
+| `p/a db_del` | Pushes 1 if present and 0 otherwise |
+| `p/ db_keys` | Pushes matching keys in ascending order |
+
+Use `key value cols` followed by `p/ db_keys emit_kvs` to stream a JSON column record and one row per key. `emit` consumes the line as one row, `emit_each` emits a row per value and `emit_kv` pops one key. Nonfinite numeric cells serialize as JSON null.
+
+The recovered name convention uses `s/<space>/` followed by slot m, n or l and the full caret name, such as `s/lobby/n^visits`. Text and numeric values carry t and n tags. Lists use N for packed numbers or V for byte-length-prefixed mixed values. Keys outside that prefix are shared. The s/ prefix is reserved against direct writes in query mode. Spaces organize names and do not enforce access control.
+
+This first implementation uses the existing snapshot file format. Binary FLATSDB2 import, per-key permissions, query limits, stored programs, explicit mid-run sync and native query compilation remain open.

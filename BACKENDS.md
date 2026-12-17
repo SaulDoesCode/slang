@@ -54,3 +54,26 @@ node --input-type=module -e "import {s3Lane} from './target/watch.mjs'; console.
 The example returns a pursuit stride of 0.076. The compiler extracts exactly one live numeric map from the same scalar operations used for WGSL. The generated module exports `s3Lane(value, ...captures)`. Pass numeric arguments in live capture order. Unused or folded bindings have no argument. The host supplies inputs and handles effects outside the map.
 
 JavaScript Number arithmetic preserves signed and fractional results without pixel packing or float32 rounding. Check capture order and finite input ranges against the interpreter when editing maps. [Gloam's replay](tools/check_gloam.mjs) demonstrates this check.
+
+## Standalone Linux x86-64
+
+```sh
+cargo build --release --locked -p s3-cli
+target/release/s3 standalone examples/standalone.s -o target/choice
+target/choice a b
+echo $?
+target/release/s3 standalone tools/llvm/correlated.s -o target/print-choice
+target/print-choice flip
+readelf -l target/choice
+objdump -D -b binary -m i386:x86-64 --start-address=120 target/choice
+```
+
+The [numeric example](examples/standalone.s) returns 6 with two arguments. Its nested script selects multiplication by three for that case and addition of three otherwise. The [printing example](tools/llvm/correlated.s) prints 6 with one argument and 14 otherwise.
+
+This experimental profile accepts closed scalar programs after partial evaluation. Its runtime inputs are the argument count and the low byte of that count. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
+
+The compiler follows each condition through the remaining statements, reuses known decisions and merges identical alternatives. It stops after 127 tree nodes or 32 nested decisions. Unresolved script text, dynamic argument strings, residual calls, maps, input and unsupported effects fail compilation. There is no interpreter fallback. The output gets replaced only after a successful build.
+
+[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls. Each printing path uses one write and assumes a writable blocking stdout. Short writes and errors are not retried. The fixed-address image has no section or symbol table.
+
+The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner and assembler, run `s3 stages -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The bootstrap still uses rustc. Full compiler self-hosting remains open.

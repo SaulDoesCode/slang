@@ -4,6 +4,7 @@ pub mod emit;
 pub mod emit_rs;
 mod emit_wgsl;
 pub mod ir;
+pub mod standalone;
 pub mod llvm;
 pub mod opt;
 pub mod pe;
