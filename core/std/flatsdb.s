@@ -100,18 +100,22 @@ std/flats.s.
  _fgood {_dbleaves~ 1 gt {_dbparents} when} when} '_dbtree' ><
 
 {_dbends n~ _dbboundary \[l] _dbboundary~ _dbend# _dbleaf} _dbsameleaf$
-{_dbleaves~ _dbprevious# 0 _dbleaves# 0 _dbfirst# 0 _dbbranch#
+{_fn~ _dbtotal# _dbleaves~ _dbprevious# 0 _dbleaves# 0 _dbfirst# 0 _dbbranch#
  {_fkeys} _dbkeylist@ {_dbvals} _dbvallist@ _dbsep \l- _dbkids \l-
  _dbprevious~ _dbsameleaf \&&& _dbleaves~ 1 gt {_dbparents} when} '_dbrefresh' ><
 
 {Packed profile. Group values by descending size so smaller records
  can borrow any matching range in data already stored. REFS counts every chunk touched, even on reuse.} //
 {0 _arlen# 0 _arroot# 0 _arrefs# 0 _archunks# 0 _arsaved#
- {} _arbuf@ _arrows \l- _arcounts \l- _arids \l- _arpages \l- _arhits \l-} '_arinit' ><
+ 0 _arsqsize# {} _arsquared@ {} _arbuf@ _arrows \l- _arcounts \l- _arids \l- _arpages \l- _arhits \l-} '_arinit' ><
 {_arfrom~ n~ add _ari# _arcounts _ari~ _arc \[l]
  _arc~ inc _arcounts _ari~ \l=} _artouch$
-{_aroff~ _aroff~ 4080 mod sub 4080 div _arfrom#
- _aroff~ _arsize~ add dec _arlast#
+{_arlenpart~ _aroutlen# 0 _arskipbyte#
+ _armode~ 512 ge {_aroff~ 2 mod _arskipbyte# _aroff~ _arskipbyte~ sub 2 div _aroff#
+ _arlenpart~ _arskipbyte~ add _arpair# _arpair~ _arpair~ 2 mod add 2 div _arlenpart#} when} '_arsource' ><
+{_arsize~ _arlenpart# _arsource
+ _aroff~ _aroff~ 4080 mod sub 4080 div _arfrom#
+ _aroff~ _arlenpart~ add dec _arlast#
  _arlast~ _arlast~ 4080 mod sub 4080 div _arfrom~ sub inc _artouch \&&&} '_arcount' ><
 {_arlen~ _aroff# _arlen~ _arsize~ add _arlen#
  _arlen~ 248880 gt {_dbfull}
@@ -123,14 +127,16 @@ std/flats.s.
 {Modes 0 through 255 apply a constant XOR. Add 256 to reverse.
  The v11 reader understands flags 1, 2, 3. Only FLATSDBX uses 8 and 9.} //
 {_armode~ 256 mod _armask#
- _armode~ 256 ge {1} {0} if _arrev#
+ _armode~ 512 mod 256 ge {1} {0} if _arrev#
+ _armode~ 512 ge {_arrev~ 10 add le8 _artag@ _armask~ le8 _arbyte@ {~_artag~~_arbyte~}}
+ {
  _armask~ 0 eq {_arrev~ 1 eq {01} {04} if}
  {_armask~ 255 eq {_arrev~ 2 add le8}
- {_arrev~ 8 add le8 _artag@ _armask~ le8 _arbyte@ {~_artag~~_arbyte~}} if} if} '_arflag' ><
+ {_arrev~ 8 add le8 _artag@ _armask~ le8 _arbyte@ {~_artag~~_arbyte~}} if} if} if} '_arflag' ><
 {_aroff~ var21 _araddr@ _arsize~ var21 _arwidth@ _arflag _arflags@
  {~_arparts~~_araddr~~_arwidth~~_arflags~} _arparts@ _arn; _arcount} '_arflush' ><
 {_arsize~ 0 gt {_armode~ _arnextmode~ eq
- {_armode~ 256 lt {_aroff~ _arsize~ add _arhit~ eq {_arhit~ _arbegin~ ne} when}
+ {_armode~ 512 mod 256 lt {_aroff~ _arsize~ add _arhit~ eq {_arhit~ _arbegin~ ne} when}
  {_arhit~ _arstep~ add _aroff~ eq {_arhit~ _aroff# 1 1 eq} when} if} when
  {_arflush 0 _arsize#} unless} when
  _arsize~ 0 eq {_arhit~ _aroff# _arnextmode~ _armode#} when
@@ -155,16 +161,29 @@ std/flats.s.
  {~_arbuf~} {~_artry~} _arx~ 1 eq
  {findxor _arhit# _arhit~ 0 ge {_armasked} when}
  {findbytes _arhit# _artrial~ _arnextmode#} if} when} '_artrialfull' ><
+{_arsqsize~ _arlen~ ne
+ {{~_arbuf~} _arsqsize~ _arlen~ _arsqsize~ sub bytepart squarebytes _arsqadd@
+ {~_arsquared~~_arsqadd~} _arsquared@ _arlen~ _arsqsize#} when} '_arexpand' ><
+{_arsqrev# _arhit~ 0 lt
+ {{~_arsqneedle~} _arsqrev~ viewbytes _artry@
+ {~_arsquared~} {~_artry~} findxor _arhit#
+ _arhit~ 0 ge {{~_arsquared~} _arhit~ 1 bytepart {~_artry~} 0 1 bytepart levalue viewbytes levalue
+ _arsqrev~ add 512 add _arnextmode#} when} when} '_arsqprobe' ><
 {0 _armode# {~_arbuf~} {~_arval~} findbytes _arhit#
  _arorient~ 1 eq {_arlen~ _arsize~ ge} when {_arhit~ 0 lt} when
  {_arx~ 1 eq {0 _artrialfull 256 _artrialfull}
  {256 _artrialfull 255 _artrialfull 511 _artrialfull} if
+ _arhit~ 0 ge {_arnextmode~ _armode#} when} when
+ _arsq~ 1 eq {_arhit~ 0 lt} when {_arlen~ 2 mul _arsize~ ge} when
+ {_arexpand {~_arval~} _arsqneedle@ 0 _arsqprobe 256 _arsqprobe
  _arhit~ 0 ge {_arnextmode~ _armode#} when} when _arhit~ _aroff#} '_arsearch' ><
 {_arlen~ _arhit# _arlen~ _arstep~ add _arlen#
  _arlen~ 248880 gt {_dbfull} {{~_arbuf~~_arpiece~} _arbuf@} if} '_arplace' ><
 {_artotal~ _arwalk~ sub 1024 min _arstep#
  {~_arval~} _arwalk~ _arstep~ bytepart _arpiece@ 0 _arnextmode# 0 _arhit# _arhit:
  _arstep~ 1024 eq {_arprobe} when
+ _arsq~ 1 eq {_arhit~ 0 lt} when {_arstep~ 256 ge} when {_arsqsize~ 2 mul _arstep~ ge} when
+ {{~_arpiece~} _arsqneedle@ 0 _arsqprobe 256 _arsqprobe} when
  _arhit~ 0 lt {_arplace} {_arsaved~ _arstep~ add _arsaved#} if
  _fgood {_arjoin} when _arwalk~ _arstep~ add _arwalk#} '_arblock' ><
 {_arbegin~ n~ 1024 mul add _arhere#
@@ -172,7 +191,7 @@ std/flats.s.
  _arhere~ _arindex _arbucket~ \l=} _arregister$
 {_arlen~ _arbegin~ sub _arnew#
  _arnew~ _arnew~ 1024 mod sub 1024 div _arregister \&&&} '_arremember' ><
-{0 _arsize# 0 _arwalk#
+{_arsq~ 1 eq {_arexpand} when 0 _arsize# 0 _arwalk#
  {_fgood {_arwalk~ _artotal~ lt} when} {_arblock} while} '_arblocks' ><
 {_arsearch
  _arlogical~ _arsize~ add _arlogical# _arlogical~ 4194304 gt {_dbfull} when
@@ -202,7 +221,7 @@ std/flats.s.
  _dbpg~ _arrefs# {_arhits} _dbvallist@ _dbnode} '_arwrite' ><
 {_arindex \l- _arold~ 0 eq {521 _arblank \&&&} when
  0 _arlogical# _dbtotal~ _arempty \&&& 61 _arzero \&&&
- 4080 65536 _arclass 1000 4080 _arclass 256 1000 _arclass
+ _arsq~ 1 eq {256 65536 _arclass} {4080 65536 _arclass 1000 4080 _arclass 256 1000 _arclass} if
  _fgood {_arlen~ 0 gt {_arwrite} when} when} '_arplan' ><
 
 {One commit-list page covers this bounded snapshot.} //
@@ -211,7 +230,7 @@ std/flats.s.
  _dbpg~ _dbid _dblist@ _dbpg~ inc _dbid _dbpages@
  _dbroot~ _dbid _dbr@ _dbtotal~ _dbid _dbitems@
  _arlen~ _dbid _arbytes@ _arroot~ _dbid _artable@ _arrefs~ _dbid _arrefsroot@
- _arx~ 1 eq {464c41545344425801000000} {464c4154534442320b000000} if _dbmagic@
+ _arx~ 1 eq {_arsq~ 1 eq {464c41545344425802000000} {464c41545344425801000000} if} {464c4154534442320b000000} if _dbmagic@
  {~_dbmagic~00100000~_dbt~~_dbpages~~_arbytes~~_dbitems~~_dbr~~_artable~~_arrefsroot~} 152 padbytes _dbhdr@
  {~_dbhdr~0100000000000000} 184 padbytes _dbhdr@
  {~_dbhdr~~_dblist~} 01 _dbseal _dbmeta@} '_dbfinish' ><
@@ -219,14 +238,15 @@ std/flats.s.
 {_fkeys n~ _dbk \[l] _fvalues n~ _dbv \[l]
  {~_dbk~} _fnewk \l {~_dbv~} _fnewv \l} _dbcopy$
 {_fnewk \l- _fnewv \l- _fn~ _dbtotal# _fn~ _dbcopy \&&&} '_dbsnapshot' ><
-{0 \( flatnew 1 _fwide# 0 _dbtxn# 0 _dbkeep# 0 _dbx# 0 _dbpool# 0 _dbsaving# 0 _dbwrites# 0 _dbhits# _fgood \)} 'flatdbnew' ><
+{0 \( flatnew 1 _fwide# 0 _dbtxn# 0 _dbkeep# 0 _dbsq# 0 _dbx# 0 _dbpool# 0 _dbsaving# 0 _dbwrites# 0 _dbhits# _fgood \)} 'flatdbnew' ><
 
 {0 \( flatdbnew 1 _dbpool# _fgood \)} 'flatdbpacked' ><
 {0 \( flatdbpacked 1 _dbx# _fgood \)} 'flatdbxor' ><
+{0 \( flatdbxor 1 _dbsq# _fgood \)} 'flatdbsquare' ><
 {0 \( _fstart _fwide~ 1 eq {1 _dbpool#} {{use-flatdbnew} _ffail} if _fgood \)} 'flatdbpack' ><
 {0 \( _fwide~ 1 eq {_dbsaving~} {0} if \)} 'flatdbsaved' ><
 {0 _dbdirty \l} _dbzero$
-{_arx~ _dbx# _arsaved~ _dbsaving# _arpack~ _arx~ max _dbpool#
+{0 _dbedited# _arsq~ _dbsq# _arx~ _dbx# _arsaved~ _dbsaving# _arpack~ _arx~ max _dbpool#
  _dbsimple~ _dbfast# _dbpool~ 1 eq {0 _dbfast#} when
  _dbdirty \l- _dbfast~ 1 eq {_dbleaves~ _dbzero \&&&} when} '_ardone' ><
 {0 \( _dbwrites~ \)} 'flatdbwritten' ><
@@ -247,7 +267,7 @@ std/flats.s.
  _fgood {_dbwritten~ _dbwrites# _dbreused~ _dbhits# _dbleaves~ 1 gt {1 _findex#} when _ardone _dbtx~ _dbtxn# _dbpg~ inc _dbkeep#} when} '_dbpublish' ><
 {_fstart _fwide~ 1 ne {{use-flatdbnew} _ffail} when
  _dbtxn~ 4294967295 ge {{transaction-limit} _ffail} when
- _fgood {_dbtxn~ inc _dbtx# _dbtx~ 2 mod _dbslot# 0 _arold# 1 _arorient# _dbx~ _arx# _dbpool~ _arpack#
+ _fgood {_dbtxn~ inc _dbtx# _dbtx~ 2 mod _dbslot# 0 _arold# 1 _arorient# _dbsq~ _arsq# _dbx~ _arx# _dbpool~ _arpack#
  _dbfast~ 1 eq {_arpack~ 0 eq} when
  {1 _dbquick# 0 _dbreused# _dbinit _arinit _dbrefresh _dbfinish}
  {_dbsnapshot _dbbuild} if
@@ -266,7 +286,8 @@ std/flats.s.
  Reject other versions, unsupported tables and wider counters.} //
 {{unsupported-database} _ffail} '_dbforeign' ><
 {{~_dbm~} 4 28 bytepart {010000000000000000000000464c4154534442320b00000000100000} differ
- {{~_dbm~} 4 28 bytepart {010000000000000000000000464c4154534442580100000000100000} differ {_dbforeign} when} when
+ {{~_dbm~} 4 28 bytepart {010000000000000000000000464c4154534442580100000000100000} differ
+ {{~_dbm~} 4 28 bytepart {010000000000000000000000464c4154534442580200000000100000} differ {_dbforeign} when} when} when
  {~_dbm~} 36 4 bytepart {00000000} differ {_dbforeign} when
  {~_dbm~} 44 4 bytepart {00000000} differ {_dbforeign} when
  {~_dbm~} 52 4 bytepart {00000000} differ {_dbforeign} when
@@ -304,19 +325,21 @@ std/flats.s.
  {{~_arvalnum~}} {_dbbad 0} if} '_arnum' ><
 {_arnum _arreadnum@ _arpos~ _arfield~ add _arpos# {~_arreadnum~}} '_arnext' ><
 {{~_dbdata~} _arpos~ 1 bytepart _arcode@ _arpos;
- {04 0 01 256 02 255 03 511 08 512 09 768} {~_arcode~} -1 \?) _armode#
+ {04 0 01 256 02 255 03 511 08 512 09 768 0a 1024 0b 1280} {~_arcode~} -1 \?) _armode#
  _armode~ 0 lt {_dbbad} when
  _armode~ 512 ge {_arx~ 1 eq
  {{~_dbdata~} _arpos~ 1 bytepart levalue _arinputmask@ _arpos;
- {~_arinputmask~} 1 lt {_dbbad} when {~_arinputmask~} 254 gt {_dbbad} when
+ _armode~ 1024 ge {_arsq~ 1 ne {_dbbad} when}
+ {{~_arinputmask~} 1 lt {_dbbad} when {~_arinputmask~} 254 gt {_dbbad} when} if
  _armode~ 512 sub {~_arinputmask~} add _armode#} {_dbbad} if} when
  _armode~ 0 gt {1 _arorient# 0 _arold#} when} '_arreadflag' ><
 {_arnext _aroff# _arnext _arlenpart#
  _arlenpart~ 0 eq {_dbbad} when
- _aroff~ _arlenpart~ add _arlen~ gt {_dbbad} when
  _arread~ _arlenpart~ add _arread# _arread~ _arsize~ gt {_dbbad} when
- _arreadflag
- _fgood {_practive~ 1 eq {_prslice} {{~_arbuf~} _aroff~ _arlenpart~ bytepart} if _armode~ viewbytes _arpart@
+ _arreadflag _arsource _aroff~ _arlenpart~ add _arlen~ gt {_dbbad} when
+ _fgood {_practive~ 1 eq {_prslice} {{~_arbuf~} _aroff~ _arlenpart~ bytepart} if
+ _armode~ 512 ge {squarebytes _arskipbyte~ _aroutlen~ bytepart} when
+ _armode~ 512 mod viewbytes _arpart@
  {~_fv~~_arpart~} _fv@} when} '_arreadpart' ><
 {_fgood {_arreadpart} when} _arreadone$
 {1 _arpos# _arnext _arsize# _arnext _arn#
@@ -329,7 +352,7 @@ std/flats.s.
  {~_dbdata~} bytelen _arpos~ ne {_dbbad} when} when} '_arsegment' ><
 {n~ 2 mul 2 add _dbslot~ add _dbread 16 4080 bytepart _archunk@
  {~_arbuf~~_archunk~} _arbuf@} _archunkin$
-{1 _arold# 0 _arorient# 0 _arx#
+{1 _arold# 0 _arorient# 0 _arx# 0 _arsq# {~_dbm~} 24 1 bytepart 02 same {1 _arsq#} when
  {~_dbm~} 23 1 bytepart 58 same {1 _arx# 1 _arorient# 0 _arold#} when 0 _arskip# 0 _arlogical# {} _arbuf@
  {~_dbm~} 48 4 bytepart levalue _arlen# 0 _arpack#
  _arlen~ 0 gt {1 _arpack#
@@ -381,6 +404,6 @@ std/flats.s.
 {1 \( _fwhere@ _fstart {~_fwhere~} 0 0 readbytes
  {_dbload {{~_fwhere~} _fpath@} when} {_ffail} if _fgood \)} 'flatdbopen' ><
 {0 \( _fwide~ 1 eq
- {_dbtxn~ 0 eq {_dbx~ 1 eq {flatdbxor} {_dbpool~ 1 eq {flatdbpacked} {flatdbnew} if} if} {{~_fbase~} _dbload} if}
+ {_dbtxn~ 0 eq {_dbx~ 1 eq {_dbsq~ 1 eq {flatdbsquare} {flatdbxor} if} {_dbpool~ 1 eq {flatdbpacked} {flatdbnew} if} if} {{~_fbase~} _dbload} if}
  {{use-flatrollback} _ffail} if _fgood \)} 'flatdbrollback' ><
 \)

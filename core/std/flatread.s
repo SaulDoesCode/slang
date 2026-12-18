@@ -58,13 +58,14 @@ std/flatsdb.s.
  {{missing} _ffail} if} if} when} '_prstep' ><
 {_dbwhich# _dbwhich~ _prraw _prcrc
  {{~_prbuf~} _dbm@ _dbprofile} {0} if} '_prversion' ><
-{0 _prversion _preven# {~_prbuf~} _prfirst@ 1 _prversion _prodd#
+{0 _prversion _preven# {~_prbuf~} _prfirst@ 1 _prversion _prodd# {~_prfirst~~_prbuf~} _prguard@
  _preven~ 2 mod 0 ne {0 _preven#} when _prodd~ 2 mod 1 ne {0 _prodd#} when
  _preven~ _prodd~ max _prtx# _prtx~ 0 eq {_dbbad} when
  _fgood {_prtx~ 2 mod _prslot# _prslot~ 0 eq {{~_prfirst~}} {{~_prbuf~}} if _prmeta@
  {~_prmeta~} 32 8 bytepart _prtx~ _dbid differ {_dbbad} when
  {~_prmeta~} 64 4 bytepart levalue _prnode# _prnode~ 0 eq {_dbbad} when
  {~_prmeta~} 48 4 bytepart levalue _arlen# 0 _arpack# _arlen~ 0 gt {1 _arpack#} when
+ 0 _arsq# {~_prmeta~} 24 1 bytepart 02 same {1 _arsq#} when
  0 _arx# {~_prmeta~} 23 1 bytepart 58 same {1 _arx#} when
  0 _arlogical# 0 _prcached# _prcommit} when
  {_fgood {_prnode~ 0 gt} when} {_prstep} while

@@ -50,9 +50,52 @@ std/flatsdb.s.
  _grank~ _grank~ 65536 mod sub 65536 div _gresults \l
  _gtext~ 1 eq {{~_gkey~} astext {_gresults \l} {drop {invalid-utf8} _ffail} if}
  {{~_gkey~} _gresults \l} if} _gresult$
+{{os 1 ordinal 1 rs 2 reverse 2 bs 3 bytesum 3 ibs 4 inverse 4} {~_gmname~} 0 \?) _gmode#
+ _gmode~ 0 eq {{invalid-measure} _ffail} when} '_gmeasureid' ><
+{One sorted measure per immutable checkpoint sidecar. The header binds
+ row IDs to a transaction and the exact snapshot bytes by CRC.} //
+{_fwide~ 1 ne {{use-flatdbnew} _ffail} when
+ _dbtxn~ 0 eq {{no-checkpoint} _ffail} when
+ _fgood {_dbedited~ 0 ne {{uncommitted-edits} _ffail} when} when
+ _fgood {_dbtxn~ le32 _gtx@ _fn~ le16 _grows@ {~_fbase~} crc32 le32 _gbasecrc@
+ {4647454d01~_gtx~~_grows~~_gbasecrc~} _ghead@} when} '_gcheckpoint' ><
+{_gorder n~ _gid \[l] _granks _gid~ _grank \[l]
+ _gid~ le16 _growid@ _grank~ 65536 mod _gsize# _gsize~ le16 _gsizehex@
+ _grank~ _gsize~ sub 65536 div le32 _gscorehex@
+ {~_gbody~~_growid~~_gsizehex~~_gscorehex~} _gbody@} _gpack$
+{2 \( _gmname@ _gpath@ _fstart _gmeasureid _fgood {_gcheckpoint} when
+ _fgood {_gemvalid~ _gmode~ ne {_gbuild} when
+ _gmode~ le8 _gwhich@ {~_ghead~~_gwhich~} _gbody@ _fn~ _gpack \&&&
+ {~_gbody~} crc32 le32 _gcrc@
+ {~_gpath~} {-} {~_gcrc~~_gbody~} publishbytes {drop} {_ffail} if} when _fgood \)} 'flatgemsave' ><
+{{invalid-index} _ffail} '_gbad' ><
+{-1 _granks \l} _gblank$
+{n~ 8 mul 16 add _gpos#
+ {~_gbody~} _gpos~ 2 bytepart levalue _gunid#
+ {~_gbody~} _gpos~ 2 add 2 bytepart levalue _gsize#
+ {~_gbody~} _gpos~ 4 add 4 bytepart levalue _gscore#
+ _gunid~ _fn~ ge {_gbad} when
+ _gscore~ _gsize~ _gmode~ 3 lt {26} {256} if mul gt {_gbad} when
+ _gscore~ _gsize~ lt {_gbad} when
+ _gscore~ 65536 mul _gsize~ add _gunrank#
+ _fgood {_granks _gunid~ _gseen \[l] _gseen~ 0 ge {_gbad} when
+ n~ 0 gt {_gunrank~ _gprev~ lt {_gbad} when
+ _gunrank~ _gprev~ eq {_gunid~ _gprevrow~ le {_gbad} when} when} when
+ _gunrank~ _granks _gunid~ \l= _gunid~ _gorder \l _gunrank~ _gprev# _gunid~ _gprevrow#} when} '_gunpackrow' ><
+{_fgood {_gunpackrow} when} _gunpack$
+{{~_gfile~} bytelen _fn~ 8 mul 20 add ne {_gbad} when
+ _fgood {{~_gfile~} 4 _fn~ 8 mul 16 add bytepart _gbody@
+ {~_gbody~} crc32 le32 {~_gfile~} 0 4 bytepart differ {_gbad} when} when
+ _fgood {{~_gbody~} 0 15 bytepart {~_ghead~} differ {{stale-index} _ffail} when
+ {~_gbody~} 15 1 bytepart levalue _gmode#
+ _gmode~ 1 lt {_gbad} when _gmode~ 4 gt {_gbad} when} when
+ _fgood {0 _gemvalid# _granks \l- _gorder \l-
+ _fn~ _gblank \&&& _fn~ _gunpack \&&& _fgood {_gmode~ _gemvalid#} when} when} '_grestore' ><
+{1 \( _gpath@ _fstart _gcheckpoint _fgood
+ {{~_gpath~} 0 0 readbytes {_gfile@ _grestore} {_ffail} if} when _fgood \)} 'flatgemload' ><
+{0 \( _gemvalid~ \)} 'flatgemcached' ><
 {_ghi@ _glo@ _gmname@ _fstart _gresults \l-
- {os 1 ordinal 1 rs 2 reverse 2 bs 3 bytesum 3 ibs 4 inverse 4} {~_gmname~} 0 \?) _gmode#
- _gmode~ 0 eq {{invalid-measure} _ffail} when
+ _gmeasureid
  {~_glo~} le32 drop {{invalid-range} _ffail} unless
  {~_ghi~} le32 drop {{invalid-range} _ffail} unless
  _glo~ _ghi~ gt {{invalid-range} _ffail} when

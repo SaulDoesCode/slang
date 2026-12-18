@@ -628,3 +628,107 @@ fn point_reads_check_only_the_selected_path_and_preserve_edits() {
         std::fs::remove_file(&path).unwrap();
     }
 }
+
+#[test]
+fn full_squares_borrow_unaligned_ranges_and_cross_physical_pages() {
+    assert_eq!(
+        run("std/bytes.s. 0001107f80ff squarebytes >"),
+        "\n 000001000001013f004001fe"
+    );
+    assert_eq!(
+        run(include_str!("../../examples/flatsdb-square.s")),
+        "\n 1113\n 1 3291249441"
+    );
+    let p = std::env::temp_dir().join(format!("s3-square-{}", std::process::id()));
+    let f = p.display();
+    assert_eq!(run(&format!("std/flatread.s. flatdbsquare
+        12ab45fe 4080 padbytes a@ 807f0966 800 padbytes b@
+        01 {{~a~~b~}} flatputb
+        {{~a~~b~}} squarebytes 7901 1024 bytepart 298 viewbytes c@
+        09aa1145 1024 padbytes d@ 02 {{~c~~d~}} flatputb
+        {{{f}}} flatdbcreate flatdbsaved >
+        flatdbrollback flatdbtxn 02 flatgetb {{~c~~d~}} same {{1}} {{0}} if >
+        {{{f}}} 02 flatpeekb {{~c~~d~}} same {{1}} {{0}} if >
+        01 flatdelb flatdbcommit flatdbrollback flatdbsaved 02 flatgetb {{~c~~d~}} same {{1}} {{0}} if >")),
+        "\n 1024\n 1 1\n 1\n 0 1");
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn direct_writes_relocate_branch_links_and_reject_stale_edits() {
+    let p = std::env::temp_dir().join(format!("s3-poke-{}", std::process::id()));
+    let f = p.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatwrite.s. flatdbnew
+        {{n~ le8 n~ le8 950 padbytes flatputb}} fill$ 40 fill &&&
+        {{{f}}} flatdbcreate flatdbcommit
+        {{{f}}} 0a ff 950 padbytes 2 flatpokeb flatpoketxn flatpokewritten >
+        0a flatgetb 0 1 bytepart >
+        {{{f}}} 0a aa 950 padbytes 2 flatpokeb flaterror >
+        {{{f}}} 0a 00 3 flatpokeb flaterror >
+        flatdbcommit flaterror >
+        {{{f}}} flatdbopen flatdbtxn 0a flatgetb 0 1 bytepart >"
+        )),
+        "\n 3 3\n 0a\n stale-transaction\n width-changed\n file changed\n 3 ff"
+    );
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!(
+        run(&format!(
+            "std/flatwrite.s. flatdbnew
+        {{n~ le8 1000 padbytes n~ le8 999 padbytes flatputb}} put$ 44 put &&&
+        {{{f}}} flatdbcreate {{{f}}} 2b 1000 padbytes ff 999 padbytes 1 flatpokeb flatpoketxn >
+        {{{f}}} flatdbopen flatdbtxn 2b 1000 padbytes flatgetb 0 1 bytepart >"
+        )),
+        "\n 2\n 2 ff"
+    );
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn guarded_batches_validate_before_writing() {
+    let p = std::env::temp_dir().join(format!("s3-batch-{}", std::process::id()));
+    let f = p.display();
+    std::fs::write(&p, [1, 2, 3, 4]).unwrap();
+    assert_eq!(
+        run(&format!(
+            "std/bytes.s.
+        {{{f}}} 00 2 000001000000 batchbytes >
+        {{{f}}} 01 2 000001000000010000000000 batchbytes >
+        {{{f}}} 01 2 0000010000000000000001000200010000 batchbytes >
+        {{{f}}} 0 0 readbytes >"
+        )),
+        "\n file changed\n overlapping block plan\n invalid patch range\n 01020304"
+    );
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn gem_index_sidecars_are_bound_to_checkpoint_and_measure() {
+    for (id, m) in ["os", "rs", "bs", "ibs"].iter().enumerate() {
+        let p = std::env::temp_dir().join(format!("s3-gem-{id}-{}", std::process::id()));
+        let f = p.display();
+        let setup =
+            "std/flatgem.s. flatdbnew {ring} {Ab} flatput {door} {C!} flatput {coin} {ba} flatput flatdbcommit";
+        let query = format!("{m} 0 999 flatgem >");
+        let expected = run(&format!("{setup} {query}"));
+        assert_eq!(
+            run(&format!(
+                "{setup} {{{f}}} {m} flatgemsave flatdbrollback
+            {{{f}}} flatgemload flatgemcached > {query}
+            ring Q flatput {{{f}}} flatgemload flaterror >
+            flatdbcommit {{{f}}} flatgemload flaterror >"
+            )),
+            format!("\n {}{expected}\n uncommitted-edits\n stale-index", id + 1)
+        );
+        let mut data = std::fs::read(&p).unwrap();
+        assert_eq!(data.len(), 44);
+        data[22] ^= 1;
+        std::fs::write(&p, data).unwrap();
+        assert_eq!(
+            run(&format!("{setup} {{{f}}} flatgemload flaterror > {query}")),
+            format!("\n invalid-index{expected}")
+        );
+        std::fs::remove_file(p).unwrap();
+    }
+}

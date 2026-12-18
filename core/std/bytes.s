@@ -10,6 +10,8 @@ std/core.s.
 {2 \( _bo \byte_xfind {~_bo~} \)} 'findxor' ><
 {256 viewbytes} 'reversebytes' ><
 {255 viewbytes} 'invertbytes' ><
+{1 \( _bo \byte_square {~_bo~} \)} 'squarebytes' ><
+{4 \( _bo \byte_batch {~_bo~} \)} 'batchbytes' ><
 {1 \( _bo \byte_hist {~_bo~} \)} 'bytehist' ><
 {1 \( _bo \byte_len {~_bo~} \)} 'bytelen' ><
 {1 \( _bo \byte_crc {~_bo~} \)} 'crc32' ><

@@ -9,7 +9,7 @@ std/line.s.
 {_ferr@ 0 _fok#} '_ffail' ><
 {_fok~ 1 eq} '_fgood' ><
 {{~_ferr~}} 'flaterror' ><
-{0 \( _fkeys \l- _fvalues \l- 0 _fn# 0 _dbfast# 0 _findex# 0 _gemvalid# 0 _fcursor# \)} '_fclear' ><
+{0 \( _fkeys \l- _fvalues \l- 0 _fn# 0 _dbfast# 0 _findex# 1 _dbedited# 0 _gemvalid# 0 _fcursor# \)} '_fclear' ><
 {0 \( _fn~ \)} 'flatcount' ><
 {0 \( _fstart _fclear 0 _fwide# 0 _freading# {} _fpath@ {} _fbase@ _fgood \)} 'flatnew' ><
 
@@ -46,13 +46,13 @@ std/line.s.
   {~_fnewtag~00~_fval~} _dbvals _flo~ \l= 1 _dbdirty _fleaf~ \l=}
  {0 _dbfast#} if} '_fdirty' ><
 {_ffound~ 0 eq {_fn~ _fwide~ 3076 mul 1019 add ge {{page-full} _ffail} {0 _dbfast# _finsert} if} when
- _fgood {_dbfast~ 1 eq {_fdirty} when _dbfast~ 0 eq {0 _findex#} when 0 _gemvalid# 0 _fcursor# _fset} when} '_fupsert' ><
+ _fgood {_dbfast~ 1 eq {_fdirty} when _dbfast~ 0 eq {0 _findex#} when 1 _dbedited# 0 _gemvalid# 0 _fcursor# _fset} when} '_fupsert' ><
 {2 \( _fstart _fval@ _fseek _fgood
  {{~_fval~} bytelen _fvl@ {{~_fvl~} _fwide~ 64535 mul 1000 add gt {{value-too-long} _ffail}
  {{~_fval~} 0 {~_fvl~} bytepart _fval@ _fupsert} if} {{invalid-value} _ffail} if} when _fgood \)} 'flatputb' ><
 {2 \( asbytes swap asbytes swap flatputb \)} 'flatput' ><
 {_flo~ n~ add _fto# _fto~ inc _ffrom# _fshift} _fleft$
-{0 _dbfast# 0 _findex# 0 _gemvalid# 0 _fcursor# _fn: _fn~ _flo~ sub _fleft \&&& _fkeys \-l _fvalues \-l} '_fremove' ><
+{0 _dbfast# 0 _findex# 1 _dbedited# 0 _gemvalid# 0 _fcursor# _fn: _fn~ _flo~ sub _fleft \&&& _fkeys \-l _fvalues \-l} '_fremove' ><
 {1 \( _fstart _fseek _fgood {_ffound~ 1 eq {_fremove} {{missing} _ffail} if} when _fgood \)} 'flatdelb' ><
 {1 \( asbytes flatdelb \)} 'flatdel' ><
 {_ftext~ 1 eq

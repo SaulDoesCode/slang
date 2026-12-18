@@ -27,6 +27,8 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("json", "json_type", "doc path dest json_type", "Return the JSON type at a pointer. ow marks success. On failure dest holds the reason."),
     ("json", "json_keys", "doc path dest json_keys", "Sorted keys of an object as a JSON array. ow marks success. On failure dest holds the reason."),
     ("json", "json_set", "doc path value dest json_set", "Return updated JSON. Use /- to append to an array. ow marks success. On failure dest holds the reason."),
+    ("bytes", "byte_square", "hex dest byte_square", "Expand each byte to its little-endian 16-bit square."),
+    ("bytes", "byte_batch", "path prefix width plan dest byte_batch", "Copy and patch blocks under a prefix guard. Sync before the last block."),
     ("bytes", "byte_hist", "hex dest byte_hist", "Ascending byte and count pairs, omitting zero counts."),
     ("bytes", "byte_len", "hex dest byte_len", "Length in bytes. ow marks success."),
     ("bytes", "byte_uint", "hex dest byte_uint", "Read one to four unsigned little-endian bytes. ow marks success."),

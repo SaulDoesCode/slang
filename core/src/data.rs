@@ -175,9 +175,111 @@ fn patch_bytes(path: &str, base: &str, next: &str, width: &str, last: &str) -> R
     result
 }
 
+// A batch copies source blocks and overlays bounded literal ranges. The
+// guard covers a caller-selected file prefix. Publish the last block last.
+fn batch_bytes(path: &str, prefix: &str, width: &str, plan: &str) -> Reply {
+    use std::fs::{self, OpenOptions};
+    use std::io::{Seek, SeekFrom};
+    fn field(input: &mut &[u8]) -> Result<usize, String> {
+        let word = input.get(..2).ok_or("short block plan")?;
+        *input = &input[2..];
+        Ok(u16::from_le_bytes([word[0], word[1]]) as usize)
+    }
+    let guard = bytes(octets(prefix)?)?;
+    let width = size(width)?;
+    let raw = bytes(octets(plan)?)?;
+    if !(1..=65535).contains(&width) || guard.is_empty() || raw.is_empty() {
+        return Err("invalid block layout".into());
+    }
+    let mut plan = raw.as_slice();
+    let mut commands = Vec::new();
+    let mut written = std::collections::HashSet::new();
+    while !plan.is_empty() {
+        let src = field(&mut plan)?;
+        let dst = field(&mut plan)?;
+        if written.contains(&src) || !written.insert(dst) || commands.len() >= 4096 {
+            return Err("overlapping block plan".into());
+        }
+        let count = field(&mut plan)?;
+        let mut patches = Vec::new();
+        if count > width {
+            return Err("invalid patch count".into());
+        }
+        for _ in 0..count {
+            let pos = field(&mut plan)?;
+            let len = field(&mut plan)?;
+            if len == 0 || pos + len > width || len > plan.len() {
+                return Err("invalid patch range".into());
+            }
+            patches.push((pos, &plan[..len]));
+            plan = &plan[len..];
+        }
+        commands.push((src, dst, patches));
+    }
+    let tmp = format!("{path}.pending");
+    let lock = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io)?;
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(io)?;
+        let length = file.metadata().map_err(io)?.len();
+        let blocks = length / width as u64;
+        if length % width as u64 != 0
+            || commands
+                .iter()
+                .any(|&(src, dst, _)| src as u64 >= blocks || dst as u64 > blocks)
+        {
+            return Err("block outside file".into());
+        }
+        let mut block = vec![0; width];
+        for chunk in guard.chunks(width) {
+            file.read_exact(&mut block[..chunk.len()]).map_err(io)?;
+            if chunk != &block[..chunk.len()] {
+                return Err("file changed".into());
+            }
+        }
+        let mut old = vec![0; width];
+        let mut count = 0;
+        for (i, (src, dst, patches)) in commands.iter().enumerate() {
+            file.seek(SeekFrom::Start((*src * width) as u64))
+                .map_err(io)?;
+            file.read_exact(&mut block).map_err(io)?;
+            for &(pos, data) in patches {
+                block[pos..pos + data.len()].copy_from_slice(data);
+            }
+            if i + 1 == commands.len() && count > 0 {
+                file.sync_data().map_err(io)?;
+            }
+            let offset = (*dst * width) as u64;
+            if offset < length {
+                file.seek(SeekFrom::Start(offset)).map_err(io)?;
+                file.read_exact(&mut old).map_err(io)?;
+                if old == block {
+                    continue;
+                }
+            }
+            file.seek(SeekFrom::Start(offset)).map_err(io)?;
+            file.write_all(&block).map_err(io)?;
+            count += 1;
+        }
+        file.sync_all().map_err(io)?;
+        Ok(count.to_string())
+    })();
+    drop(lock);
+    let _ = fs::remove_file(tmp);
+    result
+}
+
 fn binary(word: &str, a: &[&str]) -> Reply {
     match word {
         "byte_read" => return read_bytes(a[0], a[1], a[2]),
+        "byte_batch" => return batch_bytes(a[0], a[1], a[2], a[3]),
         "byte_patch" => return patch_bytes(a[0], a[1], a[2], a[3], a[4]),
         "byte_publish" => return publish_bytes(a[0], a[1], a[2]),
         "byte_le" => {
@@ -209,6 +311,16 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 .join(" "))
         }
         "byte_len" => Ok((s.len() / 2).to_string()),
+        "byte_square" => {
+            if s.len() > BYTE_LIMIT {
+                return Err("square output too large".into());
+            }
+            let mut out = Vec::with_capacity(s.len());
+            for b in bytes(s)? {
+                out.extend_from_slice(&u16::from(b).pow(2).to_le_bytes());
+            }
+            Ok(hex(&out))
+        }
         "byte_view" => {
             let mode = size(a[1])?;
             if mode > 511 {
