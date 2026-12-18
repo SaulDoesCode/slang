@@ -1,6 +1,6 @@
 # Data words
 
-These 40 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 42 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -66,9 +66,34 @@ This prints `8500`. The second sample reuses the first sample, and the silence r
 
 The passes preserve key order within each size class. Slang searches earlier data for the complete value first, even across chunk boundaries. On a miss, values of at least 2,048 bytes can borrow several 1,024-byte blocks from earlier records. A 521-slot CRC-32 index points into previously appended data. Slang verifies the bytes before reuse, so a collision can only cost space. Adjacent ranges coalesce except at the transition from borrowed bytes to newly appended bytes. This keeps partial reuse distinguishable from older single-segment snapshots. A tag-1 record can hold up to 64 segments. [The segment example](examples/flatsdb-segments.s) rearranges three blocks and saves all 3,072 bytes of the second value.
 
- The ARENA tree maps chunk numbers to kind-5 pages with 4,080 usable bytes. The REFS tree counts how many segments touch each chunk. Commit reconstructs both trees from live records, reclaiming unreferenced ranges in the new generation. The two directory trees consume two pages, so small workloads can be cheaper in the default literal mode. Searching the accumulated arena once per value can be expensive for many unique values.
+The ARENA tree maps chunk numbers to kind-5 pages with 4,080 usable bytes. The REFS tree counts how many segments touch each chunk. Commit reconstructs both trees from live records, reclaiming unreferenced ranges in the new generation. The two directory trees consume two pages, so small workloads can be cheaper in the default literal mode. Searching the accumulated arena for each orientation can be expensive for many unique values.
 
 In the CLI interpreter, equal immutable key and value strings can also share a reference in memory. List writes use a lazy 128-slot weak cache for owned strings from 32 through 2,048 bytes, comparing the full strings on a hash hit. A collision only evicts a reuse opportunity. Key bytes remain independently searchable on disk. The on-disk sharing described above applies to values.
+
+### Transformed borrows
+
+`flatdbpacked` automatically looks for forward, reversed, inverted and reversed-inverted copies. Inversion flips all eight bits of each byte. Reversal changes byte order. The writer stores the original range and the recovered v11 orientation flags. Reads apply each transform to its own segment before concatenation. Both whole values and indexed 1,024-byte blocks can borrow this way.
+
+Start a fresh workspace with `flatdbxor` for arbitrary constant masks. This selects the experimental **FLATSDBX version 1** format. Use a separate path. Earlier Slang builds and the archived engine cannot read it. A commit never upgrades an existing v11 workspace automatically. FLATSDBX uses segment flags 08 and 09 followed by a single mask byte from 1 to 254 for forward and reversed borrows respectively. Masks 0 and 255 use the existing flags.
+
+```
+std/flatsdb.s.
+flatdbxor
+01ab2345ff01 4097 padbytes sample@
+01 {~sample~} flatputb
+02 {~sample~} 298 viewbytes flatputb
+flatdbcommit flatdbsaved >
+```
+
+Mode 298 reverses the sample and XORs every byte with 42. The second record reuses all 4,097 bytes. [The full example](examples/flatsdb-views.s) stores five transformed copies and checks a read after reload. To find a constant mask, `findxor` searches the XOR differences between consecutive bytes. A match fixes the mask from the first byte pair. The block index in this profile normalizes each block by its first byte and verifies candidates byte for byte.
+
+### Direct point reads
+
+Import [std/flatread.s](core/std/flatread.s) in the CLI. Use `{music.db} {sample} flatpeek` for UTF-8 text or `{music.db} 02 flatpeekb` for a hex key and hex result. Check `ow` and `flaterror` to distinguish a missing key from an empty value. `flatpeektxn` reports the selected transaction. `flatpeekreads` counts 4 KiB reads including metadata.
+
+Both words read committed data without changing the active workspace or its unsaved edits. They read two metadata slots, the commit list, one path through the key tree and any required overflow or arena pages. A final metadata check detects replacement of the selected generation. Each visited data page must match its CRC and its entry in the commit list. The reader caches one arena page and assembles the requested value in memory. A three-branch-level tree with 44 records took eight reads for an inline value.
+
+A damaged page on the selected path fails the lookup. Damage elsewhere can go unnoticed. Use `flatdbopen` for complete verification and recovery of an earlier generation. Point reads share the writer's page numbering constraints and do not provide a snapshot across multiple calls.
 
 ### Gematria ranges
 
@@ -104,7 +129,7 @@ For an unchanged file length, Slang compares the previous file with the on-disk 
 
  The two generations use alternating page IDs and separate kind-1 metadata slots. A kind-8 commit list records page IDs and CRCs. On open Slang reconstructs candidate pages and checks the complete image of each candidate generation byte for byte. It tries the previous generation if the latest is damaged. Check `flatdbtxn` on open if you expect a particular generation. Corruption of both generations fails without replacing the working set. File publication has the filesystem limitations described under [Byte strings](#byte-strings).
 
-Use dedicated files created by this module. The reader supports its own bounded layout of FLATSDB2 version 11. It cannot import arbitrary recovered files with other segment layouts, other tables, different page allocation or front coding. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree, arena and overflow pages combined. Packing accepts at most 4 MiB of logical pooled values and 248,880 unique arena bytes, subject to the combined page budget. Exceeding these limits leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
+Use dedicated files created by this module. The reader supports its own bounded layouts of FLATSDB2 version 11 and FLATSDBX version 1. It cannot import arbitrary recovered files with other segment layouts, other tables, different page allocation or front coding. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree, arena and overflow pages combined. Packing accepts at most 4 MiB of logical pooled values and 248,880 unique arena bytes, subject to the combined page budget. Exceeding these limits leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
 
 ## A FlatsDB leaf in Slang
 
@@ -149,6 +174,9 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | `le8`, `le16`, `le32`, `levalue` | `byte_le`, `byte_uint` | Encode an unsigned integer at a checked width, or decode one to four bytes |
 | `var14`, `unvar14` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 16,383 |
 | `var21`, `unvar21` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 2,097,151 |
+| `hex mode viewbytes` | `byte_view` | XOR with a decimal mask from 0 to 255. Add 256 to reverse the bytes too |
+| `hex reversebytes`, `hex invertbytes` | Slang | Apply modes 256 and 255 respectively |
+| `haystack needle findxor` | `byte_xfind` | First offset matching under one constant XOR mask, −1 if absent, zero for an empty needle |
 | `hex bytehist` | `byte_hist` | Space-separated decimal byte and count pairs in byte order, skipping zero counts |
 | `path expected replacement width last patchbytes` | `byte_patch` | Count changed blocks written, with zero-based block `last` written last |
 | `path offset count readbytes` | `byte_read` | Exact binary read. Zero count reads through EOF |

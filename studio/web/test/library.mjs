@@ -29,6 +29,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(packed.runText(read('examples/flatsdb-packed.s'), 2000000), 'done', file)
   assert.equal(output, '\n 1 5 8500\n 2 4 300\n 8200\n 300', file)
   output = ''
+  const views = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(views.runText(read("examples/flatsdb-views.s"), 2000000), "done", file)
+  assert.equal(output, "\n 20485\n 1 416581236", file)
+  output = ""
   const segments = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(segments.runText(read('examples/flatsdb-segments.s'), 2000000), 'done', file)
   assert.equal(output, '\n 3072\n ' + 0x59c60b6f, file)

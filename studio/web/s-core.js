@@ -62,7 +62,7 @@ function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 const CMD_WORDS = CMDS
@@ -862,6 +862,14 @@ function byteWord(c, s, path, value) {
     return Number(s).toString(16).padStart(n*2, '0').match(/../g).reverse().join('')
   }
   const a = check(s)
+  if (c === 'byte_view') {
+    const mode = count(path)
+    if (mode > 511) throw new Error('invalid byte transform')
+    const out = new Uint8Array(a.length / 2)
+    for (let i=0; i<out.length; i++)
+      out[mode < 256 ? i : out.length-1-i] = parseInt(a.slice(2*i,2*i+2),16) ^ mode
+    return Array.from(out, b => b.toString(16).padStart(2, '0')).join('')
+  }
   if (c === 'byte_hist') {
     const counts = new Uint32Array(256), pairs = []
     for (let i = 0; i < a.length; i += 2) counts[parseInt(a.slice(i, i+2), 16)]++
@@ -892,6 +900,26 @@ function byteWord(c, s, path, value) {
     return String((~crc) >>> 0)
   }
   const b = check(path)
+  if (c === 'byte_xfind') {
+    if (b.length > a.length) return '-1'
+    if (b.length <= 2) return '0'
+    const at = (s,i) => parseInt(s.slice(2*i,2*i+2),16)
+    const d = new Uint8Array(b.length/2-1), links = new Uint32Array(d.length)
+    for (let i=0; i<d.length; i++) d[i] = at(b,i)^at(b,i+1)
+    for (let i=1,j=0; i<d.length; i++) {
+      while (j && d[j] !== d[i]) j = links[j-1]
+      if (d[j] === d[i]) j++
+      links[i] = j
+    }
+    for (let i=1,j=0,prev=at(a,0); i<a.length/2; i++) {
+      const v = at(a,i), delta = prev ^ v
+      prev = v
+      while (j && d[j] !== delta) j = links[j-1]
+      if (d[j] === delta) j++
+      if (j === d.length) return String(i-j)
+    }
+    return '-1'
+  }
   if (c === 'byte_find') {
     let i = a.indexOf(b)
     while (i >= 0 && i % 2) i = a.indexOf(b, i + 1)
@@ -977,6 +1005,8 @@ const CMD = {
   'byte_crc': dataWord,
   'byte_cmp': dataWord,
   'byte_common': dataWord,
+  'byte_view': dataWord,
+  'byte_xfind': dataWord,
   'byte_find': dataWord,
   'byte_le': dataWord,
   'byte_pad': dataWord,

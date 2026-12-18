@@ -6,6 +6,10 @@
 std/core.s.
 {1 \( _bo \to_hex {~_bo~} \)} 'asbytes' ><
 {1 \( _bo \from_hex {~_bo~} \)} 'astext' ><
+{2 \( _bo \byte_view {~_bo~} \)} 'viewbytes' ><
+{2 \( _bo \byte_xfind {~_bo~} \)} 'findxor' ><
+{256 viewbytes} 'reversebytes' ><
+{255 viewbytes} 'invertbytes' ><
 {1 \( _bo \byte_hist {~_bo~} \)} 'bytehist' ><
 {1 \( _bo \byte_len {~_bo~} \)} 'bytelen' ><
 {1 \( _bo \byte_crc {~_bo~} \)} 'crc32' ><

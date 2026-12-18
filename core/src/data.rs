@@ -209,7 +209,21 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 .join(" "))
         }
         "byte_len" => Ok((s.len() / 2).to_string()),
-        "byte_find" => {
+        "byte_view" => {
+            let mode = size(a[1])?;
+            if mode > 511 {
+                return Err("invalid byte transform".into());
+            }
+            let mut buf = bytes(s)?;
+            if mode >= 256 {
+                buf.reverse();
+            }
+            for byte in &mut buf {
+                *byte ^= mode as u8;
+            }
+            Ok(hex(&buf))
+        }
+        "byte_find" | "byte_xfind" => {
             // Search decoded bytes so an odd nibble cannot match. Keep the
             // failure links proportional to the needle even on repeated data.
             let pattern = octets(a[1])?;
@@ -219,7 +233,11 @@ fn binary(word: &str, a: &[&str]) -> Reply {
             if pattern.len() > s.len() {
                 return Ok("-1".into());
             }
-            if pattern.len() == s.len() {
+            let masked = word == "byte_xfind";
+            if masked && pattern.len() == 2 {
+                return Ok("0".into());
+            }
+            if !masked && pattern.len() == s.len() {
                 return Ok(if s.eq_ignore_ascii_case(pattern) {
                     "0"
                 } else {
@@ -227,7 +245,15 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 }
                 .into());
             }
-            let needle = bytes(pattern)?;
+            // Adjacent XOR differences agree iff a single byte mask maps
+            // the entire substring. Stream the haystack through the same KMP.
+            let mut needle = bytes(pattern)?;
+            if masked {
+                for i in 1..needle.len() {
+                    needle[i - 1] ^= needle[i];
+                }
+                needle.pop();
+            }
             let mut links = vec![0u32; needle.len()];
             let mut j = 0;
             for i in 1..needle.len() {
@@ -238,14 +264,25 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 links[i] = j as u32;
             }
             j = 0;
+            let mut previous = 0;
             for (i, pos) in (0..s.len()).step_by(2).enumerate() {
                 let b = u8::from_str_radix(&s[pos..pos + 2], 16).unwrap();
+                let b = if masked {
+                    let delta = previous ^ b;
+                    previous = b;
+                    if i == 0 {
+                        continue;
+                    }
+                    delta
+                } else {
+                    b
+                };
                 while j > 0 && needle[j] != b {
                     j = links[j - 1] as usize;
                 }
                 j += usize::from(needle[j] == b);
                 if j == needle.len() {
-                    return Ok((i + 1 - j).to_string());
+                    return Ok((i + 1 - j - usize::from(masked)).to_string());
                 }
             }
             Ok("-1".into())

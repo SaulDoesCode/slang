@@ -549,3 +549,82 @@ fn gematria_matches_reference_scores_on_binary_values() {
     }
     assert_eq!(run(&src), expected);
 }
+
+#[test]
+fn transformed_borrows_roundtrip_and_match_the_archived_reader() {
+    let src = include_str!("../../examples/flatsdb-views.s");
+    assert_eq!(run(src), "\n 20485\n 1 416581236");
+    let v11 = src
+        .replace("flatdbxor", "flatdbpacked")
+        .replace("05 {~sample~} 17 viewbytes flatputb", "")
+        .replace("06 {~sample~} 298 viewbytes flatputb", "")
+        .replace(
+            "06 flatgetb crc32",
+            "01 flatgetb crc32 02 flatgetb crc32 03 flatgetb crc32 04 flatgetb crc32",
+        );
+    assert_eq!(
+        run(&v11),
+        format!(
+            "\n 12291\n 1 {} {} {} {}",
+            0x40943629, 0x1578c254, 0xe7c5582fu32, 0xb229ac52u32
+        )
+    );
+    for (mode, a, b) in [("flatdbpacked", 511, 256), ("flatdbxor", 298, 67)] {
+        assert_eq!(run(&format!("std/flatsdb.s. {mode}
+        0012abcc 1024 padbytes a@ 1375aa 1024 padbytes b@
+        01 {{~a~~b~}} flatputb
+        {{~b~}} {a} viewbytes c@ {{~a~}} {b} viewbytes d@
+        02 {{~c~~d~}} flatputb flatdbcommit flatdbsaved >
+        flatdbrollback flatdbtxn 02 flatgetb {{~c~~d~}} same {{1}} {{0}} if >
+        01 flatdelb flatdbcommit flatdbrollback flatdbsaved 02 flatgetb {{~c~~d~}} same {{1}} {{0}} if >")),
+        "\n 2048\n 1 1\n 0 1");
+    }
+}
+
+#[test]
+fn xor_search_checks_every_delta() {
+    assert_eq!(
+        run("std/bytes.s. 00000000010203 fffefdfc findxor
+        00ab12 255 viewbytes 00ab12 reversebytes aa00ab12 ff54ed findxor >
+        00 11 findxor {} 11 findxor {} {} findxor 000102 000103 findxor >
+        12 512 viewbytes ab c findxor >"),
+        "\n 3 ff54ed 12ab00 1\n 0 -1 0 -1\n invalid byte transform invalid hex"
+    );
+}
+
+#[test]
+fn point_reads_check_only_the_selected_path_and_preserve_edits() {
+    let path = std::env::temp_dir().join(format!("s3-peek-{}", std::process::id()));
+    let f = path.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatread.s. flatdbnew
+        {{n~ le8 1000 padbytes n~ le8 999 padbytes flatputb}} put$ 44 put &&&
+        {{{f}}} flatdbcreate 2b 1000 padbytes ff 999 padbytes flatputb
+        {{{f}}} 2b 1000 padbytes flatpeekb 0 1 bytepart flatpeekreads flatpeektxn >
+        2b 1000 padbytes flatgetb 0 1 bytepart >
+        {{{f}}} ff flatpeekb drop flaterror >
+        flatdbcommit flatdbtxn flatdbreused >"
+        )),
+        "\n 2b 8 1\n ff\n missing\n 2 21"
+    );
+    let mut b = std::fs::read(&path).unwrap();
+    b[2 * 4096 + 100] ^= 1;
+    std::fs::write(&path, b).unwrap();
+    assert_eq!(
+        run(&format!(
+            "std/flatread.s.
+        {{{f}}} 2b 1000 padbytes flatpeekb 0 1 bytepart >
+        {{{f}}} 00 1000 padbytes flatpeekb drop flaterror >"
+        )),
+        "\n ff\n invalid-database"
+    );
+    std::fs::remove_file(&path).unwrap();
+    for (mode, len, reads) in [("flatdbnew", 8200, 8), ("flatdbxor", 4097, 7)] {
+        assert_eq!(run(&format!("std/flatread.s. {mode}
+            01ab2345ff01 {len} padbytes a@
+            01 {{~a~}} flatputb 02 {{~a~}} 298 viewbytes flatputb
+            {{{f}}} flatdbcreate {{{f}}} 02 flatpeekb {{~a~}} 298 viewbytes same {{1}} {{0}} if flatpeekreads >")),format!("\n 1 {reads}"));
+        std::fs::remove_file(&path).unwrap();
+    }
+}
