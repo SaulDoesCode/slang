@@ -300,6 +300,16 @@ cmds! {
     "json_type" => JsonType,
     "json_keys" => JsonKeys,
     "json_set" => JsonSet,
+    "byte_len" => ByteLen,
+    "byte_uint" => ByteUint,
+    "byte_crc" => ByteCrc,
+    "byte_cmp" => ByteCmp,
+    "byte_common" => ByteCommon,
+    "byte_le" => ByteLe,
+    "byte_pad" => BytePad,
+    "byte_slice" => ByteSlice,
+    "byte_read" => ByteRead,
+    "byte_publish" => BytePublish,
     "to_hex" => ToHex,
     "from_hex" => FromHex,
     "udp_bind" => UdpBind,
@@ -327,9 +337,9 @@ impl Cmd {
     pub fn data_arity(self) -> Option<usize> {
         use Cmd::*;
         match self {
-            JsonQuote | ToHex | FromHex | UdpClose | TcpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
-            JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
-            JsonSet | UdpSend | TcpConnect | TcpAccept | TcpSend | TcpRecv | DbPut => Some(3),
+            ByteLen | ByteUint | ByteCrc | JsonQuote | ToHex | FromHex | UdpClose | TcpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
+            ByteCmp | ByteCommon | ByteLe | BytePad | JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
+            ByteSlice | ByteRead | BytePublish | JsonSet | UdpSend | TcpConnect | TcpAccept | TcpSend | TcpRecv | DbPut => Some(3),
             _ => None,
         }
     }
@@ -339,7 +349,7 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | SysUnix | SysUnixMs | SysMonoMs | SysPid | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
+            ByteRead | BytePublish | Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | SysUnix | SysUnixMs | SysMonoMs | SysPid | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
     pub fn fixed(self) -> bool {
@@ -3151,7 +3161,7 @@ impl Rt {
                     self.fail(format!(">px: {}: {}", p, e))
                 }
             }
-            JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
+            ByteLen | ByteUint | ByteCrc | ByteCmp | ByteCommon | ByteLe | BytePad | ByteSlice | ByteRead | BytePublish | JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
                 if self.data.query.is_some() && c.word().starts_with("db_") {
                     // Query programs use the original implicit transaction and stack ABI.
                     // The ordinary machine retains its explicit handles and destinations.

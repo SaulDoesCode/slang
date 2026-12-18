@@ -39,6 +39,152 @@ fn bytes(s: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
+// Byte strings cross the machine boundary as pairs of hex digits. Keep
+// file effects separate from the page format and transaction policy.
+const BYTE_LIMIT: usize = 16 << 20;
+fn size(s: &str) -> Result<usize, String> {
+    s.parse::<usize>()
+        .ok()
+        .filter(|n| *n <= BYTE_LIMIT)
+        .ok_or_else(|| "invalid byte count".into())
+}
+fn octets(s: &str) -> Result<&str, String> {
+    if s.len() > BYTE_LIMIT * 2 || s.len() % 2 != 0 || !s.bytes().all(|x| x.is_ascii_hexdigit()) {
+        return Err("invalid hex".into());
+    }
+    Ok(s)
+}
+
+fn read_bytes(path: &str, offset: &str, count: &str) -> Reply {
+    use std::io::{Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).map_err(io)?;
+    let start = offset.parse::<u64>().map_err(|_| "invalid offset")?;
+    f.seek(SeekFrom::Start(start)).map_err(io)?;
+    let n = size(count)?;
+    let mut data = Vec::new();
+    let cap = if n == 0 { BYTE_LIMIT + 1 } else { n };
+    f.take(cap as u64).read_to_end(&mut data).map_err(io)?;
+    if data.len() > BYTE_LIMIT || (n != 0 && data.len() != n) {
+        return Err("invalid read length".into());
+    }
+    Ok(hex(&data))
+}
+
+// Compare and publish under the same sibling lock. An existing lock
+// belongs to its creator, even after a crash.
+fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
+    use std::fs::{self, OpenOptions};
+    let expected = if base == "-" {
+        None
+    } else {
+        Some(bytes(octets(base)?)?)
+    };
+    let next = bytes(octets(next)?)?;
+    let tmp = format!("{path}.pending");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io)?;
+    let result = (|| {
+        match std::fs::File::open(path) {
+            Ok(f) => {
+                let old = expected.as_ref().ok_or("file exists")?;
+                let mut actual = Vec::new();
+                f.take(old.len() as u64 + 1)
+                    .read_to_end(&mut actual)
+                    .map_err(io)?;
+                if &actual != old {
+                    return Err("file changed".into());
+                }
+            }
+            Err(e) if expected.is_none() && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(e)),
+        }
+        file.write_all(&next).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        drop(file);
+        if expected.is_none() {
+            fs::hard_link(&tmp, path).map_err(io)?;
+            let _ = fs::remove_file(&tmp);
+        } else {
+            fs::rename(&tmp, path).map_err(io)?;
+        }
+        Ok(String::new())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn binary(word: &str, a: &[&str]) -> Reply {
+    match word {
+        "byte_read" => return read_bytes(a[0], a[1], a[2]),
+        "byte_publish" => return publish_bytes(a[0], a[1], a[2]),
+        "byte_le" => {
+            let v = a[0]
+                .parse::<u32>()
+                .map_err(|_| "invalid unsigned integer")?;
+            let n = size(a[1])?;
+            if !(1..=4).contains(&n) || u64::from(v) >= (1u64 << (8 * n)) {
+                return Err("integer does not fit".into());
+            }
+            return Ok(hex(&v.to_le_bytes()[..n]));
+        }
+        _ => {}
+    }
+    let s = octets(a[0])?;
+    match word {
+        "byte_len" => Ok((s.len() / 2).to_string()),
+        "byte_slice" => {
+            let first = size(a[1])? * 2;
+            let end = first + size(a[2])? * 2;
+            s.get(first..end)
+                .map(str::to_ascii_lowercase)
+                .ok_or_else(|| "slice out of bounds".into())
+        }
+        "byte_pad" => {
+            let n = size(a[1])? * 2;
+            if n < s.len() {
+                return Err("padding would truncate".into());
+            }
+            Ok(s.to_ascii_lowercase() + &"0".repeat(n - s.len()))
+        }
+        "byte_uint" => {
+            if s.is_empty() || s.len() > 8 {
+                return Err("expected one to four bytes".into());
+            }
+            let mut buf = [0; 4];
+            buf[..s.len() / 2].copy_from_slice(&bytes(s)?);
+            Ok(u32::from_le_bytes(buf).to_string())
+        }
+        "byte_crc" => {
+            let mut crc = !0u32;
+            for b in bytes(s)? {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));
+                }
+            }
+            Ok((!crc).to_string())
+        }
+        "byte_cmp" | "byte_common" => {
+            // Equal-width hex pairs sort in unsigned byte order after
+            // case folding. Avoid allocating two decoded buffers per probe.
+            let digits = |b: u8| b.to_ascii_lowercase();
+            let x = s.bytes().map(digits);
+            let y = octets(a[1])?.bytes().map(digits);
+            if word == "byte_cmp" {
+                Ok((x.cmp(y) as i8).to_string())
+            } else {
+                Ok((x.zip(y).take_while(|(a, b)| a == b).count() / 2).to_string())
+            }
+        }
+        _ => Err("unknown byte operation".into()),
+    }
+}
+
 const MAX_FRAME: usize = 1 << 20;
 
 fn timeout(ms: &str) -> Result<Duration, String> {
@@ -189,6 +335,7 @@ impl Data {
 impl Data {
     pub fn call(&mut self, word: &str, a: &[&str]) -> Reply {
         match word {
+            w if w.starts_with("byte_") => binary(w, a),
             "to_hex" => Ok(hex(a[0].as_bytes())),
             "from_hex" => String::from_utf8(bytes(a[0])?).map_err(|_| "invalid UTF-8".into()),
             "tcp_listen" | "tcp_connect" | "tcp_accept" | "tcp_send" | "tcp_recv" | "tcp_close" => {

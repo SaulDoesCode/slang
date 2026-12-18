@@ -199,6 +199,9 @@ impl Path<'_> {
                         [Item(xs), Num(n)] | [Num(n), Item(xs)],
                     ) => {
                         let mut data = xs.clone();
+                        if xs.is_float() {
+                            return reject("rounded item comparison");
+                        }
                         let bound = Rc::make_mut(&mut data).threshold(*n)?;
                         Ok(LaneTest(
                             data,
@@ -207,17 +210,8 @@ impl Path<'_> {
                         ))
                     }
                     (P::If, [LaneTest(xs, j, n), a, b]) => Series::choose(xs, j, *n, a, b),
-                    (P::Div, [Item(xs), Num(d)]) => {
-                        let mut data = xs.clone();
-                        Rc::make_mut(&mut data).divide(*d)?;
-                        Ok(Item(data))
-                    }
-                    (P::Add | P::Sub | P::Mul, [Item(xs), rhs])
-                    | (P::Add | P::Mul, [rhs, Item(xs)]) => {
-                        let mut data = xs.clone();
-                        Rc::make_mut(&mut data).scalar(*op, rhs)?;
-                        Ok(Item(data))
-                    }
+                    (P::Add | P::Sub | P::Mul | P::Div, [Item(xs), rhs])
+                    | (P::Add | P::Mul, [rhs, Item(xs)]) => Series::arithmetic(xs, *op, rhs),
                     (P::Fmt, [Num(n)]) => Ok(Text(fmt_num(*n))),
                     (P::Cat, [Text(a), Text(b)]) if a.len() + b.len() <= 4096 => {
                         Ok(Text(format!("{a}{b}")))

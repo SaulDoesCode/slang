@@ -40,4 +40,31 @@ kind <_ x <_ amount <_
 {~kind~} literal = literal.? //
 {~kind~} grid = grid.? //
 {~kind~} common = common.? //
+{Read the assembler's lane instruction pairs. A selector saves its
+ input while checking the predicate, then starts both arms at that
+ bound. Join by maximum. A failed proof stops all later instructions.} //
+{ ceiling~ factor~ - =~ result~ << -1 result#? <-? //
+  result~ factor~ + =~ result# } grow$
+{ {~arg~} argc = limit~ factor#? <-? //
+  arg~ factor# factor~ 0 << 0 factor~ - =~ factor#? // } magnitude$
+{ result~ inputs l } saveinput$
+{ inputs -1 saved [l] saved~ result# } restart$
+{ result~ arms l restart. } otherarm$
+{ arms -l $~ result~ >> $~ result#? // inputs -l // } joinarms$
+{ result~ 0 << <-? //
+  fields pos~ op [l] pos; fields pos~ arg [l] pos;
+  {begin 1 original 2 yes 3 no 4 eq 5 lt 5 gt 5 le 5 ge 5 enter 6 leave 6 mul 7 add 8 sub 8} {~op~} 0 ?) action#
+  action~ 0 == -1 result#? <-? //
+  action~ 1 == saveinput.? //
+  action~ 2 == saveinput.? source~ result#? //
+  action~ 3 == restart.? //
+  action~ 4 == otherarm.? //
+  action~ 5 == joinarms.? //
+  action~ 7 << <-? //
+  magnitude.
+  action~ 7 == multiply.? //
+  action~ 8 == grow.? // } laneop$
+{ {~x~} fields /l fields 0 source [l] fields 1 limit [l]
+  2 pos# source~ result# amount~ laneop &&& } lanebound$
+{~kind~} {lane} = lanebound.? //
 {~result~} >_

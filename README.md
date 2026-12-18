@@ -113,6 +113,8 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
 - [sys](core/std/sys.s) — unixnow unixms monoms processid sysread syswrite sysload sysstore sysappend sysmove sysexit
 - [time](core/std/time.s) — utcnow utcparts utcdate unixtime unixdate isoutc isoparse weekday yearday daystart leapyear monthdays tomillis frommillis timeok
+- [bytes](DATA.md#byte-strings) — binary slices, little-endian integers, variable-length integers, CRC-32 and conditional file writes
+- [flats](DATA.md#a-flatsdb-leaf-in-slang) — ordered text and binary keys, prefix scans, commit and rollback on one [FlatsDB leaf](examples/flats.s)
 - [money](core/std/money.s) — moneyparse moneyfmt moneyadd moneysub moneytimes moneyok
 - [curve](core/std/curve.s) — range conversion, easing, bounded motion and turns
 - [vec3](core/std/vec3.s) — v3dup v3add v3sub v3scale v3dot v3cross v3len2 v3len v3dist2 v3dist v3unit v3lerp v3project v3slide v3reflect v3closest

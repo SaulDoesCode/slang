@@ -4,6 +4,8 @@ Start with a program that the machine can run. Keep its line, names, flags, effe
 
 ## Rebuilt since the import
 
+- [Slang leaf storage](DATA.md#a-flatsdb-leaf-in-slang) writes the recovered v11 kind-10 layout. The [compatibility test](core/tests/data.rs) compares every byte against a fixture from the archived Rust store/page.rs encoder, then loads that fixture independently. The fixture covers three inline records with a shared prefix. Whole-store recovery still needs metadata, branches, overflow and commit recovery.
+
 - [Data words](DATA.md) add strict JSON and pointer operations, UDP, hex conversion and a transactional snapshot store. The original FlatsDB engine was located in a separate archive.
 - [s3 llvm](tools/llvm/README.md) lowers numeric forks from the shared typed residue. Three s programs resolve blocks, select numeric instructions and write LLVM IR. The Rust host links the compiled loops. [Repeated map measurements](#repeated-maps-and-block-traversal) cover ownership and worker scheduling.
 - The corpus now has 28 output fixtures, of which 26 run on the page machine. The counts below describe the original import.

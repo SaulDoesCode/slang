@@ -32,6 +32,8 @@ pub static LIB: &[(&str, &str)] = &[
     ("std/money.s", include_str!("../std/money.s")),
     ("std/sh.s", include_str!("../std/sh.s")),
     ("std/sys.s", include_str!("../std/sys.s")),
+    ("std/bytes.s", include_str!("../std/bytes.s")),
+    ("std/flats.s", include_str!("../std/flats.s")),
     ("std/time.s", include_str!("../std/time.s")),
     ("std/math.s", include_str!("../std/math.s")),
     ("std/vec.s", include_str!("../std/vec.s")),

@@ -139,3 +139,82 @@ fn low_latency_tcp_preserves_peer_and_error_scripts() {
     "#;
     assert_eq!(run(src), "\n peer present\n ping\n pong\n closed listener");
 }
+
+#[test]
+fn byte_words_and_canonical_record_lengths() {
+    assert_eq!(
+        run("std/bytes.s. {123456789} asbytes crc32 > 65535 le16 65536 le16 > 128 var14 16383 var14 > ff7f unvar14 8000 unvar14 80 unvar14 ffff unvar14 >"),
+        "\n 3421780262\n ffff integer does not fit\n 8001 ff7f\n 16383 varint-error varint-error varint-error"
+    );
+}
+
+#[test]
+fn slang_leaf_matches_recovered_v11_encoder() {
+    // Recovered store/page.rs LEAF2 with three inline entries, including
+    // CRC, shared prefix, directory, value tags and all trailing zeroes.
+    let page = format!("{:0<8192}", "55fb09e90a000000000000000000000003030061622f0c0014001b0001610a66697273740162086e657874017a086c617374");
+    assert_eq!(
+        run(
+            "std/flats.s. {ab/z} last flatput {ab/a} first flatput {ab/b} next flatput flatpage >_"
+        ),
+        page
+    );
+    assert_eq!(
+        run(&format!(
+            "std/flats.s. {{{page}}} flatload {{ab/}} flatkeys > {{ab/b}} flatget >"
+        )),
+        "\n ab/a ab/b ab/z\n next"
+    );
+    let damaged = format!("00{}", &page[2..]);
+    assert_eq!(run(&format!("std/flats.s. x kept flatput {{{damaged}}} flatload flaterror > ff flatload flaterror > x flatget >")), "\n bad-crc\n invalid-leaf\n kept");
+    // Reseal malformed first slot so the decoder must validate the directory.
+    let payload = format!("{}0d{}", &page[8..44], &page[46..]);
+    assert_eq!(
+        run(&format!(
+            "std/flats.s. {{{payload}}} crc32 le32 c@ {{~c~{payload}}} flatload flaterror >"
+        )),
+        "\n invalid-leaf"
+    );
+}
+
+#[test]
+fn slang_leaf_binary_keys_and_rollback() {
+    assert_eq!(
+        run(include_str!("../../examples/flats.s")),
+        "\n loot/coin loot/ring\n gold\n 3\n bell tower"
+    );
+    assert_eq!(run("std/flats.s. FF 00ff flatputb 0001 {} flatputb flatcommit ff flatdelb flatrollback {} flatkeysb > ff flatgetb > {} flatkeys flaterror > 0001 flatgetb {present} {absent} if > aa flatgetb {present} {absent} if >"),
+        "\n 0001 ff\n 00ff\n invalid-utf8\n  present\n  absent");
+    assert_eq!(run("std/flats.s. a b flatput flatcommit {} 1000 padbytes val@ {n~ le8 {~val~} flatputb} put$ 5 put &&& flatcommit flaterror flatcount > flatrollback flatcount >"), "\n page-full 6\n 1");
+}
+
+#[test]
+fn slang_leaf_disk_commit_rejects_lost_updates() {
+    let dir = std::env::temp_dir().join(format!("s3-leaf-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("test.leaf");
+    let file = path.display();
+    let result = run(&format!("std/flats.s. k old flatput {{{file}}} flatcreate {{{file}}} flatcreate flaterror > k new flatput flatcommit flatnew {{{file}}} flatopen k flatget > flatpage prev@ {{{file}}} {{~prev~}} deadbeef publishbytes drop k local flatput flatcommit flaterror > k flatget > flatrollback k flatget >"));
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    assert_eq!(result, "\n file exists\n new\n file changed\n local\n new");
+    assert_eq!(bytes, [0xde, 0xad, 0xbe, 0xef]);
+}
+
+#[test]
+fn byte_ranges_and_publication_lock() {
+    let path = std::env::temp_dir().join(format!("s3-binary-{}", std::process::id()));
+    let file = path.display();
+    let lock = format!("{file}.pending");
+    std::fs::write(&path, [0, 0xfe, 0xff]).unwrap();
+    std::fs::write(&lock, b"other writer").unwrap();
+    let result = run(&format!("std/bytes.s. {{{file}}} 1 2 readbytes > {{{file}}} 1 3 readbytes > {{{file}}} 00feff 42 publishbytes drop {{changed}} {{busy}} if > AABB aAb0 commonbytes FF ff byteorder >"));
+    let bytes = std::fs::read(&path).unwrap();
+    let pending = std::fs::read(&lock).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&lock).unwrap();
+    assert_eq!(result, "\n feff\n invalid read length\n busy\n 1 0");
+    assert_eq!(bytes, [0, 0xfe, 0xff]);
+    assert_eq!(pending, b"other writer");
+}

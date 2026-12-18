@@ -106,7 +106,13 @@
   {4b6304a7} work@ 4 width# } literals$
 {r9 accumulates the fold. On the first min/max iteration select the
  item unconditionally. Later iterations use a signed comparison.} //
-{ {4531c9} seed@
+{Rounded maps keep the ordered accumulator in xmm2. fpmath writes
+ xmm0 and xmm1 only. Move the final bits through the usual fold registers.} //
+{ fpmath. {~work~~fpcode~} work@
+  {660f57d2} seed@ {f20f58d0} combine@ {66480f7ed0} finishfold@
+  {~mode~} fproduct = {ba01000000f20f2ad2} seed@? {f20f59d0} combine@? // } fpinit$
+{ {4531c9} seed@ {4c89c8} finishfold@
+  {fsum 1 fproduct 1} {~mode~} 0 ?) 1 == fpinit.? //
   {~mode~} sum = {4901c1} combine@? //
   {~mode~} product = {41b901000000} seed@? {4c0fafc8} combine@? //
   {~mode~} min = {4d85e44c0f44c84939c14c0f4fc8} combine@? //
@@ -115,7 +121,7 @@
   {~body~} chars #s chars~ 2 / =~ 4 + =~ span#
   span~ value# le. {~hex~} skip@
   4294967296 span~ - =~ value# le.
-  {~seed~4d85ed0f84~skip~~body~~hex~4c89c8} kernel@ } foldloop$
+  {~seed~4d85ed0f84~skip~~body~~hex~~finishfold~} kernel@ } foldloop$
 {Recover slope and intercept from the checked lane. Use endpoints if a
  coefficient is dynamic or exceeds a signed dword. Stop before the next
  operation once a coefficient escapes the exact range.} //
@@ -232,7 +238,9 @@
 { fields pos~ mathop [l] pos; fpload.
   {add 58 sub 5c mul 59 div 5e} {~mathop~} bad ?) opcode@
   {~fpcode~f20f~opcode~c1} fpcode@ } fpstep$
+{ {66480f6ec0} fpcode@ fields pos~ fpcount [l] pos; } fpbits$
 { {f2480f2ac0} fpcode@ fields pos~ fpcount [l] pos;
+  {~fpcount~} bits = fpbits.? //
   fpcount~ fpstep &&& } fpmath$
 {Ordered comparisons. Reverse the operands for gt and ge so NaN
  always takes the false arm. Test only the low scalar mask bit.} //

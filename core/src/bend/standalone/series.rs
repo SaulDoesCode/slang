@@ -45,6 +45,8 @@ pub(super) struct Series {
     // Ordered SSE2 suffix on a reduction. The exact numerator is still
     // available for later branches and uses of the original reduction.
     floating: Vec<(&'static str, u64)>,
+    // Scale and ordered operations applied before each reduction step.
+    lane_fp: Option<(u32, Vec<(&'static str, u64)>)>,
 }
 
 pub(super) fn integer(x: f64) -> R<i32> {
@@ -94,6 +96,7 @@ impl Series {
             fold: None,
             divisor: None,
             floating: Vec::new(),
+            lane_fp: None,
         }
     }
 
@@ -107,6 +110,9 @@ impl Series {
         let (Value::Item(yes), Value::Item(no)) = (a, b) else {
             return reject("lane alternatives must transform the item");
         };
+        if yes.is_float() || no.is_float() || test.is_float() {
+            return reject("floating choice arms need a scalar reduction first");
+        }
         // Each decision consumes the previous decision's numerator. Keep
         // their shared prefix once, never enumerate the Cartesian product.
         // A repeated selector instead specializes the previous two arms.
@@ -215,7 +221,9 @@ impl Series {
         let Source::Values(xs) = &mut self.source else {
             return reject("append to generated range");
         };
-        if !self.choices.is_empty()
+        if !self.floating.is_empty()
+            || self.lane_fp.is_some()
+            || !self.choices.is_empty()
             || self.divisor.is_some()
             || !self.ops.is_empty()
             || xs.len() >= 4096
@@ -283,21 +291,23 @@ impl Series {
     // Recompute the bound after coalescing adjacent arithmetic.
     // A per-item selection only contributes the larger of its two arms.
     fn lane_bound(&self, input: u64, argc: u64) -> Option<u64> {
-        let mut bound = input;
-        for c in &self.choices {
-            bound = c
-                .yes
-                .lane_bound(bound, argc)?
-                .max(c.no.lane_bound(bound, argc)?);
+        let (steps, code) = self.lane_code(false);
+        if steps == 0 {
+            return Some(input);
         }
-        for (kind, arg) in &self.ops {
-            let k = arg.map_or(argc, |x| x.unsigned_abs() as u64);
-            bound = prove(if *kind == P::Mul { "mul" } else { "add" }, bound, k)?;
-        }
-        Some(bound)
+        proof_input("lane", format!("{input} {argc}{code}"), steps as u64)
     }
 
     fn reduce(&mut self, op: Fold) -> R<()> {
+        if !self.floating.is_empty() {
+            if !matches!(op, Fold::Sum | Fold::Product) {
+                return reject("rounded maps require sum or product");
+            }
+            self.lane_fp = Some((self.scale(), std::mem::take(&mut self.floating)));
+            self.divisor = None;
+            self.fold = Some(op);
+            return Ok(());
+        }
         let argc = argc_limit()?;
         let (len, input) = match &self.source {
             Source::Indices(n) => {
@@ -398,7 +408,20 @@ impl Series {
                 Source::Indices(_) => i as f64,
                 Source::Values(xs) => xs[i] as f64,
             };
-            let x = self.numerator(x, x)?;
+            let mut x = self.numerator(x, x)?;
+            if let Some((scale, ops)) = &self.lane_fp {
+                x /= *scale as f64;
+                for &(kind, bits) in ops {
+                    let y = f64::from_bits(bits);
+                    x = match kind {
+                        "add" => x + y,
+                        "sub" => x - y,
+                        "mul" => x * y,
+                        "div" => x / y,
+                        _ => return None,
+                    };
+                }
+            }
             acc = match op {
                 Fold::Sum => acc + x,
                 Fold::Product => acc * x,
@@ -489,12 +512,17 @@ impl Series {
     }
 
     pub(super) fn is_float(&self) -> bool {
-        !self.floating.is_empty()
+        self.lane_fp.is_some() || !self.floating.is_empty()
     }
 
     // Keep exact integer arithmetic checked. Only a fractional coefficient
     // or non-dyadic divisor starts a rounded suffix.
     pub(super) fn arithmetic(xs: &Rc<Self>, op: P, rhs: &Value) -> R<Value> {
+        let wrap = if xs.fold.is_some() {
+            Value::Reduced
+        } else {
+            Value::Item
+        };
         let mut result = xs.clone();
         let data = Rc::make_mut(&mut result);
         if !xs.is_float() {
@@ -503,7 +531,7 @@ impl Series {
                 _ => data.scalar(op, rhs),
             };
             match checked {
-                Ok(()) => return Ok(Value::Reduced(result)),
+                Ok(()) => return Ok(wrap(result)),
                 Err(e) => {
                     let Value::Num(n) = rhs else { return Err(e) };
                     if op != P::Div && n.fract() == 0.0 {
@@ -529,15 +557,19 @@ impl Series {
         };
         data.steps += 1;
         data.floating.push((kind, n.to_bits()));
-        Ok(Value::Reduced(result))
+        Ok(wrap(result))
     }
 
     fn fp_ops(&self) -> String {
-        let mut text = (self.floating.len() + usize::from(self.divisor.is_some())).to_string();
-        if let Some(d) = self.divisor {
+        let prefix = if self.lane_fp.is_some() { "bits " } else { "" };
+        format!("{prefix}{}", Self::encode_fp(self.scale(), &self.floating))
+    }
+    fn encode_fp(d: u32, ops: &[(&str, u64)]) -> String {
+        let mut text = (ops.len() + usize::from(d != 1)).to_string();
+        if d != 1 {
             write!(text, " div {:016x}", (d as f64).to_bits().swap_bytes()).unwrap();
         }
-        for &(op, bits) in &self.floating {
+        for &(op, bits) in ops {
             write!(text, " {op} {:016x}", bits.swap_bytes()).unwrap();
         }
         text
@@ -568,6 +600,9 @@ impl Series {
 
     pub(super) fn printable(&self) -> R<()> {
         if self.is_float() {
+            if self.fold.is_none() {
+                return reject("rounded lists must be reduced before printing");
+            }
             return Ok(());
         }
         // n / 2^k = n*5^k / 10^k. Below 2^53 scaled units, half an
@@ -589,6 +624,7 @@ impl Series {
         // value until a new fold is evaluated. argc guards touch neither.
         let same = |s: &&Series| {
             self.fold.is_some()
+                && self.lane_fp == s.lane_fp
                 && self.fold == s.fold
                 && self.source == s.source
                 && self.choices == s.choices
@@ -673,11 +709,18 @@ impl Series {
             Some(Fold::Min) => "min",
             Some(Fold::Max) => "max",
         };
+        let (mode, suffix) = match &self.lane_fp {
+            Some((d, ops)) => (
+                if mode == "sum" { "fsum" } else { "fproduct" },
+                format!(" {}", Self::encode_fp(*d, ops)),
+            ),
+            None => (mode, String::new()),
+        };
         if self.choices.is_empty() {
-            return format!("{len} {data} {count} {mode}{body}");
+            return format!("{len} {data} {count} {mode}{body}{suffix}");
         }
         let (total, code) = self.lane_code(false);
-        format!("{len} {data} pick {mode} {total}{code}")
+        format!("{len} {data} pick {mode} {total}{code}{suffix}")
     }
 
     fn lane_code(&self, nested: bool) -> (usize, String) {
@@ -780,7 +823,8 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
     let Source::Values(prefix) = &initial.source else {
         return None;
     };
-    if initial.divisor.is_some()
+    if initial.is_float()
+        || initial.divisor.is_some()
         || !initial.choices.is_empty()
         || !initial.ops.is_empty()
         || !prefix.iter().enumerate().all(|(j, &v)| j as i32 == v)
@@ -822,6 +866,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
                 fold: None,
                 divisor: None,
                 floating: Vec::new(),
+                lane_fp: None,
             }))),
             Ex::Var(v) if v != i => Some(actual[param(v)?].clone()),
             _ => None,
@@ -929,6 +974,24 @@ mod tests {
         ] {
             assert!(Series::grid(x, 1).is_err());
         }
+    }
+
+    #[test]
+    fn slang_checks_nested_lane_instructions() {
+        let lane = |code: &str| {
+            proof_input(
+                "lane",
+                format!("3 8 {code}"),
+                (code.split_whitespace().count() / 2) as u64,
+            )
+        };
+        assert_eq!(lane("add -2 mul argc sub 5"), Some(45));
+        assert_eq!(lane("begin 0 mul 3 yes 0 mul 4 no 0 enter 0 original 0 yes 0 add 2 no 0 mul 5 eq 0 leave 0 ge 3 add 2"), Some(17));
+        assert_eq!(
+            lane("begin 0 yes 0 mul 2147483647 mul 2147483647 no 0 mul 0 lt 1"),
+            None
+        );
+        assert_eq!(lane("bogus 0"), None);
     }
 
     #[test]

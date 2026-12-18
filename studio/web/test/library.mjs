@@ -8,7 +8,7 @@ const read = name => readFileSync(new URL('../../../' + name, import.meta.url), 
 assert.deepEqual(LIB, modules, 'Run node studio/web/build.mjs after editing core/std')
 for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.min.js']) {
   const window = {}
-  runInNewContext(read(file), { window, Date: { now: () => 1234567890123 }, performance: { now: () => 45.9 }, document: { readyState: 'loading', addEventListener() {} } })
+  runInNewContext(read(file), { window, TextEncoder, TextDecoder, Date: { now: () => 1234567890123 }, performance: { now: () => 45.9 }, document: { readyState: 'loading', addEventListener() {} } })
   const { Rt, LIB } = window.S
   assert.deepEqual({ ...LIB }, modules, file)
   let output = ''
@@ -16,6 +16,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   rt.setArgv(['a', 'b', 'c', 'd'])
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
+  output = ''
+  const flat = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(flat.runText(read('examples/flats.s'), 1000000), 'done', file)
+  assert.equal(output, '\n loot/coin loot/ring\n gold\n 3\n bell tower', file)
   output = ''
   const money = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(money.runText(read('core/tests/cases/std_money.s'), 1000000), 'done', file)

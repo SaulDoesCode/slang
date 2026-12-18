@@ -1,8 +1,54 @@
 # Data words
 
-These 27 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON and UTF-8 conversion. The Bend target does not implement these commands.
+These 37 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
+
+## A FlatsDB leaf in Slang
+
+Run `s3 run examples/flats.s` for a reversible edit. To persist the current contents on a filesystem that supports hard links, start with a fresh path.
+
+```s
+std/flats.s.
+{loot/coin} {gold} flatput
+{loot/ring} {silver} flatput
+{loot.leaf} flatcreate
+{{loot/coin} {spent} flatput flatcommit} when
+{flaterror >} unless
+```
+
+A later process can read the committed data with `std/flats.s. {loot.leaf} flatopen {{loot/} flatkeys >} when`. Test `ow` immediately after each operation you depend on. `flaterror` returns the last diagnostic.
+
+| Slang line | Effect |
+|---|---|
+| `flatnew`, `flatcount` | Reset to an empty detached workspace, or return its entry count |
+| `key value flatput`, `key flatdel` | Insert or replace, or remove an existing entry |
+| `key flatget` | Return the value. A missing key returns empty text with `ow` clear. A stored empty value sets `ow` |
+| `prefix flatkeys` | Return matching keys in unsigned byte order. Use `{}` for all keys |
+| `flatpage`, `hex flatload` | Export a sealed page or validate and load a detached checkpoint |
+| `path flatcreate`, `path flatopen` | Exclusively create a file from the working page or load an existing page and attach to it |
+| `flatcommit`, `flatrollback` | Checkpoint current changes or restore the previous checkpoint. Attached commits compare the file against the last checkpoint |
+
+Use `flatputb`, `flatgetb`, `flatdelb` and `flatkeysb` with hex byte strings for arbitrary keys and values. Text reads reject invalid UTF-8. Each machine has one active workspace. A successful open, load or reset replaces it. A failed load leaves it intact. A failed commit keeps the working edits available for correction or rollback.
+
+[flats.s](core/std/flats.s) implements the ordered index, lower-bound search, record encoding, validation and transaction state. The disk file holds **one 4,096-byte FLATSDB2 v11 kind-10 leaf**. It contains a CRC-32, a shared prefix of up to 255 bytes, little-endian slot offsets and inline records. Keys and values each have a 1,000-byte limit. The total must fit when sealed. Use a dedicated leaf file. Whole database files, branch pages, overflow values and the separate JSON snapshot format are unsupported. The browser supports detached pages. Use the CLI for disk operations. Strict native compilation of this module remains open.
+
+## Byte strings
+
+Import `std/bytes.s.` independently for binary formats and file services. Offsets and sizes count bytes. The underlying commands take a final destination. The library words return the result on the line.
+
+| Word | Underlying command | Result |
+|---|---|---|
+| `asbytes`, `astext` | `to_hex`, `from_hex` | Convert between UTF-8 text and hex |
+| `bytelen`, `crc32` | `byte_len`, `byte_crc` | Byte count or IEEE CRC-32 |
+| `hex offset count bytepart`, `hex size padbytes` | `byte_slice`, `byte_pad` | Exact slice or right zero padding |
+| `a b byteorder`, `a b commonbytes` | `byte_cmp`, `byte_common` | −1, 0 or 1, or shared prefix length |
+| `le8`, `le16`, `le32`, `levalue` | `byte_le`, `byte_uint` | Encode an unsigned integer at a checked width, or decode one to four bytes |
+| `var14`, `unvar14` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 16,383 |
+| `path offset count readbytes` | `byte_read` | Exact binary read. Zero count reads through EOF |
+| `path expected replacement publishbytes` | `byte_publish` | Write if the current contents match. Use `{-}` for exclusive creation |
+
+Binary reads and publication accept at most 16 MiB per buffer. Cooperating writers use the same path and reserve its `.pending` sibling exclusively. The host syncs the new file before linking or replacing it. A crash can leave the sibling behind. Inspect it and verify there are no active writers before removing it. This protocol does not sync the parent directory, preserve file metadata, guard against external writes or provide database crash recovery.
 
 ## JSON
 

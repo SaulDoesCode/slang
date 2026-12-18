@@ -60,7 +60,7 @@ export function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 export const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 export const CMD_WORDS = CMDS
@@ -992,7 +992,54 @@ function jsonRead(s) {
   return value
 }
 
+function byteWord(c, s, path, value) {
+  const check = hex => {
+    if (hex.length > 33554432 || hex.length % 2 || /[^0-9a-f]/i.test(hex)) throw new Error('invalid hex')
+    return hex.toLowerCase()
+  }
+  const count = n => {
+    if (!/^\+?[0-9]+$/.test(n) || Number(n) > 16777216) throw new Error('invalid byte count')
+    return Number(n)
+  }
+  if (c === 'byte_le') {
+    if (!/^\+?[0-9]+$/.test(s) || Number(s) > 4294967295) throw new Error('invalid unsigned integer')
+    const n = count(path)
+    if (n < 1 || n > 4 || Number(s) >= 256 ** n) throw new Error('integer does not fit')
+    return Number(s).toString(16).padStart(n*2, '0').match(/../g).reverse().join('')
+  }
+  const a = check(s)
+  if (c === 'byte_len') return String(a.length / 2)
+  if (c === 'byte_uint') {
+    if (!a || a.length > 8) throw new Error('expected one to four bytes')
+    return String(parseInt(a.match(/../g).reverse().join(''), 16))
+  }
+  if (c === 'byte_slice') {
+    const first = count(path)*2, end = first + count(value)*2
+    if (end > a.length) throw new Error('slice out of bounds')
+    return a.slice(first, end)
+  }
+  if (c === 'byte_pad') {
+    const n = count(path)*2
+    if (n < a.length) throw new Error('padding would truncate')
+    return a.padEnd(n, '0')
+  }
+  if (c === 'byte_crc') {
+    let crc = -1
+    for (let i=0; i<a.length; i+=2) {
+      crc ^= parseInt(a.slice(i,i+2),16)
+      for (let bit=0; bit<8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0)
+    }
+    return String((~crc) >>> 0)
+  }
+  const b = check(path)
+  if (c === 'byte_cmp') return String(a === b ? 0 : a < b ? -1 : 1)
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return String(Math.floor(i/2))
+}
+
 function jsonWord(c, s, path, value) {
+  if (c.startsWith('byte_')) return byteWord(c,s,path,value)
   if (c === 'to_hex') return Array.from(new TextEncoder().encode(s), b => b.toString(16).padStart(2, '0')).join('')
   if (c === 'from_hex') {
     if (s.length % 2 || /[^0-9a-f]/i.test(s)) throw new Error('invalid hex')
@@ -1035,7 +1082,7 @@ function jsonWord(c, s, path, value) {
 }
 
 function dataWord(c) {
-  const n = c === 'json_set' ? 3 : ['json_quote', 'to_hex', 'from_hex'].includes(c) ? 1 : 2
+  const n = ['json_set', 'byte_slice'].includes(c) ? 3 : ['json_quote', 'to_hex', 'from_hex', 'byte_crc', 'byte_len', 'byte_uint'].includes(c) ? 1 : 2
   this.need(n + 1, c)
   if (this.args.length !== n + 1) this.fail(c + ': expected ' + (n + 1) + ' args')
   const k = this.argSym(n)
@@ -1059,6 +1106,16 @@ const CMD = {
   'json_type': dataWord,
   'json_keys': dataWord,
   'json_set': dataWord,
+  'byte_len': dataWord,
+  'byte_uint': dataWord,
+  'byte_crc': dataWord,
+  'byte_cmp': dataWord,
+  'byte_common': dataWord,
+  'byte_le': dataWord,
+  'byte_pad': dataWord,
+  'byte_slice': dataWord,
+  'byte_read': noStore,
+  'byte_publish': noStore,
   'to_hex': dataWord,
   'from_hex': dataWord,
   'tcp_listen': noThreads,

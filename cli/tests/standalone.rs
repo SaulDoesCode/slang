@@ -387,6 +387,10 @@ fn standalone_matches_the_machine() {
         stream_counts,
     );
     compare(include_str!("../../examples/standalone-real.s"), counts);
+    let ordered = include_str!("../../examples/standalone-ordered.s");
+    compare(ordered, &[0, 1, 2, 5, 17, 129, 513]);
+    compare(&ordered.replace("lsum", "lproduct"), &[0, 1, 2, 3, 6, 17, 129]);
+    compare(&ordered.replace("argc~ fill", "513 fill"), &[0]);
     compare(&dyadic.replace("0.25 +", "0.1 +"), counts);
     compare(&dyadic.replace("0.5 *", "65536 /"), counts);
     compare(&fraction.replace("8 /", "65536 /"), counts);
@@ -411,6 +415,8 @@ fn standalone_matches_the_machine() {
     }
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        ordered.replace("lsum", "lmin"),
+        ordered.replace("lsum", "lmax"),
         lanes.replace("4 /", "3 /"),
         lanes.replace("4 /", "-0.1 /"),
         selector.replace("{*}", "{^}"),
