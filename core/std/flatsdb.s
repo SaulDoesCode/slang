@@ -114,11 +114,18 @@ std/flats.s.
 {1 _dbbranch# 0 _dbbase# _dbleaves~ _dbwidth#
  {_dbsep} _dbkeylist@ {_dbkids} _dbvallist@
  {_dbwidth~ 1 gt} {_dblevel} while} '_dbparents' ><
+{During v3 verification keep the stored cuts. Resizing one leaf
+ need not move keys from its neighbor. Every page is still re-encoded.} //
+{_fgood {_shcuts n~ _shend \[l] _shend~ _dbend#
+ _dbend~ _dbfirst~ le {_dbtotal~ 0 gt {_dbbad} when} when
+ _fgood {_dbleaf} when} when} _shleafin$
 {{_fnewk} _dbkeylist@ {_dbvals} _dbvallist@
  0 _dbbranch# 0 _dbfirst# 0 _dbend# 3 _dbused# 0 _dbleaves#
  0 _findex# _dbends \l- _dbsep \l- _dbkids \l- _dbvals \l-
- _dbtotal~ _dbencodeone \&&& _fgood {_dbtotal~ _dbfitone \&&&} when
- _fgood {_dbleaf} when
+ _dbtotal~ _dbencodeone \&&&
+ _shactive~ 1 eq {_shloading~ 1 eq} when
+ {_shcuts _shnleaf \#l _shnleaf~ 0 eq {_dbbad} when _shnleaf~ _shleafin \&&&}
+ {_fgood {_dbtotal~ _dbfitone \&&&} when _fgood {_dbleaf} when} if
  _fgood {_dbleaves~ 1 gt {_dbparents} when} when} '_dbtree' ><
 
 {_dbends n~ _dbboundary \[l] _dbboundary~ _dbend# _dbleaf} _dbsameleaf$
@@ -435,14 +442,14 @@ std/flats.s.
  _fcheck _fgood {_dbtotal~ _fnum~ add 4095 gt {_dbbad} when} when
  _fgood {_dbtotal~ 0 gt {_fnewk _dbtotal~ _dbg \[l]
  {~_dbprev~} {~_dbg~} byteorder -1 ne {_dbbad} when} when
- _dbtotal~ _fnum~ add _dbtotal#} when} '_dbleafin' ><
+ _dbtotal~ _fnum~ add _dbtotal# _shactive~ 1 eq {_dbtotal~ _shcuts \l} when} when} '_dbleafin' ><
 {_fgood {n~ _arskip~ add 2 mul 2 add _dbslot~ add _dbdataread _fraw@
  {~_fraw~} 4 1 bytepart 0a same {_dbleafin} when} when} _dbextract$
 {_fgood {_dbout n~ _dbtest \[l]
  _shactive~ 1 eq {n~ _dbcount~ eq} when
  {{~_shlist~}} {n~ 2 mul 2 add _dbslot~ add _dbdataread} if
  {~_dbtest~} differ {_dbbad} when} when} _dbverify$
-{_fnewk \l- _fnewv \l- 0 _dbtotal# 1 _freading#
+{_shcuts \l- _fnewk \l- _fnewv \l- 0 _dbtotal# 1 _freading#
  _arload _fgood {_dbspan~ _arskip~ sub _dbextract \&&&} when 0 _freading#
  _fgood {_dbbuild} when
  _fgood {{~_dbmeta~} {~_dbm~} differ {_dbbad} when} when

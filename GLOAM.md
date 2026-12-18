@@ -143,6 +143,32 @@ For the default room, the measured subset drops from 4,328 vertices (155,808 byt
 3. Add a backend selector and portable diagnostics for adapter, frame times, resolution and input state. Test WebGPU, WebGL2 and CPU at 720p on older integrated graphics. Compare median and slowest-percentile frame times on a physical GPU. Verify offline startup, audio, save migration through JSON export/import, editor round trips and cursor release on exit.
 4. Keep game logic and asset generation portable in Slang. Replace the launcher incrementally as standalone Slang gains windowing, input, audio and GPU bindings. Require matching replay traces before switching the default desktop backend.
 
+## Planned interaction, inventory and native saves
+
+These features are design targets. The current browser build still uses browser storage and JSON import/export.
+
+### Hold and drag a door
+
+Aim at the handle or leaf within reach and hold Interact. Capture the contact point in door-local coordinates. While held, route relative mouse motion to the hinge and keep the camera steady. Project the motion onto the contact point’s screen-space tangent, updating the projection as the door swings. Pull toward the player or push away from either side. Limit leverage near the hinge. Release to resume looking without a camera jump. Let the player ease a door open by a crack, hold it there to peek or shove it open quickly.
+
+- Sweep the leaf against the frame, player, guards and movable props. Clamp the angle at contact and stop pulling when reach or sight is lost. Cancel grip on pause, capture loss or editor entry.
+- Use angular speed and impacts to drive creaks, latch sounds and guard hearing. Let the opening affect lines of sight, transmitted light and acoustic occlusion. A locked door can rattle without opening.
+- Expose hinge side, allowed arc, latch, lock, damping and starting angle in the 3D editor. Keep tap-to-toggle and keyboard controls as alternatives. Test approach from both sides, obstructed swings, quiet peeking and a save halfway through a swing.
+
+### Pack equipment into a grid
+
+Use a spatial inventory inspired by the original Deus Ex. Each item instance occupies a rectangle of cells. A 1 × 1 key can fit beside a 2 × 3 lantern where a 1 × 4 tool cannot. Give the pack a configurable width and height. Show the proposed footprint during drag, mark blocked cells and permit rotation only for items that support it. Offer keyboard placement and a deterministic first-fit option.
+
+Define footprints, stack limits and equip slots in the editor. Track equipped items by instance ID so equipping never duplicates an item or frees its occupied cells. Reject overlaps and out-of-bounds placements. A failed pickup leaves the object in the room. Save position, orientation, quantity, durability and equipped references together. Test a fragmented pack, a full pack and dropping then recovering a unique object.
+
+### One FlatsDB format for editor and game
+
+Use Slang for a versioned storage module shared by the desktop game and the 3D editor. Give levels, revisions, objects and items stable IDs. Use separate key prefixes for level definitions, assets, editor drafts and play slots. Split large assets into bounded chunks. Keep a manifest of chunk lengths and checksums. Measure capacity against FlatsDB's current page limits before committing to a room size.
+
+1. Save a draft and its edited geometry, materials, doors, item templates and spawn points in one transaction. Publishing creates an immutable level revision. A playtest starts from the draft in a disposable slot and cannot overwrite the author's room.
+2. Pin each play slot to a published revision. Commit player pose, door angles and velocities, guards, object changes, inventory layout and equipment together. Clear transient mouse grips on load. Validate references and occupied cells before installing the restored state.
+3. Preserve revisions and asset chunks referenced by saves or rollback generations. Migrate old schemas into a fresh checkpoint. Keep JSON for interchange. Test editor save → restart → publish → play → save → restart → resume, then repeat after a level edit, an interrupted write and an incompatible schema.
+
 ## Next builds
 
 1. Add editable stair modules. Extend upper-floor navigation to guards through multiple stair connections and support resizing the archive boundary.

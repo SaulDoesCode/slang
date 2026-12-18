@@ -816,3 +816,68 @@ fn shared_point_edits_keep_pooled_key_routes() {
     );
     std::fs::remove_file(p).unwrap();
 }
+
+#[test]
+fn word_cubes_keep_all_carries_and_word_boundaries() {
+    assert_eq!(
+        run(include_str!("../../examples/word-cubes.s")),
+        "\n 000000010000000000080000\n ffffff020000fdffff\n ffffffff02000000fdffffff"
+    );
+    assert_eq!(
+        run("std/integers.s. ff 2 cubewords 11 0 cubewords xx cubeint {} cubeint >"),
+        "\n integer-width-error integer-width-error integer-width-error integer-width-error"
+    );
+    assert_eq!(
+        run(&format!("std/integers.s. {} cubeint >", "ff".repeat(64))),
+        format!(
+            "\n {}02{}fd{}",
+            "ff".repeat(64),
+            "00".repeat(63),
+            "ff".repeat(63)
+        )
+    );
+}
+
+#[test]
+fn shared_resize_keeps_a_non_greedy_leaf_boundary() {
+    let p = std::env::temp_dir().join(format!("s3-resize-{}", std::process::id()));
+    let f = p.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatwrite.s. flatdbshared
+        {{n~ le8 n~ le8 950 padbytes flatputb}} fill$ 40 fill &&&
+        {{{f}}} flatdbcreate flatdbnew draft unsaved flatput
+        {{{f}}} 0A 01 1 flatupdateb flatpoketxn flatpokewritten flatpokeshared flatpeekreads >
+        draft flatget > {{{f}}} flatdbopen flatdbtxn 0a flatgetb >
+        {{{f}}} 0a 01 130 padbytes 2 flatupdateb flatpoketxn flatpokeshared >
+        {{{f}}} flatdbopen flatdbtxn 0a flatgetb bytelen >
+        {{{f}}} 0a 00 2 flatupdateb flaterror >"
+        )),
+        "\n 2 3 10 6\n unsaved\n 2 01\n 3 10\n 3 130\n stale-transaction"
+    );
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn shared_update_splits_and_rebuilds_shared_ranges_without_losing_drafts() {
+    let p = std::env::temp_dir().join(format!("s3-repack-{}", std::process::id()));
+    let f = p.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatwrite.s. flatdbshared
+        {{n~ le8 n~ le8 800 padbytes flatputb}} fill$ 10 fill &&&
+        {{{f}}} flatdbcreate flatdbwritten >
+        flatdbnew draft before flatput flatdbcommit draft after flatput
+        {{{f}}} 03 01 999 padbytes 1 flatupdateb flatpoketxn flatpokewritten >
+        {{{f}}} 03 0112 5000 padbytes 2 flatupdateb flatpoketxn >
+        {{{f}}} 04 0112 5000 padbytes 3 flatupdateb flatpoketxn >
+        {{{f}}} 03 ff 5300 padbytes 4 flatupdateb flatpoketxn >
+        draft flatget > flatdbrollback draft flatget >
+        {{{f}}} flatdbopen flatdbtxn flatcount 03 flatgetb bytelen 04 flatgetb 0 2 bytepart >
+        {{{f}}} 03 {{}} 5 flatupdateb flatpoketxn >
+        {{{f}}} flatdbopen flatdbtxn 03 flatgetb bytelen 04 flatgetb bytelen >"
+        )),
+        "\n 10\n 2 12\n 3\n 4\n 5\n after\n before\n 5 10 5300 0112\n 6\n 6 0 5000"
+    );
+    std::fs::remove_file(p).unwrap();
+}

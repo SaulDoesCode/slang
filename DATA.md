@@ -152,11 +152,32 @@ flatdbnew
 flatpoketxn flatpokewritten >
 ```
 
-With `flatdbshared`, a same-width replacement of an inline value reads its verified tree path, copies the leaf into its other physical slot and publishes the new map and metadata. Pooled keys are supported. Use a workspace commit to change a pooled value. `flatpokeshared` counts the other data pages retained by a successful direct update. In the [40-record test](core/tests/data.rs), the lookup used six page reads, and the update changed three blocks and shared ten pages. The read count covers the lookup. It excludes the host's guard and block comparisons.
+With `flatdbshared`, a same-width replacement of an inline value reads its verified tree path, copies the leaf into its other physical slot and publishes the new map and metadata. Pooled keys are supported. Use `flatupdate` or a workspace commit to change a pooled value. `flatpokeshared` counts the other data pages retained by a successful direct update. In the [40-record test](core/tests/data.rs), the lookup used six page reads, and the update changed three blocks and shared ten pages. The read count covers the lookup. It excludes the host's guard and block comparisons.
 
-The direct writer also accepts existing keys in default all-inline v11 trees. Stale transaction numbers, missing keys, width changes and unsupported layouts fail before publication. It leaves any open workspace untouched. Reopen that workspace to see the committed change. A later commit from an older attached workspace fails its usual file comparison.
+`flatpoke` also accepts existing keys in default all-inline v11 trees. Stale transaction numbers, missing keys, width changes and unsupported layouts fail before publication. It leaves any open workspace untouched. Reopen that workspace to see the committed change. A later commit from an older attached workspace fails its usual file comparison.
 
 For v11, Slang verifies the active pages and records a copy plan with edits for the value, branch pointers and checksums. The host checks both metadata pages under the publication lock, copies blocks through two block buffers, skips equal destinations and syncs before the final metadata write. It can append one block when switching generations. The plan grows with the page and pointer counts. This avoids assembling complete file images, but still scans the active generation. Use workspace commits for structural edits and complete semantic validation.
+
+#### Resizing a shared value
+
+Use `path key value expectedTransaction flatupdate` for text or `flatupdateb` for hex. Both replace an existing key in a v3 file, check the transaction and set the same status and counters as `flatpoke`. This example uses a fresh path.
+
+```
+std/flatwrite.s.
+flatdbshared
+{door} {gold} flatput
+{room.db} flatdbcreate
+{room.db} {door} {oak planks} 1 flatupdate
+{flatpoketxn flatpokewritten >} {flaterror >} if
+```
+
+This prints `2 3`. The writer selects a path according to the existing layout.
+
+- An inline value of unchanged width takes the direct path even with a pooled key.
+- With an empty arena, a replacement under 1,000 bytes that fits the leaf rewrites the leaf, map and metadata. Verification preserves the recorded leaf boundaries, so shrinking a value can leave free space without moving the next leaf's keys.
+- Splits, pooled replacements and other structural changes read and verify the full checkpoint. Slang rebuilds the tree, arena and reference counts from the logical records, preserving any remaining borrowers. Equal-length images use guarded block patches. A size change publishes the full replacement and counts every block written.
+
+`flatpeekreads` measures only the initial lookup. `flatpokeshared` counts reused logical data pages. A direct update leaves the open workspace at its old checkpoint, including unsaved edits. Reopen to load the new version.
 
 ### Gematria ranges
 
@@ -229,6 +250,12 @@ Use `flatputb`, `flatgetb`, `flatdelb` and `flatkeysb` with hex byte strings for
 
 [flats.s](core/std/flats.s) implements the ordered index, lower-bound search, record encoding, validation and transaction state. The disk file holds **one 4,096-byte FLATSDB2 v11 kind-10 leaf**. It contains a CRC-32, a shared prefix of up to 255 bytes, little-endian slot offsets and inline records. Keys and values each have a 1,000-byte limit. The total must fit when sealed. Use a dedicated leaf file. Whole database files, branch pages, overflow values and the separate JSON snapshot format are unsupported. The browser supports detached pages. Use the CLI for disk operations. Strict native compilation of this module remains open.
 
+## Exact word cubes
+
+[std/integers.s](core/std/integers.s) treats a little-endian byte string as a single unsigned integer with `hex cubeint`. Use `hex width cubewords` for consecutive integers of a fixed width in bytes. Each result occupies exactly three times the input width, including high zero bytes. For example, `0101 cubeint` cubes 257 and yields `010303010000`. Cubing the two bytes separately with `0101 cubebytes` yields `010000010000`.
+
+Widths run from 1 to 64 bytes, with at most 4,096 input bytes per batch. Invalid hex, partial words and out-of-range widths clear `ow` and return `integer-width-error`. Slang multiplies byte limbs and propagates carries without rounding a wide operand to a single numeric cell. [Try the example](examples/word-cubes.s). The database currently searches byte-wise cubes only.
+
 ## Byte strings
 
 Import `std/bytes.s.` independently for binary formats and file services. Offsets and sizes count bytes. The underlying commands take a final destination. The library words return the result on the line.
@@ -256,6 +283,20 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | `path expected replacement publishbytes` | `byte_publish` | Write if the current contents match. Use `{-}` for exclusive creation |
 
 `batchbytes` takes a nonempty expected hex prefix and a nonempty hex plan. Each command starts with source block, destination block and patch count as unsigned little-endian 16-bit fields. Each patch gives a 16-bit byte offset and length followed by literal bytes. Blocks are zero-based with widths of 1 through 65,535. A plan can contain up to 4,096 commands, write a destination once and append one block. A later command cannot source an earlier destination. The host validates the plan before writing and syncs before the last command. I/O failure can leave partial writes. The caller supplies recovery.
+
+The CLI caches up to three source streams for `findbytes` and `findxor` with 4 KiB to 1 MiB of source bytes and needles at least 23 bytes long. It checks the exact hex prefix before indexing appended data. One eight-byte window per 16 bytes covers every eligible alignment. Normalizing each window by XOR with its first byte allows a shared index for all constant masks. Full comparisons select the earliest match. Long collision chains switch to linear search over the decoded bytes. Each stream retains the hex prefix, decoded bytes, a four-byte link per sampled window and a 64 KiB bucket table. Cache eviction has no effect on stored references.
+
+Run `python3 tools/bench_flats_search.py OLD_CLI NEW_CLI --runs 7` with two optimized binaries. The runner alternates process order, discards a warmup, compares outputs including database image CRCs and reports median elapsed time including startup. Both CLIs use the same on-disk Slang library. Two local runs against `3cbc90c` gave these ratios of old to new median time.
+
+| Work per process | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| 100 masked misses in 64 KiB | 7.36× | 6.37× |
+| 100 masked hits near the end of 64 KiB | 8.09× | 8.73× |
+| Commit 100 distinct 500-byte values | 4.57× | 3.58× |
+| Commit 100 copies of a 500-byte value | 1.41× | 1.20× |
+| Commit 100 zero-padded 500-byte values | 1.75× | 2.03× |
+
+These workloads reuse growing buffers. A one-off search pays index construction costs. The repeated-value case has little distinct data to index and the small timing difference is sensitive to process and system load.
 
 `patchbytes` requires equal-length buffers made of whole blocks and checks the entire expected file before writing. It shares the publication lock, syncs earlier changes before the designated block and syncs the file at completion. It writes in place. An I/O failure may leave partial changes. Callers must provide recovery, as FlatsDB does with alternating generations. Reopen after a failed patch to check which transaction survived.
 

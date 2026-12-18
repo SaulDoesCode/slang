@@ -10,6 +10,7 @@ type Reply = Result<String, String>;
 
 #[derive(Default)]
 pub struct Data {
+    search: ByteSearch,
     tcp: HashMap<String, Endpoint>,
     sockets: HashMap<String, UdpSocket>,
     stores: HashMap<String, Store>,
@@ -276,6 +277,165 @@ fn batch_bytes(path: &str, prefix: &str, width: &str, plan: &str) -> Reply {
     result
 }
 
+// Sample one eight-byte window every 16 bytes. Removing the first
+// byte's mask gives the same key for all 256 XOR views of a window.
+// Every needle of at least 23 bytes contains a complete sampled window.
+#[derive(Default)]
+struct ByteSearch {
+    recent: Vec<SampledBytes>,
+}
+
+#[derive(Default)]
+struct SampledBytes {
+    source: String,
+    decoded: Vec<u8>,
+    heads: Vec<u32>,
+    links: Vec<u32>,
+}
+
+impl SampledBytes {
+    const STEP: usize = 16;
+    const BUCKETS: usize = 16384;
+
+    fn bucket(window: &[u8]) -> usize {
+        let bits = u64::from_le_bytes(window[..8].try_into().unwrap());
+        let key = bits ^ (window[0] as u64 * 0x0101010101010101);
+        (key.wrapping_mul(0x9e3779b97f4a7c15) >> 50) as usize
+    }
+
+    fn append(&mut self, tail: &str) -> Result<(), String> {
+        if tail.is_empty() {
+            return Ok(());
+        }
+        // Decode before touching the cached prefix. Bad hex must not poison it.
+        let extra = bytes(tail)?;
+        self.decoded.extend_from_slice(&extra);
+        self.source.push_str(tail);
+        self.heads.resize(Self::BUCKETS, 0);
+        while self.links.len() * Self::STEP + 8 <= self.decoded.len() {
+            let bucket = Self::bucket(&self.decoded[self.links.len() * Self::STEP..]);
+            self.links.push(self.heads[bucket]);
+            self.heads[bucket] = self.links.len() as u32;
+        }
+        Ok(())
+    }
+
+    fn probe(&self, needle: &[u8], masked: bool) -> Option<isize> {
+        let mut best = usize::MAX;
+        // Very repetitive windows can form long chains. Hand those to the
+        // linear search so the first match remains exact even on adversarial data.
+        let mut remaining = (self.decoded.len() / needle.len()).clamp(16, 256);
+        for skip in 0..Self::STEP {
+            let mut entry = self.heads[Self::bucket(&needle[skip..])];
+            while entry != 0 {
+                remaining = remaining.checked_sub(1)?;
+                let i = entry as usize - 1;
+                entry = self.links[i];
+                let Some(start) = (i * Self::STEP).checked_sub(skip) else {
+                    continue;
+                };
+                if start >= best {
+                    continue;
+                }
+                let Some(candidate) = self.decoded.get(start..start + needle.len()) else {
+                    continue;
+                };
+                let mask = candidate[0] ^ needle[0];
+                let equal = if mask == 0 {
+                    candidate == needle
+                } else {
+                    masked && candidate.iter().zip(needle).all(|(a, b)| a ^ b == mask)
+                };
+                if equal {
+                    if start == 0 {
+                        return Some(0);
+                    }
+                    best = start;
+                }
+            }
+        }
+        Some(if best == usize::MAX {
+            -1
+        } else {
+            best as isize
+        })
+    }
+}
+
+impl ByteSearch {
+    fn find(&mut self, source: &str, pattern: &str, masked: bool) -> Result<Option<isize>, String> {
+        // Three independently growing streams cover raw, squared and cubed
+        // data. Larger inputs retain the streaming matcher and allocate no index.
+        if !(8192..=2 * 1024 * 1024).contains(&source.len())
+            || pattern.len() < 46
+            || pattern.len() > source.len()
+        {
+            return Ok(None);
+        }
+        let needle = bytes(pattern)?;
+        let index = self
+            .recent
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| source.starts_with(&item.source))
+            .max_by_key(|(_, item)| item.source.len())
+            .map(|(i, _)| i);
+        let mut item = index.map(|i| self.recent.remove(i)).unwrap_or_default();
+        item.append(&source[item.source.len()..])?;
+        let found = item
+            .probe(&needle, masked)
+            .unwrap_or_else(|| search_bytes(needle, masked, item.decoded.iter().copied()));
+        if self.recent.len() == 3 {
+            self.recent.pop();
+        }
+        self.recent.insert(0, item);
+        Ok(Some(found))
+    }
+}
+
+fn search_bytes(mut needle: Vec<u8>, masked: bool, input: impl Iterator<Item = u8>) -> isize {
+    // Adjacent XOR differences agree iff a single byte mask maps
+    // the entire substring. Stream the haystack through the same KMP.
+
+    if masked {
+        for i in 1..needle.len() {
+            needle[i - 1] ^= needle[i];
+        }
+        needle.pop();
+    }
+    let mut links = vec![0u32; needle.len()];
+    let mut j = 0;
+    for i in 1..needle.len() {
+        while j > 0 && needle[j] != needle[i] {
+            j = links[j - 1] as usize;
+        }
+        j += usize::from(needle[j] == needle[i]);
+        links[i] = j as u32;
+    }
+    j = 0;
+    let mut previous = 0;
+    for (i, b) in input.enumerate() {
+        let b = if masked {
+            let delta = previous ^ b;
+            previous = b;
+            if i == 0 {
+                continue;
+            }
+            delta
+        } else {
+            b
+        };
+        while j > 0 && needle[j] != b {
+            j = links[j - 1] as usize;
+        }
+        j += usize::from(needle[j] == b);
+        if j == needle.len() {
+            return (i + 1 - j - usize::from(masked)) as isize;
+        }
+    }
+    -1
+}
+
 fn binary(word: &str, a: &[&str]) -> Reply {
     match word {
         "byte_read" => return read_bytes(a[0], a[1], a[2]),
@@ -371,47 +531,10 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 }
                 .into());
             }
-            // Adjacent XOR differences agree iff a single byte mask maps
-            // the entire substring. Stream the haystack through the same KMP.
-            let mut needle = bytes(pattern)?;
-            if masked {
-                for i in 1..needle.len() {
-                    needle[i - 1] ^= needle[i];
-                }
-                needle.pop();
-            }
-            let mut links = vec![0u32; needle.len()];
-            let mut j = 0;
-            for i in 1..needle.len() {
-                while j > 0 && needle[j] != needle[i] {
-                    j = links[j - 1] as usize;
-                }
-                j += usize::from(needle[j] == needle[i]);
-                links[i] = j as u32;
-            }
-            j = 0;
-            let mut previous = 0;
-            for (i, pos) in (0..s.len()).step_by(2).enumerate() {
-                let b = u8::from_str_radix(&s[pos..pos + 2], 16).unwrap();
-                let b = if masked {
-                    let delta = previous ^ b;
-                    previous = b;
-                    if i == 0 {
-                        continue;
-                    }
-                    delta
-                } else {
-                    b
-                };
-                while j > 0 && needle[j] != b {
-                    j = links[j - 1] as usize;
-                }
-                j += usize::from(needle[j] == b);
-                if j == needle.len() {
-                    return Ok((i + 1 - j - usize::from(masked)).to_string());
-                }
-            }
-            Ok("-1".into())
+            let input = (0..s.len())
+                .step_by(2)
+                .map(|pos| u8::from_str_radix(&s[pos..pos + 2], 16).unwrap());
+            Ok(search_bytes(bytes(pattern)?, masked, input).to_string())
         }
         "byte_slice" => {
             let first = size(a[1])? * 2;
@@ -611,6 +734,12 @@ impl Data {
 impl Data {
     pub fn call(&mut self, word: &str, a: &[&str]) -> Reply {
         match word {
+            "byte_find" | "byte_xfind" => {
+                match self.search.find(a[0], a[1], word == "byte_xfind")? {
+                    Some(pos) => Ok(pos.to_string()),
+                    None => binary(word, a),
+                }
+            }
             w if w.starts_with("byte_") => binary(w, a),
             "to_hex" => Ok(hex(a[0].as_bytes())),
             "from_hex" => String::from_utf8(bytes(a[0])?).map_err(|_| "invalid UTF-8".into()),
@@ -799,6 +928,49 @@ fn json(word: &str, a: &[&str]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_windows_match_linear_search_after_growth_and_eviction() {
+        let mut d = Data::default();
+        let mut seed = 9003u32;
+        let mut input: Vec<u8> = (0..10000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        for n in [4097, 4119, 8192, 10000] {
+            let s = hex(&input[..n]);
+            for skip in 0..16 {
+                for (word, mask) in [("byte_xfind", 0x67), ("byte_find", 0)] {
+                    let pos = n - 23 - skip;
+                    let key = hex(&input[pos..pos + 23]
+                        .iter()
+                        .map(|b| b ^ mask)
+                        .collect::<Vec<_>>());
+                    assert_eq!(d.call(word, &[&s, &key]), binary(word, &[&s, &key]));
+                }
+            }
+        }
+        assert_eq!(d.search.recent.len(), 1);
+        let source = hex(&input);
+        let key = hex(&input[9011..9123]);
+        assert!(d
+            .call("byte_find", &[&format!("{source}xz"), &key])
+            .is_err());
+        input.copy_within(9011..9123, 23);
+        assert_eq!(d.call("byte_find", &[&hex(&input), &key]).unwrap(), "23");
+        let s = format!("{}ff", "00".repeat(10000));
+        let k = format!("{}55", "aa".repeat(63));
+        assert_eq!(d.call("byte_xfind", &[&s, &k]).unwrap(), "9937");
+        for fill in 0..5 {
+            let s = hex(&vec![fill; 12000]);
+            let k = hex(&[fill; 64]);
+            assert_eq!(d.call("byte_find", &[&s, &k]).unwrap(), "0");
+            assert!(d.search.recent.len() <= 3);
+        }
+        assert_eq!(d.call("byte_find", &[&source, &key]).unwrap(), "9011");
+    }
 
     fn pair() -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

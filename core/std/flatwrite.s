@@ -85,4 +85,52 @@ std/flatread.s.
 {0 \( _pwwritten~ \)} 'flatpokewritten' ><
 {0 \( _pwshared~ \)} 'flatpokeshared' ><
 {0 \( _pwtxn~ \)} 'flatpoketxn' ><
+{Structural replacements use scratch lists and a guarded disk image.
+ The active workspace keeps its keys, edits, cursor and checkpoint.} //
+{_uplo~ _uphi~ lt {_uplo~ _uphi~ add _upsum#
+ _upsum~ _upsum~ 2 mod sub 2 div _upmid#
+ _fnewk _upmid~ _upkey \[l]
+ {~_upkey~} {~_pwkey~} byteorder 0 lt {_upmid~ inc _uplo#} {_upmid~ _uphi#} if} when} _upseek$
+{0 _uplo# _dbtotal~ _uphi# 12 _upseek \&&&
+ _uplo~ _dbtotal~ lt {_fnewk _uplo~ _upkey \[l] {~_upkey~} {~_pwkey~} byteorder 0 eq} when
+ {{~_pwvalue~} _fnewv _uplo~ \l=} {{missing} _ffail} if} '_upset' ><
+{{~_pwpath~} 0 0 readbytes {_dbinput@} {_ffail} if
+ _fgood {{~_dbinput~} bytelen _uplength#
+ _uplength~ 4096 mod 0 ne {_dbbad} when _uplength~ 540672 gt {_dbbad} when
+ {~_dbinput~} 0 8192 bytepart {~_prguard~} differ {{file-changed} _ffail} when} when
+ _fgood {_uplength~ 4096 div _dbextent# _prtx~ _dbtx# _dbtry} when
+ _fgood {_upset} when
+ _fgood {{~_fbase~} _upbase@ _dbkeep~ _upkeep#
+ {~_dbinput~} _fbase@ _dbsizein~ _dbkeep# _dbspan~ _sholdcount#
+ 0 _shloading# _prtx~ inc _dbtx# _dbbuild
+ _fgood {_shpublish} when
+ {~_upbase~} _fbase@ _upkeep~ _dbkeep# {} _upbase@} when
+ _fgood {{~_pwpath~} {~_dbinput~} {~_dbfile~}
+ {~_dbfile~} bytelen _uplength~ eq
+ {4096 _dbslot~ patchbytes {_pwwritten#} {_ffail} if}
+ {publishbytes {drop {~_dbfile~} bytelen 4096 div _pwwritten#} {_ffail} if} if
+ _fgood {_dbtx~ _pwtxn# _dbreused~ _pwshared#} when} when} '_uprebuild' ><
+{With no arena a resized value can stay on the same leaf. Repack
+ its slot directory and canonical length fields using the tree encoder.} //
+{_fnewk \l- _fnewv \l- 1 _freading# _fcheck 0 _freading#
+ _fgood {_fnum~ _dbtotal# _upset} when
+ _fgood {0 _dbslot# 0 _shloading# 0 _sholdcount# _dbinit
+ {_fnewk} _dbkeylist@ {_dbvals} _dbvallist@ _dbvals \l-
+ 0 _dbbranch# 0 _dbfirst# _dbtotal~ _dbend#
+ _dbtotal~ _dbencodeone \&&& _dbnode
+ _dbsplit~ 1 eq {_fstart _uprebuild}
+ {_fgood {_dbout 0 _pwvalue \[l] 0 _pwvaluepos# _pwshare} when} if} when} '_upresize' ><
+{_pwexpect@ _pwvalue@ _pwkey@ _pwpath@ 0 _pwwritten# 0 _pwtxn# 0 _pwshared#
+ {~_pwpath~} {~_pwkey~} flatpeekb drop
+ _fgood {_shactive~ 1 ne {{requires-shared} _ffail} when
+ _prtx~ {~_pwexpect~} ne {{stale-transaction} _ffail} when
+ _prtx~ 4294967295 ge {{transaction-limit} _ffail} when} when
+ _fgood {{~_pwvalue~} bytelen _pwwidth@
+ {{~_pwwidth~} 65535 gt {{value-too-long} _ffail} when} {{invalid-value} _ffail} if} when
+ _fgood {{~_dbdata~} 0 1 bytepart 00 same {{~_fv~} bytelen {~_pwwidth~} eq} when
+ {_fc~ {~_pwwidth~} sub _pwvaluepos# _pwshare}
+ {0 _dbfast# 0 _findex#
+ _arlen~ 0 eq {{~_pwwidth~} 1000 lt} when {_upresize} {_uprebuild} if} if} when _fgood} '_upwrite' ><
+{4 \( _upwrite \)} 'flatupdateb' ><
+{4 \( _pwarg@ asbytes _pwtext@ asbytes {~_pwtext~} {~_pwarg~} _upwrite \)} 'flatupdate' ><
 \)
