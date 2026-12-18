@@ -137,6 +137,42 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     let s = octets(a[0])?;
     match word {
         "byte_len" => Ok((s.len() / 2).to_string()),
+        "byte_find" => {
+            // Search decoded bytes so an odd nibble cannot match. Keep the
+            // failure links proportional to the needle even on repeated data.
+            let pattern = octets(a[1])?;
+            if pattern.is_empty() {
+                return Ok("0".into());
+            }
+            if pattern.len() > s.len() {
+                return Ok("-1".into());
+            }
+            if pattern.len() == s.len() {
+                return Ok(if s.eq_ignore_ascii_case(pattern) { "0" } else { "-1" }.into());
+            }
+            let needle = bytes(pattern)?;
+            let mut links = vec![0u32; needle.len()];
+            let mut j = 0;
+            for i in 1..needle.len() {
+                while j > 0 && needle[j] != needle[i] {
+                    j = links[j - 1] as usize;
+                }
+                j += usize::from(needle[j] == needle[i]);
+                links[i] = j as u32;
+            }
+            j = 0;
+            for (i, pos) in (0..s.len()).step_by(2).enumerate() {
+                let b = u8::from_str_radix(&s[pos..pos + 2], 16).unwrap();
+                while j > 0 && needle[j] != b {
+                    j = links[j - 1] as usize;
+                }
+                j += usize::from(needle[j] == b);
+                if j == needle.len() {
+                    return Ok((i + 1 - j).to_string());
+                }
+            }
+            Ok("-1".into())
+        }
         "byte_slice" => {
             let first = size(a[1])? * 2;
             let end = first + size(a[2])? * 2;

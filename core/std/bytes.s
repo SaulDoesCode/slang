@@ -13,6 +13,7 @@ std/core.s.
 {1 \( 2 _bo \byte_le {~_bo~} \)} 'le16' ><
 {1 \( 4 _bo \byte_le {~_bo~} \)} 'le32' ><
 {2 \( _bo \byte_cmp {~_bo~} \)} 'byteorder' ><
+{2 \( _bo \byte_find {~_bo~} \)} 'findbytes' ><
 {2 \( _bo \byte_common {~_bo~} \)} 'commonbytes' ><
 {2 \( _bo \byte_pad {~_bo~} \)} 'padbytes' ><
 {3 \( _bo \byte_slice {~_bo~} \)} 'bytepart' ><
@@ -34,4 +35,19 @@ std/core.s.
  _bfirst~ 128 {<<} check {_blen~ 1 {==} check {_bfirst~ yes} {_berror} guard}
  {_blen~ 2 {==} check {_bsecond} {_berror} guard} guard} '_bdecode' ><
 {1 \( _bsrc@ {~_bsrc~} bytelen _blen@ _bstatus {_blen~ 0 {>>} check {_bdecode} {_berror} guard} {_berror} guard \)} 'unvar14' ><
+
+{Canonical unsigned LEB128 for offsets below two MiB.} //
+{_bnum~ 128 mod _brem# _bnum~ _brem~ sub 128 div _btop#
+ _brem~ 128 add le8 _bhead@ _btop~ var14 _btail@
+ {~_bhead~~_btail~} yes} '_bwide' ><
+{{~_bcheck~} levalue _bnum#
+ _bnum~ 2097151 {>>} check {_berror}
+ {_bnum~ 16384 {<<} check {_bnum~ var14} {_bwide} guard} guard} '_b21' ><
+{1 \( le32 _bcheck@ _bstatus {_b21} {_berror} guard \)} 'var21' ><
+{{~_binput~} 0 1 bytepart levalue _bfirst21#
+ _bfirst21~ 128 {<<} check {_berror}
+ {{~_binput~} 1 2 bytepart unvar14 _brest@ _bstatus
+ {{~_brest~} 128 mul _bfirst21~ 128 sub add yes} {_berror} guard} guard} '_bthree' ><
+{1 \( _binput@ {~_binput~} bytelen 3 {==} check
+ {_bthree} {{~_binput~} unvar14} guard \)} 'unvar21' ><
 \)

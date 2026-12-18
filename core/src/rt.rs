@@ -305,6 +305,7 @@ cmds! {
     "byte_crc" => ByteCrc,
     "byte_cmp" => ByteCmp,
     "byte_common" => ByteCommon,
+    "byte_find" => ByteFind,
     "byte_le" => ByteLe,
     "byte_pad" => BytePad,
     "byte_slice" => ByteSlice,
@@ -338,7 +339,7 @@ impl Cmd {
         use Cmd::*;
         match self {
             ByteLen | ByteUint | ByteCrc | JsonQuote | ToHex | FromHex | UdpClose | TcpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
-            ByteCmp | ByteCommon | ByteLe | BytePad | JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
+            ByteCmp | ByteCommon | ByteFind | ByteLe | BytePad | JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
             ByteSlice | ByteRead | BytePublish | JsonSet | UdpSend | TcpConnect | TcpAccept | TcpSend | TcpRecv | DbPut => Some(3),
             _ => None,
         }
@@ -1178,6 +1179,8 @@ pub struct Rt {
     pub nums: Vec<Option<f64>>,
     pub scripts: Vec<Option<(Script, u64)>>,
     pub lists: Vec<Option<List>>,
+    // Direct-mapped, lazy and bounded. Weak slots never keep a value live.
+    list_strings: Vec<Option<std::rc::Weak<str>>>,
     pub repl: FxMap<Rc<str>, Vec<Macro>>,
     pub repl_num: bool,
     pub gen: u64,
@@ -1261,6 +1264,7 @@ impl Rt {
             nums: vec![None; n],
             scripts: vec![None; n],
             lists: Vec::new(),
+            list_strings: Vec::new(),
             repl: FxMap::default(),
             repl_num: false,
             gen: 1,
@@ -2598,6 +2602,29 @@ impl Rt {
         self.clear_locals(d)
     }
 
+    // The same immutable bytes can occur in independent lists (e.g. a
+    // key and a value). Skip numbers, symbols and large transient buffers.
+    fn share_list_string(slots: &mut Vec<Option<std::rc::Weak<str>>>, v: &mut Val) {
+        use std::hash::Hasher;
+        let Val::R(s) = v else { return };
+        if !(32..=2048).contains(&s.len()) {
+            return;
+        }
+        if slots.is_empty() {
+            slots.resize(128, None);
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        hash.write(s.as_bytes());
+        let slot = &mut slots[hash.finish() as usize & 127];
+        if let Some(previous) = slot.as_ref().and_then(std::rc::Weak::upgrade) {
+            if previous == *s {
+                *s = previous;
+                return;
+            }
+        }
+        *slot = Some(Rc::downgrade(s));
+    }
+
     fn list(&mut self, k: Sym) -> &mut List {
         grow(&mut self.lists, k.0 as usize).get_or_insert_with(List::default)
     }
@@ -2909,9 +2936,10 @@ impl Rt {
                 let k = self.arg_sym(n - 1);
                 self.guard_w(k);
                 self.note(k);
-                let vs: Vec<Val> = self.args[..n - 1].to_vec();
-                let l = self.list(k);
-                for v in vs {
+                let l = grow(&mut self.lists, k.0 as usize).get_or_insert_with(List::default);
+                // The command consumes this line. Move entries directly.
+                for mut v in self.args.drain(..n - 1) {
+                    Self::share_list_string(&mut self.list_strings, &mut v);
                     l.push(v);
                 }
             }
@@ -2938,7 +2966,8 @@ impl Rt {
             }
             LSet => {
                 self.need(3, c);
-                let v = self.args[0].clone();
+                let mut v = self.args[0].clone();
+                Self::share_list_string(&mut self.list_strings, &mut v);
                 let k = self.arg_sym(1);
                 self.guard_w(k);
                 self.note(k);
@@ -3161,7 +3190,7 @@ impl Rt {
                     self.fail(format!(">px: {}: {}", p, e))
                 }
             }
-            ByteLen | ByteUint | ByteCrc | ByteCmp | ByteCommon | ByteLe | BytePad | ByteSlice | ByteRead | BytePublish | JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
+            ByteLen | ByteUint | ByteCrc | ByteCmp | ByteCommon | ByteFind | ByteLe | BytePad | ByteSlice | ByteRead | BytePublish | JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
                 if self.data.query.is_some() && c.word().starts_with("db_") {
                     // Query programs use the original implicit transaction and stack ABI.
                     // The ordinary machine retains its explicit handles and destinations.

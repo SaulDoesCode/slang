@@ -110,3 +110,20 @@ fn predicted_eval_keeps_breakpoints_and_redefinition() {
     }
     assert_eq!(text(&out), "\n 1\n 2");
 }
+
+#[test]
+fn matching_key_and_value_share_bytes_without_sharing_mutations() {
+    let (mut r, _) = rt();
+    assert!(matches!(r.run_text("std/flats.s. {shared material description} {shared material description} flatput"), Status::Done));
+    let keys = r.it.sym("_fkeys").0 as usize;
+    let values = r.it.sym("_fvalues").0 as usize;
+    let entry = |r: &Rt, i: usize| match r.lists[i].as_ref().unwrap().get(0).unwrap() {
+        Val::R(s) => s,
+        _ => panic!("expected owned string"),
+    };
+    let key = entry(&r, keys);
+    assert!(std::rc::Rc::ptr_eq(&key, &entry(&r, values)));
+    assert!(matches!(r.run_text("{shared material description} {a different material description} flatput"), Status::Done));
+    assert_eq!(entry(&r, keys), key);
+    assert_ne!(entry(&r, values), key);
+}

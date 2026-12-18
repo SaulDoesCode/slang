@@ -308,3 +308,94 @@ fn slang_tree_refuses_a_newer_foreign_meta() {
         "\n unsupported-database\n new"
     );
 }
+
+#[test]
+fn binary_search_and_var21_boundaries() {
+    assert_eq!(run("std/bytes.s. aabbcc BbCc findbytes abcd bc findbytes {} {} findbytes aaaabaab aabaab findbytes >
+        16383 var21 16384 var21 65535 var21 2097151 var21 >
+        808001 unvar21 ffff7f unvar21 818000 unvar21 2097152 var21 >"),
+        "\n 1 -1 0 1\n ff7f 808001 ffff03 ffff7f\n 16384 2097151 varint-error varint-error");
+}
+
+#[test]
+fn recursive_branches_preserve_right_minima() {
+    let image = run("std/flatsdb.s. flatdbnew
+        {n~ le8 1000 padbytes n~ le8 999 padbytes flatputb} put$ 44 put &&&
+        flatdbcommit flatdbrollback flatdbimage >_");
+    let b: Vec<_> = image
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|s| u8::from_str_radix(std::str::from_utf8(s).unwrap(), 16).unwrap())
+        .collect();
+    fn id(p: &[u8]) -> usize {
+        u64::from_le_bytes(p[..8].try_into().unwrap()) as usize
+    }
+    fn visit(b: &[u8], i: usize, depth: usize, keys: &mut Vec<u8>) {
+        let p = &b[i * 4096..(i + 1) * 4096];
+        let short = |pos| u16::from_le_bytes([p[pos], p[pos + 1]]) as usize;
+        assert_eq!(p[16], 0);
+        let n = short(17);
+        if depth == 0 {
+            assert_eq!(p[4], 10);
+            for j in 0..n {
+                keys.push(p[16 + short(19 + 2 * j) + 2]);
+            }
+            return;
+        }
+        assert_eq!(p[4], 11);
+        assert!(n > 0);
+        visit(b, id(&p[19..]), depth - 1, keys);
+        for j in 0..n {
+            let slot = 16 + short(27 + 2 * j);
+            let first = keys.len();
+            visit(b, id(&p[slot + 1002..]), depth - 1, keys);
+            assert_eq!(p[slot + 2], keys[first]);
+        }
+    }
+    let mut keys = Vec::new();
+    visit(&b, id(&b[4096 + 64..]), 3, &mut keys);
+    assert_eq!(keys, (0..44).collect::<Vec<_>>());
+}
+
+#[test]
+fn packed_segments_recount_and_recover() {
+    assert_eq!(
+        run(include_str!("../../examples/flatsdb-packed.s")),
+        "\n 1 5 8500\n 2 4 300\n 8200\n 300"
+    );
+    let path = std::env::temp_dir().join(format!("s3-packed-{}", std::process::id()));
+    let file = path.display();
+    let src = include_str!("../../examples/flatsdb-packed.s").replacen(
+        "flatdbcommit",
+        &format!("{{{file}}} flatdbcreate"),
+        1,
+    );
+    run(&src);
+    let b = std::fs::read(&path).unwrap();
+    let id = |off| u64::from_le_bytes(b[off..off + 8].try_into().unwrap()) as usize;
+    for (slot, refs) in [(1, [3, 2, 3]), (0, [2, 1, 2])] {
+        let meta = slot * 4096;
+        assert_eq!(id(meta + 48), 10000);
+        let table = id(meta + 72) * 4096;
+        let counts = id(meta + 80) * 4096;
+        assert_eq!((b[table + 4], b[counts + 4]), (10, 10));
+        for (chunk, expected) in refs.into_iter().enumerate() {
+            let value = |base: usize| {
+                let pos = base + 26 + 2 * chunk;
+                let slot = u16::from_le_bytes(b[pos..pos + 2].try_into().unwrap()) as usize;
+                id(base + 16 + slot + 3)
+            };
+            assert_eq!(value(counts), expected);
+            assert_eq!(b[value(table) * 4096 + 4], 5);
+        }
+    }
+    let read=format!("std/flatsdb.s. {{{file}}} flatdbopen flatdbtxn flatcount flatdbsaved > {{music/b}} asbytes flatgetb bytelen >");
+    assert_eq!(run(&read), "\n 2 4 300\n 8200");
+    for pg in [2, id(72), id(80)] {
+        let mut damaged = b.clone();
+        damaged[pg * 4096 + 100] ^= 1;
+        std::fs::write(&path, damaged).unwrap();
+        assert_eq!(run(&read), "\n 1 5 8500\n 8200");
+    }
+    std::fs::remove_file(&path).unwrap();
+}

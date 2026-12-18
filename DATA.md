@@ -1,6 +1,6 @@
 # Data words
 
-These 37 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 38 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -40,13 +40,40 @@ std/flatsdb.s.
 
 A cursor spans leaf boundaries. A successful edit invalidates it. Each call to `flatnext` returns two values. At exhaustion both are empty and `ow` clears with `flaterror` equal to `end`. Cursors also work on the single-leaf store.
 
+### Group values by size and share byte ranges
+
+Use `flatdbpacked` to start an empty workspace with sharing enabled. To keep existing records, call `flatdbpack` in a multi-page workspace before committing. Reopening a snapshot with an arena enables packing automatically. A snapshot with only short literals has no arena, so call `flatdbpack` again after reopening it if you want to pack future values.
+
+```s
+std/flatsdb.s.
+flatdbpacked
+{drum/a} asbytes aabb 8200 padbytes flatputb
+{drum/b} asbytes aabb 8200 padbytes flatputb
+{silence} asbytes {} 300 padbytes flatputb
+flatdbcommit
+flatdbsaved >
+```
+
+This prints `8500`. The second sample reuses the first sample, and the silence reuses 300 zero bytes inside it. [The longer example](examples/flatsdb-packed.s) deletes the first key and commits again. The other records retain their bytes. `flatdbsaved` reports payload bytes reused in the selected checkpoint. File size also includes metadata, indexes, the previous generation and page padding.
+
+| Value length in bytes | Placement |
+|---|---|
+| 4,080–65,535 | First pass through the shared arena |
+| 1,000–4,079 | Second pass |
+| 256–999 | Third pass |
+| 0–255 | Inline literal in the key leaf |
+
+The passes preserve key order within each size class. Each pooled value gets one tag-1 segment. Slang searches for the complete byte sequence in previously placed data before appending. A match may cross chunk boundaries. The ARENA tree maps chunk numbers to kind-5 pages with 4,080 usable bytes. The REFS tree counts how many segments touch each chunk. Commit reconstructs both trees from live records, reclaiming unreferenced ranges in the new generation. The two directory trees consume two pages, so small workloads can be cheaper in the default literal mode. Searching the accumulated arena once per value can be expensive for many unique values.
+
+In the CLI interpreter, equal immutable key and value strings can also share a reference in memory. List writes use a lazy 128-slot weak cache for owned strings from 32 through 2,048 bytes, comparing the full strings on a hash hit. A collision only evicts a reuse opportunity. Key bytes remain independently searchable on disk. The on-disk sharing described above applies to values.
+
 ### File format and limits
 
-The Slang writer packs the KEYS table into kind-10 leaves with a single kind-11 branch when needed. It splits on a conservative byte budget before prefix compression. The first key of each right child becomes a separator. The validated index routes equality to the right. Edits use the sorted working lists until the next commit rebuilds the index. Literal records use tag zero. Records above 1,000 bytes including the tag use linked kind-4 pages with 4,072 data bytes each.
+The Slang writer packs the KEYS table into kind-10 leaves and as many kind-11 branch levels as needed. It first tries a single compressed parent. If that overflows, it groups up to four children per branch, keeps at least two children in each group and repeats at the next level. It splits on a conservative byte budget before prefix compression. The first key of each right child becomes a separator. The validated index routes equality to the right. Edits use the sorted working lists until the next commit rebuilds the index. Literal records use tag zero. In the default layout, records above 1,000 bytes including the tag use linked kind-4 pages with 4,072 data bytes each.
 
 Each commit rebuilds its whole tree in memory. The two generations use alternating page IDs and separate kind-1 metadata slots. A kind-8 commit list records page IDs and CRCs. On open Slang reconstructs candidate pages and checks the complete image of each candidate generation byte for byte. It tries the previous generation if the latest is damaged. Check `flatdbtxn` on open if you expect a particular generation. Corruption of both generations fails without replacing the working set. File publication has the filesystem limitations described under [Byte strings](#byte-strings).
 
-Use dedicated files created by this module. The reader supports its own bounded layout of FLATSDB2 version 11. It cannot import arbitrary recovered files with arena records, other tables, different page allocation, front coding or additional branch levels. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree and overflow pages combined. All separators must fit in one branch. Exceeding the page budget or branch capacity leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
+Use dedicated files created by this module. The reader supports its own bounded layout of FLATSDB2 version 11. It cannot import arbitrary recovered files with multi-segment values, other tables, different page allocation or front coding. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree, arena and overflow pages combined. Packing accepts at most 4 MiB of logical pooled values and 248,880 unique arena bytes, subject to the combined page budget. Exceeding these limits leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
 
 ## A FlatsDB leaf in Slang
 
@@ -87,8 +114,10 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | `bytelen`, `crc32` | `byte_len`, `byte_crc` | Byte count or IEEE CRC-32 |
 | `hex offset count bytepart`, `hex size padbytes` | `byte_slice`, `byte_pad` | Exact slice or right zero padding |
 | `a b byteorder`, `a b commonbytes` | `byte_cmp`, `byte_common` | −1, 0 or 1, or shared prefix length |
+| `haystack needle findbytes` | `byte_find` | First byte offset, −1 if absent, zero for an empty needle. Invalid hex clears `ow` |
 | `le8`, `le16`, `le32`, `levalue` | `byte_le`, `byte_uint` | Encode an unsigned integer at a checked width, or decode one to four bytes |
 | `var14`, `unvar14` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 16,383 |
+| `var21`, `unvar21` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 2,097,151 |
 | `path offset count readbytes` | `byte_read` | Exact binary read. Zero count reads through EOF |
 | `path expected replacement publishbytes` | `byte_publish` | Write if the current contents match. Use `{-}` for exclusive creation |
 
