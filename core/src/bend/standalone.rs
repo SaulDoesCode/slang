@@ -57,6 +57,7 @@ enum Value {
     Formatted(Rc<Series>),
     Array(Rc<Series>),
     Item(Rc<Series>),
+    LaneTest(Rc<Series>, &'static str, i32),
     Joined(Rc<Series>),
     Printed(Rc<Series>),
     Num(f64),
@@ -134,7 +135,10 @@ impl Path<'_> {
                     (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count | Reduced(_))]) => {
                         Ok(x.clone())
                     }
-                    (P::Join, [Array(xs), Text(sep)]) if sep == " " => Ok(Joined(xs.clone())),
+                    (P::Join, [Array(xs), Text(sep)]) if sep == " " => {
+                        xs.printable()?;
+                        Ok(Joined(xs.clone()))
+                    }
                     (P::VOf | P::VText, [Joined(xs)]) => Ok(Joined(xs.clone())),
                     (P::Cat, [Text(start), Joined(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
@@ -170,9 +174,28 @@ impl Path<'_> {
                         Rc::make_mut(&mut data).scalar(*op, lhs)?;
                         Ok(Reduced(data))
                     }
-                    (P::Add | P::Sub | P::Mul, [Item(xs), rhs]) => {
+                    (
+                        P::NEq | P::Lt | P::Gt | P::Le | P::Ge,
+                        [Item(xs), Num(n)] | [Num(n), Item(xs)],
+                    ) => {
                         let mut data = xs.clone();
-                        Rc::make_mut(&mut data).apply(*op, rhs)?;
+                        let bound = Rc::make_mut(&mut data).threshold(*n)?;
+                        Ok(LaneTest(
+                            data,
+                            predicate(*op, matches!(vs[0], Num(_)))?,
+                            bound,
+                        ))
+                    }
+                    (P::If, [LaneTest(xs, j, n), a, b]) => Series::choose(xs, j, *n, a, b),
+                    (P::Div, [Item(xs), Num(d)]) => {
+                        let mut data = xs.clone();
+                        Rc::make_mut(&mut data).divide(*d)?;
+                        Ok(Item(data))
+                    }
+                    (P::Add | P::Sub | P::Mul, [Item(xs), rhs])
+                    | (P::Add | P::Mul, [rhs, Item(xs)]) => {
+                        let mut data = xs.clone();
+                        Rc::make_mut(&mut data).scalar(*op, rhs)?;
                         Ok(Item(data))
                     }
                     (P::Fmt, [Num(n)]) => Ok(Text(fmt_num(*n))),
@@ -220,6 +243,30 @@ impl Path<'_> {
             _ => reject("expected a condition"),
         }
     }
+    // The conditional move evaluates both sides. Never speculate effects,
+    // recursive calls or a branch with multiple live outputs.
+    fn lane_arm(&self, arm: &Block) -> R<Value> {
+        let mut path = Path {
+            known: self.known,
+            funs: &[],
+            series: None,
+            vars: self.vars.clone(),
+            output: String::new(),
+        };
+        for stmt in &arm.stmts {
+            let Stmt::Let(id, _, x) = stmt else {
+                return reject("expected pure lane arithmetic");
+            };
+            path.vars.insert(*id, path.expr(x)?);
+        }
+        if let End::Yield(values) = &arm.end {
+            if let [x] = values.as_slice() {
+                return path.expr(x);
+            }
+        }
+        reject("expected one lane value")
+    }
+
     fn block(&mut self, block: &Block) -> R<Result<Vec<Value>, Value>> {
         for s in &block.stmts {
             match s {
@@ -261,7 +308,17 @@ impl Path<'_> {
                     self.output.push_str(&text);
                 }
                 Stmt::Branch { c, t, e, outs } => {
-                    let arm = if self.decide(&self.expr(c)?)? { t } else { e };
+                    let cond = self.expr(c)?;
+                    if let LaneTest(xs, j, n) = cond {
+                        let [(id, _)] = outs.as_slice() else {
+                            return reject("expected one lane choice result");
+                        };
+                        let a = self.lane_arm(t)?;
+                        let b = self.lane_arm(e)?;
+                        self.vars.insert(*id, Series::choose(&xs, j, n, &a, &b)?);
+                        continue;
+                    }
+                    let arm = if self.decide(&cond)? { t } else { e };
                     let vals = match self.block(arm)? {
                         Ok(v) => v,
                         Err(exit) => return Ok(Err(exit)),
@@ -429,6 +486,7 @@ fn lower(
     let mut owned: Vec<_> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
     super::constants::run(&mut owned, &mut main);
     opt::run(&mut owned, &mut main, &mut pe.tys);
+    super::choices::run(&mut main, &mut owned, &mut pe.tys, &mut pe.fork_at);
     let result = tree(&owned, &main, &mut Vec::new(), &mut 127);
     // Preserve fully folded small lists (including non-integer results).
     // If expansion left individual parallel calls, keep the original map

@@ -114,7 +114,8 @@ def scan_checks():
 def standalone_checks():
     sums = "examples/standalone-sum.s"
     choice = "examples/standalone-choice.s"
-    extra = ("examples/standalone-pair.s", "examples/standalone-fraction.s", "examples/standalone-dyadic.s")
+    extra = ("examples/standalone-pair.s", "examples/standalone-fraction.s", "examples/standalone-dyadic.s",
+             "examples/standalone-selector.s", "examples/standalone-lanes.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
                    "examples/standalone-score.s", choice, *extra):
         local = OUT / "embedded-elf"

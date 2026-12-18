@@ -74,14 +74,14 @@
   operand~ displacement# lea. 1 consumed# } combineadd$
 { {2 00 3 40 5 80 9 c0} {~operand~} none ?) sib@
   {~sib~} none != 1 pending#? // } scale$
-{ fields pos~ kind [l] pos; fields pos~ operand [l] pos;
-  0 consumed# pending~ 1 == combineadd.? //
+{ 0 consumed# pending~ 1 == combineadd.? //
   consumed~ 1 == <-? //
   {~kind~} mul = scale.? //
   pending~ 1 == <-? //
   {~operand~} argc = capture.? //
   {~operand~} argc = immediate.! //
-  appendop. } operation$
+  appendop. } selectop$
+{ fields pos~ kind [l] pos; fields pos~ operand [l] pos; selectop. } operation$
 { 0 pending# opcount~ operation &&& pending~ 1 == flushscale.? // } operations$
 { length~ value# le. {41bd~hex~} setup@ 6 size# } fixed$
 { length~ 4 * =~ value# le.
@@ -100,13 +100,44 @@
   span~ value# le. {~hex~} skip@
   4294967296 span~ - =~ value# le.
   {~seed~4d85ed0f84~skip~~body~~hex~4c89c8} kernel@ } foldloop$
+{Recover slope and intercept from the checked lane. Use endpoints if a
+ coefficient is dynamic or exceeds a signed dword. Stop before the next
+ operation once a coefficient escapes the exact range.} //
+{ slope~ -2147483648 << 0 fits#? //
+  slope~ 2147483647 >> 0 fits#? //
+  offsetsum~ -2147483648 << 0 fits#? //
+  offsetsum~ 2147483647 >> 0 fits#? // } checkcoeff$
+{ slope~ factor~ * =~ slope# offsetsum~ factor~ * =~ offsetsum# } timescoeff$
+{ offsetsum~ factor~ + =~ offsetsum# } addcoeff$
+{ offsetsum~ factor~ - =~ offsetsum# } subcoeff$
+{ fits~ 0 == <-? //
+  fields cursor~ action [l] cursor; fields cursor~ factor [l] cursor;
+  {~factor~} argc = 0 fits#? <-? //
+  {~action~} mul = timescoeff.? //
+  {~action~} add = addcoeff.? //
+  {~action~} sub = subcoeff.? //
+  checkcoeff. } coefficient$
+{ {mul} kind@ {~slope~} operand@ selectop. } emitfactor$
+{ {add} kind@ {~offsetsum~} operand@ selectop. } emitoffsetsum$
+{ Sum 2k*i+b as n*(k*n+b-k). Zero length needs no special case. } //
+{ {~data~} range != <-? //
+  1 method# 1 fits# 1 slope# 0 offsetsum# 5 cursor#
+  steps~ coefficient &&&
+  fits~ 0 == <-? //
+  slope~ 2 % =~ 0 == <-! //
+  slope~ 2 / =~ slope# offsetsum~ slope~ - =~ offsetsum# checkcoeff.
+  fits~ 0 == <-? //
+  2 method# cursor~ pos# {4c89e8} work@ 3 width# 0 pending#
+  slope~ 1 == emitfactor.! //
+  offsetsum~ 0 == emitoffsetsum.! //
+  pending~ 1 == flushscale.? // } plansum$
 {Sum an arithmetic progression from its endpoints. The checked total
  makes the doubled sum safe. The zero-length arm skips both reads.} //
 { {~work~4989c14d8d65ff~work~4c01c8490fafc548d1f8} body@
   {~body~} chars #s chars~ 2 / =~ value# le.
   {31c04d85ed0f84~hex~~body~} kernel@ } progression$
-{ {~mode~} quadratic = {~work~490fafc5} kernel@? <-? //
-  {~mode~} progression = progression.? <-? //
+{ method~ 2 == {~work~490fafc5} kernel@? <-? //
+  method~ 1 == progression.? // method~ 1 == <-? //
   foldloop. } reduction$
 {Reuse the lane encoder on the final rax, outside the fold loop.} //
 { fields pos~ extra [l] pos; {} work@ 0 width#
@@ -134,14 +165,15 @@
   {4885c07909c6072d48ffc748f7d84889e641b80a000000} signcode@
   {31d249f7f080c23048ffce88164885c075ee4889e14829f1f3a4} decimal@
 
-  withfraction~ 1 == fraction.? //
-  {e80900000031ffb83c0000000f05} finish@
+  withfraction~ 1 == fraction.? // } digitscode$
+{ {e80900000031ffb83c0000000f05} finish@
   {write(1, rsp+8, used). Account for the return address, retry EINTR and
    short writes, exit 1 on other errors, reset rdi after draining.} //
   {4889fa4829e2488d7424084883ea08bf01000000} flush@
   {b8010000000f054883f8fc74f34885c07e0e4801c64829c275e6488d7c2408c3bf01000000b83c0000000f05} retry@
   {~init~~work~~signcode~~decimal~~advance~~finish~~flush~~retry~} image@
-  {~image~} codes l {~image~} chars #s chars~ 2 / =~ sizes l } printcode$
+  {~image~} codes l {~image~} chars #s chars~ 2 / =~ sizes l } writecode$
+{ digitscode. writecode. } printcode$
 { {~kernel~4883ec204889e766c7070a204883c702} init@
   {} work@ {} advance@ } scalarinit$
 { {~kernel~} codes l {~kernel~} chars #s chars~ 2 / =~ sizes l } armcode$
@@ -184,28 +216,51 @@
   fields pos~ denominator [l]
   scalarinit. printcode. } scalar$
 { {Branch over the body for zero elements. Jump back after each batch.
-   Both offsets span the same variable-length arithmetic and 79 fixed bytes.} //
-  width~ 79 + =~ value# le. {~hex~} skip@
-  4294967296 width~ - =~ 79 - =~ value# le. {~hex~} back@
+   Measure the actual conversion sequence for integer and decimal lists.} //
+  fields pos~ denominator [l] digitscode.
+  {~work~~signcode~~decimal~} chars #s chars~ 2 / =~ 30 + =~ span#
+  span~ value# le. {~hex~} skip@
+  4294967296 span~ - =~ value# le. {~hex~} back@
   {Reserve 4 KiB. Begin a printed line with newline and space.} //
   {4c8b342449ffce~setup~4531e44881ec001000004889e766b80a2066ab4d85ed0f84~skip~} init@
-  {Count, space between items, flush every 128. At most 18 bytes per item.} //
+  {Count, space between items, flush every 128. At most 20 bytes per item including a space.} //
   {49ffc44d39ec7416c6072048ffc741f6c47f7505e813000000e9~back~} advance@
-  printcode. } stream$
+  writecode. } stream$
+{A finite lane-local script choice. Both arms are checked pure integer
+ arithmetic. Save the item in rdx, the selector in rcx, and the true
+ result in r8. Select in rax without a dispatch or a data-dependent jump.} //
+{ {eq 44 lt 4c gt 4f le 4e ge 4d} {~kind~} bad ?) cmov@
+  operand~ 4294967296 % =~ value# le.
+  {~work~4881f9~hex~490f~cmov~c0} work@ } selectvalue$
+{ pending~ 1 == flushscale.? //
+  {~kind~} begin = {~work~4889c2} work@? <-? //
+  {~kind~} yes = {~work~4889c14889d0} work@? <-? //
+  {~kind~} no = {~work~4989c04889d0} work@? <-? //
+  selectvalue. } boundary$
+{ fields pos~ kind [l] pos; fields pos~ operand [l] pos;
+  {add 1 sub 1 mul 1} {~kind~} 0 ?) simple#
+  simple~ 1 == selectop.? // simple~ 0 == boundary.? // } lanestep$
+{ fields pos~ totalops [l] pos; totalops~ opcount# } picklane$
+{ {~mode~} sum = plansum.? //
+  steps~ opcount# } plainlane$
+{ 0 pending# opcount~ lanestep &&& pending~ 1 == flushscale.? // } emitlane$
 { fields 1 length [l] fields 2 data [l] fields 3 steps [l] fields 4 mode [l]
   {4d89f5} setup@ 3 size#
   {~length~} argc = fixed.! //
   {4c89e0} work@ 3 width#
-  {~mode~} quadratic = {4c89e8} work@? //
   {~data~} range = literals.! //
-  5 pos# steps~ opcount# operations.
+  5 pos# 0 method#
+  {~steps~} pick = picklane.? // {~steps~} pick = plainlane.! //
+  method~ 2 == emitlane.! //
+  {~work~} chars #s chars~ 2 / =~ width#
   {~mode~} loop = stream.? //
   {~mode~} loop = scalar.! // } series$
 { row <_ {~row~} fields /l fields 0 op [l]
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
+  {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {loop 1 post 1 arm 1 lhs 1 guard 1 binary64 1} {~op~} 0 ?) 1 == series.? //
+  {loop 1 post 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&

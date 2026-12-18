@@ -268,8 +268,58 @@ fn standalone_matches_the_machine() {
         .replace("2 * =~ 1 +", "0 * =~ 1 -")
         .replace("lsum", "lmin 65536 / =~");
     compare(&tiny, &[0, 1, 4]);
+    let selector = include_str!("../../examples/standalone-selector.s");
+    let lanes = include_str!("../../examples/standalone-lanes.s");
+    let local = include_str!("../../tools/llvm/lane-local.s");
+    let stream_counts = &[0, 1, 3, 4, 5, 127, 128, 129, 257];
+    let selected = compare(selector, stream_counts);
+    // cmovge rax,r8 in the item loop. The script text never enters the ELF.
+    assert_eq!(
+        selected
+            .windows(4)
+            .filter(|b| *b == [0x49, 0x0f, 0x4d, 0xc0])
+            .count(),
+        1
+    );
+    assert_eq!(
+        selected,
+        compare(&selector.replace("nested.", "apply. {3 ~op~ =~} ~"), &[4])
+    );
+    // Both sites use the same selector. A fixed source can fold the whole
+    // reduction, even past the usual 256-item unrolling limit.
+    assert_eq!(
+        compare(&selector.replace("argc~ fill", "513 fill"), &[0]),
+        compare("196992 >", &[0])
+    );
+    compare(local, &[0]);
+    for cmp in ["==", "<<", ">>", "<<=", ">>="] {
+        compare(
+            &selector.replace("3 >>=", &format!("3 {cmp}")),
+            &[0, 3, 4, 6],
+        );
+    }
+    compare(&selector.replace("3 >>=", "3.5 >>="), &[0, 4, 5]);
+    compare(
+        &selector.replace("ys lsum 4 / =~ >", "ys o l/ {~o~} >"),
+        stream_counts,
+    );
+    compare(lanes, stream_counts);
+    for d in ["-4", "0.5", "-0.25"] {
+        compare(&lanes.replace("4 /", &format!("{d} /")), &[0, 1, 5, 129]);
+    }
+    for op in ["lsum", "lmin", "lmax"] {
+        let src = format!(
+            "std/line.s.\n{}",
+            lanes.replace("ys o l/ {~o~} >", &format!("ys {op} >"))
+        );
+        compare(&src, stream_counts);
+    }
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
+        lanes.replace("4 /", "3 /"),
+        lanes.replace("4 /", "-0.1 /"),
+        selector.replace("{*}", "{^}"),
+        format!("std/line.s.\n{}",lanes.replace("ys o l/ {~o~} >", "ys lproduct >")),
         dyadic.replace("0.25 +", "0.1 +"),
         dyadic.replace("0.5 *", "65536 /"),
         fraction.replace("8 /", "0 /"),
@@ -283,7 +333,7 @@ fn standalone_matches_the_machine() {
         sum.replace("2 *", "1000000 *"),
         sum.replace("odds lsum >", "0 acc# odds len #l\n{odds n~ v [l] acc~ {~v~} + =~ acc# acc~ >} step$ len~ step &&& acc~ >"),
         one.replace("2 * =~ 2 -", "2147483647 *"),
-        one.replace("2 * =~ 2 -", "2 /"),
+        one.replace("2 * =~ 2 -", "3 /"),
         one.replace("n~ xs l", "n~ > n~ xs l"),
         one.replace("n~ xs l", "n~ 2 + =~ xs l"),
     ] {

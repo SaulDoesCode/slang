@@ -100,11 +100,26 @@ shifted line l/ {~line~} >
 
 The [standalone lowerer](core/src/bend/standalone/series.rs) checks the generated loop's initial index, bound, appended item, increment, forwarded arguments and return paths. A regular zero-based range needs only a counter. Irregular numeric lists use signed 32-bit values embedded in the read-only segment. For example, replace the first line with `-7 2 -3 11 0 xs l`. Small constant programs may fold completely.
 
-Supported streaming programs have one printed list per path. The input can be a constant list of up to 4,096 signed 32-bit integers or a recognized index fill with a fixed length or `argc~`. Each map must return one value per lane. The accumulator supports addition, subtraction and multiplication with a signed 32-bit literal or argument count on the right. The compiler proves a conservative magnitude bound of 2⁵³ for each intermediate so integer instructions preserve Slang's double arithmetic. An unproven bound, more than 128 arithmetic steps, a residual per-lane division or an unrecognized loop stops compilation. Fully folded small programs keep their existing scalar behavior.
+Supported streaming programs have one printed list per path. The input can be a constant list of up to 4,096 signed 32-bit integers or a recognized index fill with a fixed length or `argc~`. Each map must return one value per lane. The accumulator supports addition, subtraction and multiplication with a signed 32-bit literal or argument count on the right. The compiler proves a conservative magnitude bound of 2⁵³ for each intermediate so integer instructions preserve Slang's double arithmetic. An unproven bound, more than 128 arithmetic steps, an unsupported divisor or an unrecognized loop stops compilation. Fully folded small programs keep their existing scalar behavior.
 
 The two maps above emit the same bytes as a single map computing `2 * =~ 2 - =~`. The [Slang assembler](core/src/bend/elf.s) emits one backward jump for the item loop and combines the multiply and displacement in `lea rax,[rax+rax-2]`. The complete image is 323 bytes with the current encoder. [Correlated operators](tools/llvm/lane-correlated.s) select one of two loops before iteration. Neither path builds temporary result lists.
 
 The list writer uses a 4 KiB stack buffer, flushes every 128 items and retries interrupted and partial writes. Other write failures exit with status 1. Rebuild your stage directory with `s3 stages` before using `--stages` with this profile.
+
+### A script choice per item
+
+[standalone-selector.s](examples/standalone-selector.s) selects an operator for each index. A nested script applies it twice, first with 2 and then with 3. The compiler specializes both uses together. An index below three produces `i + 5` and any other index produces `i * 6`. The Slang ELF stage emits a single signed conditional move per iteration. The loop sums the selected values and divides by four. Five arguments print `15`.
+
+```sh
+s3 standalone examples/standalone-selector.s -o target/selector
+target/selector a b c d e
+```
+
+The conditional move evaluates both arithmetic alternatives. Each must be pure, bounded and derived from the same input lane. A single comparison can control multiple uses. Independent per-item selectors, effects and unresolved script bodies are outside this profile. Fixed reductions can still fold through the choice when the work fits the compiler budget.
+
+### Fractional lists
+
+[standalone-lanes.s](examples/standalone-lanes.s) prints signed quarter steps shifted by one eighth. Five arguments print `-0.625 -0.375 -0.125 0.125 0.375`. Lanes support exact binary offsets, scales and division by signed powers of two, including reciprocals such as `0.5`. A common power-of-two denominator up to 65,536 lets the loop keep integer numerators. The same proof applies to signed comparisons, sums, minima and maxima. A fractional product would need a changing denominator and remains unsupported. The list writer converts each result using SSE2 and checks the same decimal bound as scalar output.
 
 ### Numeric list reductions
 
@@ -125,7 +140,7 @@ The standalone backend accepts one final printed reduction over a supported nume
 
 The [recognizer](core/src/bend/standalone/fold.rs) checks the residual loop, including the length source, index, recursive arguments and result. It verifies the first and later iterations for each ordering of item and accumulator. It never selects an optimization from the spelling of a word. The magnitude proof bounds the sum by count times maximum absolute item and the product by that maximum raised to the count. A conservative ceiling of 2²⁰ argument pointers covers the Linux x86-64 exec argument budget. Products that might exceed 2⁵³ are rejected even if a particular invocation would fit.
 
-Irregular data streams through one register accumulator. For an arithmetic progression the compiler uses the endpoints and count, checking the empty case before computing the last index. For integer coefficients it rewrites the sum of `2k*i + b` for indices 0 through n−1 as `n*(k*n + b-k)` when the coefficients fit. This removes the loop and division.
+Irregular data streams through one register accumulator. For an arithmetic progression the compiler uses the endpoints and count, checking the empty case before computing the last index. The Slang assembler now derives slope and intercept directly from the checked operations. For integer coefficients it rewrites the sum of `2k*i + b` for indices 0 through n−1 as `n*(k*n + b-k)` when the coefficients fit. This removes the loop and division. Odd slopes, dynamic coefficients and coefficients outside signed 32-bit range use the endpoint calculation. Irregular sources and item-dependent choices use a loop.
 
 On x86-64 with rustc 1.100.1 and `-O`, [the iterator](tools/parity/odd_sum.rs) also lost its loop but retained a zero test, two address calculations, a multiply, masking and additions. Slang's 283-byte ELF computes the result with a register move and multiply after setup. The handwritten Rust square uses the same arithmetic. This compares instruction sequences only. The [integration check](tools/llvm/integration.py) retains optimized Rust IR and assembly and compares output across five execution paths.
 

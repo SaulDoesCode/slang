@@ -32,6 +32,9 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     for (const [name, expected] of [
       ['pair', total > peak ? total * 2 : peak + 1],
       ['fraction', score / 8],
+      ['selector', Array.from({ length: n }, (_, i) => i >= 3 ? 6 * i : i + 5)
+        .reduce((a, b) => a + b, 0) / 4],
+      ['lanes', Array.from({ length: n }, (_, i) => (i - 3) / 4 + 0.125).join(' ')],
       ['dyadic', score >= 2 ? score / 16 + 0.25 : score / 8],
     ]) {
       output = ''

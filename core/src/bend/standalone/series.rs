@@ -1,4 +1,4 @@
-//! One source, one accumulator. Preserve the exact-integer subset of Slang's
+//! One source, one accumulator. Preserve the exact dyadic subset of Slang's
 //! double arithmetic. Prove every intermediate before combining adjacent maps.
 use super::{
     fold::{self, Fold},
@@ -18,7 +18,17 @@ enum Source {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+struct Choice {
+    test: Rc<Series>,
+    yes: Rc<Series>,
+    no: Rc<Series>,
+    predicate: &'static str,
+    threshold: i32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Series {
+    choice: Option<Rc<Choice>>,
     source: Source,
     bound: u64,
     ops: Vec<(P, Option<i32>)>, // None selects argc
@@ -39,6 +49,7 @@ pub(super) fn integer(x: f64) -> R<i32> {
 impl Series {
     pub(super) fn empty() -> Self {
         Self {
+            choice: None,
             source: Source::Values(Vec::new()),
             bound: 0,
             ops: Vec::new(),
@@ -49,11 +60,77 @@ impl Series {
         }
     }
 
+    pub(super) fn choose(
+        test: &Rc<Self>,
+        predicate: &'static str,
+        threshold: i32,
+        a: &Value,
+        b: &Value,
+    ) -> R<Value> {
+        let (Value::Item(yes), Value::Item(no)) = (a, b) else {
+            return reject("lane alternatives must transform the item");
+        };
+        // When a later script uses the same immutable selector, its true
+        // arm can only see the earlier true result (likewise for false).
+        // Keep any intervening numerator operations, including rescaling.
+        let specialize = |arm: &Rc<Self>, take_yes: bool| -> R<Rc<Self>> {
+            let Some(c) = &arm.choice else {
+                return Ok(arm.clone());
+            };
+            if c.test != *test || c.predicate != predicate || c.threshold != threshold {
+                return reject("independent lane selectors require separate decisions");
+            }
+            let mut data = if take_yes {
+                c.yes.clone()
+            } else {
+                c.no.clone()
+            };
+            let lane = Rc::make_mut(&mut data);
+            for &(op, k) in &arm.ops {
+                lane.apply(op, &k.map_or(Value::Count, |x| Value::Num(x as f64)))?;
+            }
+            lane.divisor = arm.divisor;
+            Ok(data)
+        };
+        let (mut yes, mut no) = (specialize(yes, true)?, specialize(no, false)?);
+        Self::align(&mut yes, &mut no)?;
+        let steps = test.steps + yes.steps + no.steps;
+        if steps > 128
+            || [test, &yes, &no]
+                .iter()
+                .any(|x| x.choice.is_some() || x.source != test.source)
+        {
+            return reject("expected one bounded choice on the same lane");
+        }
+        if yes == no {
+            return Ok(Value::Item(yes));
+        }
+        let choice = Choice {
+            test: test.clone(),
+            yes: yes.clone(),
+            no: no.clone(),
+            predicate,
+            threshold,
+        };
+        Ok(Value::Item(Rc::new(Self {
+            choice: Some(Rc::new(choice)),
+            source: test.source.clone(),
+            steps,
+            bound: yes.bound.max(no.bound),
+            divisor: yes.divisor,
+            ..Self::empty()
+        })))
+    }
+
     pub(super) fn push(&mut self, x: f64) -> R<()> {
         let Source::Values(xs) = &mut self.source else {
             return reject("append to generated range");
         };
-        if !self.ops.is_empty() || xs.len() >= 4096 {
+        if self.choice.is_some()
+            || self.divisor.is_some()
+            || !self.ops.is_empty()
+            || xs.len() >= 4096
+        {
             return reject("unsupported list append or literal list too large");
         }
         let x = integer(x)?;
@@ -107,11 +184,30 @@ impl Series {
         Ok(())
     }
 
+    // Recompute the bound with Linux's tighter argument-count limit.
+    // A per-item selection only contributes the larger of its two arms.
+    fn lane_bound(&self, input: u64, argc: u64) -> u64 {
+        let mut bound = self.choice.as_ref().map_or(input, |c| {
+            c.yes
+                .lane_bound(input, argc)
+                .max(c.no.lane_bound(input, argc))
+        });
+        for (kind, arg) in &self.ops {
+            let k = arg.map_or(argc, |x| x.unsigned_abs() as u64);
+            bound = if *kind == P::Mul {
+                bound.saturating_mul(k)
+            } else {
+                bound.saturating_add(k)
+            };
+        }
+        bound
+    }
+
     fn reduce(&mut self, op: Fold) -> R<()> {
         // Linux x86-64 caps exec argument storage at 6 MiB including
         // eight-byte pointers. Round the resulting count up conservatively.
         const ARGS: u64 = 1 << 20;
-        let (len, mut bound) = match &self.source {
+        let (len, input) = match &self.source {
             Source::Indices(n) => {
                 let len = n.map_or(ARGS, u64::from);
                 (len, len.saturating_sub(1))
@@ -124,14 +220,10 @@ impl Series {
                     .unwrap_or(0),
             ),
         };
-        for (kind, arg) in &self.ops {
-            let k = arg.map_or(ARGS, |x| x.unsigned_abs() as u64);
-            bound = if *kind == P::Mul {
-                bound.saturating_mul(k)
-            } else {
-                bound.saturating_add(k)
-            };
+        if op == Fold::Product && self.divisor.is_some() {
+            return reject("fractional product requires a variable scale");
         }
+        let bound = self.lane_bound(input, ARGS);
         let limit = match op {
             Fold::Sum => bound.saturating_mul(len),
             Fold::Product => bound.saturating_pow(len as u32),
@@ -143,38 +235,6 @@ impl Series {
         self.bound = limit;
         self.fold = Some(op);
         Ok(())
-    }
-
-    // Sum (2k*i+b) over i=0..n as n*(k*n+b-k). This also works
-    // for negative slopes and n=0. Fall back to endpoints for wide
-    // coefficients, odd slopes or captures.
-    fn quadratic(&self) -> Option<Vec<(P, Option<i32>)>> {
-        let (mut slope, mut bias) = (1i32, 0i32);
-        for &(op, value) in &self.ops {
-            let k = value?;
-            match op {
-                P::Add => bias = bias.checked_add(k)?,
-                P::Sub => bias = bias.checked_sub(k)?,
-                P::Mul => {
-                    slope = slope.checked_mul(k)?;
-                    bias = bias.checked_mul(k)?;
-                }
-                _ => return None,
-            }
-        }
-        if slope % 2 != 0 {
-            return None;
-        }
-        let k = slope / 2;
-        let b = bias.checked_sub(k)?;
-        let mut result = Vec::new();
-        if k != 1 {
-            result.push((P::Mul, Some(k)))
-        }
-        if b != 0 {
-            result.push((P::Add, Some(b)))
-        }
-        Some(result)
     }
 
     fn encode(operations: &[(P, Option<i32>)]) -> (usize, String) {
@@ -196,6 +256,32 @@ impl Series {
         (operations.len(), body)
     }
 
+    fn numerator(&self, mut x: f64) -> Option<f64> {
+        if let Some(c) = &self.choice {
+            let test = c.test.numerator(x)?;
+            let k = c.threshold as f64;
+            let yes = match c.predicate {
+                "eq" => test == k,
+                "lt" => test < k,
+                "gt" => test > k,
+                "le" => test <= k,
+                "ge" => test >= k,
+                _ => return None,
+            };
+            x = if yes { &c.yes } else { &c.no }.numerator(x)?;
+        }
+        for &(kind, arg) in &self.ops {
+            let y = arg? as f64;
+            x = match kind {
+                P::Add => x + y,
+                P::Sub => x - y,
+                P::Mul => x * y,
+                _ => return None,
+            };
+        }
+        Some(x)
+    }
+
     // A fixed source with no live captures can fold even after an input or
     // a previously unresolved loop. Bound compile time for long ranges.
     fn constant(&self, op: Fold) -> Option<f64> {
@@ -203,24 +289,16 @@ impl Series {
             Source::Indices(n) => (*n)? as usize,
             Source::Values(xs) => xs.len(),
         };
-        if len.saturating_mul(self.ops.len() + 1) > 65536 {
+        if len.saturating_mul(self.steps + 1) > 65536 {
             return None;
         }
         let mut acc = if op == Fold::Product { 1.0 } else { 0.0 };
         for i in 0..len {
-            let mut x = match &self.source {
+            let x = match &self.source {
                 Source::Indices(_) => i as f64,
                 Source::Values(xs) => xs[i] as f64,
             };
-            for &(kind, arg) in &self.ops {
-                let y = arg? as f64;
-                x = match kind {
-                    P::Add => x + y,
-                    P::Sub => x - y,
-                    P::Mul => x * y,
-                    _ => return None,
-                };
-            }
+            let x = self.numerator(x)?;
             acc = match op {
                 Fold::Sum => acc + x,
                 Fold::Product => acc * x,
@@ -229,7 +307,7 @@ impl Series {
                 _ => acc,
             };
         }
-        Some(acc)
+        Some(acc / self.scale() as f64)
     }
 
     // Keep a dyadic value as an integer numerator in the live registers.
@@ -248,8 +326,23 @@ impl Series {
     }
 
     pub(super) fn divide(&mut self, k: f64) -> R<()> {
+        if !k.is_finite() || k == 0.0 {
+            return reject("expected a nonzero power of two");
+        }
+        if k.abs() < 1.0 {
+            let reciprocal = 1.0 / k;
+            let factor = integer(reciprocal)?;
+            if !factor.unsigned_abs().is_power_of_two() || k * reciprocal != 1.0 {
+                return reject("expected a power of two");
+            }
+            return self.apply(P::Mul, &Value::Num(reciprocal));
+        }
         let d = integer(k)?;
-        self.set_scale(self.scale().saturating_mul(d as u32))
+        self.set_scale(self.scale().saturating_mul(d.unsigned_abs()))?;
+        if d < 0 {
+            self.apply(P::Mul, &Value::Num(-1.0))?;
+        }
+        Ok(())
     }
 
     fn rescale(&mut self, target: u32) -> R<()> {
@@ -337,6 +430,7 @@ impl Series {
             self.fold.is_some()
                 && self.fold == s.fold
                 && self.source == s.source
+                && self.choice == s.choice
                 && self.ops == s.ops
         };
         let (row, after) = if let Some(s) = saved.0.filter(same) {
@@ -356,6 +450,9 @@ impl Series {
         };
         let (n, tail) = Self::encode(after);
         if let (Some(d), Output::Print) = (self.divisor, &output) {
+            if self.fold.is_none() {
+                return format!("stream64 {row} {d}");
+            }
             return format!("binary64 {row} {n}{tail} {d}");
         }
         match output {
@@ -393,21 +490,26 @@ impl Series {
                 (xs.len().to_string(), data)
             }
         };
-        let quadratic = if self.fold == Some(Fold::Sum) && data == "range" {
-            self.quadratic()
-        } else {
-            None
-        };
-        let (count, body) = Self::encode(quadratic.as_ref().unwrap_or(&self.ops));
+        // Send the original checked lane. The Slang stage chooses the sum algorithm.
+        let (count, body) = Self::encode(&self.ops);
         let mode = match self.fold {
             None => "loop",
-            Some(Fold::Sum) if quadratic.is_some() => "quadratic",
-            Some(Fold::Sum) if data == "range" => "progression",
             Some(Fold::Sum) => "sum",
             Some(Fold::Product) => "product",
             Some(Fold::Min) => "min",
             Some(Fold::Max) => "max",
         };
+        if let Some(c) = &self.choice {
+            let (nt, t) = Self::encode(&c.test.ops);
+            let (ny, y) = Self::encode(&c.yes.ops);
+            let (nn, n) = Self::encode(&c.no.ops);
+            return format!(
+                "{len} {data} pick {mode} {} begin 0{t} yes 0{y} no 0{n} {} {}{body}",
+                nt + ny + nn + count + 4,
+                c.predicate,
+                c.threshold
+            );
+        }
         format!("{len} {data} {count} {mode}{body}")
     }
 }
@@ -481,7 +583,9 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
     let Source::Values(prefix) = &initial.source else {
         return None;
     };
-    if !initial.ops.is_empty()
+    if initial.divisor.is_some()
+        || initial.choice.is_some()
+        || !initial.ops.is_empty()
         || !prefix.iter().enumerate().all(|(j, &v)| j as i32 == v)
         || !matches!(actual[param(i)?],Value::Num(n) if n==prefix.len() as f64)
     {
@@ -508,6 +612,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
     base.iter()
         .map(|x| match x {
             Ex::Var(v) if v == list => Some(Value::Array(Rc::new(Series {
+                choice: None,
                 source: Source::Indices(len),
                 bound: len.map_or(MAX_COUNT, |n| n.saturating_sub(1) as u64),
                 ops: Vec::new(),
