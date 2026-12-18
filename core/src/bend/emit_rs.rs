@@ -5,7 +5,7 @@ use super::ir::*;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-pub const PRELUDE: &str = concat!(include_str!("prelude.rs"), include_str!("../pix.rs"));
+pub const PRELUDE: &str = concat!(include_str!("prelude.rs"), include_str!("../pix.rs"), "\n", include_str!("../sys.rs"));
 
 type Live = BTreeSet<u32>;
 
@@ -1265,6 +1265,10 @@ impl<'a> EmitRs<'a> {
             Stmt::Fx("pxblit", _, Ex::Str(t), o) => {
                 live.remove(o);
                 format!("io.cv().blit_text({:?});", &**t)
+            }
+            Stmt::Fx("sys", Ex::Str(word), _, o) => {
+                live.remove(o);
+                format!("let mut v{}: f64 = sys_number({:?});", o, word)
             }
             Stmt::Fx(op, a, b, o) => {
                 live.remove(o);

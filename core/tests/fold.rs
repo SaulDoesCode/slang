@@ -115,3 +115,27 @@ fn literal_arithmetic_resumes_after_each_read() {
         assert_eq!(binary(&bin, &[], input), machine(code, &[], input), "{code}");
     }
 }
+
+#[test]
+fn system_queries_are_never_baked_into_the_binary() {
+    let (bin, note) = build("std/sys.s. processid > 6 7 * =~ 2 + =~ >", true, "livepid");
+    assert!(!note.starts_with("folded whole"));
+    let p = std::process::Command::new(bin).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let pid = p.id();
+    let out = p.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(),format!("\n {pid}\n 44"));
+}
+
+#[test]
+fn sys_file_and_stream_words_preserve_the_line() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("a").display().to_string();
+    let b = dir.join("b").display().to_string();
+    let src = format!("std/sys.s. sentinel {{{a}}} sysread sysstore {{{a}}} {{456}} sysappend {{{a}}} {{{b}}} sysmove {{{b}}} sysload syswrite > 17 sysexit");
+    let (bin, _) = build(&src, true, "sysfile");
+    assert!(!dir.join("a").exists() && !dir.join("b").exists());
+    assert_eq!(binary(&bin, &[], "123\n"), ("123456\n sentinel".into(), String::new(), 17));
+    std::fs::remove_dir_all(dir).unwrap();
+}

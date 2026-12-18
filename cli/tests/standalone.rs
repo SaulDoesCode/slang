@@ -272,6 +272,20 @@ fn standalone_matches_the_machine() {
     let lanes = include_str!("../../examples/standalone-lanes.s");
     let local = include_str!("../../tools/llvm/lane-local.s");
     let stream_counts = &[0, 1, 3, 4, 5, 127, 128, 129, 257];
+    let decisions = include_str!("../../examples/standalone-decisions.s");
+    let two = compare(decisions, stream_counts);
+    assert_eq!(
+        two.windows(4)
+            .filter(|b| *b == [0x49, 0x0f, 0x4d, 0xc0])
+            .count(),
+        2
+    );
+    assert_eq!(two.windows(2).filter(|b| *b == [0x0f, 0x85]).count(), 1);
+    compare(
+        &decisions.replace("zs lsum >", "zs o l/ {~o~} >"),
+        stream_counts,
+    );
+    compare(&decisions.replace("argc~ fill", "513 fill"), &[0]);
     let selected = compare(selector, stream_counts);
     // cmovge rax,r8 in the item loop. The script text never enters the ELF.
     assert_eq!(
@@ -397,5 +411,52 @@ fn query_slots_commit_together_and_preview_rolls_back() {
         b"\n 1\n 1\n 0"
     );
     assert_eq!(query("^seen~ >", "q", false).stdout, b"\n 7");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn standalone_system_queries_are_live() {
+    use std::process::Stdio;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let dir = sandbox("system");
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    };
+    for word in ["unixnow", "unixms", "monoms", "processid"] {
+        fs::write(dir.join("query.s"), format!("std/sys.s. {word} >")).unwrap();
+        let result = run(&dir, &["standalone", "query.s", "-o", "query"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let start = now();
+        let child = Command::new(dir.join("query"))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let value = String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .parse::<u128>()
+            .unwrap();
+        match word {
+            "unixnow" => assert!((start / 1000..=now() / 1000).contains(&value)),
+            "unixms" => assert!((start..=now()).contains(&value)),
+            "processid" => assert_eq!(value, u128::from(pid)),
+            _ => assert!(value <= now()),
+        }
+    }
+    fs::write(dir.join("query.s"), "std/sys.s. processid > unixnow >").unwrap();
+    assert!(!run(&dir, &["standalone", "query.s", "-o", "query"])
+        .status
+        .success());
     fs::remove_dir_all(dir).unwrap();
 }

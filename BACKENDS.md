@@ -70,13 +70,24 @@ objdump -D -b binary -m i386:x86-64 --start-address=120 target/choice
 
 The [numeric example](examples/standalone.s) returns 6 with two arguments. Its nested script selects multiplication by three for that case and addition of three otherwise. The [printing example](tools/llvm/correlated.s) prints 6 with one argument and 14 otherwise.
 
-This experimental profile accepts closed scalar programs and [integer list pipelines](#integer-list-pipelines) after partial evaluation. Its runtime inputs are the argument count and the low byte of that count. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
+This experimental profile accepts closed scalar programs and [integer list pipelines](#integer-list-pipelines) after partial evaluation. Runtime inputs include the argument count and the [system queries](#system-queries) below. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
 
 The compiler follows each condition through the remaining statements, reuses known decisions and merges identical alternatives. It stops after 127 tree nodes or 32 nested decisions. Unresolved script text, dynamic argument strings, unrecognized calls and maps, input and unsupported effects fail compilation. There is no interpreter fallback. The output gets replaced only after a successful build.
 
-[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls. Scalar printing uses one write to blocking stdout. Only the list writer retries interrupted or short writes. The fixed-address image has no section or symbol table.
+[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls, plus clock_gettime or getpid for system queries. Scalar printing uses one write to blocking stdout. Only the list writer retries interrupted or short writes. The fixed-address image has no section or symbol table.
 
 The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner and assembler, run `s3 stages -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The bootstrap still uses rustc. Full compiler self-hosting remains open.
+
+### System queries
+
+```sh
+s3 standalone examples/standalone-clock.s -o target/clock
+target/clock
+```
+
+The [Slang ELF stage](core/src/bend/elf.s) emits Linux x86-64 `clock_gettime` for `unixnow`, `unixms` and `monoms`, and `getpid` for `processid`. It checks the clock result before accessing the timespec and exits with status 1 on failure. The direct profile accepts one query printed directly on a path. Additional reads, arithmetic on those reads and general file operations still require a hosted build. Full UTC calendar calculations on live time work with `s3 native --strict examples/time.s -o target/time`.
+
+The underlying commands `sys_unix`, `sys_unix_ms`, `sys_mono_ms` and `sys_pid` take an optional destination name and otherwise write to `=~`. [std/sys.s](core/std/sys.s) exposes stack-preserving wrappers. Rebuild compiled stages after updating the system query protocol.
 
 ### Integer list pipelines
 
@@ -115,7 +126,7 @@ s3 standalone examples/standalone-selector.s -o target/selector
 target/selector a b c d e
 ```
 
-The conditional move evaluates both arithmetic alternatives. Each must be pure, bounded and derived from the same input lane. A single comparison can control multiple uses. Independent per-item selectors, effects and unresolved script bodies are outside this profile. Fixed reductions can still fold through the choice when the work fits the compiler budget.
+The conditional move evaluates both arithmetic alternatives. Each must be pure, bounded and derived from the same input lane. A single comparison can control multiple uses. [standalone-decisions.s](examples/standalone-decisions.s) feeds a first choice into a second comparison with a different threshold. The assembler emits two conditional moves in one loop. Five arguments give 38. Successive decisions share a linear sequence of prior results, with a 128-operation limit. Divergent histories, effects and unresolved script bodies remain outside this profile. Fixed reductions can still fold through the choice when the work fits the compiler budget.
 
 ### Fractional lists
 

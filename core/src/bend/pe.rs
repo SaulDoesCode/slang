@@ -2205,7 +2205,7 @@ impl Pe {
     /// A command: runs, and the line is empty after it unless it says otherwise.
     fn cmd(&mut self, mut st: St, c: Cmd, bound: u64) -> R<(St, Fl)> {
         use Cmd::*;
-        if c.outside() && c.data_arity().is_none() && !matches!(c, ReadIn | Read | ReadAt | Write | Append | Move | Shell | PrngN | PrngS | Open | FWriteAt | FReadAt | FClose | FWriteLn | FReadLn | Eof | Spawn | Kill | Send | Recv | Par | Tcp | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow) {
+        if c.outside() && c.data_arity().is_none() && !matches!(c, ReadIn | Read | ReadAt | Write | Append | Move | Shell | SysUnix | SysUnixMs | SysMonoMs | SysPid | PrngN | PrngS | Open | FWriteAt | FReadAt | FClose | FWriteLn | FReadLn | Eof | Spawn | Kill | Send | Recv | Par | Tcp | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow) {
             return self.no(&format!("`{}` is not built to Bend yet", c.word()));
         }
         if let Some(lv) = st.low {
@@ -2703,6 +2703,14 @@ impl Pe {
                 self.mset(&mut st, (S_R, GL), out);
                 let rc = self.bind_a(&mut st, Kind::Num, Ex::App(P::ShRc, vec![Ex::Var(v)]));
                 self.nset(&mut st, (S_RC, GL), rc);
+            }
+            SysUnix | SysUnixMs | SysMonoMs | SysPid => {
+                if !self.native { return self.no("system queries require a native host"); }
+                let d = self.dest(&st, 0, S_EQ)?;
+                let v = self.var(Ty::F);
+                st.emit(Stmt::Fx("sys", Ex::Str(Rc::from(c.word())), Ex::Str(Rc::from("")), v));
+                self.dyn_ev += 1;
+                self.nset(&mut st, d, A::D(D { v, k: Kind::Num, m: 0 }));
             }
             PrngN | PrngS => {
                 let seed = match st.args.len() {

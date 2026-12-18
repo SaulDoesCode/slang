@@ -24,11 +24,12 @@ struct Choice {
     no: Rc<Series>,
     predicate: &'static str,
     threshold: i32,
+    steps: usize,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Series {
-    choice: Option<Rc<Choice>>,
+    choices: Vec<Rc<Choice>>,
     source: Source,
     bound: u64,
     ops: Vec<(P, Option<i32>)>, // None selects argc
@@ -49,7 +50,7 @@ pub(super) fn integer(x: f64) -> R<i32> {
 impl Series {
     pub(super) fn empty() -> Self {
         Self {
-            choice: None,
+            choices: Vec::new(),
             source: Source::Values(Vec::new()),
             bound: 0,
             ops: Vec::new(),
@@ -70,15 +71,25 @@ impl Series {
         let (Value::Item(yes), Value::Item(no)) = (a, b) else {
             return reject("lane alternatives must transform the item");
         };
-        // When a later script uses the same immutable selector, its true
-        // arm can only see the earlier true result (likewise for false).
-        // Keep any intervening numerator operations, including rescaling.
+        // Each decision consumes the previous decision's numerator. Keep
+        // their shared prefix once, never enumerate the Cartesian product.
+        // A repeated selector instead specializes the previous two arms.
+        let prefix = &test.choices;
         let specialize = |arm: &Rc<Self>, take_yes: bool| -> R<Rc<Self>> {
-            let Some(c) = &arm.choice else {
+            if arm.choices == *prefix {
                 return Ok(arm.clone());
+            }
+            let Some((c, earlier)) = arm.choices.split_last() else {
+                return reject("lane alternatives need a common input");
             };
-            if c.test != *test || c.predicate != predicate || c.threshold != threshold {
-                return reject("independent lane selectors require separate decisions");
+            if earlier != prefix
+                || c.test.ops != test.ops
+                || c.test.divisor != test.divisor
+                || c.test.source != test.source
+                || c.predicate != predicate
+                || c.threshold != threshold
+            {
+                return reject("lane choices need a common input or a repeated selector");
             }
             let mut data = if take_yes {
                 c.yes.clone()
@@ -86,6 +97,8 @@ impl Series {
                 c.no.clone()
             };
             let lane = Rc::make_mut(&mut data);
+            lane.choices = prefix.clone();
+            lane.steps += prefix.last().map_or(0, |c| c.steps);
             for &(op, k) in &arm.ops {
                 lane.apply(op, &k.map_or(Value::Count, |x| Value::Num(x as f64)))?;
             }
@@ -94,26 +107,34 @@ impl Series {
         };
         let (mut yes, mut no) = (specialize(yes, true)?, specialize(no, false)?);
         Self::align(&mut yes, &mut no)?;
-        let steps = test.steps + yes.steps + no.steps;
-        if steps > 128
-            || [test, &yes, &no]
-                .iter()
-                .any(|x| x.choice.is_some() || x.source != test.source)
-        {
-            return reject("expected one bounded choice on the same lane");
+        if yes.source != test.source || no.source != test.source {
+            return reject("lane choices must share a source");
         }
         if yes == no {
             return Ok(Value::Item(yes));
         }
-        let choice = Choice {
-            test: test.clone(),
-            yes: yes.clone(),
-            no: no.clone(),
+        let base = prefix.last().map_or(0, |c| c.steps);
+        let steps = test.steps + yes.steps + no.steps - 2 * base + 1;
+        if steps > 128 {
+            return reject("lane choices exceed 128 operations");
+        }
+        let suffix = |mut x: Rc<Self>| {
+            let data = Rc::make_mut(&mut x);
+            data.choices.clear();
+            data.steps -= base;
+            x
+        };
+        let mut choices = prefix.clone();
+        choices.push(Rc::new(Choice {
+            test: suffix(test.clone()),
+            yes: suffix(yes.clone()),
+            no: suffix(no.clone()),
             predicate,
             threshold,
-        };
+            steps,
+        }));
         Ok(Value::Item(Rc::new(Self {
-            choice: Some(Rc::new(choice)),
+            choices,
             source: test.source.clone(),
             steps,
             bound: yes.bound.max(no.bound),
@@ -126,7 +147,7 @@ impl Series {
         let Source::Values(xs) = &mut self.source else {
             return reject("append to generated range");
         };
-        if self.choice.is_some()
+        if !self.choices.is_empty()
             || self.divisor.is_some()
             || !self.ops.is_empty()
             || xs.len() >= 4096
@@ -187,11 +208,13 @@ impl Series {
     // Recompute the bound with Linux's tighter argument-count limit.
     // A per-item selection only contributes the larger of its two arms.
     fn lane_bound(&self, input: u64, argc: u64) -> u64 {
-        let mut bound = self.choice.as_ref().map_or(input, |c| {
-            c.yes
-                .lane_bound(input, argc)
-                .max(c.no.lane_bound(input, argc))
-        });
+        let mut bound = input;
+        for c in &self.choices {
+            bound = c
+                .yes
+                .lane_bound(bound, argc)
+                .max(c.no.lane_bound(bound, argc));
+        }
         for (kind, arg) in &self.ops {
             let k = arg.map_or(argc, |x| x.unsigned_abs() as u64);
             bound = if *kind == P::Mul {
@@ -257,7 +280,7 @@ impl Series {
     }
 
     fn numerator(&self, mut x: f64) -> Option<f64> {
-        if let Some(c) = &self.choice {
+        for c in &self.choices {
             let test = c.test.numerator(x)?;
             let k = c.threshold as f64;
             let yes = match c.predicate {
@@ -430,7 +453,7 @@ impl Series {
             self.fold.is_some()
                 && self.fold == s.fold
                 && self.source == s.source
-                && self.choice == s.choice
+                && self.choices == s.choices
                 && self.ops == s.ops
         };
         let (row, after) = if let Some(s) = saved.0.filter(same) {
@@ -499,16 +522,22 @@ impl Series {
             Some(Fold::Min) => "min",
             Some(Fold::Max) => "max",
         };
-        if let Some(c) = &self.choice {
-            let (nt, t) = Self::encode(&c.test.ops);
-            let (ny, y) = Self::encode(&c.yes.ops);
-            let (nn, n) = Self::encode(&c.no.ops);
-            return format!(
-                "{len} {data} pick {mode} {} begin 0{t} yes 0{y} no 0{n} {} {}{body}",
-                nt + ny + nn + count + 4,
-                c.predicate,
-                c.threshold
-            );
+        if !self.choices.is_empty() {
+            let mut code = String::new();
+            let mut total = count;
+            for c in &self.choices {
+                let (nt, t) = Self::encode(&c.test.ops);
+                let (ny, y) = Self::encode(&c.yes.ops);
+                let (nn, n) = Self::encode(&c.no.ops);
+                total += nt + ny + nn + 4;
+                write!(
+                    code,
+                    " begin 0{t} yes 0{y} no 0{n} {} {}",
+                    c.predicate, c.threshold
+                )
+                .unwrap();
+            }
+            return format!("{len} {data} pick {mode} {total}{code}{body}");
         }
         format!("{len} {data} {count} {mode}{body}")
     }
@@ -584,7 +613,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
         return None;
     };
     if initial.divisor.is_some()
-        || initial.choice.is_some()
+        || !initial.choices.is_empty()
         || !initial.ops.is_empty()
         || !prefix.iter().enumerate().all(|(j, &v)| j as i32 == v)
         || !matches!(actual[param(i)?],Value::Num(n) if n==prefix.len() as f64)
@@ -612,7 +641,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
     base.iter()
         .map(|x| match x {
             Ex::Var(v) if v == list => Some(Value::Array(Rc::new(Series {
-                choice: None,
+                choices: Vec::new(),
                 source: Source::Indices(len),
                 bound: len.map_or(MAX_COUNT, |n| n.saturating_sub(1) as u64),
                 ops: Vec::new(),
@@ -666,6 +695,7 @@ impl Path<'_> {
             funs: &[],
             vars: Default::default(),
             output: String::new(),
+            system: None,
             series: None,
         };
         for ((id, _), arg) in fun.params.iter().zip(args) {

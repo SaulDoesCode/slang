@@ -8,7 +8,7 @@ const read = name => readFileSync(new URL('../../../' + name, import.meta.url), 
 assert.deepEqual(LIB, modules, 'Run node studio/web/build.mjs after editing core/std')
 for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.min.js']) {
   const window = {}
-  runInNewContext(read(file), { window, document: { readyState: 'loading', addEventListener() {} } })
+  runInNewContext(read(file), { window, Date: { now: () => 1234567890123 }, performance: { now: () => 45.9 }, document: { readyState: 'loading', addEventListener() {} } })
   const { Rt, LIB } = window.S
   assert.deepEqual({ ...LIB }, modules, file)
   let output = ''
@@ -20,6 +20,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   const money = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(money.runText(read('core/tests/cases/std_money.s'), 1000000), 'done', file)
   assert.equal(output, read('core/tests/cases/std_money.out'), file)
+  output = ''
+  const clock = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(clock.runText('std/time.s. unixnow unixms monoms processid > utcnow >', 1000000), 'done', file)
+  assert.equal(output, '\n 1234567890 1234567890123 45 0\n 2009-02-13T23:31:30Z', file)
   for (const n of [0, 1, 2, 3, 4, 17]) {
     output = ''
     const choice = new Rt({ lib: LIB, write: text => { output += text } })
@@ -32,6 +36,8 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     for (const [name, expected] of [
       ['pair', total > peak ? total * 2 : peak + 1],
       ['fraction', score / 8],
+      ['decisions', Array.from({ length: n }, (_, i) => i >= 3 ? i * 2 : i + 2)
+        .reduce((a, x) => a + (x >= 8 ? x - 5 : x + 5), 0)],
       ['selector', Array.from({ length: n }, (_, i) => i >= 3 ? 6 * i : i + 5)
         .reduce((a, b) => a + b, 0) / 4],
       ['lanes', Array.from({ length: n }, (_, i) => (i - 3) / 4 + 0.125).join(' ')],

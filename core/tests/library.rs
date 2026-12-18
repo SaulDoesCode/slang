@@ -16,3 +16,18 @@ fn embedded_library_matches_disk() {
     }
     assert_eq!(s3_core::LIB.len(), count);
 }
+
+#[test]
+fn cli_only_build_discovers_hashed_runtime() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("runtime-{}", std::process::id()));
+    let stage = dir.join("build/s3-core/a3b4/out");
+    std::fs::create_dir_all(&stage).unwrap();
+    let lib = stage.join("libs3_core-a3b4.rlib");
+    std::fs::write(&lib, b"").unwrap();
+    std::fs::write(lib.with_extension("rmeta"), b"").unwrap();
+    std::fs::write(dir.join("libs3_core.rlib"), b"old").unwrap();
+    let (found, _) = s3_core::compile::rlib_near(&dir.join("s3")).unwrap();
+    assert_eq!(found, lib);
+    std::fs::remove_dir_all(dir).unwrap();
+}

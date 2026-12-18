@@ -15,6 +15,7 @@ pub mod query;
 pub mod stored;
 pub mod rt;
 pub mod session;
+mod sys;
 pub mod strike;
 pub mod textform;
 pub mod wire;
@@ -30,6 +31,8 @@ pub static LIB: &[(&str, &str)] = &[
     ("std/gem.s", include_str!("../std/gem.s")),
     ("std/money.s", include_str!("../std/money.s")),
     ("std/sh.s", include_str!("../std/sh.s")),
+    ("std/sys.s", include_str!("../std/sys.s")),
+    ("std/time.s", include_str!("../std/time.s")),
     ("std/math.s", include_str!("../std/math.s")),
     ("std/vec.s", include_str!("../std/vec.s")),
     ("std/vec3.s", include_str!("../std/vec3.s")),

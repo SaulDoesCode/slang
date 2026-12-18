@@ -658,7 +658,7 @@ fn compile_units_mode(
 /// The runtime modules a compiled program carries.
 pub fn runtime_mods() -> String {
     let mut out = String::new();
-    for (name, src) in [("data", include_str!("data.rs")), ("flat", include_str!("flat.rs")), ("rt", RT_SRC), ("graph", GRAPH_SRC), ("machine", MACHINE_SRC), ("zone", ZONE_SRC), ("wire", WIRE_SRC), ("json", JSON_SRC), ("session", SESSION_SRC), ("part", PART_SRC), ("lanes", LANES_SRC), ("pix", PIX_SRC)] {
+    for (name, src) in [("sys", include_str!("sys.rs")), ("data", include_str!("data.rs")), ("flat", include_str!("flat.rs")), ("rt", RT_SRC), ("graph", GRAPH_SRC), ("machine", MACHINE_SRC), ("zone", ZONE_SRC), ("wire", WIRE_SRC), ("json", JSON_SRC), ("session", SESSION_SRC), ("part", PART_SRC), ("lanes", LANES_SRC), ("pix", PIX_SRC)] {
         let _ = write!(out, "pub mod {} {{\n{}\n}}\n\n", name, src);
     }
     out.push_str("pub use rt::*;\n\n");
@@ -763,20 +763,31 @@ pub fn rlib_near(exe: &std::path::Path) -> Option<(std::path::PathBuf, std::path
     let nested = parent.ends_with("out")
         && parent.ancestors().nth(2).is_some_and(|p| p.ends_with("build/s3-core"));
     for dir in parent.ancestors().take(if nested { 5 } else { 3 }) {
-        // the newest deps/libs3_core-<hash>.rlib with its .rmeta beside it: a cargo that leaves
-        // metadata stubs in rlibs keeps the metadata there; else target/<profile>/libs3_core.rlib
+        // Cargo can put the current library in deps or in a hashed
+        // build directory. A CLI-only build can leave a stale top-level rlib.
         let deps = dir.join("deps");
         let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+        let mut consider = |p: std::path::PathBuf| {
+            if !p.with_extension("rmeta").is_file() { return; }
+            if let Ok(t) = p.metadata().and_then(|m| m.modified()) {
+                if best.as_ref().map_or(true, |b| t > b.0) {
+                    best = Some((t, p));
+                }
+            }
+        };
         if let Ok(rd) = std::fs::read_dir(&deps) {
             for e in rd.flatten() {
-                let p = e.path();
                 let n = e.file_name().to_string_lossy().into_owned();
-                if n.starts_with("libs3_core-") && n.ends_with(".rlib") && p.with_extension("rmeta").is_file() {
-                    if let Ok(t) = std::fs::metadata(&p).and_then(|m| m.modified()) {
-                        if best.as_ref().map_or(true, |b| t > b.0) {
-                            best = Some((t, p));
-                        }
-                    }
+                if n.starts_with("libs3_core-") && n.ends_with(".rlib") {
+                    consider(e.path());
+                }
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(dir.join("build/s3-core")) {
+            for e in rd.flatten() {
+                let hash = e.file_name().to_string_lossy().into_owned();
+                if !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    consider(e.path().join("out").join(format!("libs3_core-{hash}.rlib")));
                 }
             }
         }

@@ -144,7 +144,18 @@
   extra~ opcount# operations. {~kernel~~work~} kernel@ } postfold$
 {A guard preserves the raw fold in rbx and the comparison value in rax.
  Neither arm touches the entry stack until it reaches a terminal block.} //
-{ {~mode~} prior = {4c89d34c89d8} kernel@? <-? //
+{Linux clock_gettime writes seconds and nanoseconds to a 16-byte timespec.
+ On failure exit 1 before reading either field. The shared integer printer
+ consumes rax. The monotonic origin is unspecified to Slang programs.} //
+{ {00000000} clockid@
+  {~mode~} {sys_mono_ms} = {01000000} clockid@? //
+  {b8e4000000bf~clockid~4883ec104889e60f0585c0740cbf01000000b83c0000000f05} kernel@
+  {~mode~} {sys_unix} = {~kernel~5859} kernel@? <-? //
+  {~kernel~595831d2be40420f0048f7f64869c9e80300004801c8} kernel@ } clockread$
+{ {~mode~} {sys_pid} = {b8270000000f05} kernel@? <-? //
+  {sys_unix 1 sys_unix_ms 1 sys_mono_ms 1} {~mode~} 0 ?) clockmode#
+  clockmode~ 1 == clockread.? // clockmode~ 1 == <-? //
+  {~mode~} prior = {4c89d34c89d8} kernel@? <-? //
   {~mode~} rawprior = {4c89d34c89d0} kernel@? <-? //
   {~mode~} current = {} kernel@? <-? //
   {~mode~} saved = {4889d8} kernel@? <-? //

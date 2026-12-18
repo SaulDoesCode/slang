@@ -81,7 +81,7 @@ At each join the editor shows the lane count and the lines of the first 16 lanes
 
 ## Folding
 
-A build runs the program at build time up to the first op that reaches outside the machine: the shell, stdin, files, threads, the network, random numbers, or the arguments. The binary starts at that op, with what the program printed before it already written and its names, lists, scripts, replacements and line in place, so a program that never reaches outside builds to its output and how it ended. A fork on threads runs one lane at a time during folding, so a lane that reaches outside is met there. `--no-fold` (or the editor's **fold** switch) builds the program as written. `core/tests/fold.rs` runs folded and unfolded builds of the same programs against the machine, with arguments and stdin.
+A build runs the program at build time up to the first op that reaches outside the machine: the shell, stdin, files, threads, the network, random numbers, clocks, process identity or the arguments. The binary starts at that op, with what the program printed before it already written and its names, lists, scripts, replacements and line in place, so a program that never reaches outside builds to its output and how it ended. A fork on threads runs one lane at a time during folding, so a lane that reaches outside is met there. `--no-fold` (or the editor's **fold** switch) builds the program as written. `core/tests/fold.rs` runs folded and unfolded builds of the same programs against the machine, with arguments and stdin.
 
 ## Where lanes are used
 
@@ -111,6 +111,8 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
 - [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
+- [sys](core/std/sys.s) — unixnow unixms monoms processid sysread syswrite sysload sysstore sysappend sysmove sysexit
+- [time](core/std/time.s) — utcnow utcparts utcdate unixtime unixdate isoutc isoparse weekday yearday daystart leapyear monthdays tomillis frommillis timeok
 - [money](core/std/money.s) — moneyparse moneyfmt moneyadd moneysub moneytimes moneyok
 - [curve](core/std/curve.s) — range conversion, easing, bounded motion and turns
 - [vec3](core/std/vec3.s) — v3dup v3add v3sub v3scale v3dot v3cross v3len2 v3len v3dist2 v3dist v3unit v3lerp v3project v3slide v3reflect v3closest
@@ -119,6 +121,39 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `sh` — pipelines over text lines: cat sh grep grepv sed head tail wc uniq nl shout put >file >>file
 - [gem](#gematria-and-factor-chains) — ord red rord gem ords · gpair gprofile vprice cprice · pfactors pfsum digitsum pfstep pfchain pfreport
 - `logic`, `datum` — words for the worlds studio
+
+### UTC and Unix timestamps
+
+[time.s](examples/time.s) shows the current UTC time and two fixed examples. Calendar conversion runs in Slang. Only the clock read needs a host or a [direct Linux syscall](BACKENDS.md#system-queries).
+
+```s
+std/time.s.
+utcnow >
+2000 2 29 12 34 56 unixtime >
+{2000-02-29T12:34:56Z} isoparse >
+-1 isoutc >
+```
+
+Both conversions of leap day give `951827696`. The last line prints `1969-12-31T23:59:59Z`. Use integer seconds unless a word explicitly requests milliseconds.
+
+| Input | Word | Result |
+|---|---|---|
+| Year, month, day | `unixdate` | Midnight UTC in Unix seconds |
+| Year, month, day, hour, minute, second | `unixtime` | Unix seconds |
+| Seconds | `utcparts` | The six fields in the same order |
+| Seconds | `utcdate`, `isoutc` | Date alone or full UTC timestamp |
+| Text | `isoparse` | Unix seconds for exactly `YYYY-MM-DDTHH:MM:SSZ` |
+| Seconds | `weekday`, `yearday`, `daystart` | Monday 1 through Sunday 7, day 1 through 366, or midnight in seconds |
+| Year or year and month | `leapyear`, `monthdays` | Leap flag (1 or 0) or month length |
+| Seconds or milliseconds | `tomillis`, `frommillis` | Milliseconds or seconds rounded down, including before 1970 |
+
+The Gregorian rules apply to years 1 through 9999. Use canonical whole numbers for individual fields. Dates outside that range, invalid calendar fields, leap seconds and noncanonical timestamp text return `time-error`. Use `timeok` to test a result without consuming it. Time zones and daylight saving rules are outside this UTC module.
+
+### System calls
+
+`std/sys.s.` provides named operations. `unixnow` and `unixms` read the wall clock. For elapsed time subtract two `monoms` readings in one run. Its origin varies by host. `processid` gives the operating system process ID, or zero in a browser. Clock and process reads always happen at execution time.
+
+`sysread` appends a line without its terminator and updates `eof~`. `syswrite` consumes one value and writes it without a newline. `sysexit` consumes a status. Use `path sysload` for text, `path text sysstore` to create or replace, `path text sysappend` to append and `source destination sysmove` to move a file. These words inherit the host's file access and error handling. The browser uses its virtual files.
 
 ### Money in minor units
 

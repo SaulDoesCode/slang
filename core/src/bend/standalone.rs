@@ -50,6 +50,9 @@ fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> 
 #[derive(Clone)]
 enum Value {
     Count,
+    System,
+    SystemText,
+    SystemLine,
     Unset,
     Scratch,
     Length(Rc<Series>),
@@ -83,6 +86,7 @@ struct Path<'a> {
     series: Option<Rc<Series>>,
     vars: HashMap<u32, Value>,
     output: String,
+    system: Option<(Rc<str>, bool)>,
 }
 impl Path<'_> {
     fn expr(&self, ex: &Ex) -> R<Value> {
@@ -124,6 +128,8 @@ impl Path<'_> {
                 match (op, vs.as_slice()) {
                     (P::VX, []) => Ok(Unset),
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
+                    (P::Fmt, [System]) => Ok(SystemText),
+                    (P::Cat, [Text(start), SystemText]) if start == "\n " => Ok(SystemLine),
                     (P::Fmt, [Reduced(xs)]) => {
                         xs.printable()?;
                         Ok(Formatted(xs.clone()))
@@ -252,6 +258,7 @@ impl Path<'_> {
             series: None,
             vars: self.vars.clone(),
             output: String::new(),
+            system: None,
         };
         for stmt in &arm.stmts {
             let Stmt::Let(id, _, x) = stmt else {
@@ -293,6 +300,13 @@ impl Path<'_> {
                 }
                 Stmt::Write(x) => {
                     let text = match self.expr(x)? {
+                        SystemLine if self.output.is_empty() && self.series.is_none() => {
+                            let Some((_, printed @ false)) = &mut self.system else {
+                                return reject("expected a single printed system result");
+                            };
+                            *printed = true;
+                            continue;
+                        }
                         Text(text) if self.series.is_none() => text,
                         Printed(xs) if self.series.is_none() && self.output.is_empty() => {
                             self.series = Some(xs);
@@ -330,6 +344,10 @@ impl Path<'_> {
                         self.vars.insert(*v, val);
                     }
                 }
+                Stmt::Fx("sys", Ex::Str(word), _, id) if self.system.is_none() => {
+                    self.system = Some((word.clone(), false));
+                    self.vars.insert(*id, System);
+                }
                 Stmt::Fx(name, ..) => return reject(&format!("effect {name}")),
                 _ => return reject("unsupported input, worker or parallel call"),
             }
@@ -342,7 +360,18 @@ impl Path<'_> {
         }
     }
     fn leaf(&mut self, block: &Block) -> R<Tree> {
-        let rc = match self.block(block)? {
+        let result = self.block(block)?;
+        if let Some((word, printed)) = &self.system {
+            if *printed
+                && self.output.is_empty()
+                && self.series.is_none()
+                && matches!(&result, Ok(v) if v.is_empty())
+            {
+                return Ok(Tree::Row(format!("loop 0 range 0 {word}")));
+            }
+            return reject("standalone requires one system query printed directly");
+        }
+        let rc = match result {
             Ok(v) if v.is_empty() => {
                 if let Some(series) = &self.series {
                     return Ok(Tree::Print(series.clone()));
@@ -443,6 +472,7 @@ fn tree(
         series: None,
         vars: HashMap::new(),
         output: String::new(),
+        system: None,
     };
     match path.leaf(main) {
         Ok(row) => Ok(row),

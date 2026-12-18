@@ -286,6 +286,7 @@ cmds! {
     "f" => Open, "+f" => FWriteAt, "@f" => FReadAt, "f-" => FClose,
     "f_" => FWriteLn, "_f" => FReadLn, "?eof" => Eof,
     "t" => Spawn, "-t" => Kill, "<t" => Send, ">t" => Recv,
+    "sys_unix" => SysUnix, "sys_unix_ms" => SysUnixMs, "sys_mono_ms" => SysMonoMs, "sys_pid" => SysPid,
     "#prng" => PrngN, "`prng" => PrngS,
     "><" => Replace, "//" => Comment, "<-" => Ret, "<--" => Exit,
     "(" => Open1, ")" => Close1, "~" => Eval, "##" => Depth,
@@ -338,7 +339,7 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
+            Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | SysUnix | SysUnixMs | SysMonoMs | SysPid | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
     pub fn fixed(self) -> bool {
@@ -3390,6 +3391,10 @@ impl Rt {
                     }
                 }
                 return false;
+            }
+            SysUnix | SysUnixMs | SysMonoMs | SysPid => {
+                let d = self.dest(0, S_EQ);
+                self.nset(d, crate::sys::sys_number(c.word()));
             }
             PrngN => {
                 if let Some((a, b)) = self.seed_of() {
