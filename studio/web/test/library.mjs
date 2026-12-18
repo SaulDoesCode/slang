@@ -29,6 +29,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(packed.runText(read('examples/flatsdb-packed.s'), 2000000), 'done', file)
   assert.equal(output, '\n 1 5 8500\n 2 4 300\n 8200\n 300', file)
   output = ''
+  const shared = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(shared.runText(read("examples/flatsdb-shared.s"), 2000000), "done", file)
+  assert.equal(output, "\n 525\n 1 2\n 1781130536", file)
+  output = ""
   const squared = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(squared.runText(read("examples/flatsdb-square.s"), 2000000), "done", file)
   assert.equal(output, "\n 1113\n 1 3291249441", file)

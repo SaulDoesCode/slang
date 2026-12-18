@@ -45,18 +45,44 @@ std/flatread.s.
  _prslot~ _dbslot~ {~_dbmeta~} _pwreplace
  {~_prpath~} {~_prguard~} 4096 {~_pwplan~} batchbytes
  {_pwwritten# _dbtx~ _pwtxn#} {_ffail} if} when} '_pwsave' ><
-{_pwexpect@ _pwvalue@ _pwkey@ _pwpath@ 0 _pwwritten# 0 _pwtxn#
+{A direct shared write copies only the selected leaf. Stable logical
+ child IDs leave all ancestors and siblings untouched.} //
+{_prtx~ inc _dbtx# _dbtx~ 2 mod _dbslot# {} _pwplan@ {} _pwparts@ 0 _pwchanges#
+ _prleafphys~ 2 mod 0 eq {_prleafphys~ inc} {_prleafphys~ dec} if _pwnew#
+ _pwvaluepos~ {~_pwvalue~} _pwedit
+ 0 {~_fraw~} 4 4092 bytepart crc32 le32 _pwedit
+ _prleafphys~ _pwnew~ _pwemit
+ _prleafid~ 2 sub 6 mul 36 add _pwentry#
+ {~_prchecks~} 36 _pwentry~ 36 sub bytepart _pwbefore@
+ _prspan~ 6 mul 36 add _pwendlist# _pwentry~ 12 add _pwafterpos#
+ {~_prchecks~} _pwafterpos~ _pwendlist~ _pwafterpos~ sub bytepart _pwafter@
+ _pwnew~ _dbid _pwptr@ {~_fraw~} 0 4 bytepart _pwcrc@
+ _dbinit {~_pwbefore~~_pwptr~~_pwcrc~~_pwafter~} _dbchecks@
+ _prspan~ 2 div _dbcount# _prspan~ 2 add _dbpg#
+ {~_prmeta~} 56 4 bytepart levalue _dbtotal#
+ {~_prmeta~} 64 4 bytepart levalue _dbroot#
+ {~_prmeta~} 72 4 bytepart levalue _arroot#
+ {~_prmeta~} 80 4 bytepart levalue _arrefs#
+ _fgood {_dbfinish _dbout 0 _pwlist \[l]
+ _prlist~ _dbslot~ 2 add {~_pwlist~} _pwreplace
+ _prslot~ _dbslot~ {~_dbmeta~} _pwreplace
+ {~_prpath~} {~_prguard~} 4096 {~_pwplan~} batchbytes
+ {_pwwritten# _dbtx~ _pwtxn# _dbcount~ dec _pwshared#} {_ffail} if} when} '_pwshare' ><
+{_pwexpect@ _pwvalue@ _pwkey@ _pwpath@ 0 _pwwritten# 0 _pwtxn# 0 _pwshared#
  {~_pwpath~} {~_pwkey~} flatpeekb drop
  _fgood {_prtx~ {~_pwexpect~} ne {{stale-transaction} _ffail} when
  _prtx~ 4294967295 ge {{transaction-limit} _ffail} when
- _arlen~ 0 ne {_arx~ 1 eq} unless {{requires-inline-tree} _ffail} when
+ _shactive~ 1 eq
+ {{~_dbdata~} 0 1 bytepart 00 differ {{requires-inline-value} _ffail} when}
+ {_arlen~ 0 ne {_arx~ 1 eq} unless {{requires-inline-tree} _ffail} when} if
  _ftype~ 1 eq {{requires-inline-tree} _ffail} when} when
  _fgood {{~_pwvalue~} bytelen _pwwidth@
  {{~_fv~} bytelen {~_pwwidth~} ne {{width-changed} _ffail} when}
  {{invalid-value} _ffail} if} when
- _fgood {_prid~ _pwleaf# _fc~ {~_pwwidth~} sub _pwvaluepos# _pwsave} when _fgood} '_pwpoke' ><
+ _fgood {_prid~ _pwleaf# _fc~ {~_pwwidth~} sub _pwvaluepos# _shactive~ 1 eq {_pwshare} {_pwsave} if} when _fgood} '_pwpoke' ><
 {4 \( _pwpoke \)} 'flatpokeb' ><
 {4 \( _pwarg@ asbytes _pwtext@ asbytes {~_pwtext~} {~_pwarg~} _pwpoke \)} 'flatpoke' ><
 {0 \( _pwwritten~ \)} 'flatpokewritten' ><
+{0 \( _pwshared~ \)} 'flatpokeshared' ><
 {0 \( _pwtxn~ \)} 'flatpoketxn' ><
 \)

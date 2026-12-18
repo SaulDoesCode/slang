@@ -732,3 +732,87 @@ fn gem_index_sidecars_are_bound_to_checkpoint_and_measure() {
         std::fs::remove_file(p).unwrap();
     }
 }
+
+#[test]
+fn shared_paths_keep_unmodified_pages_and_recover_previous_map() {
+    let p = std::env::temp_dir().join(format!("s3-share-{}", std::process::id()));
+    let f = p.display();
+    let open=format!("std/flatwrite.s. {{{f}}} flatdbopen flatdbtxn 0a flatgetb 0 1 bytepart 27 flatgetb 0 1 bytepart >");
+    assert_eq!(
+        run(&format!(
+            "std/flatwrite.s. flatdbshared
+        {{n~ le8 n~ le8 950 padbytes flatputb}} fill$ 40 fill &&&
+        {{{f}}} flatdbcreate flatdbtxn flatdbwritten >"
+        )),
+        "\n 1 26"
+    );
+    let first = std::fs::read(&p).unwrap();
+    let poke = |key: &str, b: &str, tx: u32| {
+        run(&format!("std/flatwrite.s. {{{f}}} {key} {b} 950 padbytes {tx} flatpokeb flatpoketxn flatpokewritten flatpokeshared flatpeekreads >"))
+    };
+    assert_eq!(poke("0a", "ff", 1), "\n 2 3 10 6");
+    let second = std::fs::read(&p).unwrap();
+    let changes = |a: &[u8], b: &[u8]| {
+        a.chunks_exact(4096)
+            .zip(b.chunks_exact(4096))
+            .enumerate()
+            .filter_map(|(i, (a, b))| (a != b).then_some(i))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(changes(&first, &second), [0, 2, 9]);
+    assert_eq!(poke("27", "aa", 2), "\n 3 3 10 6");
+    let mut third = std::fs::read(&p).unwrap();
+    assert_eq!(changes(&second, &third), [1, 3, 23]);
+    assert_eq!(run(&open), "\n 3 ff aa");
+    third[23 * 4096 + 300] ^= 1;
+    std::fs::write(&p, &third).unwrap();
+    assert_eq!(run(&open), "\n 2 ff 27");
+    assert_eq!(
+        run(&format!(
+            "{open} 05 bb 950 padbytes flatputb flatdbcommit flatdbtxn flatdbreused >
+        flatdbrollback flatdbtxn 05 flatgetb 0 1 bytepart >"
+        )),
+        "\n 2 ff 27\n 3 10\n 3 bb"
+    );
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn shared_keys_and_cubed_values_survive_deletion_and_direct_reads() {
+    let p = std::env::temp_dir().join(format!("s3-cube-{}", std::process::id()));
+    let f = p.display();
+    let src = include_str!("../../examples/flatsdb-shared.s")
+        .replace("std/flatsdb.s.", "std/flatwrite.s.")
+        .replace("flatdbcommit", &format!("{{{f}}} flatdbcreate"));
+    assert_eq!(run(&format!("{src}
+        {{{f}}} {{~second~}} flatpeekb crc32 >
+        {{{f}}} {{~first~}} {{~second~}} 1 flatpokeb flaterror >
+        {{~first~}} flatdelb flatdbcommit flatdbrollback flatdbtxn flatcount {{~second~}} flatgetb crc32 >")),
+        "\n 525\n 1 2\n 1781130536\n 1781130536\n requires-inline-value\n 2 1 1781130536");
+    std::fs::remove_file(p).unwrap();
+    assert_eq!(
+        run(
+            "std/bytes.s. 000102ff cubebytes ff 8 powerbytes 0123 1 powerbytes >
+        11 0 powerbytes 22 9 powerbytes >"
+        ),
+        "\n 000000010000080000ff02fd 01f81bc845c81bf8 0123\n invalid byte power invalid byte power"
+    );
+}
+
+#[test]
+fn shared_point_edits_keep_pooled_key_routes() {
+    let p = std::env::temp_dir().join(format!("s3-shkey-{}", std::process::id()));
+    let f = p.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatwrite.s. flatdbshared
+        0123456789abcdef 600 padbytes base@
+        {{n~ le8 marker@ {{~marker~~base~}} n~ le8 flatputb}} put$ 10 put &&&
+        {{{f}}} flatdbcreate {{{f}}} {{09~base~}} aa 1 flatpokeb flatpoketxn flatpokewritten >
+        {{{f}}} flatdbopen flatdbtxn {{09~base~}} flatgetb >
+        flatdbcommit flatdbtxn flatdbwritten >"
+        )),
+        "\n 2 3\n 2 aa\n 3 2"
+    );
+    std::fs::remove_file(p).unwrap();
+}

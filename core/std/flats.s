@@ -108,8 +108,10 @@ std/line.s.
 {1 _ftake _fone@ {~_fone~} levalue 128 ge
  {1 _ftake _ftwo@ {~_fone~~_ftwo~}} {{~_fone~}} if unvar14
  {} {drop _fcorrupt 0} if} '_fvar' ><
-{_fvar _fks# _fks~ _fp~ add 1000 gt {_fcorrupt} when
- _fks~ _ftake _fsuf@ {~_fpre~~_fsuf~} _fk@
+{_fvar _fks# _freading~ 1 eq {_shactive~ 1 eq} when {_fks~ 1024 gt} when
+ {_fks~ _shdecodekey _fk@}
+ {_fks~ _fp~ add 1000 gt {_fcorrupt} when
+ _fks~ _ftake _fsuf@ {~_fpre~~_fsuf~} _fk@} if
  _fvar _ftype# _freading~ 1 eq {_dbrecord} { _ftype~ 2 mod 0 ne {_fcorrupt} when
  _ftype~ 2000 gt {_fcorrupt} when
  _ftype~ 2 div _ftake _fv@} if

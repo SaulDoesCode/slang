@@ -311,13 +311,27 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 .join(" "))
         }
         "byte_len" => Ok((s.len() / 2).to_string()),
-        "byte_square" => {
-            if s.len() > BYTE_LIMIT {
-                return Err("square output too large".into());
+        "byte_square" | "byte_power" => {
+            let width = if word == "byte_square" {
+                2
+            } else {
+                size(a[1])?
+            };
+            if !(1..=8).contains(&width) {
+                return Err("invalid byte power".into());
             }
-            let mut out = Vec::with_capacity(s.len());
+            let len = s.len() / 2 * width;
+            if len > BYTE_LIMIT {
+                return Err(if width == 2 {
+                    "square output too large"
+                } else {
+                    "power output too large"
+                }
+                .into());
+            }
+            let mut out = Vec::with_capacity(len);
             for b in bytes(s)? {
-                out.extend_from_slice(&u16::from(b).pow(2).to_le_bytes());
+                out.extend_from_slice(&u64::from(b).pow(width as u32).to_le_bytes()[..width]);
             }
             Ok(hex(&out))
         }

@@ -1,6 +1,6 @@
 # Data words
 
-These 44 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 45 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -33,7 +33,7 @@ std/flatsdb.s.
 | `path flatdbopen` | Validate and attach to the newest complete supported snapshot |
 | `flatdbcommit` | Checkpoint the working set. Attached commits require the file to match the last read or write |
 | `flatdbrollback` | Restore the last checkpoint, discarding uncommitted edits |
-| `flatdbwritten`, `flatdbreused` | Disk blocks written and clean leaves reused by the last successful commit. Detached commits write zero disk blocks |
+| `flatdbwritten`, `flatdbreused` | Disk blocks written and pages reused by the last successful commit. Earlier formats count reused leaves only. Detached commits write zero disk blocks |
 | `flatdbtxn` | Return the selected transaction number |
 | `flatdbimage`, `hex flatdbload` | Export the last committed image, or validate and import a detached one |
 | `start stop flatrange`, `flatnext` | Open a cursor from start inclusive to stop exclusive, then return a key and value per call |
@@ -68,7 +68,7 @@ The passes preserve key order within each size class. Slang searches earlier dat
 
 The ARENA tree maps chunk numbers to kind-5 pages with 4,080 usable bytes. The REFS tree counts how many segments touch each chunk. Commit reconstructs both trees from live records, reclaiming unreferenced ranges in the new generation. The two directory trees consume two pages, so small workloads can be cheaper in the default literal mode. Searching the accumulated arena for each orientation can be expensive for many unique values.
 
-In the CLI interpreter, equal immutable key and value strings can also share a reference in memory. List writes use a lazy 128-slot weak cache for owned strings from 32 through 2,048 bytes, comparing the full strings on a hash hit. A collision only evicts a reuse opportunity. Key bytes remain independently searchable on disk. The on-disk sharing described above applies to values.
+In the CLI interpreter, equal immutable key and value strings can also share a reference in memory. List writes use a lazy 128-slot weak cache for owned strings from 32 through 2,048 bytes, comparing the full strings on a hash hit. A collision only evicts a reuse opportunity. The earlier on-disk profiles pool values. [FLATSDBX version 3](#shared-pages-and-key-borrows) also pools leaf keys.
 
 ### Transformed borrows
 
@@ -104,7 +104,32 @@ flatdbcommit flatdbsaved >
 
 [This example](examples/flatsdb-square.s) reuses 1,113 bytes from a 300-byte source. The writer caches the expanded stream in memory. Only source bytes and segment descriptors go to disk. Segment flags 0a and 0b indicate forward and reversed square ranges. Each carries a one-byte XOR mask. Offsets and lengths count expanded bytes. Reference counts cover the physical source pages. The reader expands just the covering span, trims the requested slice, then applies reversal and XOR.
 
-This profile visits values of 256 bytes and up in unsigned key order so a short source can supply a longer value. Put the intended source under an earlier key. Other profiles retain descending size passes. Whole values get first choice. On a miss for a value of at least 2,048 bytes, individual 1,024-byte blocks and tails of at least 256 bytes can borrow squared ranges. The extra searches and up to two temporary bytes per arena byte favor workloads with transformed repetitions.
+This profile visits values of 256 bytes and up in unsigned key order so a short source can supply a longer value. Put the intended source under an earlier key. The original packed and XOR profiles retain descending size passes. Whole values get first choice. On a miss for a value of at least 2,048 bytes, individual 1,024-byte blocks and tails of at least 256 bytes can borrow squared ranges. The extra searches and up to two temporary bytes per arena byte favor workloads with transformed repetitions.
+
+### Shared pages and key borrows
+
+Start a fresh file with `flatdbshared` to use FLATSDBX version 3. This profile supports two kinds of sharing.
+
+- Transactions share unchanged pages. Branches use stable logical child numbers. Each transaction has a map from logical pages to physical copies and their CRCs. A leaf can move without changing any parent.
+- Keys and values share arena bytes. The writer visits records in unsigned key order, key first and then value. Either can borrow a range already in the arena. A descriptor refers directly to the source bytes. Deleting an earlier record and committing repacks the surviving data.
+
+```
+std/flatsdb.s.
+flatdbshared
+0102fe77 120 padbytes first@
+901112 200 padbytes second@
+{~first~} {~second~} flatputb
+{~second~} {~first~} cubebytes 2 325 bytepart 298 viewbytes flatputb
+flatdbcommit flatdbsaved >
+```
+
+[This example](examples/flatsdb-shared.s) saves 525 payload bytes. The second key reuses 200 bytes from the first value. The second value borrows 325 bytes from the cubed first key, starting on the third byte of the first cube. It reverses that slice and XORs it with 42. Savings count logical payload bytes, excluding document structure, page padding and space reserved for rollback.
+
+Keys of at least 32 bytes use arena descriptors in the leaf. Branch separators retain their original bytes. If any key reaches that threshold, the writer also pools values of at least 32 bytes. With only short keys it keeps values through 999 bytes inline. This makes same-width direct edits available to ordinary short-key records. Adding or removing the last long key can change placement throughout the tree. Small stores can use less disk space in the literal profile.
+
+The writer checks ordinary and squared views before cubes. Each cube produces three little-endian bytes, and a slice can start at any byte. Flags 0c and 0d encode cubed forward and reversed ranges with a one-byte XOR mask. Reads expand just the covering source span. Full encoding caches the square and cube streams as needed and can spend substantial time searching unique data. The general `powerbytes` word supports powers 1 through 8. Automatic database searches stop at cubes.
+
+Metadata occupies blocks 0 and 1, and the two commit maps occupy blocks 2 and 3. Logical page 2 uses physical block 4 or 5, page 4 uses 6 or 7, and so on. The writer only overwrites a copy unreferenced by the active transaction. Both generations can depend on the same physical block, so corruption of a shared block can affect both. Keep independent backups. The 64-page limit still applies.
 
 ### Direct point reads
 
@@ -127,9 +152,11 @@ flatdbnew
 flatpoketxn flatpokewritten >
 ```
 
-The direct writer accepts existing keys in default all-inline v11 trees with unchanged byte width. Stale transaction numbers, missing keys, width changes, packed arenas and overflow pages fail before publication. It leaves any open workspace untouched. Reopen that workspace to see the committed change. A later commit from an older attached workspace fails its usual file comparison.
+With `flatdbshared`, a same-width replacement of an inline value reads its verified tree path, copies the leaf into its other physical slot and publishes the new map and metadata. Pooled keys are supported. Use a workspace commit to change a pooled value. `flatpokeshared` counts the other data pages retained by a successful direct update. In the [40-record test](core/tests/data.rs), the lookup used six page reads, and the update changed three blocks and shared ten pages. The read count covers the lookup. It excludes the host's guard and block comparisons.
 
-Slang verifies the active pages and records a copy plan with edits for the value, branch pointers and checksums. The host checks both metadata pages under the publication lock, copies blocks through two block buffers, skips equal destinations and syncs before the final metadata write. It can append one block when switching generations. The plan grows with the page and pointer counts. This avoids assembling complete file images, but still scans the active generation. Use workspace commits for structural edits and complete semantic validation.
+The direct writer also accepts existing keys in default all-inline v11 trees. Stale transaction numbers, missing keys, width changes and unsupported layouts fail before publication. It leaves any open workspace untouched. Reopen that workspace to see the committed change. A later commit from an older attached workspace fails its usual file comparison.
+
+For v11, Slang verifies the active pages and records a copy plan with edits for the value, branch pointers and checksums. The host checks both metadata pages under the publication lock, copies blocks through two block buffers, skips equal destinations and syncs before the final metadata write. It can append one block when switching generations. The plan grows with the page and pointer counts. This avoids assembling complete file images, but still scans the active generation. Use workspace commits for structural edits and complete semantic validation.
 
 ### Gematria ranges
 
@@ -169,9 +196,9 @@ Same-width replacements in an all-inline default tree reuse clean leaf images an
 
 For an unchanged file length, Slang compares the previous file with the on-disk bytes under the writer lock, patches changed blocks in the inactive generation and syncs them before publishing its metadata. Creation and length changes use whole-file publication. In the [40-record regression](core/tests/data.rs), after both generations were populated, replacing one 950-byte value reused nine of ten leaves. The commit wrote three of 26 blocks (12 KiB out of 104 KiB). These counts measure application writes. Verification still reads the whole file.
 
-The two generations use alternating page IDs and separate kind-1 metadata slots. A kind-8 commit list records page IDs and CRCs. On open Slang reconstructs candidate pages and checks the complete image of each candidate generation byte for byte. It tries the previous generation if the latest is damaged. Check `flatdbtxn` on open if you expect a particular generation. Corruption of both generations fails without replacing the working set. File publication has the filesystem limitations described under [Byte strings](#byte-strings).
+Earlier layouts use alternating page IDs and separate kind-1 metadata slots. A kind-8 commit list records page IDs and CRCs. On open Slang reconstructs candidate pages and checks the complete image of each candidate generation byte for byte. It tries the previous generation if the latest is damaged. Check `flatdbtxn` on open if you expect a particular generation. Corruption of both generations fails without replacing the working set. File publication has the filesystem limitations described under [Byte strings](#byte-strings).
 
-Use dedicated files created by this module. The reader supports its own bounded layouts of FLATSDB2 version 11 and FLATSDBX versions 1 and 2. It cannot import arbitrary recovered files with other segment layouts, other tables, different page allocation or front coding. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree, arena and overflow pages combined. Packing accepts at most 4 MiB of logical pooled values and 248,880 unique arena bytes, subject to the combined page budget. Exceeding these limits leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
+Use dedicated files created by this module. The reader supports its own bounded layouts of FLATSDB2 version 11 and FLATSDBX versions 1 through 3. It cannot import arbitrary recovered files with other segment layouts, other tables, different page allocation or front coding. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree, arena and overflow pages combined. Packing accepts at most 4 MiB of logical pooled bytes and 248,880 unique arena bytes, subject to the combined page budget. Exceeding these limits leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
 
 ## A FlatsDB leaf in Slang
 
@@ -216,6 +243,8 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | `le8`, `le16`, `le32`, `levalue` | `byte_le`, `byte_uint` | Encode an unsigned integer at a checked width, or decode one to four bytes |
 | `var14`, `unvar14` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 16,383 |
 | `var21`, `unvar21` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 2,097,151 |
+| `hex power powerbytes` | `byte_power` | Raise each byte to an integer power from 1 to 8 and emit that many little-endian bytes per result. Output limit 16 MiB |
+| `hex cubebytes` | Slang | Three bytes per input byte, full unsigned cubes |
 | `hex squarebytes` | `byte_square` | Two bytes per input byte, unsigned little-endian squares. Accepts up to 8 MiB |
 | `hex mode viewbytes` | `byte_view` | XOR with a decimal mask from 0 to 255. Add 256 to reverse the bytes too |
 | `hex reversebytes`, `hex invertbytes` | Slang | Apply modes 256 and 255 respectively |
