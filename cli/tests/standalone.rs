@@ -387,9 +387,24 @@ fn standalone_matches_the_machine() {
         stream_counts,
     );
     compare(include_str!("../../examples/standalone-real.s"), counts);
+    let balance = include_str!("../../examples/standalone-balance.s");
+    for op in ["+", "-", "*", "/"] {
+        compare(
+            &balance.replace("baseline~ -", &format!("baseline~ {op}")),
+            &[0, 1, 2, 4, 17, 129],
+        );
+    }
+    compare(
+        &balance.replace("xs lsum 7 /", "weights lproduct 7 /"),
+        &[0, 1, 2, 5, 12],
+    );
+    compare(&balance.replace("xs lsum 7 / =~", "xs lsum"), &[1, 3, 5]);
     let ordered = include_str!("../../examples/standalone-ordered.s");
     compare(ordered, &[0, 1, 2, 5, 17, 129, 513]);
-    compare(&ordered.replace("lsum", "lproduct"), &[0, 1, 2, 3, 6, 17, 129]);
+    compare(
+        &ordered.replace("lsum", "lproduct"),
+        &[0, 1, 2, 3, 6, 17, 129],
+    );
     compare(&ordered.replace("argc~ fill", "513 fill"), &[0]);
     compare(&dyadic.replace("0.25 +", "0.1 +"), counts);
     compare(&dyadic.replace("0.5 *", "65536 /"), counts);

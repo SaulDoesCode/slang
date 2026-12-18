@@ -218,3 +218,93 @@ fn byte_ranges_and_publication_lock() {
     assert_eq!(bytes, [0, 0xfe, 0xff]);
     assert_eq!(pending, b"other writer");
 }
+
+#[test]
+fn slang_tree_cursor_and_snapshot() {
+    assert_eq!(
+        run(include_str!("../../examples/flatsdb.s")),
+        "\n 1 12\n 8200\n loot/coin gold\n loot/ring silver"
+    );
+    assert_eq!(
+        run("std/flatsdb.s. flatdbnew {} 950 padbytes val@
+        {n~ le8 {~val~} flatputb} put$ 9 put &&& flatdbcommit
+        flatdbimage saved@ flatnew {~saved~} flatdbload
+        03 06 flatrangeb flatnextb bytelen > flatnextb bytelen > flatnextb bytelen >
+        flatnextb flaterror > 03 06 flatrangeb 04 flatdelb flatnextb flaterror >
+        flatdbrollback 04 flatgetb bytelen >"),
+        "\n 03 950\n 04 950\n 05 950\n   end\n   cursor-invalid\n 950"
+    );
+}
+
+#[test]
+fn slang_tree_reopens_and_recovers_a_complete_generation() {
+    let path = std::env::temp_dir().join(format!("s3-tree-{}", std::process::id()));
+    let file = path.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatsdb.s. flatdbnew {{}} 950 padbytes val@
+        {{n~ le8 {{~val~}} flatputb}} put$ 9 put &&&
+        {{big}} asbytes {{}} 8200 padbytes flatputb z hello flatput
+        {{{file}}} flatdbcreate z changed flatput flatdbcommit flatdbtxn >"
+        )),
+        "\n 2"
+    );
+    let image = std::fs::read(&path).unwrap();
+    let pages: Vec<_> = image.chunks_exact(4096).collect();
+    assert_eq!(&pages[0][16..24], b"FLATSDB2");
+    assert_eq!(&pages[0][24..32], &[11, 0, 0, 0, 0, 16, 0, 0]);
+    assert_eq!(
+        pages.iter().step_by(2).map(|p| p[4]).collect::<Vec<_>>(),
+        [1, 4, 4, 4, 10, 10, 10, 11, 8]
+    );
+    let read = format!("std/flatsdb.s. {{{file}}} flatdbopen flatdbtxn flatcount z flatget > {{big}} asbytes flatgetb bytelen >");
+    assert_eq!(run(&read), "\n 2 11 changed\n 8200");
+    for page in [0, 2, 8, 14, 16] {
+        let mut broken = image.clone();
+        broken[page * 4096 + 100] ^= 1;
+        std::fs::write(&path, &broken).unwrap();
+        assert_eq!(run(&read), "\n 1 11 hello\n 8200", "page {page}");
+    }
+    assert_eq!(
+        run(&format!("{read} z fixed flatput flatdbcommit flatdbtxn >")),
+        "\n 1 11 hello\n 8200\n 2"
+    );
+    assert_eq!(run(&read), "\n 2 11 fixed\n 8200");
+    let mut broken = image.clone();
+    broken[100] ^= 1;
+    broken[4096 + 100] ^= 1;
+    std::fs::write(&path, broken).unwrap();
+    assert_eq!(
+        run(&format!(
+            "std/flatsdb.s. flatdbnew k kept flatput {{{file}}} flatdbopen flaterror > k flatget >"
+        )),
+        "\n invalid-database\n kept"
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn slang_tree_capacity_failure_is_reversible() {
+    assert_eq!(
+        run("std/flatsdb.s. flatdbnew k original flatput flatdbcommit
+        {} 65535 padbytes v@ {n~ le8 {~v~} flatputb} put$ 4 put &&&
+        flatdbcommit flaterror flatcount flatdbtxn > flatdbrollback flatcount k flatget >"),
+        "\n database-full 5 1\n 1 original"
+    );
+}
+
+#[test]
+fn slang_tree_refuses_a_newer_foreign_meta() {
+    // Set another table root and reseal slot zero. A valid but unsupported
+    // generation must not permit writes over it via the older slot.
+    assert_eq!(
+        run(
+            "std/flatsdb.s. flatdbnew a old flatput flatdbcommit a new flatput flatdbcommit
+        flatdbimage db@ {~db~} 4 68 bytepart pre@ {~db~} 73 4023 bytepart tail@
+        {~pre~01~tail~} crc32 le32 sum@
+        {~db~} 4096 {~db~} bytelen 4096 sub bytepart rest@
+        {~sum~~pre~01~tail~~rest~} flatdbload flaterror > a flatget >"
+        ),
+        "\n unsupported-database\n new"
+    );
+}

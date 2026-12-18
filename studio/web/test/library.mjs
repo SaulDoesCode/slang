@@ -21,6 +21,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(flat.runText(read('examples/flats.s'), 1000000), 'done', file)
   assert.equal(output, '\n loot/coin loot/ring\n gold\n 3\n bell tower', file)
   output = ''
+  const tree = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(tree.runText(read('examples/flatsdb.s'), 2000000), 'done', file)
+  assert.equal(output, '\n 1 12\n 8200\n loot/coin gold\n loot/ring silver', file)
+  output = ''
   const money = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(money.runText(read('core/tests/cases/std_money.s'), 1000000), 'done', file)
   assert.equal(output, read('core/tests/cases/std_money.out'), file)

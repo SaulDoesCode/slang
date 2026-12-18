@@ -2211,6 +2211,10 @@ impl Pe {
         if let Some(lv) = st.low {
             match c {
                 Depth | Open1 | Close1 | Ret | Exit => {}
+                // Eval consumes only the last operand. Its script can still
+                // be predicted when the line below it has a runtime length.
+                Eval if !st.args.is_empty() => {}
+                Check | Guard if st.args.len() >= 3 => {}
                 Comment => {
                     st.args.clear();
                     st.low = None;

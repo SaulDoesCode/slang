@@ -163,3 +163,59 @@ fn strict_native_rebuild_cannot_switch_to_the_machine() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("finite set"));
 }
+
+#[test]
+fn strict_native_predicts_scripts_above_a_runtime_sized_line() {
+    let dir = work("known-suffix");
+    let path = dir.join("suffix.s");
+    let bin = dir.join(format!("suffix{}", std::env::consts::EXE_SUFFIX));
+    fs::write(
+        &path,
+        r"a b c argc~ \( {ok} \~ argc~ 2 {==} check {yes} {no} guard > \) >",
+    )
+    .unwrap();
+    let r = report(
+        cli()
+            .args(["native", "--strict"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&bin),
+        true,
+    );
+    assert_eq!(r.get("mode").s(""), "native");
+    assert_eq!(
+        Command::new(&bin).args(["x", "y"]).output().unwrap().stdout,
+        b"\n b c ok yes\n a"
+    );
+    assert_eq!(
+        Command::new(&bin).arg("x").output().unwrap().stdout,
+        b"\n c ok no\n a b"
+    );
+}
+
+#[test]
+fn strict_native_round_trips_variable_record_lengths() {
+    let dir = work("var14");
+    let path = dir.join("length.s");
+    let bin = dir.join(format!("length{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&path, "std/bytes.s. argc~ var14 dup unvar14 >").unwrap();
+    let r = report(
+        cli()
+            .args(["native", "--strict"])
+            .arg(&path)
+            .arg("-o")
+            .arg(&bin),
+        true,
+    );
+    assert_eq!(r.get("mode").s(""), "native");
+    for (n, expected) in [(0, "\n 00 0"), (127, "\n 7f 127"), (128, "\n 8001 128")] {
+        assert_eq!(
+            Command::new(&bin)
+                .args(vec!["x"; n])
+                .output()
+                .unwrap()
+                .stdout,
+            expected.as_bytes()
+        );
+    }
+}

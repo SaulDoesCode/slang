@@ -177,7 +177,9 @@ impl Path<'_> {
                         Ok(Printed(xs.clone()))
                     }
                     (P::SEq, [Text(a), Text(b)]) => Ok(Bool(a == b)),
-                    (P::Div, [Reduced(xs), rhs @ Num(_)]) => Series::arithmetic(xs, *op, rhs),
+                    (P::Div, [Reduced(xs), rhs @ (Num(_) | Reduced(_))]) => {
+                        Series::arithmetic(xs, *op, rhs)
+                    }
                     (P::Div, [Num(x), Num(y)]) => Ok(Num(x / y)),
                     (P::NEq, [Num(x), Num(y)]) => Ok(Bool(x == y)),
                     (P::Lt, [Num(x), Num(y)]) => Ok(Bool(x < y)),
@@ -433,6 +435,8 @@ enum Tree {
 type Saved<'a> = (Option<&'a Series>, Option<&'a Series>);
 enum Output<'a> {
     Float(&'a str, u32, u64),
+    FpLeft,
+    FpRight(&'a str),
     Left,
     Pair(&'a str, u32),
     Print,
@@ -443,7 +447,10 @@ impl Tree {
     fn emit(&self, saved: Saved, rows: &mut VecDeque<String>) {
         match self {
             Tree::Row(row) => rows.push_back(row.clone()),
-            Tree::Print(xs) => rows.push_back(xs.row(saved, Output::Print)),
+            Tree::Print(xs) => {
+                xs.prepare(saved, rows);
+                rows.push_back(xs.row(saved, Output::Print));
+            }
             Tree::Branch(test, yes, no) => {
                 let row = match test {
                     Condition::Argc(j, n) => {
@@ -480,7 +487,10 @@ impl Tree {
                                 rows.push_back(left.row(saved, Output::Left));
                                 right.row((None, Some(left)), Output::Pair(j, join))
                             }
-                            Condition::Float(_, j, n) => xs.row(saved, Output::Float(j, join, *n)),
+                            Condition::Float(_, j, n) => {
+                                xs.prepare(saved, rows);
+                                xs.row(saved, Output::Float(j, join, *n))
+                            }
                             Condition::Fold(_, j, k) => xs.row(saved, Output::Guard(j, *k, join)),
                             _ => unreachable!(),
                         }

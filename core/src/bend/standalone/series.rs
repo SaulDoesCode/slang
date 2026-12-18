@@ -45,6 +45,8 @@ pub(super) struct Series {
     // Ordered SSE2 suffix on a reduction. The exact numerator is still
     // available for later branches and uses of the original reduction.
     floating: Vec<(&'static str, u64)>,
+    // Two independent reductions and their scalar binary64 operation.
+    pair: Option<(Rc<Series>, &'static str, Rc<Series>)>,
     // Scale and ordered operations applied before each reduction step.
     lane_fp: Option<(u32, Vec<(&'static str, u64)>)>,
 }
@@ -97,6 +99,7 @@ impl Series {
             divisor: None,
             floating: Vec::new(),
             lane_fp: None,
+            pair: None,
         }
     }
 
@@ -512,13 +515,29 @@ impl Series {
     }
 
     pub(super) fn is_float(&self) -> bool {
-        self.lane_fp.is_some() || !self.floating.is_empty()
+        self.pair.is_some() || self.lane_fp.is_some() || !self.floating.is_empty()
     }
 
     // Keep exact integer arithmetic checked. Only a fractional coefficient
     // or non-dyadic divisor starts a rounded suffix.
     pub(super) fn arithmetic(xs: &Rc<Self>, op: P, rhs: &Value) -> R<Value> {
-        let wrap = if xs.fold.is_some() {
+        if let Value::Reduced(right) = rhs {
+            if xs.fold.is_none() || right.fold.is_none() || !(xs.is_float() || right.is_float()) {
+                return reject("expected two reductions with a rounded operand");
+            }
+            let kind = match op {
+                P::Add => "add",
+                P::Sub => "sub",
+                P::Mul => "mul",
+                P::Div => "div",
+                _ => return reject("unsupported pair operation"),
+            };
+            return Ok(Value::Reduced(Rc::new(Self {
+                pair: Some((xs.clone(), kind, right.clone())),
+                ..Self::empty()
+            })));
+        }
+        let wrap = if xs.fold.is_some() || xs.pair.is_some() {
             Value::Reduced
         } else {
             Value::Item
@@ -561,7 +580,11 @@ impl Series {
     }
 
     fn fp_ops(&self) -> String {
-        let prefix = if self.lane_fp.is_some() { "bits " } else { "" };
+        let prefix = if self.lane_fp.is_some() || self.pair.is_some() {
+            "bits "
+        } else {
+            ""
+        };
         format!("{prefix}{}", Self::encode_fp(self.scale(), &self.floating))
     }
     fn encode_fp(d: u32, ops: &[(&str, u64)]) -> String {
@@ -600,7 +623,7 @@ impl Series {
 
     pub(super) fn printable(&self) -> R<()> {
         if self.is_float() {
-            if self.fold.is_none() {
+            if self.fold.is_none() && self.pair.is_none() {
                 return reject("rounded lists must be reduced before printing");
             }
             return Ok(());
@@ -619,11 +642,28 @@ impl Series {
         self.fold.is_some() && self.divisor.is_none()
     }
 
+    // Both operands finish before decimal conversion. xmm3 survives
+    // the right kernel, including its own ordered accumulator in xmm2.
+    pub(super) fn prepare(
+        &self,
+        saved: super::Saved,
+        rows: &mut std::collections::VecDeque<String>,
+    ) {
+        if let Some((a, op, b)) = &self.pair {
+            if saved.0.is_some_and(|s| s.pair == self.pair) {
+                return;
+            }
+            rows.push_back(a.row(saved, Output::FpLeft));
+            rows.push_back(b.row((None, None), Output::FpRight(op)));
+        }
+    }
+
     pub(super) fn row(&self, saved: super::Saved, output: Output<'_>) -> String {
         // rbx holds the last tested raw fold. rax still holds its transformed
         // value until a new fold is evaluated. argc guards touch neither.
         let same = |s: &&Series| {
-            self.fold.is_some()
+            (self.fold.is_some() || self.pair.is_some())
+                && self.pair == s.pair
                 && self.lane_fp == s.lane_fp
                 && self.fold == s.fold
                 && self.source == s.source
@@ -647,7 +687,7 @@ impl Series {
         };
         let (n, tail) = Self::encode(after);
         if matches!(output, Output::Print)
-            && self.fold.is_some()
+            && (self.fold.is_some() || self.pair.is_some())
             && (self.is_float() || self.printable().is_err())
         {
             return format!("real {row} {n}{tail} {}", self.fp_ops());
@@ -670,6 +710,8 @@ impl Series {
                     threshold.swap_bytes()
                 )
             }
+            Output::FpLeft => format!("fpleft {row} {n}{tail} {}", self.fp_ops()),
+            Output::FpRight(op) => format!("fpright {row} {n}{tail} {} {op}", self.fp_ops()),
             Output::Left => format!("lhs {row} {n}{tail}"),
             Output::Pair(jump, join) => {
                 format!("guard {row} {n}{tail} {jump} pair {join}")
@@ -681,6 +723,9 @@ impl Series {
     }
 
     fn pipeline(&self) -> String {
+        if self.pair.is_some() {
+            return "0 range 0 combined".into();
+        }
         let (len, data) = match &self.source {
             Source::Indices(len) => (
                 len.map_or("argc".into(), |n| n.to_string()),
@@ -867,6 +912,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
                 divisor: None,
                 floating: Vec::new(),
                 lane_fp: None,
+                pair: None,
             }))),
             Ex::Var(v) if v != i => Some(actual[param(v)?].clone()),
             _ => None,

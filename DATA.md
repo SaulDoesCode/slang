@@ -4,6 +4,50 @@ These 37 words run under `s3 run`, `s3 build` and `s3 native`. The page machine 
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
+## Multi-page FlatsDB in Slang
+
+Import [std/flatsdb.s](core/std/flatsdb.s) to use the multi-page store. It includes [std/flats.s](core/std/flats.s) and its ordered text and binary operations. Run `s3 run examples/flatsdb.s` for a complete example with overflow, rollback and a cursor. To start a new disk file, use a fresh path.
+
+```s
+std/flatsdb.s.
+flatdbnew
+{loot/coin} {gold} flatput
+{loot/ring} {silver} flatput
+{vault.flats} flatdbcreate
+{flaterror >} unless
+```
+
+To update it in a later process, check each operation before continuing.
+
+```s
+std/flatsdb.s.
+{vault.flats} flatdbopen
+{{loot/coin} {spent} flatput {flatdbcommit} when} when
+{flaterror >} unless
+```
+
+| Word | Behavior |
+|---|---|
+| `flatdbnew` | Reset the current workspace and start a detached tree at transaction zero |
+| `path flatdbcreate` | Commit to a new file exclusively and attach to it |
+| `path flatdbopen` | Validate and attach to the newest complete supported snapshot |
+| `flatdbcommit` | Checkpoint the working set. Attached commits require the file to match the last read or write |
+| `flatdbrollback` | Restore the last checkpoint, discarding uncommitted edits |
+| `flatdbtxn` | Return the selected transaction number |
+| `flatdbimage`, `hex flatdbload` | Export the last committed image, or validate and import a detached one |
+| `start stop flatrange`, `flatnext` | Open a cursor from start inclusive to stop exclusive, then return a key and value per call |
+| `flatrangeb`, `flatnextb` | Use hex keys and values for a binary cursor |
+
+A cursor spans leaf boundaries. A successful edit invalidates it. Each call to `flatnext` returns two values. At exhaustion both are empty and `ow` clears with `flaterror` equal to `end`. Cursors also work on the single-leaf store.
+
+### File format and limits
+
+The Slang writer packs the KEYS table into kind-10 leaves with a single kind-11 branch when needed. It splits on a conservative byte budget before prefix compression. The first key of each right child becomes a separator. The validated index routes equality to the right. Edits use the sorted working lists until the next commit rebuilds the index. Literal records use tag zero. Records above 1,000 bytes including the tag use linked kind-4 pages with 4,072 data bytes each.
+
+Each commit rebuilds its whole tree in memory. The two generations use alternating page IDs and separate kind-1 metadata slots. A kind-8 commit list records page IDs and CRCs. On open Slang reconstructs candidate pages and checks the complete image of each candidate generation byte for byte. It tries the previous generation if the latest is damaged. Check `flatdbtxn` on open if you expect a particular generation. Corruption of both generations fails without replacing the working set. File publication has the filesystem limitations described under [Byte strings](#byte-strings).
+
+Use dedicated files created by this module. The reader supports its own bounded layout of FLATSDB2 version 11. It cannot import arbitrary recovered files with arena records, other tables, different page allocation, front coding or additional branch levels. Avoid concurrent use with other engines. A snapshot accepts up to 4,095 entries, 1,000 bytes per key, 65,535 bytes per value and 64 tree and overflow pages combined. All separators must fit in one branch. Exceeding the page budget or branch capacity leaves the previous checkpoint and current edits intact. The browser can use detached snapshots. Disk operations require the CLI.
+
 ## A FlatsDB leaf in Slang
 
 Run `s3 run examples/flats.s` for a reversible edit. To persist the current contents on a filesystem that supports hard links, start with a fresh path.

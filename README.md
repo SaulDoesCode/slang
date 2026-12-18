@@ -114,6 +114,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [sys](core/std/sys.s) — unixnow unixms monoms processid sysread syswrite sysload sysstore sysappend sysmove sysexit
 - [time](core/std/time.s) — utcnow utcparts utcdate unixtime unixdate isoutc isoparse weekday yearday daystart leapyear monthdays tomillis frommillis timeok
 - [bytes](DATA.md#byte-strings) — binary slices, little-endian integers, variable-length integers, CRC-32 and conditional file writes
+- [flatsdb](DATA.md#multi-page-flatsdb-in-slang) — multi-page ordered storage, overflow values, range cursors and recovery across two generations. Try [flatsdb.s](examples/flatsdb.s)
 - [flats](DATA.md#a-flatsdb-leaf-in-slang) — ordered text and binary keys, prefix scans, commit and rollback on one [FlatsDB leaf](examples/flats.s)
 - [money](core/std/money.s) — moneyparse moneyfmt moneyadd moneysub moneytimes moneyok
 - [curve](core/std/curve.s) — range conversion, easing, bounded motion and turns

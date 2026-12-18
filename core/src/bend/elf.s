@@ -183,7 +183,9 @@
   {~calls~~kernel~~contribution~} calls@ } readone$
 { fields pos~ countreads [l] pos; {4531c0} calls@
   countreads~ readone &&& {~calls~4c89c0} kernel@ } queries$
-{ {queries 1} {~mode~} 0 ?) multi# //
+{ sizes -l // codes -l {~$~4889c3} kernel@ } combined$
+{ {~mode~} combined = combined.? <-? //
+  {queries 1} {~mode~} 0 ?) multi# //
   multi~ 1 == queries.? // multi~ 1 == <-? //
   {sys_pid 1 sys_unix 1 sys_unix_ms 1 sys_mono_ms 1} {~mode~} 0 ?) clockmode#
   clockmode~ 1 == query.? // clockmode~ 1 == <-? //
@@ -269,8 +271,15 @@
   shared~ 0 >> <-? //
   {~test~~left~~right~} codes l
   leftsize~ rightsize~ + =~ width~ + =~ sizes l } guardfold$
+{ fpmath. {~kernel~~fpcode~660f28d8} kernel@ armcode. } fpleft$
+{ fpmath. fields pos~ mathop [l]
+  {add 58 sub 5c mul 59 div 5e} {~mathop~} bad ?) opcode@
+  sizes -l // codes -l {~$~~kernel~~fpcode~f20f~opcode~d866480f7ed8} kernel@
+  armcode. } fpright$
 { compute.
   {~op~} {loop} = postfold.! //
+  {~op~} {fpleft} = fpleft.? // {~op~} {fpleft} = <-? //
+  {~op~} {fpright} = fpright.? // {~op~} {fpright} = <-? //
   {~op~} {lhs} = {~kernel~4989da4989c3} kernel@? //
   {~op~} {lhs} = armcode.? //
   {~op~} {lhs} = <-? //
@@ -331,7 +340,7 @@
   {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {loop 1 post 1 real 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
+  {loop 1 post 1 real 1 fpleft 1 fpright 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&

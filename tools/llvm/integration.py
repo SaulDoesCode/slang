@@ -126,7 +126,7 @@ def standalone_checks():
     extra = ("examples/standalone-pair.s", "examples/standalone-fraction.s", "examples/standalone-dyadic.s",
              "examples/standalone-selector.s", "examples/standalone-lanes.s",
              "examples/standalone-decisions.s", "examples/standalone-independent.s",
-             "examples/standalone-float-guard.s", "examples/standalone-real.s", "examples/standalone-ordered.s",
+             "examples/standalone-float-guard.s", "examples/standalone-real.s", "examples/standalone-ordered.s", "examples/standalone-balance.s",
              "examples/standalone-divergent.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
                    "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra):

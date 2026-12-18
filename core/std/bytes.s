@@ -23,13 +23,15 @@ std/core.s.
 {_bv~ 128 mod 128 add le8 _blo@ _bv~ _bv~ 128 mod sub 128 div le8 _bhi@
  {~_blo~~_bhi~} yes} '_blong' ><
 {{varint-error} no} '_berror' ><
-{{~_btest~} levalue _bv# _bv~ 16383 gt {_berror}
- {_bv~ 128 lt {_bv~ le8} {_blong} if} if} '_bvalid' ><
-{1 \( le16 _btest@ {_bvalid} {_berror} if \)} 'var14' ><
+{Return the status of the preceding byte command as a guard input.} //
+{0 \( 0 _bok# 1 _bok#? \// \) _bok~} '_bstatus' ><
+{{~_btest~} levalue _bv# _bv~ 16383 {>>} check {_berror}
+ {_bv~ 128 {<<} check {_bv~ le8} {_blong} guard} guard} '_bvalid' ><
+{1 \( le16 _btest@ _bstatus {_bvalid} {_berror} guard \)} 'var14' ><
 {{~_bsrc~} 1 1 bytepart levalue _bhigh#
- _bhigh~ 0 gt {_bhigh~ 128 lt {_bhigh~ 128 mul _bfirst~ 128 sub add yes} {_berror} if} {_berror} if} '_bsecond' ><
+ _bhigh~ 0 {>>} check {_bhigh~ 128 {<<} check {_bhigh~ 128 mul _bfirst~ 128 sub add yes} {_berror} guard} {_berror} guard} '_bsecond' ><
 {{~_bsrc~} 0 1 bytepart levalue _bfirst#
- _bfirst~ 128 lt {_blen~ 1 eq {_bfirst~ yes} {_berror} if}
- {_blen~ 2 eq {_bsecond} {_berror} if} if} '_bdecode' ><
-{1 \( _bsrc@ {~_bsrc~} bytelen _blen@ {_blen~ 0 gt {_bdecode} {_berror} if} {_berror} if \)} 'unvar14' ><
+ _bfirst~ 128 {<<} check {_blen~ 1 {==} check {_bfirst~ yes} {_berror} guard}
+ {_blen~ 2 {==} check {_bsecond} {_berror} guard} guard} '_bdecode' ><
+{1 \( _bsrc@ {~_bsrc~} bytelen _blen@ _bstatus {_blen~ 0 {>>} check {_bdecode} {_berror} guard} {_berror} guard \)} 'unvar14' ><
 \)
