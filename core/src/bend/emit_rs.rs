@@ -48,6 +48,7 @@ pub struct EmitRs<'a> {
     nv: BTreeSet<u32>,
     /// kernels for forks over lists of numbers
     kdefs: Vec<String>,
+    lists: std::collections::BTreeMap<String, usize>,
     use_llvm: bool,
     pub strict_rebuild: bool,
     llvm: Option<super::llvm::Kernels>,
@@ -136,7 +137,7 @@ fn short_arithmetic(body: &Block) -> bool {
 
 impl<'a> EmitRs<'a> {
     pub fn new(funs: &'a [Option<&'a Fun>], tys: &'a [Ty], keysets: &'a [Vec<String>]) -> EmitRs<'a> {
-        EmitRs { use_llvm: false, strict_rebuild: false, llvm: None, lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
+        EmitRs { use_llvm: false, strict_rebuild: false, llvm: None, lmaps: Vec::new(), fused: Default::default(), fused_img: Default::default(), fork_at: std::collections::HashMap::new(), inl: Vec::new(), pulled: Vec::new(), again: None, funs, tys: tys.to_vec(), outs_ty: funs.iter().map(|f| f.map_or(Vec::new(), |f| f.outs.clone())).collect(), keysets, io: vec![false; funs.len()], used: Vec::new(), need: Vec::new(), changed: false, uses_data: false, pk: Default::default(), nv: BTreeSet::new(), kdefs: Vec::new(), lists: Default::default(), ftexts: Default::default(), maps_all: Vec::new(), lits: Vec::new(), cur: usize::MAX, looped: false, n: 0 }
     }
 
     fn block_io(&self, b: &Block) -> bool {
@@ -318,6 +319,15 @@ impl<'a> EmitRs<'a> {
         format!("lit!({:?})", s)
     }
 
+    // Intern by the complete typed initializer. Arc copy-on-write still
+    // isolates mutation, including uses in separate generated modules.
+    fn list_literal(&mut self, ty: &str, xs: Vec<String>) -> String {
+        let body = format!("() -> {ty} {{ static C: std::sync::OnceLock<{ty}> = std::sync::OnceLock::new(); C.get_or_init(|| Arc::new(vec![{}])).clone() }}", xs.join(", "));
+        let next = self.lists.len();
+        let id = self.lists.entry(body).or_insert(next);
+        format!("lc{id}()")
+    }
+
     /// An expression, read backward: `live` holds what is read after it, and gains what it reads.
     fn ex(&mut self, e: &Ex, m: M, live: &mut Live) -> String {
         let t = self.ty_of(e);
@@ -344,7 +354,7 @@ impl<'a> EmitRs<'a> {
             }
             Ex::Strs(xs) => {
                 let items: Vec<String> = xs.iter().map(|x| format!("vof(rs({:?}))", x)).collect();
-                format!("{{ static C: std::sync::OnceLock<L> = std::sync::OnceLock::new(); C.get_or_init(|| Arc::new(vec![{}])).clone() }}", items.join(", "))
+                self.list_literal("L", items)
             }
             Ex::App(p, a) => self.app(*p, a, live),
         };
@@ -439,10 +449,10 @@ impl<'a> EmitRs<'a> {
                         _ => self.ex(x, Val, live),
                     })
                     .collect();
-                // a list known whole is made once, where it is written; each use takes it as it is
+                // Only closed lists can share a static initializer.
                 if items.iter().all(|x| !has_var(x)) {
                     let ty = if nl { "LN" } else { "L" };
-                    return format!("{{ static C: std::sync::OnceLock<{}> = std::sync::OnceLock::new(); C.get_or_init(|| Arc::new(vec![{}])).clone() }}", ty, xs.join(", "));
+                    return self.list_literal(ty, xs);
                 }
                 format!("Arc::new(vec![{}])", xs.join(", "))
             }
@@ -1761,6 +1771,7 @@ impl<'a> EmitRs<'a> {
     /// Every function and main written once: what each reads and what of each is read.
     fn pass(&mut self, main: &Block) -> (Vec<String>, String) {
         self.kdefs.clear();
+        self.lists.clear();
         let mut fv = Vec::new();
         for i in 0..self.funs.len() {
             if let Some(f) = self.funs[i] {
@@ -1884,6 +1895,9 @@ impl<'a> EmitRs<'a> {
                 let _ = write!(arms, "{:?} => {{ static C{}: OnceLock<L> = OnceLock::new(); C{}.get_or_init(|| IntoL::into_l({})).clone() }}\n", n, j, j, x);
             }
             items.push(format!("fn ln{}(k: &str) -> L {{ use std::sync::OnceLock; match k {{\n{}_ => lnew() }} }}\n", i, arms));
+        }
+        for (body, id) in &self.lists {
+            items.push(format!("fn lc{id}{body}\n"));
         }
         items.extend(fns);
         items.extend(self.kdefs.iter().cloned());

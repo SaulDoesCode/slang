@@ -112,13 +112,23 @@ def scan_checks():
 
 
 def standalone_checks():
+    # Exercise every octet (including leading zeros) in little-endian immediates.
+    for i in range(0, 256, 4):
+        expected = bytes(range(i, i + 4))
+        immediate = int.from_bytes(expected, "little")
+        row = f"1\nleaf {immediate} 0\n".encode()
+        for command in [(S3, "run", "core/src/bend/elf.s"), (STAGES / ("elf" + EXT),)]:
+            image = bytes.fromhex(run(*command, stdin=row).stdout.decode())
+            if image[120:125] != b"\xbf" + expected:
+                raise SystemExit(f"Incorrect mov edi immediate at byte {i} in {command}")
     sums = "examples/standalone-sum.s"
     choice = "examples/standalone-choice.s"
     extra = ("examples/standalone-pair.s", "examples/standalone-fraction.s", "examples/standalone-dyadic.s",
              "examples/standalone-selector.s", "examples/standalone-lanes.s",
-             "examples/standalone-decisions.s")
+             "examples/standalone-decisions.s", "examples/standalone-independent.s",
+             "examples/standalone-float-guard.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
-                   "examples/standalone-score.s", "examples/standalone-clock.s", choice, *extra):
+                   "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)

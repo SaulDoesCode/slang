@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Names that live across pieces: a prefix, a number, a suffix.
-const GLOBAL: &[&str] = &["runsv", "runs", "KS", "ln", "kb", "kz", "ky", "kc", "kr", "k", "f"];
+const GLOBAL: &[&str] = &["runsv", "runs", "KS", "lc", "ln", "kb", "kz", "ky", "kc", "kr", "k", "f"];
 /// Names that live in one piece.
 const LOCAL: &[&str] = &["v", "t"];
 

@@ -1,11 +1,27 @@
 {Linux x86-64. Link a postfix tree of terminal blocks into one RX segment.
  Each stack item has hex bytes and a byte count. Branches skip the true
  subtree on a failed comparison. There are no external symbols.} //
-{0 1 2 3 4 5 6 7 8 9 a b c d e f} digits /l
-{ value~ 16 % =~ digit#
-  digits digit~ nib [l]
-  value~ digit~ - =~ 16 / =~ value# } nibble$
-{ nibble. {~nib~} low@ nibble. {~hex~~nib~~low~} hex@ } byte$
+{A shared table replaces two inlined nibble conversions per byte.
+ Keep leading zeros when rendering little-endian immediates.} //
+{00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f
+ 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f
+ 20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f
+ 30 31 32 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f
+ 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f
+ 50 51 52 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f
+ 60 61 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f
+ 70 71 72 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f
+ 80 81 82 83 84 85 86 87 88 89 8a 8b 8c 8d 8e 8f
+ 90 91 92 93 94 95 96 97 98 99 9a 9b 9c 9d 9e 9f
+ a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af
+ b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 ba bb bc bd be bf
+ c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf
+ d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df
+ e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef
+ f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff} octets /l
+{ value~ 256 % =~ digit#
+  octets digit~ octet [l] {~hex~~octet~} hex@
+  value~ digit~ - =~ 256 / =~ value# } byte$
 { {} hex@ 4 byte &&& } le$
 { {} hex@ byte. } u8$
 { bound~ value# u8. {833c24~hex~} test@ 4 width# } cmp8$
@@ -153,8 +169,18 @@
   {~mode~} {sys_unix} = {~kernel~5859} kernel@? <-? //
   {~kernel~595831d2be40420f0048f7f64869c9e80300004801c8} kernel@ } clockread$
 { {~mode~} {sys_pid} = {b8270000000f05} kernel@? <-? //
-  {sys_unix 1 sys_unix_ms 1 sys_mono_ms 1} {~mode~} 0 ?) clockmode#
-  clockmode~ 1 == clockread.? // clockmode~ 1 == <-? //
+  clockread. } query$
+{ fields pos~ mode [l] pos; fields pos~ weight [l] pos;
+  query.
+  {0 keep 1 4901c0 -1 4929c0} {~weight~} bad ?) contribution@
+  {~contribution~} keep = {} contribution@? //
+  {~calls~~kernel~~contribution~} calls@ } readone$
+{ fields pos~ countreads [l] pos; {4531c0} calls@
+  countreads~ readone &&& {~calls~4c89c0} kernel@ } queries$
+{ {queries 1} {~mode~} 0 ?) multi# //
+  multi~ 1 == queries.? // multi~ 1 == <-? //
+  {sys_pid 1 sys_unix 1 sys_unix_ms 1 sys_mono_ms 1} {~mode~} 0 ?) clockmode#
+  clockmode~ 1 == query.? // clockmode~ 1 == <-? //
   {~mode~} prior = {4c89d34c89d8} kernel@? <-? //
   {~mode~} rawprior = {4c89d34c89d0} kernel@? <-? //
   {~mode~} current = {} kernel@? <-? //
@@ -199,13 +225,19 @@
 {The left operand runs first. Keep its raw and adjusted values in r10
  and r11 until the next pair. No syscalls occur between these blocks.} //
 { sizes -l // codes -l {~$~~kernel~} kernel@ {4939c3} compare@ } paircmp$
+{Convert the exact numerator and divide in binary64. Finite nonzero
+ divisor and finite threshold exclude unordered comparisons. Preserve rax.} //
+{ pos; fields pos~ divisorbits [l] pos; fields pos~ limitbits [l]
+  {eq 85 lt 83 gt 86 le 87 ge 82} {~predicate~} bad ?) jump@
+  {f2480f2ac048ba~divisorbits~66480f6ecaf20f5ec148ba~limitbits~66480f6eca660f2ec1} compare@ } floatcmp$
 { {Signed comparisons, including two live reductions.} //
   fields pos~ predicate [l] pos;
   {eq 85 lt 8d gt 8e le 8f ge 8c} {~predicate~} bad ?) jump@
   fields pos~ bound [l] pos; fields pos~ shared [l]
   {~bound~} argc = {4c39f0} compare@? //
   {~bound~} pair = paircmp.? //
-  {argc 0 pair 0} {~bound~} 1 ?) 1 == signedcmp.? //
+  {~bound~} fp = floatcmp.? //
+  {argc 0 pair 0 fp 0} {~bound~} 1 ?) 1 == signedcmp.? //
   sizes -l $~ rightsize# codes -l {~$~} right@
   sizes -l $~ leftsize# codes -l {~$~} left@
   shared~ 0 >> joinjump.? //
@@ -244,6 +276,7 @@
   operand~ 4294967296 % =~ value# le.
   {~work~4881f9~hex~490f~cmov~c0} work@ } selectvalue$
 { pending~ 1 == flushscale.? //
+  {~kind~} original = {~work~4889c2~sourceitem~} work@? <-? //
   {~kind~} begin = {~work~4889c2} work@? <-? //
   {~kind~} yes = {~work~4889c14889d0} work@? <-? //
   {~kind~} no = {~work~4989c04889d0} work@? <-? //
@@ -260,7 +293,7 @@
   {~length~} argc = fixed.! //
   {4c89e0} work@ 3 width#
   {~data~} range = literals.! //
-  5 pos# 0 method#
+  {~work~} sourceitem@ 5 pos# 0 method#
   {~steps~} pick = picklane.? // {~steps~} pick = plainlane.! //
   method~ 2 == emitlane.! //
   {~work~} chars #s chars~ 2 / =~ width#

@@ -139,3 +139,13 @@ fn sys_file_and_stream_words_preserve_the_line() {
     assert_eq!(binary(&bin, &[], "123\n"), ("123456\n sentinel".into(), String::new(), 17));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn shared_literal_tables_have_one_native_initializer() {
+    let src = "{opal onyx agate garnet} stones /l
+        stones argc~ first [l] {~first~} >
+        3 argc~ - =~ idx# stones idx~ second [l] {~second~} >";
+    let host = s3_core::bend::build_rs(src, "stones.s", None).unwrap();
+    assert_eq!(host.matches("opal").count(), 1);
+    assert_eq!(host.matches("garnet").count(), 1);
+}

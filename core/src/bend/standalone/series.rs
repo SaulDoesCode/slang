@@ -13,12 +13,13 @@ const MAX_COUNT: u64 = i32::MAX as u64;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Source {
-    Values(Vec<i32>),
+    Values(Rc<Vec<i32>>),
     Indices(Option<u32>), // None means the actual argument count
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct Choice {
+    original: bool,
     test: Rc<Series>,
     yes: Rc<Series>,
     no: Rc<Series>,
@@ -47,11 +48,35 @@ pub(super) fn integer(x: f64) -> R<i32> {
     }
 }
 
+// The compiler supplies exact magnitudes only. Keep the Slang proof
+// embedded so a bounds check never starts an external process.
+fn prove(kind: &str, x: u64, amount: u64) -> Option<u64> {
+    use crate::bend::llvm::{run_stage, Stage};
+    if x > MAX_EXACT || amount > MAX_EXACT {
+        return None;
+    }
+    let stage = Stage {
+        name: "proof",
+        source: include_str!("../proof.s"),
+    };
+    let result = run_stage(
+        None,
+        stage,
+        [kind.to_owned(), x.to_string(), amount.to_string()].into(),
+    )
+    .ok()?;
+    result
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|v| *v <= MAX_EXACT)
+}
+
 impl Series {
     pub(super) fn empty() -> Self {
         Self {
             choices: Vec::new(),
-            source: Source::Values(Vec::new()),
+            source: Source::Values(Rc::default()),
             bound: 0,
             ops: Vec::new(),
             after: Vec::new(),
@@ -74,7 +99,22 @@ impl Series {
         // Each decision consumes the previous decision's numerator. Keep
         // their shared prefix once, never enumerate the Cartesian product.
         // A repeated selector instead specializes the previous two arms.
-        let prefix = &test.choices;
+        // An independent guard reads the source while both arms consume
+        // the same computed prefix. Preserve repeated-guard specialization.
+        let original = test.choices.is_empty()
+            && yes.choices == no.choices
+            && yes.choices.last().is_some_and(|c| {
+                yes.choices.len() > 1
+                    || c.test.ops != test.ops
+                    || c.test.divisor != test.divisor
+                    || c.predicate != predicate
+                    || c.threshold != threshold
+            });
+        let prefix = if original {
+            &yes.choices
+        } else {
+            &test.choices
+        };
         let specialize = |arm: &Rc<Self>, take_yes: bool| -> R<Rc<Self>> {
             if arm.choices == *prefix {
                 return Ok(arm.clone());
@@ -82,7 +122,8 @@ impl Series {
             let Some((c, earlier)) = arm.choices.split_last() else {
                 return reject("lane alternatives need a common input");
             };
-            if earlier != prefix
+            if c.original
+                || earlier != prefix
                 || c.test.ops != test.ops
                 || c.test.divisor != test.divisor
                 || c.test.source != test.source
@@ -114,7 +155,12 @@ impl Series {
             return Ok(Value::Item(yes));
         }
         let base = prefix.last().map_or(0, |c| c.steps);
-        let steps = test.steps + yes.steps + no.steps - 2 * base + 1;
+        let test_cost = if original {
+            test.steps
+        } else {
+            test.steps - base
+        };
+        let steps = test_cost + yes.steps + (no.steps - base) + 1;
         if steps > 128 {
             return reject("lane choices exceed 128 operations");
         }
@@ -126,7 +172,12 @@ impl Series {
         };
         let mut choices = prefix.clone();
         choices.push(Rc::new(Choice {
-            test: suffix(test.clone()),
+            original,
+            test: if original {
+                test.clone()
+            } else {
+                suffix(test.clone())
+            },
             yes: suffix(yes.clone()),
             no: suffix(no.clone()),
             predicate,
@@ -156,7 +207,7 @@ impl Series {
         }
         let x = integer(x)?;
         self.bound = self.bound.max(x.unsigned_abs() as u64);
-        xs.push(x);
+        Rc::make_mut(xs).push(x);
         Ok(())
     }
 
@@ -167,13 +218,17 @@ impl Series {
             _ => return reject("expected a literal or argc as the right operand of a lane"),
         };
         let magnitude = arg.map_or(MAX_COUNT, |k| k.unsigned_abs() as u64);
-        self.bound = match op {
-            P::Add | P::Sub => self.bound.saturating_add(magnitude),
-            P::Mul => self.bound.saturating_mul(magnitude),
+        let kind = match op {
+            P::Add | P::Sub => "add",
+            P::Mul => "mul",
             _ => return reject("unsupported lane operation"),
         };
         self.steps += 1;
-        if self.bound > MAX_EXACT || self.steps > 128 {
+        let Some(bound) = prove(kind, self.bound, magnitude) else {
+            return reject("lane exceeds exact integer range");
+        };
+        self.bound = bound;
+        if self.steps > 128 {
             return reject("lane exceeds exact integer range or 128 operations");
         }
         // Compress constants only after proving the original operations exact.
@@ -247,15 +302,14 @@ impl Series {
             return reject("fractional product requires a variable scale");
         }
         let bound = self.lane_bound(input, ARGS);
-        let limit = match op {
-            Fold::Sum => bound.saturating_mul(len),
-            Fold::Product => bound.saturating_pow(len as u32),
-            _ => bound,
-        };
-        if limit > MAX_EXACT {
-            return reject("reduction exceeds proven exact integer range");
+        self.bound = match op {
+            Fold::Sum => prove("mul", bound, len),
+            Fold::Product => prove("product", bound, len),
+            _ => Some(bound),
         }
-        self.bound = limit;
+        .ok_or_else(|| {
+            super::Stop::Error("standalone: reduction exceeds proven exact integer range".into())
+        })?;
         self.fold = Some(op);
         Ok(())
     }
@@ -280,8 +334,9 @@ impl Series {
     }
 
     fn numerator(&self, mut x: f64) -> Option<f64> {
+        let input = x;
         for c in &self.choices {
-            let test = c.test.numerator(x)?;
+            let test = c.test.numerator(if c.original { input } else { x })?;
             let k = c.threshold as f64;
             let yes = match c.predicate {
                 "eq" => test == k,
@@ -336,7 +391,7 @@ impl Series {
     // Keep a dyadic value as an integer numerator in the live registers.
     // Scaling by powers of two is exact. apply() checks each numerator
     // before it can be reassociated or merged with earlier operations.
-    fn scale(&self) -> u32 {
+    pub(super) fn scale(&self) -> u32 {
         self.divisor.unwrap_or(1)
     }
 
@@ -431,11 +486,8 @@ impl Series {
     pub(super) fn printable(&self) -> R<()> {
         // n / 2^k = n*5^k / 10^k. Below 2^53 scaled units, half an
         // ulp is strictly less than one unit of the decimal grid.
-        if self
-            .bound
-            .saturating_mul(5u64.pow(self.scale().trailing_zeros()))
-            >= MAX_EXACT
-            && self.divisor.is_some()
+        if self.divisor.is_some()
+            && prove("decimal", self.bound, self.scale().trailing_zeros().into()).is_none()
         {
             return reject("cannot prove exact decimal printing for this quotient");
         }
@@ -483,6 +535,13 @@ impl Series {
                 let bound = rhs.map_or("argc".to_owned(), |k| k.to_string());
                 format!("guard {row} {n}{tail} {jump} {bound} {join}")
             }
+            Output::Float(jump, join, divisor, threshold) => {
+                format!(
+                    "guard {row} {n}{tail} {jump} fp {join} {:016x} {:016x}",
+                    divisor.swap_bytes(),
+                    threshold.swap_bytes()
+                )
+            }
             Output::Left => format!("lhs {row} {n}{tail}"),
             Output::Pair(jump, join) => {
                 format!("guard {row} {n}{tail} {jump} pair {join}")
@@ -504,7 +563,7 @@ impl Series {
                 if xs.iter().enumerate().all(|(i, x)| i as i32 == *x) {
                     data.push_str("range");
                 } else {
-                    for x in xs {
+                    for x in xs.iter() {
                         for b in x.to_le_bytes() {
                             write!(data, "{b:02x}").unwrap();
                         }
@@ -529,10 +588,11 @@ impl Series {
                 let (nt, t) = Self::encode(&c.test.ops);
                 let (ny, y) = Self::encode(&c.yes.ops);
                 let (nn, n) = Self::encode(&c.no.ops);
+                let begin = if c.original { "original" } else { "begin" };
                 total += nt + ny + nn + 4;
                 write!(
                     code,
-                    " begin 0{t} yes 0{y} no 0{n} {} {}",
+                    " {begin} 0{t} yes 0{y} no 0{n} {} {}",
                     c.predicate, c.threshold
                 )
                 .unwrap();
@@ -695,7 +755,7 @@ impl Path<'_> {
             funs: &[],
             vars: Default::default(),
             output: String::new(),
-            system: None,
+            system: Default::default(),
             series: None,
         };
         for ((id, _), arg) in fun.params.iter().zip(args) {
@@ -707,12 +767,48 @@ impl Path<'_> {
         let Ok(mut result) = child.block(&fun.body)? else {
             return reject("exit inside map");
         };
-        if !child.output.is_empty() || child.series.is_some() || result.len() != 1 {
+        if !child.system.reads.is_empty()
+            || !child.output.is_empty()
+            || child.series.is_some()
+            || result.len() != 1
+        {
             return reject("expected a pure numeric lane");
         }
         match result.pop() {
             Some(Value::Item(xs)) => Ok(Value::Array(xs)),
             _ => reject("expected arithmetic on the input lane"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slang_proofs_match_checked_integer_arithmetic() {
+        let exact = |x: u64| (x <= MAX_EXACT).then_some(x);
+        for (x, n) in [
+            (0, 0),
+            (0, 54),
+            (1, 1048576),
+            (2, 53),
+            (2, 54),
+            (3, 33),
+            (3, 34),
+            (MAX_EXACT, 1),
+            (MAX_EXACT / 3 + 1, 3),
+            (MAX_EXACT / 3, 3),
+        ] {
+            assert_eq!(prove("add", x, n), exact(x.saturating_add(n)));
+            assert_eq!(prove("mul", x, n), exact(x.saturating_mul(n)));
+            assert_eq!(prove("product", x, n), exact(x.saturating_pow(n as u32)));
+        }
+        for k in 1..=16 {
+            let scale = 5u64.pow(k);
+            let top = MAX_EXACT / scale;
+            assert_eq!(prove("decimal", top, k.into()), Some(top * scale));
+            assert_eq!(prove("decimal", top + 1, k.into()), None);
         }
     }
 }

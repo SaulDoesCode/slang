@@ -1,0 +1,25 @@
+{Prove the maximum absolute numerator or return -1. All inputs are
+ exact nonnegative integers. A rounded product equal to 2^53 could
+ be 2^53+1. An exact factor of 2^53 excludes that case.} //
+kind <_ x <_ amount <_
+9007199254740992 ceiling#
+{ result~ 0 == <-? //
+  result~ factor~ * =~ result#
+  result~ ceiling~ >> -1 result#? <-? //
+  result~ ceiling~ == <-! //
+  ceiling~ factor~ % =~ 0 == -1 result#! // } multiply$
+{ result~ 0 << <-? // multiply. } step$
+{ ceiling~ amount~ - =~ x~ << -1 result#? <-? //
+  x~ amount~ + =~ result# } addbound$
+{ amount~ factor# x~ result# multiply. } mulbound$
+{ 1 result# amount~ 0 == <-? //
+  x~ result# x~ 1 <<= <-? //
+  amount~ 53 >> -1 result#? <-? //
+  x~ factor# amount~ 1 - =~ step &&& } product$
+{ x~ result# 5 factor# amount~ step &&&
+  result~ ceiling~ >>= -1 result#? // } decimal$
+{~kind~} add = addbound.? //
+{~kind~} mul = mulbound.? //
+{~kind~} product = product.? //
+{~kind~} decimal = decimal.? //
+{~result~} >_

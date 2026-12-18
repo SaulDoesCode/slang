@@ -37,15 +37,19 @@ fn compile_object(ir: &str, object: &str) {
 pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
-    let [flag, dir] = args else {
-        die("expected s3 stages -o directory")
+    let minimal = args.first().is_some_and(|flag| flag == "--standalone");
+    let [flag, dir] = &args[usize::from(minimal)..] else {
+        die("expected s3 stages [--standalone] -o directory")
     };
     if flag != "-o" {
-        die("expected s3 stages -o directory");
+        die("expected s3 stages [--standalone] -o directory");
     }
     fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
     let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
     for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::ELF]) {
+        if minimal && !matches!(stage.name, "scan" | "elf") {
+            continue;
+        }
         let title = format!("<s3-{}.s>", stage.name);
         let host = s3_core::bend::build_rs(stage.source, &title, None)
             .unwrap_or_else(|e| die(&format!("{title}: {e}")));
@@ -54,7 +58,8 @@ pub fn bootstrap(args: &[String]) {
         let mut child = Command::new(&rustc)
             .args([
                 "--edition=2021",
-                "-O",
+                if minimal { "-Copt-level=0" } else { "-O" },
+                "-Ccodegen-units=1",
                 "-Cpanic=abort",
                 "--crate-name",
                 stage.name,
@@ -66,6 +71,7 @@ pub fn bootstrap(args: &[String]) {
             .spawn()
             .unwrap_or_else(|e| die(&format!("rustc: {e}")));
         let sent = child.stdin.take().unwrap().write_all(host.as_bytes());
+        drop(host);
         let status = child
             .wait()
             .unwrap_or_else(|e| die(&format!("{title}: {e}")));

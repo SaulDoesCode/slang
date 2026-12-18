@@ -76,7 +76,7 @@ The compiler follows each condition through the remaining statements, reuses kno
 
 [elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls, plus clock_gettime or getpid for system queries. Scalar printing uses one write to blocking stdout. Only the list writer retries interrupted or short writes. The fixed-address image has no section or symbol table.
 
-The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner and assembler, run `s3 stages -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The bootstrap still uses rustc. Full compiler self-hosting remains open.
+The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner and assembler, run `s3 stages --standalone -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The standalone bootstrap builds only the scanner and ELF assembler with one code generation unit and optimization disabled. Use `s3 stages -o target/stages` for all five optimized stages. Both bootstraps still use rustc. The native emitter shares identical typed list initializers across generated functions. The standalone compiler shares literal source arrays across alternatives and copies them on mutation. Full compiler self-hosting remains open.
 
 ### System queries
 
@@ -85,7 +85,15 @@ s3 standalone examples/standalone-clock.s -o target/clock
 target/clock
 ```
 
-The [Slang ELF stage](core/src/bend/elf.s) emits Linux x86-64 `clock_gettime` for `unixnow`, `unixms` and `monoms`, and `getpid` for `processid`. It checks the clock result before accessing the timespec and exits with status 1 on failure. The direct profile accepts one query printed directly on a path. Additional reads, arithmetic on those reads and general file operations still require a hosted build. Full UTC calendar calculations on live time work with `s3 native --strict examples/time.s -o target/time`.
+The [Slang ELF stage](core/src/bend/elf.s) emits Linux x86-64 `clock_gettime` for `unixnow`, `unixms` and `monoms`, and `getpid` for `processid`. It checks the clock result before accessing the timespec and exits with status 1 on failure. The direct profile accepts up to eight ordered reads per path and one printed sum or difference. Each read can contribute −1, 0 or +1 times its value at each step. A canceled read still executes. The assembler accumulates contributions in R8 across syscalls. General file operations still require a hosted build. Full UTC calendar calculations on live time work with `s3 native --strict examples/time.s -o target/time`.
+
+[standalone-elapsed.s](examples/standalone-elapsed.s) measures milliseconds. Back-to-back calls often print zero. Both calls run in the emitted program.
+
+```s
+std/sys.s.
+monoms start#
+monoms start~ - =~ >
+```
 
 The underlying commands `sys_unix`, `sys_unix_ms`, `sys_mono_ms` and `sys_pid` take an optional destination name and otherwise write to `=~`. [std/sys.s](core/std/sys.s) exposes stack-preserving wrappers. Rebuild compiled stages after updating the system query protocol.
 
@@ -126,6 +134,8 @@ s3 standalone examples/standalone-selector.s -o target/selector
 target/selector a b c d e
 ```
 
+[standalone-independent.s](examples/standalone-independent.s) tests the original index twice in one map. At index 3 the first script switches from addition to multiplication. At index 6 the second switches from addition to subtraction. The second test reloads the source index while the arithmetic uses the first result. Seven arguments give 70. Each additional compatible choice adds one selection to the same loop.
+
 The conditional move evaluates both arithmetic alternatives. Each must be pure, bounded and derived from the same input lane. A single comparison can control multiple uses. [standalone-decisions.s](examples/standalone-decisions.s) feeds a first choice into a second comparison with a different threshold. The assembler emits two conditional moves in one loop. Five arguments give 38. Successive decisions share a linear sequence of prior results, with a 128-operation limit. Divergent histories, effects and unresolved script bodies remain outside this profile. Fixed reductions can still fold through the choice when the work fits the compiler budget.
 
 ### Fractional lists
@@ -149,7 +159,7 @@ The standalone backend accepts one final printed reduction over a supported nume
 
 [standalone-score.s](examples/standalone-score.s) ends with `odds lsum 3 * =~ 7 - =~ >`. Three arguments give 20 and zero arguments give −7. The extra arithmetic runs once in a single `lea` after the sum, adding five bytes to the executable.
 
-The [recognizer](core/src/bend/standalone/fold.rs) checks the residual loop, including the length source, index, recursive arguments and result. It verifies the first and later iterations for each ordering of item and accumulator. It never selects an optimization from the spelling of a word. The magnitude proof bounds the sum by count times maximum absolute item and the product by that maximum raised to the count. A conservative ceiling of 2²⁰ argument pointers covers the Linux x86-64 exec argument budget. Products that might exceed 2⁵³ are rejected even if a particular invocation would fit.
+The [recognizer](core/src/bend/standalone/fold.rs) checks the residual loop, including the length source, index, recursive arguments and result. It verifies the first and later iterations for each ordering of item and accumulator. It never selects an optimization from the spelling of a word. The embedded [Slang proof program](core/src/bend/proof.s) checks absolute addition and multiplication bounds before fusion, sum and product limits, and the decimal printing limit. It checks divisibility at the binary64 rounding boundary so 2⁵³ + 1 cannot pass as 2⁵³. The Rust seed still extracts input bounds, narrows argument counts and chooses binary scales. The magnitude proof bounds the sum by count times maximum absolute item and the product by that maximum raised to the count. A conservative ceiling of 2²⁰ argument pointers covers the Linux x86-64 exec argument budget. Products that might exceed 2⁵³ are rejected even if a particular invocation would fit.
 
 Irregular data streams through one register accumulator. For an arithmetic progression the compiler uses the endpoints and count, checking the empty case before computing the last index. The Slang assembler now derives slope and intercept directly from the checked operations. For integer coefficients it rewrites the sum of `2k*i + b` for indices 0 through n−1 as `n*(k*n + b-k)` when the coefficients fit. This removes the loop and division. Odd slopes, dynamic coefficients and coefficients outside signed 32-bit range use the endpoint calculation. Irregular sources and item-dependent choices use a loop.
 
@@ -177,6 +187,8 @@ target/choice a b c d   # score  9, multiply by 3, print 27
 Use `==`, `<<`, `>>`, `<<=` or `>>=` with a checked reduction and a signed 32-bit integer or `argc~` in either order. Comparisons use the full signed result. Addition and multiplication also accept the scalar on the left. Subtraction still requires the reduction on the left. Two live reductions can also be compared directly. Exact binary fractional thresholds also work in either order.
 
 [standalone-pair.s](examples/standalone-pair.s) compares the sum and maximum of the same mapped list. The assembler preserves the left result and its tested value in R10 and R11 while computing the right side. Each branch can reuse either result without rerunning its loop. The Slang stage selects the inverse jump from the signed comparison.
+
+[standalone-float-guard.s](examples/standalone-float-guard.s) divides the live integer score by 3 and compares the rounded binary64 result with 2.1. The assembler emits SSE2 division followed by a floating-point comparison and keeps the integer score for the selected script. This path accepts a finite nonzero literal divisor on an integer reduction and a finite comparison literal on either side. General quotient printing and arbitrary floating-point maps remain open.
 
 [standalone-fraction.s](examples/standalone-fraction.s) divides a checked integer score by eight. For a final division by a positive power of two up to 65,536, the compiler can emit SSE2 binary64 division and decimal printing. For a divisor of 2ᵏ the numerator bound times 5ᵏ must stay below 2⁵³. This keeps the scaled decimal exact. The empty input prints `-0.875` and three arguments print `0.25`. General floating-point lanes remain open.
 

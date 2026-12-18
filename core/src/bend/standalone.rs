@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Condition {
+    Float(Rc<Series>, &'static str, u64, u64),
     Argc(&'static str, u32),
     Pair(Rc<Series>, &'static str, Rc<Series>),
     Fold(Rc<Series>, &'static str, Option<i32>),
@@ -40,6 +41,19 @@ fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> 
             Series::align(&mut left, &mut right)?;
             return Ok(Test(Condition::Pair(left, jump, right)));
         }
+        Num(n) if n.is_finite() && n.fract() != 0.0 => {
+            match Rc::make_mut(&mut left).threshold(*n) {
+                Ok(k) => Some(k),
+                Err(_) => {
+                    return Ok(Test(Condition::Float(
+                        xs.clone(),
+                        jump,
+                        (xs.scale() as f64).to_bits(),
+                        n.to_bits(),
+                    )))
+                }
+            }
+        }
         Num(n) => Some(Rc::make_mut(&mut left).threshold(*n)?),
         Count if xs.is_fold() => None,
         _ => return reject("compare a reduction with an integer or argc"),
@@ -47,16 +61,25 @@ fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> 
     Ok(Test(Condition::Fold(left, jump, rhs)))
 }
 
+// Signed contributions from ordered reads. The ELF stage keeps one
+// running total in r8 across syscalls, including canceled reads.
+type Contributions = [i8; 8];
+#[derive(Default)]
+struct Queries {
+    reads: Vec<Rc<str>>,
+    printed: Option<Contributions>,
+}
 #[derive(Clone)]
 enum Value {
     Count,
-    System,
-    SystemText,
-    SystemLine,
+    System(Contributions),
+    SystemText(Contributions),
+    SystemLine(Contributions),
     Unset,
     Scratch,
     Length(Rc<Series>),
     Reduced(Rc<Series>),
+    Quotient(Rc<Series>, f64),
     Formatted(Rc<Series>),
     Array(Rc<Series>),
     Item(Rc<Series>),
@@ -86,7 +109,7 @@ struct Path<'a> {
     series: Option<Rc<Series>>,
     vars: HashMap<u32, Value>,
     output: String,
-    system: Option<(Rc<str>, bool)>,
+    system: Queries,
 }
 impl Path<'_> {
     fn expr(&self, ex: &Ex) -> R<Value> {
@@ -128,8 +151,18 @@ impl Path<'_> {
                 match (op, vs.as_slice()) {
                     (P::VX, []) => Ok(Unset),
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
-                    (P::Fmt, [System]) => Ok(SystemText),
-                    (P::Cat, [Text(start), SystemText]) if start == "\n " => Ok(SystemLine),
+                    (P::Add | P::Sub, [System(a), System(b)]) => {
+                        let mut terms = *a;
+                        for (x, y) in terms.iter_mut().zip(b) {
+                            *x += if *op == P::Sub { -*y } else { *y };
+                            if x.abs() > 1 {
+                                return reject("repeated system coefficient");
+                            }
+                        }
+                        Ok(System(terms))
+                    }
+                    (P::Fmt, [System(c)]) => Ok(SystemText(*c)),
+                    (P::Cat, [Text(start), SystemText(c)]) if start == "\n " => Ok(SystemLine(*c)),
                     (P::Fmt, [Reduced(xs)]) => {
                         xs.printable()?;
                         Ok(Formatted(xs.clone()))
@@ -138,9 +171,10 @@ impl Path<'_> {
                         Ok(Printed(xs.clone()))
                     }
                     (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
-                    (P::VN | P::VNum, [x @ (Num(_) | Item(_) | Count | Reduced(_))]) => {
-                        Ok(x.clone())
-                    }
+                    (
+                        P::VN | P::VNum,
+                        [x @ (Num(_) | Item(_) | Count | Reduced(_) | System(_) | Quotient(..))],
+                    ) => Ok(x.clone()),
                     (P::Join, [Array(xs), Text(sep)]) if sep == " " => {
                         xs.printable()?;
                         Ok(Joined(xs.clone()))
@@ -155,9 +189,23 @@ impl Path<'_> {
                             return Ok(Reduced(xs.clone()));
                         }
                         let mut data = xs.clone();
-                        Rc::make_mut(&mut data).divide(*d)?;
+                        if let Err(e) = Rc::make_mut(&mut data).divide(*d) {
+                            if xs.is_fold() && d.is_finite() && *d != 0.0 {
+                                return Ok(Quotient(xs.clone(), *d));
+                            }
+                            return Err(e);
+                        }
                         Ok(Reduced(data))
                     }
+                    (
+                        P::NEq | P::Lt | P::Gt | P::Le | P::Ge,
+                        [Quotient(xs, d), Num(n)] | [Num(n), Quotient(xs, d)],
+                    ) if n.is_finite() => Ok(Test(Condition::Float(
+                        xs.clone(),
+                        predicate(*op, matches!(vs.first(), Some(Num(_))))?,
+                        d.to_bits(),
+                        n.to_bits(),
+                    ))),
                     (P::Div, [Num(x), Num(y)]) => Ok(Num(x / y)),
                     (P::NEq, [Num(x), Num(y)]) => Ok(Bool(x == y)),
                     (P::Lt, [Num(x), Num(y)]) => Ok(Bool(x < y)),
@@ -258,7 +306,7 @@ impl Path<'_> {
             series: None,
             vars: self.vars.clone(),
             output: String::new(),
-            system: None,
+            system: Default::default(),
         };
         for stmt in &arm.stmts {
             let Stmt::Let(id, _, x) = stmt else {
@@ -300,11 +348,10 @@ impl Path<'_> {
                 }
                 Stmt::Write(x) => {
                     let text = match self.expr(x)? {
-                        SystemLine if self.output.is_empty() && self.series.is_none() => {
-                            let Some((_, printed @ false)) = &mut self.system else {
-                                return reject("expected a single printed system result");
-                            };
-                            *printed = true;
+                        SystemLine(c) if self.output.is_empty() && self.series.is_none() => {
+                            if self.system.printed.replace(c).is_some() {
+                                return reject("expected one printed system expression");
+                            }
                             continue;
                         }
                         Text(text) if self.series.is_none() => text,
@@ -344,9 +391,18 @@ impl Path<'_> {
                         self.vars.insert(*v, val);
                     }
                 }
-                Stmt::Fx("sys", Ex::Str(word), _, id) if self.system.is_none() => {
-                    self.system = Some((word.clone(), false));
-                    self.vars.insert(*id, System);
+                Stmt::Fx("sys", Ex::Str(word), _, id)
+                    if self.system.printed.is_none()
+                        && self.system.reads.len() < 8
+                        && matches!(
+                            word.as_ref(),
+                            "sys_pid" | "sys_mono_ms" | "sys_unix" | "sys_unix_ms"
+                        ) =>
+                {
+                    let mut c = [0; 8];
+                    c[self.system.reads.len()] = 1;
+                    self.system.reads.push(word.clone());
+                    self.vars.insert(*id, System(c));
                 }
                 Stmt::Fx(name, ..) => return reject(&format!("effect {name}")),
                 _ => return reject("unsupported input, worker or parallel call"),
@@ -361,15 +417,21 @@ impl Path<'_> {
     }
     fn leaf(&mut self, block: &Block) -> R<Tree> {
         let result = self.block(block)?;
-        if let Some((word, printed)) = &self.system {
-            if *printed
-                && self.output.is_empty()
-                && self.series.is_none()
-                && matches!(&result, Ok(v) if v.is_empty())
-            {
-                return Ok(Tree::Row(format!("loop 0 range 0 {word}")));
+        if !self.system.reads.is_empty() {
+            if let (Some(terms), Ok(v)) = (self.system.printed, &result) {
+                if v.is_empty() && self.output.is_empty() && self.series.is_none() {
+                    let reads = &self.system.reads;
+                    if reads.len() == 1 && terms[0] == 1 {
+                        return Ok(Tree::Row(format!("loop 0 range 0 {}", reads[0])));
+                    }
+                    let mut row = format!("loop 0 range 0 queries {}", reads.len());
+                    for (word, c) in reads.iter().zip(terms) {
+                        row.push_str(&format!(" {word} {c}"));
+                    }
+                    return Ok(Tree::Row(row));
+                }
             }
-            return reject("standalone requires one system query printed directly");
+            return reject("standalone requires one printed system expression");
         }
         let rc = match result {
             Ok(v) if v.is_empty() => {
@@ -400,6 +462,7 @@ enum Tree {
 }
 type Saved<'a> = (Option<&'a Series>, Option<&'a Series>);
 enum Output<'a> {
+    Float(&'a str, u32, u64, u64),
     Left,
     Pair(&'a str, u32),
     Print,
@@ -418,7 +481,9 @@ impl Tree {
                         no.emit(saved, rows);
                         format!("branch {j} {n}")
                     }
-                    Condition::Fold(xs, _, _) | Condition::Pair(_, _, xs) => {
+                    Condition::Float(xs, _, _, _)
+                    | Condition::Fold(xs, _, _)
+                    | Condition::Pair(_, _, xs) => {
                         let prior = if let Condition::Pair(left, _, _) = test {
                             Some(left.as_ref())
                         } else {
@@ -444,6 +509,9 @@ impl Tree {
                             Condition::Pair(left, j, right) => {
                                 rows.push_back(left.row(saved, Output::Left));
                                 right.row((None, Some(left)), Output::Pair(j, join))
+                            }
+                            Condition::Float(_, j, d, n) => {
+                                xs.row(saved, Output::Float(j, join, *d, *n))
                             }
                             Condition::Fold(_, j, k) => xs.row(saved, Output::Guard(j, *k, join)),
                             _ => unreachable!(),
@@ -472,7 +540,7 @@ fn tree(
         series: None,
         vars: HashMap::new(),
         output: String::new(),
-        system: None,
+        system: Default::default(),
     };
     match path.leaf(main) {
         Ok(row) => Ok(row),

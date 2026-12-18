@@ -159,6 +159,21 @@ fn standalone_matches_the_machine() {
     }
     compare(&signed.replace("lsum", "lsum 3 * =~ 7 - =~"), &[0, 2, 9]);
     let choice = include_str!("../../examples/standalone-choice.s");
+    let float = include_str!("../../examples/standalone-float-guard.s");
+    let fp = compare(float, &[0, 1, 2, 3, 4, 5, 257]);
+    assert!(fp.windows(4).any(|b| b == [0xf2, 0x0f, 0x5e, 0xc1]));
+    for predicate in ["==", "<<", ">>", "<<=", ">>="] {
+        for guard in [
+            "score~ 2.1 OP",
+            "score~ 3 / =~ 0.6666666666666666 OP",
+            "score~ -20 / =~ ratio# -0.1 ratio~ OP",
+        ] {
+            compare(
+                &choice.replace("score~ 2 >>=", &guard.replace("OP", predicate)),
+                &[0, 2, 3, 4],
+            );
+        }
+    }
     let chosen = compare(choice, &[0, 1, 2, 3, 4, 17, 257]);
     // One square, one decimal conversion, both arithmetic arms compiled.
     for bytes in [&[0x49, 0x0f, 0xaf, 0xc5][..], &[0x49, 0xf7, 0xf0][..]] {
@@ -273,6 +288,33 @@ fn standalone_matches_the_machine() {
     let local = include_str!("../../tools/llvm/lane-local.s");
     let stream_counts = &[0, 1, 3, 4, 5, 127, 128, 129, 257];
     let decisions = include_str!("../../examples/standalone-decisions.s");
+    let independent = include_str!("../../examples/standalone-independent.s");
+    let image = compare(independent, &[0, 1, 3, 4, 5, 6, 7, 8, 128, 257]);
+    assert_eq!(
+        image
+            .windows(4)
+            .filter(|b| *b == [0x49, 0x0f, 0x4d, 0xc0])
+            .count(),
+        2
+    );
+    assert_eq!(image.windows(2).filter(|b| *b == [0x0f, 0x85]).count(), 1);
+    compare(&independent.replace("argc~ fill", "513 fill"), &[0]);
+    compare(
+        &independent.replace("ys lsum >", "ys o l/ {~o~} >"),
+        stream_counts,
+    );
+    let third = independent
+        .replace(
+            "⟪xs…⟫",
+            "{{*} tailop`} stretch$\n{{z~ 3 ~tailop~ =~} ~} third$\n⟪xs…⟫",
+        )
+        .replace("x# {+}", "x# {+} tailop` {+}")
+        .replace(
+            "first. y# second.",
+            "x~ 4 == stretch.? // first. y# second. z# third.",
+        );
+    let three = compare(&third, &[0, 3, 4, 5, 6, 7, 8, 128]);
+    assert_eq!(three.windows(2).filter(|b| *b == [0x0f, 0x85]).count(), 1);
     let two = compare(decisions, stream_counts);
     assert_eq!(
         two.windows(4)
@@ -338,7 +380,7 @@ fn standalone_matches_the_machine() {
         dyadic.replace("0.5 *", "65536 /"),
         fraction.replace("8 /", "0 /"),
         fraction.replace("8 /", "65536 /"),
-        choice.replace("2 >>=", "2.1 >>="),
+
         choice.replace("2 >>=", "2147483648 >>="),
         choice.replace("{*} op", "{/} op"),
         sum.replace("lsum", "lsum 1000000 * =~ 0 * =~"),
@@ -453,6 +495,62 @@ fn standalone_system_queries_are_live() {
             "processid" => assert_eq!(value, u128::from(pid)),
             _ => assert!(value <= now()),
         }
+    }
+    for (expr, factor) in [
+        ("processid processid + =~", 2),
+        ("processid processid - =~", 0),
+        ("processid a# processid b# processid b~ + =~ a~ - =~", 1),
+        ("processid a# a~ a~ - =~", 0),
+    ] {
+        fs::write(dir.join("query.s"), format!("std/sys.s. {expr} >")).unwrap();
+        let built = run(&dir, &["standalone", "query.s", "-o", "query"]);
+        assert!(built.status.success(), "{expr} {:?}", built.stderr);
+        let child = Command::new(dir.join("query"))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let expected = child.id() * factor;
+        assert_eq!(
+            child.wait_with_output().unwrap().stdout,
+            format!("\n {expected}").as_bytes()
+        );
+    }
+    fs::write(
+        dir.join("query.s"),
+        include_str!("../../examples/standalone-elapsed.s"),
+    )
+    .unwrap();
+    assert!(run(&dir, &["standalone", "query.s", "-o", "query"])
+        .status
+        .success());
+    let image = fs::read(dir.join("query")).unwrap();
+    assert_eq!(
+        image
+            .windows(5)
+            .filter(|b| *b == [0xb8, 0xe4, 0, 0, 0])
+            .count(),
+        2
+    );
+    let start = std::time::Instant::now();
+    let output = Command::new(dir.join("query")).output().unwrap();
+    let ms = String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse::<u128>()
+        .unwrap();
+    assert!(ms <= start.elapsed().as_millis() + 1);
+    let sum = |n: usize| format!("std/sys.s. processid {} >", "processid + =~ ".repeat(n - 1));
+    fs::write(dir.join("query.s"), sum(8)).unwrap();
+    assert!(run(&dir, &["standalone", "query.s", "-o", "query"])
+        .status
+        .success());
+    let before = fs::read(dir.join("query")).unwrap();
+    for src in [sum(9), "std/sys.s. processid a# a~ a~ + =~ >".to_owned()] {
+        fs::write(dir.join("query.s"), src).unwrap();
+        assert!(!run(&dir, &["standalone", "query.s", "-o", "query"])
+            .status
+            .success());
+        assert_eq!(fs::read(dir.join("query")).unwrap(), before);
     }
     fs::write(dir.join("query.s"), "std/sys.s. processid > unixnow >").unwrap();
     assert!(!run(&dir, &["standalone", "query.s", "-o", "query"])
