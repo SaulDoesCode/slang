@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Condition {
-    Float(Rc<Series>, &'static str, u64, u64),
+    Float(Rc<Series>, &'static str, u64),
     Argc(&'static str, u32),
     Pair(Rc<Series>, &'static str, Rc<Series>),
     Fold(Rc<Series>, &'static str, Option<i32>),
@@ -36,7 +36,11 @@ fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> 
     let jump = predicate(op, reverse)?;
     let mut left = xs.clone();
     let rhs = match other {
-        Reduced(right) => {
+        Num(n) if xs.is_float() && n.is_finite() => {
+            return Ok(Test(Condition::Float(xs.clone(), jump, n.to_bits())))
+        }
+        _ if xs.is_float() => return reject("compare binary64 with a finite literal"),
+        Reduced(right) if !right.is_float() => {
             let mut right = right.clone();
             Series::align(&mut left, &mut right)?;
             return Ok(Test(Condition::Pair(left, jump, right)));
@@ -44,14 +48,7 @@ fn comparison(op: P, xs: &Rc<Series>, other: &Value, reverse: bool) -> R<Value> 
         Num(n) if n.is_finite() && n.fract() != 0.0 => {
             match Rc::make_mut(&mut left).threshold(*n) {
                 Ok(k) => Some(k),
-                Err(_) => {
-                    return Ok(Test(Condition::Float(
-                        xs.clone(),
-                        jump,
-                        (xs.scale() as f64).to_bits(),
-                        n.to_bits(),
-                    )))
-                }
+                Err(_) => return Ok(Test(Condition::Float(xs.clone(), jump, n.to_bits()))),
             }
         }
         Num(n) => Some(Rc::make_mut(&mut left).threshold(*n)?),
@@ -79,7 +76,6 @@ enum Value {
     Scratch,
     Length(Rc<Series>),
     Reduced(Rc<Series>),
-    Quotient(Rc<Series>, f64),
     Formatted(Rc<Series>),
     Array(Rc<Series>),
     Item(Rc<Series>),
@@ -163,17 +159,14 @@ impl Path<'_> {
                     }
                     (P::Fmt, [System(c)]) => Ok(SystemText(*c)),
                     (P::Cat, [Text(start), SystemText(c)]) if start == "\n " => Ok(SystemLine(*c)),
-                    (P::Fmt, [Reduced(xs)]) => {
-                        xs.printable()?;
-                        Ok(Formatted(xs.clone()))
-                    }
+                    (P::Fmt, [Reduced(xs)]) => Ok(Formatted(xs.clone())),
                     (P::Cat, [Text(start), Formatted(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
                     }
                     (P::LNew, []) => Ok(Array(Rc::new(Series::empty()))),
                     (
                         P::VN | P::VNum,
-                        [x @ (Num(_) | Item(_) | Count | Reduced(_) | System(_) | Quotient(..))],
+                        [x @ (Num(_) | Item(_) | Count | Reduced(_) | System(_))],
                     ) => Ok(x.clone()),
                     (P::Join, [Array(xs), Text(sep)]) if sep == " " => {
                         xs.printable()?;
@@ -184,28 +177,7 @@ impl Path<'_> {
                         Ok(Printed(xs.clone()))
                     }
                     (P::SEq, [Text(a), Text(b)]) => Ok(Bool(a == b)),
-                    (P::Div, [Reduced(xs), Num(d)]) => {
-                        if *d == 1.0 {
-                            return Ok(Reduced(xs.clone()));
-                        }
-                        let mut data = xs.clone();
-                        if let Err(e) = Rc::make_mut(&mut data).divide(*d) {
-                            if xs.is_fold() && d.is_finite() && *d != 0.0 {
-                                return Ok(Quotient(xs.clone(), *d));
-                            }
-                            return Err(e);
-                        }
-                        Ok(Reduced(data))
-                    }
-                    (
-                        P::NEq | P::Lt | P::Gt | P::Le | P::Ge,
-                        [Quotient(xs, d), Num(n)] | [Num(n), Quotient(xs, d)],
-                    ) if n.is_finite() => Ok(Test(Condition::Float(
-                        xs.clone(),
-                        predicate(*op, matches!(vs.first(), Some(Num(_))))?,
-                        d.to_bits(),
-                        n.to_bits(),
-                    ))),
+                    (P::Div, [Reduced(xs), rhs @ Num(_)]) => Series::arithmetic(xs, *op, rhs),
                     (P::Div, [Num(x), Num(y)]) => Ok(Num(x / y)),
                     (P::NEq, [Num(x), Num(y)]) => Ok(Bool(x == y)),
                     (P::Lt, [Num(x), Num(y)]) => Ok(Bool(x < y)),
@@ -213,9 +185,7 @@ impl Path<'_> {
                     (P::Le, [Num(x), Num(y)]) => Ok(Bool(x <= y)),
                     (P::Ge, [Num(x), Num(y)]) => Ok(Bool(x >= y)),
                     (P::Add | P::Sub | P::Mul, [Reduced(xs), rhs]) => {
-                        let mut data = xs.clone();
-                        Rc::make_mut(&mut data).scalar(*op, rhs)?;
-                        Ok(Reduced(data))
+                        Series::arithmetic(xs, *op, rhs)
                     }
                     (P::NEq | P::Lt | P::Gt | P::Le | P::Ge, [Reduced(xs), other]) => {
                         comparison(*op, xs, other, false)
@@ -223,11 +193,7 @@ impl Path<'_> {
                     (P::NEq | P::Lt | P::Gt | P::Le | P::Ge, [other, Reduced(xs)]) => {
                         comparison(*op, xs, other, true)
                     }
-                    (P::Add | P::Mul, [lhs, Reduced(xs)]) => {
-                        let mut data = xs.clone();
-                        Rc::make_mut(&mut data).scalar(*op, lhs)?;
-                        Ok(Reduced(data))
-                    }
+                    (P::Add | P::Mul, [lhs, Reduced(xs)]) => Series::arithmetic(xs, *op, lhs),
                     (
                         P::NEq | P::Lt | P::Gt | P::Le | P::Ge,
                         [Item(xs), Num(n)] | [Num(n), Item(xs)],
@@ -309,10 +275,20 @@ impl Path<'_> {
             system: Default::default(),
         };
         for stmt in &arm.stmts {
-            let Stmt::Let(id, _, x) = stmt else {
-                return reject("expected pure lane arithmetic");
-            };
-            path.vars.insert(*id, path.expr(x)?);
+            match stmt {
+                Stmt::Let(id, _, x) => {
+                    path.vars.insert(*id, path.expr(x)?);
+                }
+                Stmt::Branch { c, t, e, outs } => {
+                    let (LaneTest(xs, j, n), [(id, _)]) = (path.expr(c)?, outs.as_slice()) else {
+                        return reject("expected nested lane selector");
+                    };
+                    let a = path.lane_arm(t)?;
+                    let b = path.lane_arm(e)?;
+                    path.vars.insert(*id, Series::choose(&xs, j, n, &a, &b)?);
+                }
+                _ => return reject("expected pure lane arithmetic"),
+            }
         }
         if let End::Yield(values) = &arm.end {
             if let [x] = values.as_slice() {
@@ -462,7 +438,7 @@ enum Tree {
 }
 type Saved<'a> = (Option<&'a Series>, Option<&'a Series>);
 enum Output<'a> {
-    Float(&'a str, u32, u64, u64),
+    Float(&'a str, u32, u64),
     Left,
     Pair(&'a str, u32),
     Print,
@@ -481,7 +457,7 @@ impl Tree {
                         no.emit(saved, rows);
                         format!("branch {j} {n}")
                     }
-                    Condition::Float(xs, _, _, _)
+                    Condition::Float(xs, _, _)
                     | Condition::Fold(xs, _, _)
                     | Condition::Pair(_, _, xs) => {
                         let prior = if let Condition::Pair(left, _, _) = test {
@@ -510,9 +486,7 @@ impl Tree {
                                 rows.push_back(left.row(saved, Output::Left));
                                 right.row((None, Some(left)), Output::Pair(j, join))
                             }
-                            Condition::Float(_, j, d, n) => {
-                                xs.row(saved, Output::Float(j, join, *d, *n))
-                            }
+                            Condition::Float(_, j, n) => xs.row(saved, Output::Float(j, join, *n)),
                             Condition::Fold(_, j, k) => xs.row(saved, Output::Guard(j, *k, join)),
                             _ => unreachable!(),
                         }

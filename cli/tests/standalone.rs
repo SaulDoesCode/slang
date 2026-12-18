@@ -174,6 +174,10 @@ fn standalone_matches_the_machine() {
             );
         }
     }
+    compare(
+        &choice.replace("{*} op", "{/} op"),
+        &[0, 1, 2, 3, 4, 17, 257],
+    );
     let chosen = compare(choice, &[0, 1, 2, 3, 4, 17, 257]);
     // One square, one decimal conversion, both arithmetic arms compiled.
     for bytes in [&[0x49, 0x0f, 0xaf, 0xc5][..], &[0x49, 0xf7, 0xf0][..]] {
@@ -370,25 +374,56 @@ fn standalone_matches_the_machine() {
         );
         compare(&src, stream_counts);
     }
+    // The Linux argument ceiling makes this product exact for every
+    // invocation, even though the full signed i32 count would overflow.
+    compare(&one.replace("2 * =~ 2 -", "2147483647 *"), &[0, 1, 3, 257]);
+    let divergent = include_str!("../../examples/standalone-divergent.s");
+    let nested = compare(divergent, &[0, 1, 2, 3, 4, 5, 6, 7, 129]);
+    assert_eq!(nested.windows(2).filter(|b| *b == [0x0f, 0x85]).count(), 1);
+    assert_eq!(nested.windows(2).filter(|b| *b == [0x49, 0x0f]).count(), 3);
+    compare(&divergent.replace("argc~ fill", "513 fill"), &[0]);
+    compare(
+        &divergent.replace("ys lsum >", "ys lineout l/ {~lineout~} >"),
+        stream_counts,
+    );
+    compare(include_str!("../../examples/standalone-real.s"), counts);
+    compare(&dyadic.replace("0.25 +", "0.1 +"), counts);
+    compare(&dyadic.replace("0.5 *", "65536 /"), counts);
+    compare(&fraction.replace("8 /", "65536 /"), counts);
+    for tail in [
+        "3 / =~",
+        "0.1 + =~ 0.2 - =~",
+        "-0.3 * =~ 7 / =~",
+        "5e-324 * =~",
+        "1e-300 / =~ 1e-100 / =~",
+        "1e-300 / =~ 1e-100 / =~ 0 * =~",
+    ] {
+        compare(&sum.replace("lsum >", &format!("lsum {tail} >")), counts);
+    }
+    for op in ["==", "<<", ">>", "<<=", ">>="] {
+        compare(
+            &choice.replace(
+                "score~ 2 >>=",
+                &format!("score~ 1e-300 / =~ 1e-100 / =~ 0 * =~ 2 {op}"),
+            ),
+            counts,
+        );
+    }
     let before = fs::read(dir.join("image")).unwrap();
     for src in [
         lanes.replace("4 /", "3 /"),
         lanes.replace("4 /", "-0.1 /"),
         selector.replace("{*}", "{^}"),
         format!("std/line.s.\n{}",lanes.replace("ys o l/ {~o~} >", "ys lproduct >")),
-        dyadic.replace("0.25 +", "0.1 +"),
-        dyadic.replace("0.5 *", "65536 /"),
         fraction.replace("8 /", "0 /"),
-        fraction.replace("8 /", "65536 /"),
-
+        fraction.replace("8 /", "3 / =~ 0 /"),
         choice.replace("2 >>=", "2147483648 >>="),
-        choice.replace("{*} op", "{/} op"),
+        choice.replace("{*} op", "{^} op"),
         sum.replace("lsum", "lsum 1000000 * =~ 0 * =~"),
-        sum.replace("lsum", "lsum 3 / =~"),
         sum.replace("lsum", "lproduct"),
         sum.replace("2 *", "1000000 *"),
         sum.replace("odds lsum >", "0 acc# odds len #l\n{odds n~ v [l] acc~ {~v~} + =~ acc# acc~ >} step$ len~ step &&& acc~ >"),
-        one.replace("2 * =~ 2 -", "2147483647 *"),
+        one.replace("2 * =~ 2 -", "2147483647 * =~ 8 *"),
         one.replace("2 * =~ 2 -", "3 /"),
         one.replace("n~ xs l", "n~ > n~ xs l"),
         one.replace("n~ xs l", "n~ 2 + =~ xs l"),

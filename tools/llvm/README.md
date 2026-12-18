@@ -23,7 +23,25 @@ target/release/s3 llvm --stages target/stages tools/parity/invariant.s -o target
 target/invariant 17 9 0.5 -2
 ```
 
-The first command uses the native backend and rustc to compile five embedded s programs into a directory. Four belong to LLVM and the fifth writes [standalone ELF images](../../BACKENDS.md#standalone-linux-x86-64). Use a trusted directory and rebuild it after changing the compiler. The second command executes the four LLVM stages as child processes during compilation. Put `--stages DIR` before the source path. The resulting binary runs independently of the directory. Without this flag the compiler uses the Rust parser and interprets the three backend programs in process, avoiding subprocess startup.
+For a standalone-only bootstrap use `s3 stages --standalone -o target/stages`. On Linux x86-64 the integration test assembles [decimal.S](decimal.S) through [decimal-check.rs](decimal-check.rs) and verifies the standalone output kernel against the seed formatter. To update the embedded sequence, assemble with `as --64 tools/llvm/decimal.S -o target/decimal.o`, verify there are no relocations and extract `.text` with `objcopy -O binary -j .text target/decimal.o target/decimal.bin`. Use the hexadecimal bytes in `realprint` in [elf.s](../../core/src/bend/elf.s), then rebuild the stages.
+
+### Standalone bootstrap memory
+
+For a local comparison from the repository root, use the same compiler profile and Rust toolchain on both revisions. Run in a fresh process on Linux. This records the maximum resident set of one process in the bootstrap tree, in KiB. It does not sum concurrent processes.
+
+```sh
+python3 - <<'PYTHON'
+import resource, subprocess
+subprocess.run(["target/debug/s3", "stages", "--standalone", "-o", "target/measure"], check=True)
+print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+PYTHON
+```
+
+On the development host the previous revision (`912fa3c`) measured 4,585,392 KiB. After splitting large assembler branches into helpers, the same command measured 515,720 KiB. A separate run that recorded each rustc invocation measured 181,148 KiB for the scanner and 544,864 KiB for the assembler. Both new runs produced byte-identical stage binaries. These figures cover the two-stage debug bootstrap only.
+
+### Full bootstrap
+
+`s3 stages -o target/stages` uses the native backend and rustc to compile five embedded s programs into a directory. Four belong to LLVM and the fifth writes [standalone ELF images](../../BACKENDS.md#standalone-linux-x86-64). Use a trusted directory and rebuild it after changing the compiler. The second command executes the four LLVM stages as child processes during compilation. Put `--stages DIR` before the source path. The resulting binary runs independently of the directory. Without this flag the compiler uses the Rust parser and interprets the three backend programs in process, avoiding subprocess startup.
 
 For each distinct plain source body, including nested definitions and predicted scripts, [scan.s](../../core/src/bend/scan.s) reads a line of space-separated decimal Unicode scalar values. Each output row gives the start and exclusive end of a token in scalar positions. Rust checks the ranges and gaps, classifies words and decodes interpolation. Bodies with active bead marks still use the Rust parser. The partial evaluator caches decoded bodies by exact source for the duration of a build. The backend passes compiler-generated tapes through `blocks`, `lower` and `writer`. An unsupported map can still use Rust. Missing executables and process failures stop the build.
 

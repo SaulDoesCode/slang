@@ -126,7 +126,8 @@ def standalone_checks():
     extra = ("examples/standalone-pair.s", "examples/standalone-fraction.s", "examples/standalone-dyadic.s",
              "examples/standalone-selector.s", "examples/standalone-lanes.s",
              "examples/standalone-decisions.s", "examples/standalone-independent.s",
-             "examples/standalone-float-guard.s")
+             "examples/standalone-float-guard.s", "examples/standalone-real.s",
+             "examples/standalone-divergent.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
                    "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra):
         local = OUT / "embedded-elf"
@@ -137,6 +138,10 @@ def standalone_checks():
             raise SystemExit(f"ELF stages disagree on {source}")
     print("Embedded and bootstrapped stages emitted identical numeric loops and sums")
     if platform.system() == "Linux" and platform.machine() == "x86_64":
+        checker = OUT / "decimal-check"
+        run("rustc", "--edition=2021", "-O", "tools/llvm/decimal-check.rs", "-o", checker)
+        run(checker, OUT / "compiled-standalone-real")
+        print("Shortest decimal kernel matched 50,000 binary64 inputs")
         # Save both optimized IR and assembly alongside executable comparisons.
         rust = OUT / "odd_sum"
         run("rustc", "-O", "--emit=link,asm,llvm-ir", "--out-dir", OUT, "tools/parity/odd_sum.rs")

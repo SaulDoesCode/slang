@@ -9,7 +9,11 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 const MAX_EXACT: u64 = 1 << 53;
-const MAX_COUNT: u64 = i32::MAX as u64;
+fn argc_limit() -> R<u64> {
+    prove("indices", 0, 1)
+        .map(|last| last + 1)
+        .ok_or_else(|| super::Stop::Error("standalone: missing argument bound".into()))
+}
 
 #[derive(Clone, PartialEq, Eq)]
 enum Source {
@@ -38,6 +42,9 @@ pub(super) struct Series {
     steps: usize,
     fold: Option<Fold>,
     divisor: Option<u32>,
+    // Ordered SSE2 suffix on a reduction. The exact numerator is still
+    // available for later branches and uses of the original reduction.
+    floating: Vec<(&'static str, u64)>,
 }
 
 pub(super) fn integer(x: f64) -> R<i32> {
@@ -51,10 +58,13 @@ pub(super) fn integer(x: f64) -> R<i32> {
 // The compiler supplies exact magnitudes only. Keep the Slang proof
 // embedded so a bounds check never starts an external process.
 fn prove(kind: &str, x: u64, amount: u64) -> Option<u64> {
-    use crate::bend::llvm::{run_stage, Stage};
     if x > MAX_EXACT || amount > MAX_EXACT {
         return None;
     }
+    proof_input(kind, x.to_string(), amount)
+}
+fn proof_input(kind: &str, input: String, amount: u64) -> Option<u64> {
+    use crate::bend::llvm::{run_stage, Stage};
     let stage = Stage {
         name: "proof",
         source: include_str!("../proof.s"),
@@ -62,7 +72,7 @@ fn prove(kind: &str, x: u64, amount: u64) -> Option<u64> {
     let result = run_stage(
         None,
         stage,
-        [kind.to_owned(), x.to_string(), amount.to_string()].into(),
+        [kind.to_owned(), input, amount.to_string()].into(),
     )
     .ok()?;
     result
@@ -83,6 +93,7 @@ impl Series {
             steps: 0,
             fold: None,
             divisor: None,
+            floating: Vec::new(),
         }
     }
 
@@ -129,8 +140,14 @@ impl Series {
                 || c.test.source != test.source
                 || c.predicate != predicate
                 || c.threshold != threshold
+                || !c.yes.choices.is_empty()
+                || !c.no.choices.is_empty()
             {
-                return reject("lane choices need a common input or a repeated selector");
+                // Retain different pure suffixes inside their own arms.
+                if arm.choices.starts_with(prefix) {
+                    return Ok(arm.clone());
+                }
+                return reject("lane choices need a common input");
             }
             let mut data = if take_yes {
                 c.yes.clone()
@@ -166,7 +183,7 @@ impl Series {
         }
         let suffix = |mut x: Rc<Self>| {
             let data = Rc::make_mut(&mut x);
-            data.choices.clear();
+            data.choices.drain(..prefix.len());
             data.steps -= base;
             x
         };
@@ -217,7 +234,10 @@ impl Series {
             Value::Count => None,
             _ => return reject("expected a literal or argc as the right operand of a lane"),
         };
-        let magnitude = arg.map_or(MAX_COUNT, |k| k.unsigned_abs() as u64);
+        let magnitude = match arg {
+            Some(k) => k.unsigned_abs() as u64,
+            None => argc_limit()?,
+        };
         let kind = match op {
             P::Add | P::Sub => "add",
             P::Mul => "mul",
@@ -260,48 +280,49 @@ impl Series {
         Ok(())
     }
 
-    // Recompute the bound with Linux's tighter argument-count limit.
+    // Recompute the bound after coalescing adjacent arithmetic.
     // A per-item selection only contributes the larger of its two arms.
-    fn lane_bound(&self, input: u64, argc: u64) -> u64 {
+    fn lane_bound(&self, input: u64, argc: u64) -> Option<u64> {
         let mut bound = input;
         for c in &self.choices {
             bound = c
                 .yes
-                .lane_bound(bound, argc)
-                .max(c.no.lane_bound(bound, argc));
+                .lane_bound(bound, argc)?
+                .max(c.no.lane_bound(bound, argc)?);
         }
         for (kind, arg) in &self.ops {
             let k = arg.map_or(argc, |x| x.unsigned_abs() as u64);
-            bound = if *kind == P::Mul {
-                bound.saturating_mul(k)
-            } else {
-                bound.saturating_add(k)
-            };
+            bound = prove(if *kind == P::Mul { "mul" } else { "add" }, bound, k)?;
         }
-        bound
+        Some(bound)
     }
 
     fn reduce(&mut self, op: Fold) -> R<()> {
-        // Linux x86-64 caps exec argument storage at 6 MiB including
-        // eight-byte pointers. Round the resulting count up conservatively.
-        const ARGS: u64 = 1 << 20;
+        let argc = argc_limit()?;
         let (len, input) = match &self.source {
             Source::Indices(n) => {
-                let len = n.map_or(ARGS, u64::from);
-                (len, len.saturating_sub(1))
+                let len = n.map_or(argc, u64::from);
+                (len, prove("indices", len, 0))
             }
-            Source::Values(xs) => (
-                xs.len() as u64,
-                xs.iter()
-                    .map(|x| x.unsigned_abs() as u64)
-                    .max()
-                    .unwrap_or(0),
-            ),
+            Source::Values(xs) => {
+                let len = xs.len() as u64;
+                let items = xs
+                    .iter()
+                    .map(|v| v.unsigned_abs().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (len, proof_input("literal", items, len))
+            }
+        };
+        let Some(input) = input else {
+            return reject("cannot prove source range");
         };
         if op == Fold::Product && self.divisor.is_some() {
             return reject("fractional product requires a variable scale");
         }
-        let bound = self.lane_bound(input, ARGS);
+        let Some(bound) = self.lane_bound(input, argc) else {
+            return reject("cannot prove mapped range");
+        };
         self.bound = match op {
             Fold::Sum => prove("mul", bound, len),
             Fold::Product => prove("product", bound, len),
@@ -333,10 +354,11 @@ impl Series {
         (operations.len(), body)
     }
 
-    fn numerator(&self, mut x: f64) -> Option<f64> {
-        let input = x;
+    fn numerator(&self, mut x: f64, input: f64) -> Option<f64> {
         for c in &self.choices {
-            let test = c.test.numerator(if c.original { input } else { x })?;
+            let test = c
+                .test
+                .numerator(if c.original { input } else { x }, input)?;
             let k = c.threshold as f64;
             let yes = match c.predicate {
                 "eq" => test == k,
@@ -346,7 +368,7 @@ impl Series {
                 "ge" => test >= k,
                 _ => return None,
             };
-            x = if yes { &c.yes } else { &c.no }.numerator(x)?;
+            x = if yes { &c.yes } else { &c.no }.numerator(x, input)?;
         }
         for &(kind, arg) in &self.ops {
             let y = arg? as f64;
@@ -376,7 +398,7 @@ impl Series {
                 Source::Indices(_) => i as f64,
                 Source::Values(xs) => xs[i] as f64,
             };
-            let x = self.numerator(x)?;
+            let x = self.numerator(x, x)?;
             acc = match op {
                 Fold::Sum => acc + x,
                 Fold::Product => acc * x,
@@ -432,13 +454,13 @@ impl Series {
     }
 
     // Find the smallest common binary grid, without rounding the literal.
-    fn grid(x: f64, mut d: u32) -> R<(i32, u32)> {
-        while d <= 65536 {
-            let n = x * d as f64;
-            if n.fract() == 0.0 {
-                return Ok((integer(n)?, d));
+    fn grid(x: f64, d: u32) -> R<(i32, u32)> {
+        if x.is_finite() {
+            if let Some(scale) = proof_input("grid", x.abs().to_string(), d.into()) {
+                if scale <= 65536 && scale >= d as u64 && scale.is_power_of_two() {
+                    return Ok((integer(x * scale as f64)?, scale as u32));
+                }
             }
-            d *= 2;
         }
         reject("literal needs more than 16 binary fractional bits")
     }
@@ -466,14 +488,75 @@ impl Series {
         Ok(n)
     }
 
+    pub(super) fn is_float(&self) -> bool {
+        !self.floating.is_empty()
+    }
+
+    // Keep exact integer arithmetic checked. Only a fractional coefficient
+    // or non-dyadic divisor starts a rounded suffix.
+    pub(super) fn arithmetic(xs: &Rc<Self>, op: P, rhs: &Value) -> R<Value> {
+        let mut result = xs.clone();
+        let data = Rc::make_mut(&mut result);
+        if !xs.is_float() {
+            let checked = match (op, rhs) {
+                (P::Div, Value::Num(k)) => data.divide(*k),
+                _ => data.scalar(op, rhs),
+            };
+            match checked {
+                Ok(()) => return Ok(Value::Reduced(result)),
+                Err(e) => {
+                    let Value::Num(n) = rhs else { return Err(e) };
+                    if op != P::Div && n.fract() == 0.0 {
+                        return Err(e);
+                    }
+                    // A failed rescale may have changed the trial copy.
+                    *data = (**xs).clone();
+                }
+            }
+        }
+        let Value::Num(n) = rhs else {
+            return reject("binary64 arithmetic needs a literal");
+        };
+        if !n.is_finite() || (op == P::Div && *n == 0.0) || data.steps >= 128 {
+            return reject("invalid binary64 operand or operation limit");
+        }
+        let kind = match op {
+            P::Div => "div",
+            P::Add => "add",
+            P::Sub => "sub",
+            P::Mul => "mul",
+            _ => return reject("unsupported floating operation"),
+        };
+        data.steps += 1;
+        data.floating.push((kind, n.to_bits()));
+        Ok(Value::Reduced(result))
+    }
+
+    fn fp_ops(&self) -> String {
+        let mut text = (self.floating.len() + usize::from(self.divisor.is_some())).to_string();
+        if let Some(d) = self.divisor {
+            write!(text, " div {:016x}", (d as f64).to_bits().swap_bytes()).unwrap();
+        }
+        for &(op, bits) in &self.floating {
+            write!(text, " {op} {:016x}", bits.swap_bytes()).unwrap();
+        }
+        text
+    }
+
     pub(super) fn align(a: &mut Rc<Self>, b: &mut Rc<Self>) -> R<()> {
-        let d = a.scale().max(b.scale());
+        if a.scale() == b.scale() {
+            return Ok(());
+        }
+        let Some(d) = prove("common", a.scale().into(), b.scale().into()) else {
+            return reject("cannot align scales");
+        };
+        let d = d as u32;
         Rc::make_mut(a).rescale(d)?;
         Rc::make_mut(b).rescale(d)
     }
 
     pub(super) fn join(mut a: Rc<Self>, mut b: Rc<Self>) -> Option<(Rc<Self>, Rc<Self>, u32)> {
-        if a.fold.is_none() || b.fold.is_none() {
+        if a.is_float() || b.is_float() || a.fold.is_none() || b.fold.is_none() {
             return None;
         }
         Self::align(&mut a, &mut b).ok()?;
@@ -484,6 +567,9 @@ impl Series {
     }
 
     pub(super) fn printable(&self) -> R<()> {
+        if self.is_float() {
+            return Ok(());
+        }
         // n / 2^k = n*5^k / 10^k. Below 2^53 scaled units, half an
         // ulp is strictly less than one unit of the decimal grid.
         if self.divisor.is_some()
@@ -524,6 +610,12 @@ impl Series {
             (self.pipeline(), self.after.as_slice())
         };
         let (n, tail) = Self::encode(after);
+        if matches!(output, Output::Print)
+            && self.fold.is_some()
+            && (self.is_float() || self.printable().is_err())
+        {
+            return format!("real {row} {n}{tail} {}", self.fp_ops());
+        }
         if let (Some(d), Output::Print) = (self.divisor, &output) {
             if self.fold.is_none() {
                 return format!("stream64 {row} {d}");
@@ -535,10 +627,10 @@ impl Series {
                 let bound = rhs.map_or("argc".to_owned(), |k| k.to_string());
                 format!("guard {row} {n}{tail} {jump} {bound} {join}")
             }
-            Output::Float(jump, join, divisor, threshold) => {
+            Output::Float(jump, join, threshold) => {
                 format!(
-                    "guard {row} {n}{tail} {jump} fp {join} {:016x} {:016x}",
-                    divisor.swap_bytes(),
+                    "guard {row} {n}{tail} {jump} fp {join} {} {:016x}",
+                    self.fp_ops(),
                     threshold.swap_bytes()
                 )
             }
@@ -581,25 +673,41 @@ impl Series {
             Some(Fold::Min) => "min",
             Some(Fold::Max) => "max",
         };
-        if !self.choices.is_empty() {
-            let mut code = String::new();
-            let mut total = count;
-            for c in &self.choices {
-                let (nt, t) = Self::encode(&c.test.ops);
-                let (ny, y) = Self::encode(&c.yes.ops);
-                let (nn, n) = Self::encode(&c.no.ops);
-                let begin = if c.original { "original" } else { "begin" };
-                total += nt + ny + nn + 4;
-                write!(
-                    code,
-                    " {begin} 0{t} yes 0{y} no 0{n} {} {}",
-                    c.predicate, c.threshold
-                )
-                .unwrap();
-            }
-            return format!("{len} {data} pick {mode} {total}{code}{body}");
+        if self.choices.is_empty() {
+            return format!("{len} {data} {count} {mode}{body}");
         }
-        format!("{len} {data} {count} {mode}{body}")
+        let (total, code) = self.lane_code(false);
+        format!("{len} {data} pick {mode} {total}{code}")
+    }
+
+    fn lane_code(&self, nested: bool) -> (usize, String) {
+        let (mut total, body) = Self::encode(&self.ops);
+        if self.choices.is_empty() {
+            return (total, body);
+        }
+        let mut code = String::new();
+        if nested {
+            code.push_str(" enter 0");
+            total += 2;
+        }
+        for c in &self.choices {
+            let (nt, t) = Self::encode(&c.test.ops);
+            let (ny, y) = c.yes.lane_code(true);
+            let (nn, n) = c.no.lane_code(true);
+            let begin = if c.original { "original" } else { "begin" };
+            total += nt + ny + nn + 4;
+            write!(
+                code,
+                " {begin} 0{t} yes 0{y} no 0{n} {} {}",
+                c.predicate, c.threshold
+            )
+            .unwrap();
+        }
+        if nested {
+            code.push_str(" leave 0");
+        }
+        code.push_str(&body);
+        (total, code)
     }
 }
 
@@ -703,12 +811,17 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
             Ex::Var(v) if v == list => Some(Value::Array(Rc::new(Series {
                 choices: Vec::new(),
                 source: Source::Indices(len),
-                bound: len.map_or(MAX_COUNT, |n| n.saturating_sub(1) as u64),
+                bound: prove(
+                    "indices",
+                    u64::from(len.unwrap_or(0)),
+                    u64::from(len.is_none()),
+                )?,
                 ops: Vec::new(),
                 after: Vec::new(),
                 steps: 0,
                 fold: None,
                 divisor: None,
+                floating: Vec::new(),
             }))),
             Ex::Var(v) if v != i => Some(actual[param(v)?].clone()),
             _ => None,
@@ -784,6 +897,39 @@ impl Path<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slang_sources_and_power_of_two_grids() {
+        assert_eq!(prove("indices", 0, 0), Some(0));
+        assert_eq!(prove("indices", 0, 1), Some((1 << 20) - 1));
+        assert_eq!(
+            proof_input("literal", "4 2147483648 9".into(), 3),
+            Some(2147483648)
+        );
+        assert_eq!(proof_input("literal", String::new(), 0), Some(0));
+        for k in 0..=16 {
+            let scale = 1u32 << k;
+            let value = -3.0 / scale as f64;
+            assert_eq!(Series::grid(value, 1).ok(), Some((-3, scale)));
+            assert_eq!(
+                Series::grid(value, 65536).ok(),
+                Some((-3 * (65536 / scale) as i32, 65536))
+            );
+            assert_eq!(
+                prove("common", scale as u64, 256),
+                Some(scale.max(256) as u64)
+            );
+        }
+        for x in [
+            0.1,
+            1.0 / 131072.0,
+            f64::from_bits(1),
+            f64::NAN,
+            f64::INFINITY,
+        ] {
+            assert!(Series::grid(x, 1).is_err());
+        }
+    }
 
     #[test]
     fn slang_proofs_match_checked_integer_arithmetic() {

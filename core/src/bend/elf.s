@@ -225,11 +225,25 @@
 {The left operand runs first. Keep its raw and adjusted values in r10
  and r11 until the next pair. No syscalls occur between these blocks.} //
 { sizes -l // codes -l {~$~~kernel~} kernel@ {4939c3} compare@ } paircmp$
-{Convert the exact numerator and divide in binary64. Finite nonzero
- divisor and finite threshold exclude unordered comparisons. Preserve rax.} //
-{ pos; fields pos~ divisorbits [l] pos; fields pos~ limitbits [l]
-  {eq 85 lt 83 gt 86 le 87 ge 82} {~predicate~} bad ?) jump@
-  {f2480f2ac048ba~divisorbits~66480f6ecaf20f5ec148ba~limitbits~66480f6eca660f2ec1} compare@ } floatcmp$
+{The integer fold stays in rax. Preserve source order and round once
+ per operation in xmm0. Literal bits arrive in target byte order.} //
+{ fields pos~ operandbits [l] pos;
+  {~fpcode~48ba~operandbits~66480f6eca} fpcode@ } fpload$
+{ fields pos~ mathop [l] pos; fpload.
+  {add 58 sub 5c mul 59 div 5e} {~mathop~} bad ?) opcode@
+  {~fpcode~f20f~opcode~c1} fpcode@ } fpstep$
+{ {f2480f2ac0} fpcode@ fields pos~ fpcount [l] pos;
+  fpcount~ fpstep &&& } fpmath$
+{Ordered comparisons. Reverse the operands for gt and ge so NaN
+ always takes the false arm. Test only the low scalar mask bit.} //
+{ pos; fpmath. fpload.
+  {eq c100660f50d0 lt c101660f50d0 le c102660f50d0 gt c801660f50d1 ge c802660f50d1} {~predicate~} bad ?) mask@
+  {84} jump@ {~fpcode~f20fc2~mask~f6c201} compare@ } floatcmp$
+{Shortest decimal conversion from tools/llvm/decimal.S. The integration
+ check compares these position-independent bytes with the assembly.} //
+{ fpmath. {~kernel~~fpcode~} init@
+  {4881ec8001000066c704240a20488d7c240266480f7ec04889c248d1e27508b030aae98f0200004889d148c1e93548c1e20b48c1ea0c81f9ff070000750c4885d27407b84e614e00eb154885c07903b02daa81f9ff070000750eb8696e6600ab48ffcfe94e0200004989ff4881ec000300004889e54889e74189c831c0b960000000f348abc6859000000004c6852001000002c685b0010000024585c074184885d2750c4183f8017406fe8d20010000480fbaea34eb0341ffc04189d64183e60148c1e202488955004181e833040000bb02000000741f780ce86901000041ffc875f6eb11488db590000000e87101000041ffc075efbb0a0000004531e4e8800100007211488db590000000e85101000041ffc4ebe8e82c01000041ffcce86001000072f14c8dadd002000041c6450030e84d01000072154889ef488db590000000e85801000041fe4500ebe449ffc5488dbd40020000488db590000000b912000000f348a5488dbd400200004889eee82a0100004889ee488dbd20010000e809010000410f92c00f94c04108c04585f674034130c0488db540020000488dbdb0010000e8e4000000721677054585f6740f4584c07545e88b000000e96bffffff4584c074114889ee488dbd40020000e8b80000007225488d85d002000041fe45ff41807dff39761349ffcd4939c575ed41ffc441c645003149ffc54c89ff488db5d00200004585e4791466b8302e66abb9ffffffff4429e1b030f3aaeb0ea44c39ee741241ffcc79f5b02eaa4c89e94829f1f3a4eb074489e1b030f3aa4881c400030000eb6f4889eee813000000488db520010000e807000000488db5b0010000b91200000031ff488b0648f7e34801f84883d2004889d74889064883c608e2e7c34889ee488dbd90000000b912000000488b44cef8483b44cff8e1f4c3b912000000f8488b06481907488d7608488d7f08e2f0c3} decimal@
+  {} work@ {} signcode@ {} advance@ writecode. } realprint$
 { {Signed comparisons, including two live reductions.} //
   fields pos~ predicate [l] pos;
   {eq 85 lt 8d gt 8e le 8f ge 8c} {~predicate~} bad ?) jump@
@@ -256,6 +270,8 @@
   {~op~} {arm} = <-? //
   {~op~} {guard} = guardfold.? //
   {~op~} {guard} = <-? //
+  {~op~} real = realprint.? //
+  {~op~} real = <-? //
   fields pos~ denominator [l]
   scalarinit. printcode. } scalar$
 { {Branch over the body for zero elements. Jump back after each batch.
@@ -276,6 +292,9 @@
   operand~ 4294967296 % =~ value# le.
   {~work~4881f9~hex~490f~cmov~c0} work@ } selectvalue$
 { pending~ 1 == flushscale.? //
+  {A nested choice owns rdx, rcx and r8 until its result is in rax.} //
+  {~kind~} enter = {~work~52514150} work@? <-? //
+  {~kind~} leave = {~work~4158595a} work@? <-? //
   {~kind~} original = {~work~4889c2~sourceitem~} work@? <-? //
   {~kind~} begin = {~work~4889c2} work@? <-? //
   {~kind~} yes = {~work~4889c14889d0} work@? <-? //
@@ -304,7 +323,7 @@
   {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {loop 1 post 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
+  {loop 1 post 1 real 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$
 count <_ count~ link &&&

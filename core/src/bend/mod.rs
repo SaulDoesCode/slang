@@ -1,6 +1,7 @@
 // s → Bend 2: the residue of the machine's build-time run, written as Bend.
 mod choices;
 mod constants;
+mod outline;
 pub mod emit;
 pub mod emit_rs;
 mod emit_wgsl;
@@ -147,6 +148,9 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
                     made = forkfuse::run(&mut main, &mut owned, &mut tys);
                 }
                 pixfold::run(&mut main, &mut owned);
+            }
+            if src == llvm::ELF.source {
+                outline::run(&mut owned, &mut tys, &mut main);
             }
             let funs: Vec<Option<&ir::Fun>> = owned.iter().map(|f| f.as_ref()).collect();
             let mut e = emit_rs::EmitRs::new(&funs, &tys, &pe.keysets);

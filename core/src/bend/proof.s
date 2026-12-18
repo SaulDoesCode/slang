@@ -22,4 +22,22 @@ kind <_ x <_ amount <_
 {~kind~} mul = mulbound.? //
 {~kind~} product = product.? //
 {~kind~} decimal = decimal.? //
+{Linux bounds include the argv pointers. Use 2^20 as a conservative
+ ceiling for dynamic counts. A range of length zero has bound zero.} //
+{ x~ result# amount~ 1 == 1048576 result#? //
+  result~ 0 >> result:? // } indices$
+{ fields n~ entry [l]
+  entry~ result~ >> entry~ result#? // } maxitem$
+{ 0 result# {~x~} fields /l amount~ maxitem &&& } literal$
+{ result~ 0 >> <-? //
+  factor~ 65536 >> <-? //
+  x~ factor~ * =~ scaled#
+  scaled~ 1 % =~ 0 == factor~ result#? //
+  factor~ 2 * =~ factor# } refine$
+{ -1 result# amount~ factor# 17 refine &&& } grid$
+{ x~ result# amount~ x~ >> amount~ result#? // } common$
+{~kind~} indices = indices.? //
+{~kind~} literal = literal.? //
+{~kind~} grid = grid.? //
+{~kind~} common = common.? //
 {~result~} >_

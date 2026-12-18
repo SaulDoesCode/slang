@@ -683,6 +683,68 @@ impl Pass<'_> {
     }
 }
 
+// A lane may choose two different words and use them only inside
+// disjoint subtrees. Carry the original boolean into those subtrees,
+// swapping the consuming arms if they ask about the second spelling.
+// Only SSA variables can be reused, so no condition is re-evaluated.
+fn nested_words(
+    body: &mut Block,
+    words: &mut HashMap<u32, (u32, std::rc::Rc<str>, std::rc::Rc<str>)>,
+) -> bool {
+    let mut changed = false;
+    let mut guards = HashMap::new();
+    let mut local = Vec::new();
+    for stmt in &mut body.stmts {
+        match stmt {
+            Stmt::Let(id, Ty::B, Ex::App(P::SEq, args)) => {
+                let [Ex::Var(v), Ex::Str(k)] = args.as_slice() else {
+                    continue;
+                };
+                if let Some((flag, a, b)) = words.get(v) {
+                    if k == a || k == b {
+                        guards.insert(*id, (*flag, k == b));
+                    }
+                }
+            }
+            Stmt::Branch {
+                c: Ex::Var(flag),
+                t,
+                e,
+                outs,
+            } => {
+                if let Some(&(source, reverse)) = guards.get(flag) {
+                    if reverse {
+                        std::mem::swap(t, e);
+                    }
+                    *flag = source;
+                    changed = true;
+                }
+                changed |= nested_words(t, words);
+                changed |= nested_words(e, words);
+                if !t.stmts.is_empty() || !e.stmts.is_empty() {
+                    continue;
+                }
+                let (End::Yield(a), End::Yield(b)) = (&t.end, &e.end) else {
+                    continue;
+                };
+                for ((&(id, ty), left), right) in outs.iter().zip(a).zip(b) {
+                    if let (Ty::S, Ex::Str(x), Ex::Str(y)) = (ty, left, right) {
+                        if x != y {
+                            words.insert(id, (*flag, x.clone(), y.clone()));
+                            local.push(id);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for id in local {
+        words.remove(&id);
+    }
+    changed
+}
+
 pub(super) fn run(
     main: &mut Block,
     funs: &mut Vec<Option<Fun>>,
@@ -697,6 +759,7 @@ pub(super) fn run(
     };
     for i in 0..pass.funs.len() {
         if let Some(mut f) = pass.funs[i].take() {
+            pass.lifted |= nested_words(&mut f.body, &mut HashMap::new());
             pass.block(&mut f.body);
             pass.funs[i] = Some(f);
         }
