@@ -6,6 +6,7 @@
 std/core.s.
 {1 \( _bo \to_hex {~_bo~} \)} 'asbytes' ><
 {1 \( _bo \from_hex {~_bo~} \)} 'astext' ><
+{1 \( _bo \byte_hist {~_bo~} \)} 'bytehist' ><
 {1 \( _bo \byte_len {~_bo~} \)} 'bytelen' ><
 {1 \( _bo \byte_crc {~_bo~} \)} 'crc32' ><
 {1 \( _bo \byte_uint {~_bo~} \)} 'levalue' ><
@@ -18,6 +19,7 @@ std/core.s.
 {2 \( _bo \byte_pad {~_bo~} \)} 'padbytes' ><
 {3 \( _bo \byte_slice {~_bo~} \)} 'bytepart' ><
 {3 \( _bo \byte_read {~_bo~} \)} 'readbytes' ><
+{5 \( _bo \byte_patch {~_bo~} \)} 'patchbytes' ><
 {3 \( _bo \byte_publish {~_bo~} \)} 'publishbytes' ><
 
 {One or two byte unsigned LEB128 for inline record sizes and offsets.} //

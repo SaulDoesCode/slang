@@ -60,7 +60,7 @@ export function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 export const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 export const CMD_WORDS = CMDS
@@ -1008,6 +1008,12 @@ function byteWord(c, s, path, value) {
     return Number(s).toString(16).padStart(n*2, '0').match(/../g).reverse().join('')
   }
   const a = check(s)
+  if (c === 'byte_hist') {
+    const counts = new Uint32Array(256), pairs = []
+    for (let i = 0; i < a.length; i += 2) counts[parseInt(a.slice(i, i+2), 16)]++
+    counts.forEach((n, b) => { if (n) pairs.push(b, n) })
+    return pairs.join(' ')
+  }
   if (c === 'byte_len') return String(a.length / 2)
   if (c === 'byte_uint') {
     if (!a || a.length > 8) throw new Error('expected one to four bytes')
@@ -1087,7 +1093,7 @@ function jsonWord(c, s, path, value) {
 }
 
 function dataWord(c) {
-  const n = ['json_set', 'byte_slice'].includes(c) ? 3 : ['json_quote', 'to_hex', 'from_hex', 'byte_crc', 'byte_len', 'byte_uint'].includes(c) ? 1 : 2
+  const n = ['json_set', 'byte_slice'].includes(c) ? 3 : ['json_quote', 'to_hex', 'from_hex', 'byte_crc', 'byte_hist', 'byte_len', 'byte_uint'].includes(c) ? 1 : 2
   this.need(n + 1, c)
   if (this.args.length !== n + 1) this.fail(c + ': expected ' + (n + 1) + ' args')
   const k = this.argSym(n)
@@ -1111,6 +1117,7 @@ const CMD = {
   'json_type': dataWord,
   'json_keys': dataWord,
   'json_set': dataWord,
+  'byte_hist': dataWord,
   'byte_len': dataWord,
   'byte_uint': dataWord,
   'byte_crc': dataWord,
@@ -1122,6 +1129,7 @@ const CMD = {
   'byte_slice': dataWord,
   'byte_read': noStore,
   'byte_publish': noStore,
+  'byte_patch': noStore,
   'to_hex': dataWord,
   'from_hex': dataWord,
   'tcp_listen': noThreads,

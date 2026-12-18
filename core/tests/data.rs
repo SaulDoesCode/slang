@@ -399,3 +399,153 @@ fn packed_segments_recount_and_recover() {
     }
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn shared_ranges_preserve_order_across_commits() {
+    // An arena suffix followed by fresh bytes must stay distinguishable from legacy rows.
+    assert_eq!(
+        run(
+            "std/flatsdb.s. flatdbpacked aa 1024 padbytes a@ bb 1024 padbytes b@
+        cc 1024 padbytes c@ 01 {~a~~b~} flatputb 02 {~b~~c~} flatputb
+        flatdbcommit flatdbsaved > flatdbimage v@ flatnew {~v~} flatdbload
+        flatdbtxn 02 flatgetb {~b~~c~} same {1} {0} if >"
+        ),
+        "\n 1024\n 1 1"
+    );
+    let src = include_str!("../../examples/flatsdb-segments.s");
+    assert_eq!(
+        run(&format!(
+            "{src}
+        {{loop/a}} flatdel flatdbcommit flatdbsaved >
+        flatdbrollback {{loop/b}} asbytes flatgetb crc32 >"
+        )),
+        format!("\n 3072\n {}\n 0\n {}", 0x59c60b6fu32, 0x59c60b6fu32)
+    );
+}
+
+#[test]
+fn incremental_leaf_edits_and_interrupted_publication() {
+    let path = std::env::temp_dir().join(format!("s3-incremental-{}", std::process::id()));
+    let file = path.display();
+    assert_eq!(
+        run(&format!(
+            "std/flatsdb.s. flatdbnew
+        {{n~ le8 n~ le8 950 padbytes flatputb}} fill$ 40 fill &&&
+        {{{file}}} flatdbcreate flatdbwritten flatdbreused >
+        flatdbcommit flatdbwritten flatdbreused >"
+        )),
+        "\n 26 0\n 13 10"
+    );
+    let old = std::fs::read(&path).unwrap();
+    let open = format!("std/flatsdb.s. {{{file}}} flatdbopen ");
+    let read = format!("{open} flatdbtxn 0a flatgetb 0 1 bytepart >");
+    assert_eq!(
+        run(&format!(
+            "{open} 0a ff 950 padbytes flatputb flatdbcommit flatdbwritten flatdbreused >"
+        )),
+        "\n 3 9"
+    );
+    let new = std::fs::read(&path).unwrap();
+    let changed: Vec<_> = old
+        .chunks_exact(4096)
+        .zip(new.chunks_exact(4096))
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(changed, [1, 7, 25]);
+    assert_eq!(run(&read), "\n 3 ff");
+    // Simulate an interruption after writing the leaf and commit list,
+    // but before the metadata block becomes visible.
+    let mut staged = new.clone();
+    staged[4096..8192].copy_from_slice(&old[4096..8192]);
+    std::fs::write(&path, staged).unwrap();
+    assert_eq!(run(&read), "\n 2 0a");
+    std::fs::write(&path, new).unwrap();
+    assert_eq!(
+        run(&format!(
+            "{open} 00 aa 950 padbytes flatputb 27 bb 950 padbytes flatputb
+        flatdbcommit flatdbreused > flatdbrollback
+        00 flatgetb 0 1 bytepart 27 flatgetb 0 1 bytepart >
+        27 cc flatputb flatdbcommit flatdbreused > flatdbrollback 27 flatgetb >"
+        )),
+        "\n 8\n aa bb\n 0\n cc"
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn patch_checks_input_before_writing() {
+    let path = std::env::temp_dir().join(format!("s3-patch-{}", std::process::id()));
+    let file = path.display();
+    std::fs::write(&path, [0, 1, 2, 3]).unwrap();
+    assert_eq!(
+        run(&format!(
+            "std/bytes.s. {{{file}}} 00010203 0102 2 0 patchbytes >
+        {{{file}}} 00010203 aabbccdd 2 2 patchbytes >
+        {{{file}}} ffffffff aabbccdd 2 0 patchbytes >
+        {{{file}}} 00010203 0001ccdd 2 0 patchbytes >"
+        )),
+        "\n invalid block layout\n invalid block layout\n file changed\n 1"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), [0, 1, 0xcc, 0xdd]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn gematria_orders_ties_and_invalidates_on_edit_and_rollback() {
+    assert_eq!(
+        run(include_str!("../../examples/flatsdb-gem.s")),
+        "\n 3 door 3 coin 3 ring\n 24 door 51 coin 51 ring\n 3 coin 3 ring\n 3 door 3 coin 3 ring"
+    );
+    assert_eq!(run("std/flatgem.s. flatdbpacked
+        41 00ff flatputb 42 0100 flatputb 43 {} flatputb 44 61 flatputb ff abcd flatputb
+        bs 0 257 flatgemb > ibs 0 600 flatgemb > os 0 10 flatgemb >
+        os 0 0 flatgem flaterror > bad 1 2 flatgem flaterror > os 5 3 flatgem flaterror >
+        ff flatdelb os 0 0 flatgem >"),
+        "\n 0 43 3 42 98 44 257 41\n 0 43 136 ff 159 44 257 41 511 42\n 0 41 0 42 0 43 0 ff 1 44\n invalid-utf8\n invalid-measure\n invalid-range\n 0 A 0 B 0 C");
+}
+
+#[test]
+fn gematria_matches_reference_scores_on_binary_values() {
+    let mut src = String::from("std/flatgem.s. flatdbnew\n");
+    let mut buckets = [vec![], vec![], vec![], vec![]];
+    for i in (0..27usize).rev() {
+        let v: Vec<u8> = (0..(i * 11 % 31))
+            .map(|x| (x * 29 + i * 53) as u8)
+            .collect();
+        let key = format!("{i:02x}");
+        let data: String = v.iter().map(|b| format!("{b:02x}")).collect();
+        src.push_str(&format!("{{{key}}} {{{data}}} flatputb\n"));
+        let letters: Vec<_> = v.iter().filter(|b| b.is_ascii_alphabetic()).collect();
+        let os: usize = letters
+            .iter()
+            .map(|b| (b.to_ascii_lowercase() - 96) as usize)
+            .sum();
+        let bs: usize = v.iter().map(|b| *b as usize + 1).sum();
+        for (j, score) in [os, 27 * letters.len() - os, bs, 257 * v.len() - bs]
+            .into_iter()
+            .enumerate()
+        {
+            buckets[j].push((
+                score,
+                if j < 2 { letters.len() } else { v.len() },
+                key.clone(),
+            ));
+        }
+    }
+    let mut expected = String::new();
+    for (m, mut rows) in ["os", "rs", "bs", "ibs"].into_iter().zip(buckets) {
+        rows.sort();
+        for (lo, hi) in [(0, 10000), (4, 80), (100, 1900)] {
+            src.push_str(&format!("{m} {lo} {hi} flatgemb >\n"));
+            expected.push('\n');
+            for (sum, _, key) in &rows {
+                if (lo..=hi).contains(sum) {
+                    expected.push_str(&format!(" {sum} {key}"));
+                }
+            }
+        }
+    }
+    assert_eq!(run(&src), expected);
+}

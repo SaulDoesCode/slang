@@ -21,7 +21,7 @@ std/flats.s.
  {~_dbrec~} _dboff~ _dbtake~ bytepart _dbchunk@
  {~_dblink~~_dbchunk~} 04 _dbseal _dbemit
  _dboff~ _dbtake~ add _dboff#} '_dbchunkwrite' ><
-{_dbpg~ _dbid _dbhead@ _dbsize~ _dbid _dblength@
+{0 _dbsimple# _dbpg~ _dbid _dbhead@ _dbsize~ _dbid _dblength@
  0 _dboff# _dbsize~ _dbremain#
  {_dbremain~ 0 gt} {_dbchunkwrite} while
  {01~_dblength~~_dbhead~}} '_dbspill' ><
@@ -54,10 +54,17 @@ std/flats.s.
  0 _dbsplit# _dbpos~ 4080 gt {1 _dbsplit# _dbbranch~ 0 eq {_dbfull} when}
  {_dbprefix~ le8 _dbplen@ _dbn~ le16 _dbnum@
  {~_dbplen~~_dbnum~~_dbextra~~_dbpre~~_dbdir~~_dbbody~} {~_dbtype~} _dbseal _dbemit} if} '_dbnode' ><
+{Copy a clean leaf from the validated generation. Leaf bytes have
+ no child addresses, so they can move unchanged between banks.} //
+{_dbleaves~ 2 mul 2 add _dbtxn~ 2 mod add 4096 mul _dbsrc#
+ {~_fbase~} _dbsrc~ 4096 bytepart _dbclean@
+ {~_dbclean~} 0 4 bytepart _dbcrc@ {~_dbclean~} _dbemit _dbreused;} '_dbreuse' ><
 {_dbpg~ _dbid _dbchild@
  _dbleaves~ 0 eq {{~_dbchild~} _dbkid0@ _dbpg~ _dbroot#}
- {_fnewk _dbfirst~ _dbmin \[l] {~_dbmin~} _dbsep \l {~_dbchild~} _dbkids \l} if
- _dbend~ _dbends \l _dbleaves; _dbnode _dbend~ _dbfirst# 3 _dbused#} '_dbleaf' ><
+ {_dbkeys _dbfirst~ _dbmin \[l] {~_dbmin~} _dbsep \l {~_dbchild~} _dbkids \l} if
+ _dbquick~ 1 eq {_dbdirty _dbleaves~ _dbchanged \[l]
+ _dbchanged~ 0 eq {_dbreuse} {_dbnode} if} {_dbend~ _dbends \l _dbnode} if
+ _dbleaves; _dbend~ _dbfirst# 3 _dbused#} '_dbleaf' ><
 {_fnewk n~ _dbk \[l] _dbvals n~ _dbv \[l]
  {~_dbk~} bytelen {~_dbv~} bytelen add 4 add _dbcost#
  _dbused~ _dbcost~ add 4080 gt {_dbleaf} when
@@ -92,9 +99,13 @@ std/flats.s.
  _fgood {_dbleaf} when
  _fgood {_dbleaves~ 1 gt {_dbparents} when} when} '_dbtree' ><
 
+{_dbends n~ _dbboundary \[l] _dbboundary~ _dbend# _dbleaf} _dbsameleaf$
+{_dbleaves~ _dbprevious# 0 _dbleaves# 0 _dbfirst# 0 _dbbranch#
+ {_fkeys} _dbkeylist@ {_dbvals} _dbvallist@ _dbsep \l- _dbkids \l-
+ _dbprevious~ _dbsameleaf \&&& _dbleaves~ 1 gt {_dbparents} when} '_dbrefresh' ><
+
 {Packed profile. Group values by descending size so smaller records
- can borrow any matching range in data already stored. One segment
- per pooled value. REFS counts every chunk touched, even on reuse.} //
+ can borrow any matching range in data already stored. REFS counts every chunk touched, even on reuse.} //
 {0 _arlen# 0 _arroot# 0 _arrefs# 0 _archunks# 0 _arsaved#
  {} _arbuf@ _arrows \l- _arcounts \l- _arids \l- _arpages \l- _arhits \l-} '_arinit' ><
 {_arfrom~ n~ add _ari# _arcounts _ari~ _arc \[l]
@@ -105,12 +116,42 @@ std/flats.s.
 {_arlen~ _aroff# _arlen~ _arsize~ add _arlen#
  _arlen~ 248880 gt {_dbfull}
  {{~_arbuf~~_arval~} _arbuf@} if} '_arappend' ><
+{Index complete KiB blocks from earlier values. A CRC selects one
+ candidate. Only exact byte equality permits a reference. Adjacent
+ ranges coalesce before recording chunk counts.} //
+{-1 _arindex \l} _arblank$
+{_aroff~ var21 _araddr@ _arsize~ var21 _arwidth@
+ {~_arparts~~_araddr~~_arwidth~04} _arparts@ _arn; _arcount} '_arflush' ><
+{_arsize~ 0 gt {_aroff~ _arsize~ add _arhit~ ne
+ {_arflush 0 _arsize#} {_arhit~ _arbegin~ eq {_arflush 0 _arsize#} when} if} when
+ _arsize~ 0 eq {_arhit~ _aroff#} when _arsize~ _arstep~ add _arsize#} '_arjoin' ><
+{{~_arpiece~} crc32 521 mod _arbucket#
+ _arindex _arbucket~ _arcandidate \[l]
+ _arcandidate~ 0 ge {{~_arbuf~} _arcandidate~ 1024 bytepart {~_arpiece~} same
+ {_arcandidate~ _arhit#} when} when} '_arprobe' ><
+{_arlen~ _arhit# _arlen~ _arstep~ add _arlen#
+ _arlen~ 248880 gt {_dbfull} {{~_arbuf~~_arpiece~} _arbuf@} if} '_arplace' ><
+{_artotal~ _arwalk~ sub 1024 min _arstep#
+ {~_arval~} _arwalk~ _arstep~ bytepart _arpiece@ 0 _arhit# _arhit:
+ _arstep~ 1024 eq {_arprobe} when
+ _arhit~ 0 lt {_arplace} {_arsaved~ _arstep~ add _arsaved#} if
+ _fgood {_arjoin} when _arwalk~ _arstep~ add _arwalk#} '_arblock' ><
+{_arbegin~ n~ 1024 mul add _arhere#
+ {~_arbuf~} _arhere~ 1024 bytepart crc32 521 mod _arbucket#
+ _arhere~ _arindex _arbucket~ \l=} _arregister$
+{_arlen~ _arbegin~ sub _arnew#
+ _arnew~ _arnew~ 1024 mod sub 1024 div _arregister \&&&} '_arremember' ><
+{0 _arsize# 0 _arwalk#
+ {_fgood {_arwalk~ _artotal~ lt} when} {_arblock} while} '_arblocks' ><
 {{~_arbuf~} {~_arval~} findbytes _aroff#
  _arlogical~ _arsize~ add _arlogical# _arlogical~ 4194304 gt {_dbfull} when
- _aroff~ 0 lt {_arappend} {_arsaved~ _arsize~ add _arsaved#} if
- _fgood {_arsize~ var21 _arwidth@ _aroff~ var21 _araddr@
- {01~_arwidth~01~_araddr~~_arwidth~04} _arrows _aritem~ \l=
- _arcount} when} '_arstore' ><
+ _arsize~ _artotal# _arlen~ _arbegin# 0 _arn# {} _arparts@
+ _aroff~ 0 lt
+ {_arold~ 0 eq {_artotal~ 2048 ge} when {_arblocks} {_arappend} if}
+ {_arsaved~ _arsize~ add _arsaved#} if
+ _fgood {_arflush _artotal~ var21 _arwidth@ _arn~ le8 _arnumhex@
+ {01~_arwidth~~_arnumhex~~_arparts~} _arrows _aritem~ \l=
+ _arold~ 0 eq {_arremember} when} when} '_arstore' ><
 {_fgood {n~ _aritem# _fnewv _aritem~ _arval \[l]
  {~_arval~} bytelen _arsize#
  _arsize~ _arlow~ ge {_arsize~ _arhigh~ lt {_arstore} when} when} when} _arvisit$
@@ -128,7 +169,8 @@ std/flats.s.
  {_arids} _dbkeylist@ 0 _dbbranch# 0 _dbfirst# _archunks~ _dbend#
  _dbpg~ _arroot# {_arpages} _dbvallist@ _dbnode
  _dbpg~ _arrefs# {_arhits} _dbvallist@ _dbnode} '_arwrite' ><
-{0 _arlogical# _dbtotal~ _arempty \&&& 61 _arzero \&&&
+{_arindex \l- _arold~ 0 eq {521 _arblank \&&&} when
+ 0 _arlogical# _dbtotal~ _arempty \&&& 61 _arzero \&&&
  4080 65536 _arclass 1000 4080 _arclass 256 1000 _arclass
  _fgood {_arlen~ 0 gt {_arwrite} when} when} '_arplan' ><
 
@@ -141,28 +183,41 @@ std/flats.s.
  {464c4154534442320b00000000100000~_dbt~~_dbpages~~_arbytes~~_dbitems~~_dbr~~_artable~~_arrefsroot~} 152 padbytes _dbhdr@
  {~_dbhdr~0100000000000000} 184 padbytes _dbhdr@
  {~_dbhdr~~_dblist~} 01 _dbseal _dbmeta@} '_dbfinish' ><
-{_dbinit _arinit _arpack~ 1 eq {_arplan} when _fgood {_dbtree} when _fgood {_dbfinish} when} '_dbbuild' ><
+{0 _dbfast# 0 _dbquick# 0 _dbreused# 1 _dbsimple# _dbinit _arinit _arpack~ 1 eq {_arplan} when _fgood {_dbtree} when _fgood {_dbfinish} when} '_dbbuild' ><
 {_fkeys n~ _dbk \[l] _fvalues n~ _dbv \[l]
  {~_dbk~} _fnewk \l {~_dbv~} _fnewv \l} _dbcopy$
 {_fnewk \l- _fnewv \l- _fn~ _dbtotal# _fn~ _dbcopy \&&&} '_dbsnapshot' ><
-{0 \( flatnew 1 _fwide# 0 _dbtxn# 0 _dbkeep# 0 _dbpool# 0 _dbsaving# _fgood \)} 'flatdbnew' ><
+{0 \( flatnew 1 _fwide# 0 _dbtxn# 0 _dbkeep# 0 _dbpool# 0 _dbsaving# 0 _dbwrites# 0 _dbhits# _fgood \)} 'flatdbnew' ><
 
 {0 \( flatdbnew 1 _dbpool# _fgood \)} 'flatdbpacked' ><
 {0 \( _fstart _fwide~ 1 eq {1 _dbpool#} {{use-flatdbnew} _ffail} if _fgood \)} 'flatdbpack' ><
 {0 \( _fwide~ 1 eq {_dbsaving~} {0} if \)} 'flatdbsaved' ><
-{_arsaved~ _dbsaving# _arpack~ _dbpool#} '_ardone' ><
+{0 _dbdirty \l} _dbzero$
+{_arsaved~ _dbsaving# _arpack~ _dbpool#
+ _dbsimple~ _dbfast# _dbpool~ 1 eq {0 _dbfast#} when
+ _dbdirty \l- _dbfast~ 1 eq {_dbleaves~ _dbzero \&&&} when} '_ardone' ><
+{0 \( _dbwrites~ \)} 'flatdbwritten' ><
+{0 \( _dbhits~ \)} 'flatdbreused' ><
 {Keep only the preceding snapshot and the new one. The file is
  published under the same compare-and-replace lock as a single leaf.} //
 {n~ 2 lt {{~_dbmeta~}} {_dbout _dbindex~ _dbpage \[l] _dbindex; {~_dbpage~}} if} '_dbfresh' ><
 {n~ _dbkeep~ lt {{~_fbase~} n~ 4096 mul 4096 bytepart} {{} 4096 padbytes} if} '_dbold' ><
 {n~ 2 mod _dbslot~ eq {_dbfresh} {_dbold} if _dbpage@
  {~_dbfile~~_dbpage~} _dbfile@} _dbmerge$
-{0 _dbindex# {} _dbfile@ _dbpg~ inc _dbkeep~ max _dbmerge \&&&
- {~_fwhere~} {} same {{~_dbfile~} _fbase@} {{~_dbfile~} _fwrite} if
- _fgood {_dbleaves~ 1 gt {1 _findex#} when _ardone _dbtx~ _dbtxn# _dbpg~ inc _dbkeep#} when} '_dbpublish' ><
+{{~_fwhere~} {~_fexpected~} {~_dbfile~} 4096 _dbslot~ patchbytes
+ {_dbwritten# {~_dbfile~} _fbase@} {_ffail} if} '_dbpatch' ><
+{{~_dbfile~} bytelen 4096 div _dbwritten# {~_dbfile~} _fwrite} '_dbreplace' ><
+{{~_fexpected~} {-} same {_dbreplace}
+ {{~_fexpected~} bytelen {~_dbfile~} bytelen eq {_dbpatch} {_dbreplace} if} if} '_dbdisk' ><
+{0 _dbindex# 0 _dbwritten# {} _dbfile@ _dbpg~ inc _dbkeep~ max _dbmerge \&&&
+ {~_fwhere~} {} same {{~_dbfile~} _fbase@} {_dbdisk} if
+ _fgood {_dbwritten~ _dbwrites# _dbreused~ _dbhits# _dbleaves~ 1 gt {1 _findex#} when _ardone _dbtx~ _dbtxn# _dbpg~ inc _dbkeep#} when} '_dbpublish' ><
 {_fstart _fwide~ 1 ne {{use-flatdbnew} _ffail} when
  _dbtxn~ 4294967295 ge {{transaction-limit} _ffail} when
- _fgood {_dbtxn~ inc _dbtx# _dbtx~ 2 mod _dbslot# _dbpool~ _arpack# _dbsnapshot _dbbuild
+ _fgood {_dbtxn~ inc _dbtx# _dbtx~ 2 mod _dbslot# 0 _arold# _dbpool~ _arpack#
+ _dbfast~ 1 eq {_arpack~ 0 eq} when
+ {1 _dbquick# 0 _dbreused# _dbinit _arinit _dbrefresh _dbfinish}
+ {_dbsnapshot _dbbuild} if
  _fgood {_dbpublish} when} when _fgood} '_dbsave' ><
 {1 \( _fwhere@ {-} _fexpected@ {~_fwhere~} {} same {{invalid-path} _ffail} {_dbsave} if _fgood \)} 'flatdbcreate' ><
 {0 \( {~_fpath~} _fwhere@ {~_fbase~} _fexpected@ _dbsave \)} 'flatdbcommit' ><
@@ -204,20 +259,33 @@ std/flats.s.
  4 _ftake levalue _dbcur# 4 _ftake drop
  _dbrest~ 1000 le {_dbbad} when _dbrest~ 65536 gt {_dbbad} when
  {} _dbdata@ {_fgood {_dbrest~ 0 gt} when} {_dbpiecein} while} '_dbfollow' ><
-{Read the address from one tag-1 segment. Re-encoding checks the
+{Read bounded tag-1 segments. Re-encoding checks the
  declared count, length, orientation, offsets and reference tables.} //
 {{~_dbdata~} _arpos~ _arfield~ add 1 bytepart levalue 128 ge
  {_arfield;} when} '_armore' ><
 {0 _arfield# _armore _arfield~ 1 eq {_armore} when _arfield;
  {~_dbdata~} _arpos~ _arfield~ bytepart unvar21 _arvalnum@
  {{~_arvalnum~}} {_dbbad 0} if} '_arnum' ><
-{1 _arpos# _arnum _arsize# _arfield~ 2 add _arpos# _arnum _aroff#
+{_arnum _arreadnum@ _arpos~ _arfield~ add _arpos# {~_arreadnum~}} '_arnext' ><
+{_arnext _aroff# _arnext _arlenpart#
+ _arlenpart~ 0 eq {_dbbad} when
+ _aroff~ _arlenpart~ add _arlen~ gt {_dbbad} when
+ _arread~ _arlenpart~ add _arread# _arread~ _arsize~ gt {_dbbad} when
+ {~_dbdata~} _arpos~ 1 bytepart 04 differ {_dbbad} when _arpos;
+ _fgood {{~_arbuf~} _aroff~ _arlenpart~ bytepart _arpart@
+ {~_fv~~_arpart~} _fv@} when} '_arreadpart' ><
+{_fgood {_arreadpart} when} _arreadone$
+{1 _arpos# _arnext _arsize# _arnext _arn#
  _arsize~ 256 lt {_dbbad} when _arsize~ 65535 gt {_dbbad} when
+ _arn~ 1 lt {_dbbad} when _arn~ 64 gt {_dbbad} when
+ _arn~ 1 gt {0 _arold#} when
  _arlogical~ _arsize~ add _arlogical# _arlogical~ 4194304 gt {_dbbad} when
- _fgood {{~_arbuf~} _aroff~ _arsize~ bytepart _fv@ {_dbbad} unless} when} '_arsegment' ><
+ _fgood {0 _arread# _arn~ _arreadone \&&&
+ _arread~ _arsize~ ne {_dbbad} when
+ {~_dbdata~} bytelen _arpos~ ne {_dbbad} when} when} '_arsegment' ><
 {n~ 2 mul 2 add _dbslot~ add _dbread 16 4080 bytepart _archunk@
  {~_arbuf~~_archunk~} _arbuf@} _archunkin$
-{0 _arskip# 0 _arlogical# {} _arbuf@
+{1 _arold# 0 _arskip# 0 _arlogical# {} _arbuf@
  {~_dbm~} 48 4 bytepart levalue _arlen# 0 _arpack#
  _arlen~ 0 gt {1 _arpack#
  _arlen~ dec _arlast# _arlast~ _arlast~ 4080 mod sub 4080 div inc _archunks#
@@ -256,11 +324,11 @@ std/flats.s.
  _dbeven~ _dbodd~ max _dbtx#
  _fgood {_dbtx~ 0 gt {_dbtry
  _fgood {} {_dbeven~ _dbodd~ min _dbtx# _dbtx~ 0 gt {_dbtry} when} if} {_dbbad} if} when} '_dbchoose' ><
-{_dbinput@ _fstart {~_dbinput~} bytelen _dblen@
+{_dbinput@ 0 _dbfast# _fstart {~_dbinput~} bytelen _dblen@
  {{~_dblen~} 4096 mod 0 ne {_dbbad} when
  {~_dblen~} 4096 div _dbextent# _dbextent~ 5 lt {_dbbad} when
  _dbextent~ 132 gt {_dbbad} when} {_dbbad} if
- _fgood {{~_dbinput~} 0 {~_dblen~} bytepart _dbinput@ _dbchoose} when _fgood {_fclear 1 _fwide# _dbtotal~ _fn# _fn~ _finstall \&&&
+ _fgood {{~_dbinput~} 0 {~_dblen~} bytepart _dbinput@ _dbchoose} when _fgood {_fclear 0 _dbwrites# 0 _dbhits# 1 _fwide# _dbtotal~ _fn# _fn~ _finstall \&&&
  _dbleaves~ 1 gt {1 _findex#} when _ardone _dbtx~ _dbtxn# _dbpg~ inc _dbkeep# {~_dbinput~} _fbase@} when _fgood} '_dbload' ><
 {0 \( _fstart _fwide~ 1 eq {{~_fbase~} {} differ} when
  {{~_fbase~}} {{no-checkpoint} _ffail {}} if _fgood \)} 'flatdbimage' ><

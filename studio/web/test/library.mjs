@@ -29,6 +29,14 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(packed.runText(read('examples/flatsdb-packed.s'), 2000000), 'done', file)
   assert.equal(output, '\n 1 5 8500\n 2 4 300\n 8200\n 300', file)
   output = ''
+  const segments = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(segments.runText(read('examples/flatsdb-segments.s'), 2000000), 'done', file)
+  assert.equal(output, '\n 3072\n ' + 0x59c60b6f, file)
+  output = ''
+  const gem = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(gem.runText(read('examples/flatsdb-gem.s'), 2000000), 'done', file)
+  assert.equal(output, '\n 3 door 3 coin 3 ring\n 24 door 51 coin 51 ring\n 3 coin 3 ring\n 3 door 3 coin 3 ring', file)
+  output = ''
   const money = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(money.runText(read('core/tests/cases/std_money.s'), 1000000), 'done', file)
   assert.equal(output, read('core/tests/cases/std_money.out'), file)

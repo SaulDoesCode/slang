@@ -118,9 +118,67 @@ fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
     result
 }
 
+// Compare while holding the same sibling lock as publish_bytes. The caller
+// supplies the publication block and owns the recovery protocol. A failed
+// write may leave staged data on disk, so callers must reread before retry.
+fn patch_bytes(path: &str, base: &str, next: &str, width: &str, last: &str) -> Reply {
+    use std::fs::{self, OpenOptions};
+    use std::io::{Seek, SeekFrom};
+    let old = bytes(octets(base)?)?;
+    let new = bytes(octets(next)?)?;
+    let width = size(width)?;
+    let last = size(last)?;
+    if width == 0 || old.len() != new.len() || old.len() % width != 0 || last >= old.len() / width {
+        return Err("invalid block layout".into());
+    }
+    let tmp = format!("{path}.pending");
+    let lock = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(io)?;
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(io)?;
+        let mut actual = Vec::new();
+        (&mut file)
+            .take(old.len() as u64 + 1)
+            .read_to_end(&mut actual)
+            .map_err(io)?;
+        if actual != old {
+            return Err("file changed".into());
+        }
+        drop(actual);
+        let mut written = 0;
+        for i in (0..old.len() / width)
+            .filter(|&i| i != last)
+            .chain(std::iter::once(last))
+        {
+            if i == last && written > 0 {
+                file.sync_data().map_err(io)?;
+            }
+            let range = i * width..(i + 1) * width;
+            if old[range.clone()] != new[range.clone()] {
+                file.seek(SeekFrom::Start(range.start as u64)).map_err(io)?;
+                file.write_all(&new[range]).map_err(io)?;
+                written += 1;
+            }
+        }
+        file.sync_all().map_err(io)?;
+        Ok(written.to_string())
+    })();
+    drop(lock);
+    let _ = fs::remove_file(tmp);
+    result
+}
+
 fn binary(word: &str, a: &[&str]) -> Reply {
     match word {
         "byte_read" => return read_bytes(a[0], a[1], a[2]),
+        "byte_patch" => return patch_bytes(a[0], a[1], a[2], a[3], a[4]),
         "byte_publish" => return publish_bytes(a[0], a[1], a[2]),
         "byte_le" => {
             let v = a[0]
@@ -136,6 +194,20 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     }
     let s = octets(a[0])?;
     match word {
+        "byte_hist" => {
+            let mut counts = [0u32; 256];
+            for i in (0..s.len()).step_by(2) {
+                let byte = u8::from_str_radix(&s[i..i + 2], 16).unwrap();
+                counts[byte as usize] += 1;
+            }
+            Ok(counts
+                .iter()
+                .enumerate()
+                .filter(|(_, count)| **count != 0)
+                .map(|(byte, count)| format!("{byte} {count}"))
+                .collect::<Vec<_>>()
+                .join(" "))
+        }
         "byte_len" => Ok((s.len() / 2).to_string()),
         "byte_find" => {
             // Search decoded bytes so an odd nibble cannot match. Keep the
@@ -148,7 +220,12 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 return Ok("-1".into());
             }
             if pattern.len() == s.len() {
-                return Ok(if s.eq_ignore_ascii_case(pattern) { "0" } else { "-1" }.into());
+                return Ok(if s.eq_ignore_ascii_case(pattern) {
+                    "0"
+                } else {
+                    "-1"
+                }
+                .into());
             }
             let needle = bytes(pattern)?;
             let mut links = vec![0u32; needle.len()];
