@@ -12,7 +12,7 @@ header span{color:#b4b5bd;margin-right:auto}select,button{background:#11131c;col
 button:hover,button:active,.active{background:#372c26;border-color:#e9b866}
 #stage{position:relative;box-shadow:0 12px 65px #0008;outline:1px solid #80613e;container-type:inline-size;touch-action:none;user-select:none}
 canvas{display:block;width:100%;image-rendering:auto}
-#mesh{position:absolute;inset:0;pointer-events:none}#view{position:relative}
+#mesh{position:absolute;inset:0;pointer-events:none}#view{position:relative;outline:none}
 #stage:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse,#0000 40%,#05041099)}
 #cover,#hud,#map{position:absolute;inset:0;z-index:1}
 #cover{background:linear-gradient(90deg,#070912f7,#0b0a15de 27%,#0e0e1911 63%);padding:8% 6%}
@@ -98,7 +98,7 @@ nav{display:none;flex-wrap:wrap;justify-content:center;margin-top:14px;gap:6px}
 <main>
 <header><strong>◇ GLOAM</strong><span>The Bell Archive · <small id="backend">CPU</small></span><button id="audio">Sound on</button><button id="chart">3D Editor</button><button id="pause">Pause</button></header>
 <div id="stage">
-<canvas id="mesh" width="960" height="540" hidden></canvas><canvas id="view" width="480" height="270"></canvas>
+<canvas id="mesh" width="960" height="540" hidden></canvas><canvas id="view" tabindex="-1" aria-label="Archive view" width="480" height="270"></canvas>
 <div id="hud" hidden><span id="aim"></span><div id="task"></div><div id="alert"></div><div id="prompt"></div><div id="meter"></div><div id="gear"></div></div>
 <div id="cover"><div class="caps">I &nbsp; / &nbsp; The Bell Archive</div><h1>GLOAM</h1><p>Find the brass key. Steal the choir bell.<br>Slip back through the western seal.<br>Turn left for the west stair. Look back left for the ladder.</p><button id="go">Enter archive &nbsp; →</button></div>
 <canvas id="map" width="600" height="534" hidden></canvas>
@@ -122,7 +122,7 @@ nav{display:none;flex-wrap:wrap;justify-content:center;margin-top:14px;gap:6px}
 </div>
 <div id="files" hidden><button id="save">Save</button><button id="load">Load</button><button id="export">Export</button><button id="import">Import</button><input type="file" accept=".json" id="file" hidden><span id="note" role="status"></span></div>
 <nav><button data-key="arrowleft">↶</button><button data-key="a">Left</button><button data-key="d">Right</button><button data-key="w">Walk ↑</button><button data-key="s">Back ↓</button><button data-key="arrowright">↷</button><button data-key="q">Grip</button><button data-key="shift">Run</button><button data-key="j">Jump</button><button data-key="c">Crouch</button><button data-key="e">Interact</button><button data-key="r">Wick</button><button data-key="1">Coin</button><button data-key="2">Lamp</button><button data-key="f">Use</button></nav>
-<footer><span><b>WASD</b> move</span><span><b>Click to look / Drag</b> look</span><span><b>C / Space</b> crouch / jump</span><span><b>E</b> interact</span><span><b>R</b> adjust wick</span><span><b>1 / 2</b> equip</span><span><b>F</b> use</span><span><b>Q</b> grip / release</span><span><b>Shift</b> sprint</span><span><b>M</b> editor</span><span><b>Esc</b> pause</span></footer>
+<footer><span><b>WASD</b> move</span><span><b id="look">Click to look / Drag</b></span><span><b>C / Space</b> crouch / jump</span><span><b>E</b> interact</span><span><b>R</b> adjust wick</span><span><b>1 / 2</b> equip</span><span><b>F</b> use</span><span><b>Q</b> grip / release</span><span><b>Shift</b> sprint</span><span><b>M</b> editor</span><span><b>Esc</b> pause</span></footer>
 </main>
 <script>/* bundle */</script>
 </html>

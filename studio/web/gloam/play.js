@@ -88,7 +88,7 @@ const update = () => {
 let previous = 0
 let elapsed = 0
 const display = () => {
-  if (!running && document.pointerLockElement) document.exitPointerLock()
+  if (!running) releaseMouse()
   keys.clear()
   $('camera').hidden = $('map').hidden
   $('coords').hidden = $('map').hidden || $('mode').textContent !== 'Plan'
@@ -127,6 +127,7 @@ const resume = () => {
   $('map').hidden = true
   running = true
   display()
+  enterView()
 }
 $('go').onclick = resume
 $('pause').onclick = () => {
@@ -190,6 +191,7 @@ $('chart').onclick = () => {
     running = wasPlaying
   }
   display()
+  if (running) enterView()
 }
 $('audio').onclick = () => {
   muted = !muted
@@ -197,7 +199,7 @@ $('audio').onclick = () => {
 }
 const press = key => {
   if (key === 'm' || (key === 'escape' && !$('map').hidden)) return $('chart').click()
-  if (key === 'escape') return $('pause').click()
+  if (key === 'escape') return pauseGame()
   if (!running) return
   keys.add(key)
   act(s, key === ' ' ? 'j' : key, sound)
@@ -217,7 +219,9 @@ window.onkeydown = e => {
   if (!e.repeat) press(k)
 }
 window.onkeyup = e => keys.delete(e.key.toLowerCase())
-window.onblur = () => { if (running) $('pause').click() }
+const pauseGame = () => { if (running) $('pause').click() }
+window.onblur = pauseGame
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame() })
 for (const b of document.querySelectorAll('[data-key]')) {
   b.onpointerdown = e => {
     b.setPointerCapture(e.pointerId)
@@ -227,14 +231,60 @@ for (const b of document.querySelectorAll('[data-key]')) {
 }
 const tilt = delta => { s.p.pitch = Math.max(-1.32, Math.min(1.32, s.p.pitch + delta)) }
 const view = $('view')
+// A pointer lock can arrive after a pause or editor transition. Only a
+// lock we actually acquired during play should cause a pause on loss.
+let captured = false
+let acceptMotion = false
+let pending = false
+let lastPointer = 'mouse'
+document.addEventListener('pointerdown', e => { lastPointer = e.pointerType }, true)
+const locked = () => document.pointerLockElement === view
+const hint = text => { $('look').textContent = text }
+const releaseMouse = () => {
+  captured = false
+  acceptMotion = false
+  if (locked()) document.exitPointerLock()
+  hint('Click to look / Drag')
+}
+const denied = () => {
+  pending = false
+  if (running && !locked()) hint('Drag to look · Click to retry')
+}
+const capture = () => {
+  if (!running || pending || locked()) return
+  if (!view.requestPointerLock) return hint('Drag to look')
+  pending = true
+  try {
+    // Older browsers signal success and failure only through document events.
+    view.requestPointerLock()?.catch(denied)
+  } catch { denied() }
+}
+const enterView = () => {
+  view.focus({ preventScroll: true })
+  if (lastPointer === 'mouse' && matchMedia('(min-width: 761px) and (pointer: fine)').matches) capture()
+}
+document.addEventListener('pointerlockerror', denied)
+document.addEventListener('pointerlockchange', () => {
+  pending = false
+  if (locked()) {
+    if (!running || document.hidden) return releaseMouse()
+    captured = true
+    // Ignore cursor recentering and menu motion queued during capture.
+    requestAnimationFrame(() => { acceptMotion = captured && locked() })
+    hint('Mouse look · Click to use')
+  } else if (captured) {
+    captured = false
+    pauseGame()
+  }
+})
 view.onpointerdown = e => {
-  if (!running) return
-  if (document.pointerLockElement === view) return press('f')
+  if (!running || e.button !== 0) return
+  if (locked()) return press('f')
   view.setPointerCapture(e.pointerId)
-  if (e.pointerType === 'mouse') view.requestPointerLock?.()?.catch(() => {})
+  if (e.pointerType === 'mouse') capture()
 }
 document.onmousemove = e => {
-  if (running && document.pointerLockElement === view) {
+  if (running && acceptMotion && locked()) {
     s.p.facing += e.movementX * .0026
     tilt(-e.movementY * .0026)
   }

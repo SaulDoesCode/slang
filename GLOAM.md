@@ -18,7 +18,7 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 | Control | Action |
 | --- | --- |
 | WASD, left/right arrows or drag | Move, strafe and turn |
-| Click the scene, then move the mouse | Capture the pointer and look freely. Escape releases it |
+| Enter, Resume or Test on desktop | Capture the mouse for free look. Left click uses the equipped item |
 | Drag vertically or Page Up / Down | Look up and down without pointer capture |
 | Shift | Hold to accelerate into a louder sprint |
 | Q | Grip or release a marked face. From the top, grip to descend |
@@ -32,7 +32,7 @@ Open `target/gloam/gloam.html` directly. The single file includes the art, sound
 | 2, then F | Toggle the lantern. It raises exposure to maximum. Equipping coins puts it away |
 | M, Esc | Open the floor plan or pause |
 
-With the mouse captured, click to use the equipped item. Narrow screens have touch buttons. The map pauses patrols. A question mark means investigation. Break line of sight before suspicion reaches 100%. Darkness still permits detection at close range.
+Escape, loss of capture and switching windows pause play. M releases the pointer for editing. Returning to play requests capture again. If the browser refuses, drag to look and click the scene to retry. Narrow screens keep touch buttons and skip automatic capture. The map pauses patrols. A question mark means investigation. Break line of sight before suspicion reaches 100%. Darkness still permits detection at close range.
 
 ## Try the climbing route
 
@@ -135,6 +135,13 @@ Suspicion shares one exposure per batch. These timings exclude building distance
 Run `node tools/parity/gloam_mesh.mjs` after building. This compares generating the stationary brazier and bell geometry every frame with keeping it in the static mesh. Both paths generate the two animated guards. The harness excludes floor geometry, camera-facing sprites, swinging ropes, driver calls and rasterization.
 
 For the default room, the measured subset drops from 4,328 vertices (155,808 bytes) to 1,328 (47,808 bytes) per steady frame. A local run measured 807 and 238 microseconds respectively, using the median of seven batches after warmup. Circle coordinates and normals are also reused. Room edits, flame changes, bell pickup, entering or leaving a rope and opening the door refresh the static mesh. These numbers measure CPU geometry generation and vertex data volume. Whole-game frame rate requires a separate measurement.
+
+## Windows desktop plan
+
+1. Package the offline game in a small Windows 10 x64 launcher using the installed WebView2 runtime. Use a fixed local origin for saves and bundle all assets. Keep the single HTML build available for testing without an installer. No local server or remote content is required. Check runtime availability at launch and offer the browser build when missing.
+2. Keep one owner for relative mouse input. Begin with the browser lock path. Test Escape, Alt+Tab, switching monitors, display scaling, repeated editor tests and windowed/fullscreen transitions. If the host needs raw input, expose relative deltas and focus changes to the same controls and disable browser capture while native input is active.
+3. Add a backend selector and portable diagnostics for adapter, frame times, resolution and input state. Test WebGPU, WebGL2 and CPU at 720p on older integrated graphics. Compare median and slowest-percentile frame times on a physical GPU. Verify offline startup, audio, save migration through JSON export/import, editor round trips and cursor release on exit.
+4. Keep game logic and asset generation portable in Slang. Replace the launcher incrementally as standalone Slang gains windowing, input, audio and GPU bindings. Require matching replay traces before switching the default desktop backend.
 
 ## Next builds
 
