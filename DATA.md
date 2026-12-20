@@ -25,6 +25,7 @@ std/flatstage.s.
 | `flatstagepack` | Build a shared v3 checkpoint and replace the file under an exact old-file comparison. Requires a clean workspace |
 | `flatstageseq`, `flatstagepacked` | Latest committed batch number and sequence through which the file is packed |
 | `flatstagepending`, `flatstagebytes` | Number of pending operations, including repeated keys, and size in bytes of the local file snapshot |
+| `flatstagebacklog` | Bytes in complete committed frames above the packed watermark, including frame headers. Excludes drafts, the checkpoint and any short tail. Reads a counter in constant time |
 | `flatstagetail`, `flatstagerepair` | Size of a short trailing frame and explicit guarded removal of that suffix |
 
 Use ordinary `flatput`, `flatdel`, `flatget`, their binary counterparts and the existing ordered scans. Reads in the same workspace see drafts immediately. A new process sees complete batches on open. There is no automatic refresh of an existing reader. Check `ow` after each edit. A failed edit leaves earlier successful operations pending. Use rollback to abandon the whole batch. `flatdbcommit` and `flatdbrollback` reject attached staging sessions. `flatdbimage` describes only the embedded checkpoint, which can lag the log. Keep staged files separate from ordinary page files and direct point writes.
@@ -51,13 +52,19 @@ Packing replaces the container as one file. Its outer checksum covers the comple
 
 | Word | Behavior |
 | --- | --- |
+| `flatpacktick` | Poll an outstanding job, or start one after 300 ms of quiet, 256 queued batches or 1 MiB of queued frames |
+| `idleMs batches bytes flatpackstep` | Run one tick using these thresholds. Use unsigned 32-bit integers. Zero idle time requests immediate packing of any backlog. Count and byte limits must be positive. Invalid settings report `invalid-pack-policy` |
 | `flatpackstart` | Capture the locally committed bytes and sequence. Start one Slang worker if there are unpacked batches. A second start while active fails with `pack-in-progress` |
 | `flatpackbusy` | Return 1 while the job is outstanding, including a result waiting for collection. Otherwise return 0 |
 | `flatpackpoll` | Check once. If no reply is ready, leave the job active with `ow` set. A ready result is collected and published immediately |
 | `flatpackwait` | Wait for an outstanding reply and publish. With no job, both wait and poll succeed without writing |
 | `flatpackcancel` | Discard the job's reply. Computation already in flight can run to completion but has no publication path |
 
-For an editor, start a job after a burst of commits and poll at a point where a file write is acceptable. Check `ow` and `flaterror` before reading the busy flag. At shutdown call `flatpackwait` to finish or `flatpackcancel` to retain the log. These calls never commit drafts. Starting and collecting jobs are explicit. There is no automatic timer.
+Call `flatpacktick` in the editor loop where a file write is acceptable, including during quiet frames. Each call either polls one job or considers starting one. The owner must keep calling it. The idle clock starts on open, rollback or a successful nonempty commit. Draft edits leave it alone. Under continuous writes either backlog threshold can trigger a pack. These thresholds control when work starts. A job captures the whole committed prefix.
+
+Check `ow` and `flaterror` before reading the busy flag. At shutdown `flatpackwait` finishes an outstanding job and `flatpackcancel` leaves its input in the log. Neither drains later batches or commits drafts. To pack through the latest commit, finish the worker, resolve drafts, then call `flatstagepack`.
+
+Run [flatsdb-schedule.s](examples/flatsdb-schedule.s) with a fresh `editor.stage`. The second save starts packing. The third updates the door while the worker owns a snapshot. After collection, `2 3 33` means the checkpoint covers two of three batches and 33 bytes remain queued. Reopening reads `open lit`.
 
 The worker gets an immutable hex snapshot, with no database path. It replays and packs in an isolated workspace. Only the owner publishes. If the path or committed prefix changed, the result is discarded. Otherwise the owner prepends the packed root to the exact bytes appended beyond the frozen prefix, then checks the full old file under the publication lock. A different process that advanced the file can cause `file changed`. Reopen and reconcile edits before starting another job. A successful publication retains the existing foreground keys, cursor, drafts and later committed operations.
 

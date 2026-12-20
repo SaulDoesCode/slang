@@ -74,9 +74,9 @@ fn every_torn_batch_prefix_recovers_only_complete_frames() {
         fs::write(&p, &all[..cut]).unwrap();
         assert_eq!(
             stage(&format!(
-                "{{{p}}} flatstageopen flatstageseq flatstagetail k flatget flatcount >"
+                "{{{p}}} flatstageopen flatstageseq flatstagetail flatstagebacklog k flatget flatcount >"
             )),
-            format!("\n 1 {} old 1", cut - prefix.len()),
+            format!("\n 1 {} {} old 1", cut - prefix.len(), prefix.len() - 24),
             "cut {cut}"
         );
         assert_eq!(fs::read(&p).unwrap(), &all[..cut]);
@@ -84,10 +84,10 @@ fn every_torn_batch_prefix_recovers_only_complete_frames() {
     assert_eq!(
         stage(&format!(
             "{{{p}}} flatstageopen k fixed flatput flatstagecommit flaterror >
-        flatstagerepair flatstagetail > flatstagecommit flatstageseq >
+        flatstagerepair flatstagetail flatstagebacklog > flatstagecommit flatstageseq >
         {{{p}}} flatstageopen k flatget flatcount >"
         )),
-        "\n repair-tail\n 0\n 2\n fixed 1"
+        "\n repair-tail\n 0 29\n 2\n fixed 1"
     );
     fs::remove_file(p).unwrap();
 }
@@ -373,4 +373,54 @@ fn lost_worker_and_binary_replies_stay_data() {
         threads~ 1 result t_read std/bytes.s. {~result~} asbytes > threads~ -t"),
         "\n 006100"
     );
+}
+
+#[test]
+fn scheduler_counts_only_committed_suffix_and_preserves_drafts() {
+    let p = path("schedule");
+    assert_eq!(
+        stage(&format!(
+            "std/flatpack.s. {{{p}}} flatstagecreate
+            flatpacktick flatpackbusy flatstagebacklog >
+            a b flatput flatstagecommit
+            {{marker}} 900000 2 28 flatpackstep flatpackbusy flatstagebacklog >
+            900000 2 27 flatpackstep flatpackbusy >
+            a c flatput flatstagecommit a draft flatput
+            flatpackwait flatstagepacked flatstagebacklog flatstagepending a flatget >
+            flatstagerollback flatstagebacklog a flatget >
+            {{{p}}} flatstageopen flatstagebacklog flatstagepacked >
+            900000 1 999 flatpackstep flatpackbusy >
+            flatpacktick flatpackwait flatstagepacked flatstagebacklog >
+            a d flatput flatstagecommit 0 9 999 flatpackstep flatpackbusy >
+            flatpackwait flatstagepacked flatstagebacklog >
+            a e flatput flatstagecommit flatstagepack flatstagebacklog >
+            {{{p}}} flatstageopen flatstagepacked flatstagebacklog a flatget >"
+        )),
+        "\n 0 0\n marker 0 27\n 1\n 1 27 1 draft\n 27 c\n 27 1\n 1\n 2 0\n 1\n 3 0\n 0\n 4 0 e"
+    );
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn scheduler_validates_limits_and_restarts_idle_time() {
+    let p = path("idle");
+    assert_eq!(
+        stage(&format!(
+            "std/flatpack.s. flatpacktick flaterror >
+            {{{p}}} flatstagecreate a b flatput flatstagecommit
+            1 0 1 flatpackstep flaterror >
+            1 1 0 flatpackstep flaterror >
+            -1 1 1 flatpackstep flaterror >
+            1.5 1 1 flatpackstep flaterror >
+            900000 2 100 flatpackstep flatpackbusy >
+            _stchanged~ 899999 add _bgtime# _bgdue {{early}} {{wait}} if >
+            _stchanged~ 900000 add _bgtime# _bgdue {{due}} {{late}} if >
+            -1000000 _stchanged# a c flatput flatstagecommit
+            900000 3 100 flatpackstep flatpackbusy >
+            -1000000 _stchanged# flatpacktick flatpackbusy >
+            flatpackwait flatstagepacked flatstagebacklog >"
+        )),
+        "\n no-stage\n invalid-pack-policy\n invalid-pack-policy\n invalid-pack-policy\n invalid-pack-policy\n 0\n wait\n due\n 0\n 1\n 2 0"
+    );
+    fs::remove_file(p).unwrap();
 }

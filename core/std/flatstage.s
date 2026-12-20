@@ -4,6 +4,7 @@
 0 \( _flatstage.s~ 1 \= \) <-?
 0 \( 1 _flatstage.s#
 std/flatsdb.s.
+std/sys.s.
 
 {_stop@ _stcount; {~_stop~} bytelen _stpending~ add _stpending#
  _stpending~ 1048568 le {_stcount~ 4095 le} when {{~_stop~} _stops \l} when} '_strecord' ><
@@ -18,6 +19,8 @@ std/flatsdb.s.
 {0 \( _stlive~ 1 eq {_sttail~} {0} if \)} 'flatstagetail' ><
 {0 \( _stlive~ 1 eq {_stcount~} {0} if \)} 'flatstagepending' ><
 
+{0 \( _stlive~ 1 eq {_stlog~} {0} if \)} 'flatstagebacklog' ><
+
 {_stpayload@ {~_stpayload~} bytelen le32 _stlen@
  {~_stlen~} crc32 le32 _stguard@ {~_stpayload~} crc32 le32 _stsum@
  {~_stlen~~_stguard~~_stsum~~_stpayload~}} '_stframe' ><
@@ -26,7 +29,7 @@ std/flatsdb.s.
 {_fstart _stfile@ 0 {} _stheader _stnew@
  {~_stfile~} {-} {~_stnew~} publishbytes
  {drop flatdbshared {~_stnew~} _stbase@ {~_stfile~} _stpath@
-  0 _sttail# 0 _stseq# 0 _stwater# 1 _stlive#} {_ffail} if _fgood} '_stcreate' ><
+  0 _stlog# 0 _sttail# 0 _stseq# 0 _stwater# 1 _stlive#} {_ffail} if _fgood} '_stcreate' ><
 {1 \( _stcreate \)} 'flatstagecreate' ><
 
 {_stops n~ _stop \[l] {~_stchunk~~_stop~} _stchunk@
@@ -35,7 +38,7 @@ std/flatsdb.s.
  {~_sttx~~_stn~} _stbody@ {} _stchunk@ _stcount~ _stjoin \&&&
  {~_stbody~~_stchunk~} _stframe _stextra@
  {~_stpath~} {~_stbase~} {~_stextra~} appendbytes
- {drop {~_stbase~~_stextra~} _stbase@ _stseq; _stclean} {_ffail} if
+ {drop {~_stbase~~_stextra~} _stbase@ _stseq; _stpending~ 20 add _stlog~ add _stlog# monoms _stchanged# _stclean} {_ffail} if
  {} _stchunk@ {} _stbody@ {} _stpayload@ {} _stextra@} '_stappend' ><
 {0 \( _stwritable _fgood {_stseq~ 4294967295 ge {{sequence-limit} _ffail} when
  _stpending~ 1048568 gt {{batch-too-large} _ffail} when
@@ -51,7 +54,7 @@ std/flatsdb.s.
  {~_fbase~} _stprevbase@
  0 _stlive# flatdbcommit 1 _stlive#
  _fgood {_stseq~ {~_fbase~} _stheader _streplace} when
- _fgood {_stseq~ _stwater#}
+ _fgood {_stseq~ _stwater# 0 _stlog#}
  {{~_stprevbase~} _fbase@ _stprevtx~ _dbtxn# _stprevkeep~ _dbkeep#
  _stprevsaving~ _dbsaving# _stprevhits~ _dbhits# _stprevwrites~ _dbwrites#
  _stprevedit~ _dbedited# 0 _findex# 0 _dbfast#} if
@@ -110,6 +113,7 @@ std/flatsdb.s.
  {0 _dbtxn# 0 _dbkeep# 0 _dbsaving# 1 _dbshared# 1 _dbpool# 1 _dbsq# 1 _dbx# {} _fbase@} if
  _stinitial~ _stlast~ ne {1 _dbedited#} {0 _dbedited#} if
  {~_stinput~} _stbase@ {~_stfile~} _stpath@ _stinitial~ _stwater#
+ _stpos~ _stlogstart~ sub _stlog# monoms _stchanged#
  _stlast~ _stseq# _stshort~ _sttail# 1 _stlive#} '_staccept' ><
 {_stbegin
  {_fgood {_stshort~ 0 eq} when {_stpos~ _sttotal~ lt} when} {_stbatch} while
@@ -121,7 +125,7 @@ std/flatsdb.s.
  _fgood {8 _stpos# _stnext _stshort~ 0 gt {_stbad} when} when
  _fgood {4 _sttake levalue _stinitial# _stinitial~ _stlast#
  _stinitial~ 0 eq {_stbytes~ 4 ne {_stbad} when} {_stroot} if} when
- _fgood {_stscan} when {} _stinput@ {} _stdata@} '_stload' ><
+ _fgood {_stpos~ _stlogstart# _stscan} when {} _stinput@ {} _stdata@} '_stload' ><
 {1 \( _fstart _stfile@ {~_stfile~} 0 0 readbytes {_stload} {_ffail} if _fgood \)} 'flatstageopen' ><
 {0 \( _stcheck _fgood {{~_stpath~} _stfile@ {~_stbase~} _stload} when _fgood \)} 'flatstagerollback' ><
 {0 \( _stlive~ 1 eq {{~_stbase~} bytelen} {0} if \)} 'flatstagebytes' ><

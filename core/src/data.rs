@@ -21,23 +21,57 @@ fn io(e: std::io::Error) -> String {
     e.to_string()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for x in bytes {
-        write!(out, "{x:02x}").unwrap()
+// Independent nibble conversions allow vectorization without target intrinsics.
+fn encode_hex(src: &[u8], dst: &mut [u8]) {
+    fn digit(n: u8) -> u8 {
+        b'0' + n + if n > 9 { 39 } else { 0 }
     }
-    out
+    debug_assert_eq!(src.len() * 2, dst.len());
+    for (&byte, pair) in src.iter().zip(dst.chunks_exact_mut(2)) {
+        pair[0] = digit(byte >> 4);
+        pair[1] = digit(byte & 15);
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = vec![0; bytes.len() * 2];
+    encode_hex(bytes, &mut out);
+    String::from_utf8(out).unwrap()
+}
+
+fn valid_hex(s: &str) -> bool {
+    // Reduce each block without an early exit on every digit.
+    s.len() % 2 == 0
+        && s.as_bytes().chunks(128).all(|block| {
+            block.iter().fold(true, |ok, &b| {
+                ok & ((b.wrapping_sub(b'0') < 10) | ((b | 32).wrapping_sub(b'a') < 6))
+            })
+        })
 }
 
 fn bytes(s: &str) -> Result<Vec<u8>, String> {
-    if s.len() % 2 != 0 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if !valid_hex(s) {
         return Err("invalid hex".into());
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| "invalid hex".into()))
-        .collect()
+    Ok(decode_hex(s))
+}
+
+fn decode_hex(s: &str) -> Vec<u8> {
+    hex_octets(s).collect()
+}
+
+// Call only after validating the entire source, including unused suffixes.
+fn hex_octets(s: &str) -> impl Iterator<Item = u8> + '_ {
+    fn value(c: u8) -> u8 {
+        if c <= b'9' {
+            c - b'0'
+        } else {
+            (c | 32) - b'a' + 10
+        }
+    }
+    s.as_bytes()
+        .chunks_exact(2)
+        .map(|p| (value(p[0]) << 4) | value(p[1]))
 }
 
 // Byte strings cross the machine boundary as pairs of hex digits. Keep
@@ -50,7 +84,7 @@ fn size(s: &str) -> Result<usize, String> {
         .ok_or_else(|| "invalid byte count".into())
 }
 fn octets(s: &str) -> Result<&str, String> {
-    if s.len() > BYTE_LIMIT * 2 || s.len() % 2 != 0 || !s.bytes().all(|x| x.is_ascii_hexdigit()) {
+    if s.len() > BYTE_LIMIT * 2 || !valid_hex(s) {
         return Err("invalid hex".into());
     }
     Ok(s)
@@ -71,12 +105,36 @@ fn read_bytes(path: &str, offset: &str, count: &str) -> Reply {
     Ok(hex(&data))
 }
 
+// Both callers hold the sibling lock and pass validated hex. Stream the
+// exact comparison even when a replacement has the same size and timestamp.
+fn verify_base(file: &mut std::fs::File, base: &str) -> Result<(), String> {
+    if file.metadata().map_err(io)?.len() != (base.len() / 2) as u64 {
+        return Err("file changed".into());
+    }
+    let mut raw = [0; 8192];
+    let mut encoded = [0; 16384];
+    for chunk in base.as_bytes().chunks(encoded.len()) {
+        let portion = &mut raw[..chunk.len() / 2];
+        file.read_exact(portion).map_err(io)?;
+        let actual = &mut encoded[..chunk.len()];
+        encode_hex(portion, actual);
+        if actual != chunk && !actual.eq_ignore_ascii_case(chunk) {
+            return Err("file changed".into());
+        }
+    }
+    let mut extra = [0];
+    if file.read(&mut extra).map_err(io)? != 0 {
+        return Err("file changed".into());
+    }
+    Ok(())
+}
+
 // All publication operations reserve the same sibling. The caller owns
 // framing and must reopen on an uncertain write or sync failure.
 fn append_bytes(path: &str, base: &str, suffix: &str) -> Reply {
     use std::fs::{self, OpenOptions};
     let base = octets(base)?;
-    let extra = bytes(octets(suffix)?)?;
+    let extra = decode_hex(octets(suffix)?);
     let total = base.len() / 2 + extra.len();
     if total > BYTE_LIMIT {
         return Err("file too large".into());
@@ -93,22 +151,7 @@ fn append_bytes(path: &str, base: &str, suffix: &str) -> Reply {
             .append(true)
             .open(path)
             .map_err(io)?;
-        if file.metadata().map_err(io)?.len() != (base.len() / 2) as u64 {
-            return Err("file changed".into());
-        }
-        let mut buf = [0u8; 8192];
-        for chunk in base.as_bytes().chunks(buf.len() * 2) {
-            let portion = &mut buf[..chunk.len() / 2];
-            file.read_exact(portion).map_err(io)?;
-            // Compare without allocating a new hex string for every block.
-            const DIGITS: &[u8] = b"0123456789abcdef";
-            if portion.iter().zip(chunk.chunks_exact(2)).any(|(&b, pair)| {
-                pair[0].to_ascii_lowercase() != DIGITS[(b >> 4) as usize]
-                    || pair[1].to_ascii_lowercase() != DIGITS[(b & 15) as usize]
-            }) {
-                return Err("file changed".into());
-            }
-        }
+        verify_base(&mut file, base)?;
         file.write_all(&extra).map_err(io)?;
         file.sync_all().map_err(io)?;
         Ok(total.to_string())
@@ -136,9 +179,9 @@ fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
     let expected = if base == "-" {
         None
     } else {
-        Some(bytes(octets(base)?)?)
+        Some(octets(base)?)
     };
-    let next = bytes(octets(next)?)?;
+    let next = decode_hex(octets(next)?);
     let tmp = format!("{path}.pending");
     let mut file = OpenOptions::new()
         .write(true)
@@ -147,16 +190,7 @@ fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
         .map_err(io)?;
     let result = (|| {
         match std::fs::File::open(path) {
-            Ok(f) => {
-                let old = expected.as_ref().ok_or("file exists")?;
-                let mut actual = Vec::new();
-                f.take(old.len() as u64 + 1)
-                    .read_to_end(&mut actual)
-                    .map_err(io)?;
-                if &actual != old {
-                    return Err("file changed".into());
-                }
-            }
+            Ok(mut f) => verify_base(&mut f, expected.ok_or("file exists")?)?,
             Err(e) if expected.is_none() && e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(io(e)),
         }
@@ -187,8 +221,8 @@ fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
 fn patch_bytes(path: &str, base: &str, next: &str, width: &str, last: &str) -> Reply {
     use std::fs::{self, OpenOptions};
     use std::io::{Seek, SeekFrom};
-    let old = bytes(octets(base)?)?;
-    let new = bytes(octets(next)?)?;
+    let old = decode_hex(octets(base)?);
+    let new = decode_hex(octets(next)?);
     let width = size(width)?;
     let last = size(last)?;
     if width == 0 || old.len() != new.len() || old.len() % width != 0 || last >= old.len() / width {
@@ -248,9 +282,9 @@ fn batch_bytes(path: &str, prefix: &str, width: &str, plan: &str) -> Reply {
         *input = &input[2..];
         Ok(u16::from_le_bytes([word[0], word[1]]) as usize)
     }
-    let guard = bytes(octets(prefix)?)?;
+    let guard = decode_hex(octets(prefix)?);
     let width = size(width)?;
-    let raw = bytes(octets(plan)?)?;
+    let raw = decode_hex(octets(plan)?);
     if !(1..=65535).contains(&width) || guard.is_empty() || raw.is_empty() {
         return Err("invalid block layout".into());
     }
@@ -529,8 +563,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     match word {
         "byte_hist" => {
             let mut counts = [0u32; 256];
-            for i in (0..s.len()).step_by(2) {
-                let byte = u8::from_str_radix(&s[i..i + 2], 16).unwrap();
+            for byte in hex_octets(s) {
                 counts[byte as usize] += 1;
             }
             Ok(counts
@@ -561,7 +594,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 .into());
             }
             let mut out = Vec::with_capacity(len);
-            for b in bytes(s)? {
+            for b in hex_octets(s) {
                 out.extend_from_slice(&u64::from(b).pow(width as u32).to_le_bytes()[..width]);
             }
             Ok(hex(&out))
@@ -571,7 +604,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
             if mode > 511 {
                 return Err("invalid byte transform".into());
             }
-            let mut buf = bytes(s)?;
+            let mut buf = decode_hex(s);
             if mode >= 256 {
                 buf.reverse();
             }
@@ -602,10 +635,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 }
                 .into());
             }
-            let input = (0..s.len())
-                .step_by(2)
-                .map(|pos| u8::from_str_radix(&s[pos..pos + 2], 16).unwrap());
-            Ok(search_bytes(bytes(pattern)?, masked, input).to_string())
+            Ok(search_bytes(decode_hex(pattern), masked, hex_octets(s)).to_string())
         }
         "byte_slice" => slice_valid_hex(s, a[1], a[2]),
         "byte_pad" => {
@@ -620,12 +650,14 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 return Err("expected one to four bytes".into());
             }
             let mut buf = [0; 4];
-            buf[..s.len() / 2].copy_from_slice(&bytes(s)?);
+            for (slot, byte) in buf.iter_mut().zip(hex_octets(s)) {
+                *slot = byte;
+            }
             Ok(u32::from_le_bytes(buf).to_string())
         }
         "byte_crc" => {
             let mut crc = !0u32;
-            for b in bytes(s)? {
+            for b in hex_octets(s) {
                 crc ^= b as u32;
                 for _ in 0..8 {
                     crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));
@@ -638,7 +670,11 @@ fn binary(word: &str, a: &[&str]) -> Reply {
             // case folding. Avoid allocating two decoded buffers per probe.
             let digits = |b: u8| b.to_ascii_lowercase();
             let x = s.bytes().map(digits);
-            let y = octets(a[1])?.bytes().map(digits);
+            let other = octets(a[1])?;
+            if word == "byte_common" && (s.starts_with(other) || other.starts_with(s)) {
+                return Ok((s.len().min(other.len()) / 2).to_string());
+            }
+            let y = other.bytes().map(digits);
             if word == "byte_cmp" {
                 Ok((x.cmp(y) as i8).to_string())
             } else {
@@ -993,6 +1029,51 @@ fn json(word: &str, a: &[&str]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_blocks_match_reference_and_reject_invalid_digits() {
+        let input: Vec<_> = (0..=255u8).cycle().take(16385).collect();
+        let reference: String = input.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex(&input), reference);
+        assert_eq!(bytes(&reference.to_ascii_uppercase()).unwrap(), input);
+        for b in 0..=127u8 {
+            let mut block = vec![b'0'; 130];
+            for i in [0, 127, 128, 129] {
+                block[i] = b;
+                assert_eq!(
+                    valid_hex(std::str::from_utf8(&block).unwrap()),
+                    b.is_ascii_hexdigit()
+                );
+                block[i] = b'0';
+            }
+        }
+        assert!(!valid_hex("0"));
+        assert!(!valid_hex("é"));
+    }
+
+    #[test]
+    fn exact_guards_detect_same_length_edits_across_blocks() {
+        let path = std::env::temp_dir().join(format!("s3-guard-{}", std::process::id()));
+        let name = path.to_str().unwrap();
+        let input = vec![0xab; 16385];
+        let base = "aB".repeat(input.len());
+        for i in [0, 8191, 8192, 16383, 16384] {
+            let mut changed = input.clone();
+            changed[i] ^= 1;
+            std::fs::write(&path, &changed).unwrap();
+            assert_eq!(append_bytes(name, &base, "00").unwrap_err(), "file changed");
+            assert_eq!(
+                publish_bytes(name, &base, "00").unwrap_err(),
+                "file changed"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+        }
+        std::fs::write(&path, input).unwrap();
+        append_bytes(name, &base, "FF").unwrap();
+        publish_bytes(name, &(base + "ff"), "42").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [0x42]);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn sampled_windows_match_linear_search_after_growth_and_eviction() {

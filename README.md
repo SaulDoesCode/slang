@@ -119,7 +119,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [media](CREATIVE.md#encode-a-file-in-memory) — PCM16, WAVE and P6 pixmaps. [Beacon](examples/beacon.s) makes a game icon and a pickup sound
 - [bytes](DATA.md#byte-strings) — byte powers, reversal, inversion, masked search, histograms, conditional block patches, substring search, slices, little-endian integers, variable-length integers, CRC-32 and conditional file writes
 - [integers](DATA.md#exact-word-cubes) — cubeint cubewords · exact unsigned cubes up to 512-bit inputs
-- [flatpack](DATA.md#background-packing) — prepare a packed prefix on a worker while committing more batches. Try [flatsdb-background.s](examples/flatsdb-background.s)
+- [flatpack](DATA.md#background-packing) — pack committed batches on a worker while editing. Try [explicit control](examples/flatsdb-background.s) or [idle and backlog scheduling](examples/flatsdb-schedule.s)
 - [flatsearch](DATA.md#multi-pattern-search) — streaming Aho–Corasick queries with binary patterns, key prefixes and overlapping matches. Try [flatsdb-search.s](examples/flatsdb-search.s)
 - [flatstage](DATA.md#durable-staging-in-slang) — synced raw batches, guarded replay, draft rollback and explicit packing. Try [flatsdb-stage.s](examples/flatsdb-stage.s)
 - [flatwrite](DATA.md#direct-point-writes) — flatpoke flatpokeb · flatupdate flatupdateb · guarded replacement, resizing and shared-value edits

@@ -14,7 +14,7 @@ python3 tools/bench_flats_stage.py target/release/s3 --runs 7
 python3 tools/bench_flats_background.py target/release/s3 --runs 7
 ```
 
-The first check runs in both synchronous and background modes. Each mode starts 12 processes, applies 120 deterministic edits, packs every third batch and compares sequence, packed watermark, ordered keys and complete values with a separate map after every reopen. In background mode a further batch lands between snapshot and collection on each packing cycle.
+The first check runs in synchronous, explicit background and scheduled modes. Each mode starts 12 processes, applies 120 deterministic edits, packs every third batch and compares sequence, packed watermark, ordered keys and complete values with a separate map after every reopen. Each trace independently counts complete frame bytes before and after every reopen. In explicit background mode a further batch lands between snapshot and collection on each packing cycle. Scheduled mode checks after every commit with a three-batch limit and waits for any job before process exit.
 
 The staging benchmark rotates through four groups of 16 keys, overwriting 256-byte zero-padded values for 16 synced batches. Each mode starts with a fresh file. Timers exclude startup, initial creation and result verification. The runner alternates the two modes, discards a warmup and verifies all 64 final values via a CRC calculated independently. Reopen measures a reload in the same process before the explicit drain. It does not measure cold disk access.
 
@@ -42,6 +42,25 @@ Local Linux release medians over seven alternating trials after warmup, in milli
 | Background with buffer reuse | 0 | 58 |
 
 Zero means the timer stayed on the same millisecond tick. The worker replays the frozen log in a separate machine. A single variable substitution can now share immutable text, and repeated slices of the same eligible hex buffer reuse its validation. Bounds checks still run on every slice. The owner still compares the full file, replaces it and syncs during collection. Polling avoids waiting for unfinished work, but a ready result can still stall a frame. Measure publication separately before setting a frame budget.
+
+### Cost of collecting a ready checkpoint
+
+Run `python3 tools/bench_flats_background.py target/release/s3 --runs 7 --poll`. This variant loops until publication and measures the final poll separately. Two local Linux release runs after the guard changes gave medians of 16 and 14 ms for that poll, 112 and 82 ms through publication, and 0 and 1 ms to the next synced commit. The synchronous totals in those trials were 32 and 31 ms. Each run checked the same reopened snapshot as above.
+
+Busy polling competes with the worker. Use one tick at a convenient point in the application loop. The final poll alone can consume most of a 60 Hz frame on this workload. It includes taking the reply, checking the snapshot, joining the suffix, replacing and syncing the file, and releasing the worker. Measure those parts separately before optimizing the next step.
+
+## Guarded file operations
+
+Append and replacement compare the old file under the same sibling lock, using 8 KiB of input and 16 KiB of hex scratch space. Replacement previously allocated decoded copies of both the expected and observed file. The caller still holds the snapshot and replacement, and disk comparison remains linear. Equal size and timestamps alone cannot rule out a changed middle block.
+
+Run `python3 tools/bench_flats_guard.py /path/to/previous/s3 target/release/s3 --runs 7` to compare release builds. Each trial starts with 1 MiB cycling through all byte values. It appends one byte eight times, then publishes the complete resulting image eight times. Each operation syncs. The runner alternates build order, discards a warmup and checks the final file byte for byte. Timings include Slang snapshot updates and exclude startup and initial reads.
+
+| Local Linux median for eight operations | Append (ms) | Replace (ms) |
+| --- | ---: | ---: |
+| Before (`198eeea`) | 98 | 477 |
+| Streaming comparison and revised hex conversion | 40 | 75 |
+
+These timings cover the byte primitives. A full checkpoint also needs replay, page encoding and owner-side suffix handling. The [cooperative scheduler](DATA.md#background-packing) uses the recovered 300 ms and 256 batch triggers plus a 1 MiB frame threshold. Tune these independently of the file limit. Applications decide when to service a ready result.
 
 ## What survived
 

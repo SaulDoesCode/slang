@@ -34,7 +34,7 @@ std/flatstage.s.
  _fgood {{~_stbase~} _bgcut~ _bgtail~ bytepart _bgsuffix@
  _bgseq~ {~_bgimage~} _stheader _bgroot@
  {~_bgroot~~_bgsuffix~} _streplace} when
- _fgood {{~_bgimage~} _fbase@ _bgseq~ _stwater#
+ _fgood {{~_bgimage~} _fbase@ _bgseq~ _stwater# _bgtail~ _stlog#
  {~_bgreply~} 1 4 bytepart levalue _dbtxn#
  {~_bgreply~} 5 4 bytepart levalue _dbkeep#
  {~_bgreply~} 9 4 bytepart levalue _dbsaving#
@@ -58,4 +58,20 @@ std/flatstage.s.
  {{~_bgreply~} {worker-busy} differ {{~_bgreply~} _ffail _bgstop} when} if} when _fgood} '_bgreceive' ><
 {0 \( 0 _bgreceive \)} 'flatpackpoll' ><
 {0 \( 1 _bgreceive \)} 'flatpackwait' ><
+
+{Cooperative scheduling. Run at most one publication or launch per tick.
+ A fresh commit restarts the idle clock even if a worker is in flight.} //
+{_stseq~ _stwater~ sub {~_bgbatches~} ge
+ {yes} {_stlog~ {~_bgbudget~} ge {yes} {_bgtime~ _stchanged~ sub {~_bgidle~} ge} if} if} '_bgdue' ><
+{{invalid-pack-policy} _ffail} '_bgpolicyerror' ><
+{le32 {drop} {drop _bgpolicyerror} if} '_bgunsigned' ><
+{_bgbudget@ _bgbatches@ _bgidle@ _fstart
+ {~_bgidle~} _bgunsigned {~_bgbatches~} _bgunsigned {~_bgbudget~} _bgunsigned
+ _fgood {{~_bgbatches~} 1 lt {_bgpolicyerror} when
+ {~_bgbudget~} 1 lt {_bgpolicyerror} when} when
+ _fgood {_bgactive~ 1 eq {0 _bgreceive}
+ {_stwritable _fgood {_stseq~ _stwater~ gt
+ {monoms _bgtime# _bgdue {flatpackstart} when} when} when} if} when _fgood} '_bgstep' ><
+{3 \( _bgstep \)} 'flatpackstep' ><
+{0 \( 300 256 1048576 _bgstep \)} 'flatpacktick' ><
 \)
