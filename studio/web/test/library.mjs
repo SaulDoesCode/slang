@@ -17,6 +17,12 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
   output = ''
+  const creative = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(creative.runText(read('examples/creative.s'), 1000000), 'done', file)
+  assert.equal(output, '\n 440 2 84000\n 0.375 1\n -1 5 2\n bcbcbc\n b28238' +
+    '\n 50360a3120310a3235350ab28238' +
+    '\n 524946462800000057415645666d7420100000000100020080bb000000ee02000400100064617461040000000080ff7f', file)
+  output = ''
   const flat = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(flat.runText(read('examples/flats.s'), 1000000), 'done', file)
   assert.equal(output, '\n loot/coin loot/ring\n gold\n 3\n bell tower', file)

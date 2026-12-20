@@ -113,6 +113,10 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
 - [sys](core/std/sys.s) — unixnow unixms monoms processid sysread syswrite sysload sysstore sysappend sysmove sysexit
 - [time](core/std/time.s) — utcnow utcparts utcdate unixtime unixdate isoutc isoparse weekday yearday daystart leapyear monthdays tomillis frommillis timeok
+- [field](CREATIVE.md#draw-once-use-for-collision-too) — signed distances, capsules, box and circle masks, cutouts, strokes and edge coverage
+- [color](CREATIVE.md#work-in-linear-light) — sRGB conversion, linear blending, luminance and RGB bytes
+- [music](CREATIVE.md#schedule-a-voice) — pitch, beat scheduling, decibels, equal-power pan and gated ADSR
+- [media](CREATIVE.md#encode-a-file-in-memory) — PCM16, WAVE and P6 pixmaps. [Beacon](examples/beacon.s) makes a game icon and a pickup sound
 - [bytes](DATA.md#byte-strings) — byte powers, reversal, inversion, masked search, histograms, conditional block patches, substring search, slices, little-endian integers, variable-length integers, CRC-32 and conditional file writes
 - [integers](DATA.md#exact-word-cubes) — cubeint cubewords · exact unsigned cubes up to 512-bit inputs
 - [flatwrite](DATA.md#direct-point-writes) — flatpoke flatpokeb · flatupdate flatupdateb · guarded replacement, resizing and shared-value edits

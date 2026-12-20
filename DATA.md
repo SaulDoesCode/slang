@@ -6,6 +6,8 @@ The last argument is a destination name. A successful call sets `ow` and writes 
 
 ## Multi-page FlatsDB in Slang
 
+See [the staging and search recovery plan](FLATS-LANES.md) for the archived fast write path and multi-pattern queries. The current APIs below operate on workspaces and committed files.
+
 Import [std/flatsdb.s](core/std/flatsdb.s) to use the multi-page store. It includes [std/flats.s](core/std/flats.s) and its ordered text and binary operations. Run `s3 run examples/flatsdb.s` for a complete example with overflow, rollback and a cursor. To start a new disk file, use a fresh path.
 
 ```s

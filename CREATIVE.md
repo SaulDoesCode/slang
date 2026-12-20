@@ -1,0 +1,66 @@
+# Making game assets in Slang
+
+Run `s3 run examples/creative.s` for the in-memory example. To make files, run `s3 run examples/beacon.s` in a writable directory with fresh output names. [Beacon](examples/beacon.s) draws a 64 × 64 brass glyph and synthesizes a 300 ms pickup sound. Each output uses exclusive creation. If one path exists, the other can still be created. The two writes are independent.
+
+Import only the modules you need. All four are written in Slang and available in the CLI and page library. File publication uses the CLI. The examples run on the machine. They have no real-time, GPU or strict standalone performance guarantee.
+
+After a release build run `python3 tools/check_beacon.py target/release/s3`. This checks every pixel, compares each PCM sample to an independent calculation within one quantization step and retries with existing output files. `s3 native --strict examples/creative.s` currently rejects an unresolved line length in the standard conditional. Use `s3 run` for the examples.
+
+## Draw once, use for collision too
+
+```
+std/field.s.
+std/color.s.
+18 25 42 rgblinear
+241 176 67 rgblinear
+3 4 5 sdcircle 1 sdcover rgbmix rgbhex >
+```
+
+The point (3, 4) lies on the rim. Half coverage gives `b28238`. Test the distance before converting to coverage for game logic. A circular player of radius 2 touches a solid field when the distance to the center is at most 2. For motion, take a swept test separately. Sampling only at the destination can miss a thin wall.
+
+| Input and word | Result |
+| --- | --- |
+| `x y radius sdcircle` | Distance from a circle centered at the origin |
+| `x y halfWidth halfHeight sdbox` | Distance from a centered axis-aligned box, including Euclidean distance beyond corners |
+| `x y ax ay bx by radius sdcapsule` | Distance from a thick segment, including a circle for coincident ends |
+| `a b sdunion`, `a b sdintersect`, `a b sdcut` | Either shape, their intersection, or the first with the second removed |
+| `d width sdstroke` | Outline centered on the boundary, full width in local units |
+| `d pixelWidth sdcover` | Coverage from 0 to 1. Use local units per pixel. Nonpositive width includes the boundary in a hard mask |
+
+Subtract the center from the query point for translation. Negative sizes clamp to zero. Negative distance means inside. Min/max combinations preserve the inside test but can lose exact distance near overlapping surfaces. For a ring with a usable interior, take the stroke before testing for contact.
+
+## Work in linear light
+
+Use `srgblinear` and `linearsrgb` for one normalized channel. `R G B rgblinear` decodes display bytes. `r g b rgbbytes` and `r g b rgbhex` encode linear channels with clipping and nearest-byte rounding. `r g b luminance` returns relative luminance. Supply linear primaries to `r g b r2 g2 b2 t rgbmix`. The weight clamps to 0…1. The result is opaque. Equal parts black and white yield `bcbcbc`. Decode palettes outside the pixel loop when rendering many pixels.
+
+## Schedule a voice
+
+```
+std/music.s.
+69 notehz >
+3.5 120 48000 beatframe >
+0.75 0.5 1 1 0.6 1 adsr >
+```
+
+This prints 440 Hz, frame 84000 and amplitude 0.375. The key was released halfway through attack. Release starts at the level reached at that instant. Computing each event from an absolute beat avoids accumulating rounded durations.
+
+| Input and word | Result |
+| --- | --- |
+| `semitones pitchratio`, `note notehz`, `decibels dbgain` | Equal-tempered frequency ratio, frequency with A4 at 440 Hz, amplitude multiplier |
+| `beats bpm beatseconds`, `beat bpm rate beatframe` | Time or nearest sample index. Nonpositive tempo or rate returns zero with clear `ow` |
+| `pan pangains` | Left and right gains with constant sum of squares. −1 is left, 0 center, 1 right |
+| `time gateDuration attack decay sustain release adsr` | Linear amplitude. Time starts at note-on. Use one unit for all durations. Negative durations clamp to zero, sustain to 0…1 |
+
+Zero-length stages switch instantly. A time before note-on or at and beyond release end gives silence. Sum voices before converting to PCM. Leave headroom for overlapping transients. Beacon uses a simple triangle wave for an offline example. It has no band limiting.
+
+## Encode a file in memory
+
+`std/media.s.` consumes and returns hex byte strings. Check `ow` before saving. A malformed buffer, inconsistent dimensions or unsupported format returns `media-size-error` and clears `ow`.
+
+| Input and word | Result |
+| --- | --- |
+| `width height pixels ppmbytes` | Binary P6 pixmap with exactly three RGB display bytes per pixel in top-to-bottom row order. Dimensions 1…65535 |
+| `amplitude pcm16` | Saturated signed little-endian sample. −1 gives `0080`, 1 gives `ff7f` |
+| `rate channels samples wavbytes` | PCM16 RIFF/WAVE with complete mono or interleaved left/right frames. Rate 1…768000 Hz |
+
+Keep the complete encoded file within the 16 MiB byte limit. Hex occupies twice the byte count before temporary copies. Build rows or audio blocks separately, as in Beacon. Large renders need streaming sinks. The compiler roadmap tracks bounded numeric buffers for that work.
