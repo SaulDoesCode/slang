@@ -44,6 +44,7 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("bytes", "byte_slice", "hex offset length dest byte_slice", "Extract an exact byte range. ow marks success."),
     ("bytes", "byte_read", "path offset length dest byte_read", "Read an exact binary range, or the rest when length is zero. ow marks success."),
     ("bytes", "byte_patch", "path expected hex width last dest byte_patch", "Write changed blocks, syncing before the final block. Returns block count. Requires equal lengths and caller recovery."),
+    ("bytes", "byte_append", "path expected suffix dest byte_append", "Compare the full file, append binary bytes under the publication lock, sync and return the new length."),
     ("bytes", "byte_publish", "path expected hex dest byte_publish", "Publish if the current bytes match. Use - to create exclusively. ow marks success."),
     ("json", "to_hex", "text dest to_hex", "Encode UTF-8 bytes as lowercase hex. ow marks success. On failure dest holds the reason."),
     ("json", "from_hex", "hex dest from_hex", "Decode hex to UTF-8 text. ow marks success. On failure dest holds the reason."),

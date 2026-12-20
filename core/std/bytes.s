@@ -28,6 +28,7 @@ std/core.s.
 {3 \( _bo \byte_slice {~_bo~} \)} 'bytepart' ><
 {3 \( _bo \byte_read {~_bo~} \)} 'readbytes' ><
 {5 \( _bo \byte_patch {~_bo~} \)} 'patchbytes' ><
+{3 \( _bo \byte_append {~_bo~} \)} 'appendbytes' ><
 {3 \( _bo \byte_publish {~_bo~} \)} 'publishbytes' ><
 
 {One or two byte unsigned LEB128 for inline record sizes and offsets.} //

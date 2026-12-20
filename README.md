@@ -119,6 +119,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [media](CREATIVE.md#encode-a-file-in-memory) — PCM16, WAVE and P6 pixmaps. [Beacon](examples/beacon.s) makes a game icon and a pickup sound
 - [bytes](DATA.md#byte-strings) — byte powers, reversal, inversion, masked search, histograms, conditional block patches, substring search, slices, little-endian integers, variable-length integers, CRC-32 and conditional file writes
 - [integers](DATA.md#exact-word-cubes) — cubeint cubewords · exact unsigned cubes up to 512-bit inputs
+- [flatstage](DATA.md#durable-staging-in-slang) — synced raw batches, guarded replay, draft rollback and explicit packing. Try [flatsdb-stage.s](examples/flatsdb-stage.s)
 - [flatwrite](DATA.md#direct-point-writes) — flatpoke flatpokeb · flatupdate flatupdateb · guarded replacement, resizing and shared-value edits
 - [flatread](DATA.md#direct-point-reads) — read one committed value without loading a workspace
 - [flatgem](DATA.md#gematria-ranges) — [persistent index files](DATA.md#saving-a-gematria-index) and [indexed value queries](examples/flatsdb-gem.s) by ordinal, reverse, byte sum and inverse byte sum

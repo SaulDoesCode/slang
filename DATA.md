@@ -1,8 +1,49 @@
 # Data words
 
-These 45 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 46 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
+
+## Durable staging in Slang
+
+Use [std/flatstage.s](core/std/flatstage.s) for a sequence of small commits between packed checkpoints. Run `s3 run examples/flatsdb-stage.s` in a writable directory with a fresh `room.stage` path. The [example](examples/flatsdb-stage.s) commits a door and lamp, changes the door and deletes the lamp, reopens, packs and reopens again. It prints `2 0 1 open` and `2 2 1 open`. The same one key is visible before and after packing. The second number counts batches covered by the packed root.
+
+```
+std/flatstage.s.
+{room.stage} flatstageopen
+{{door} {locked} flatput} when
+{flatstagecommit} when
+{flatstageseq >} {flaterror >} if
+```
+
+| Word | Behavior |
+| --- | --- |
+| `path flatstagecreate` | Exclusively create a fresh 24-byte file and start an empty workspace |
+| `path flatstageopen` | Verify the checkpoint and replay complete batches into the ordered workspace. Success replaces the current workspace |
+| `flatstagecommit` | Append all successful puts and deletes since the last commit as one raw batch. An empty commit does nothing |
+| `flatstagerollback` | Discard drafts and replay the last locally accepted bytes. Use open to refresh from disk |
+| `flatstagepack` | Build a shared v3 checkpoint and replace the file under an exact old-file comparison. Requires a clean workspace |
+| `flatstageseq`, `flatstagepacked` | Latest committed batch number and sequence through which the file is packed |
+| `flatstagepending`, `flatstagebytes` | Number of pending operations, including repeated keys, and size in bytes of the local file snapshot |
+| `flatstagetail`, `flatstagerepair` | Size of a short trailing frame and explicit guarded removal of that suffix |
+
+Use ordinary `flatput`, `flatdel`, `flatget`, their binary counterparts and the existing ordered scans. Reads in the same workspace see drafts immediately. A new process sees complete batches on open. There is no automatic refresh of an existing reader. Check `ow` after each edit. A failed edit leaves earlier successful operations pending. Use rollback to abandon the whole batch. `flatdbcommit` and `flatdbrollback` reject attached staging sessions. `flatdbimage` describes only the embedded checkpoint, which can lag the log. Keep staged files separate from ordinary page files and direct point writes.
+
+### Recovery and limits
+
+The host compares the **entire** expected file under its sibling lock, writes just the suffix and calls `sync_all` before returning success. Two writers starting from the same bytes cannot both append different next batches through this protocol. Reopen and reconcile after a conflict. A read concurrent with append can observe a complete frame before its writer returns. There is no snapshot isolation between processes. After an I/O or sync error, reopen and check the sequence and values before retrying. A write might already be present.
+
+Opening a short final frame keeps the preceding batches and reports the suffix length without modifying the file. Inspect the file and check for live writers before repair. Until repair, commits and packing fail with `repair-tail`. A damaged complete frame, invalid length checksum, sequence gap or bad checkpoint fails the open. The previous workspace stays available. An interrupted writer can leave a `.pending` sibling. See [binary publication](#byte-strings) before clearing a stale lock. Truncation exactly between frames cannot be detected from the file alone.
+
+- Each batch allows 1…4095 operations and at most 1 MiB including sequence and count. Keys are at most 1000 bytes and values at most 65535 bytes. At most 4095 keys may be live.
+- The log plus checkpoint must fit the 16 MiB byte buffer limit. Schedule packing while space remains. A successful raw commit can exceed the smaller packed tree capacity. A failed pack leaves the log in place. Reduce live data before retrying. An oversized pending batch needs rollback and smaller batches.
+- This version holds the snapshot in memory and replays through the Slang ordered workspace. It reads the old file for every compare. Packing is explicit and synchronous. For a new generation, run it at an idle point or in a separate process prepared to lose a write race and reopen. Background integration, indexed partial replay and group commit across callers remain future work.
+
+### FLATSTG1 format
+
+All integers are unsigned and little-endian. After ASCII `FLATSTG1`, each frame contains a u32 payload length, a u32 CRC32 of those four length bytes, a u32 CRC32 of the payload, then the payload. The mandatory first payload is a u32 packed sequence followed by a complete shared v3 image. At sequence zero the image is empty. Each later payload begins with the next consecutive u32 sequence and u32 operation count. Each operation contains a one-byte tag, u16 key and value lengths, then the key and value bytes. Tag 0 puts, including empty values. Tag 1 deletes and requires zero value length. Operations retain call order.
+
+Packing replaces the container as one file. Its outer checksum covers the complete checkpoint. The prior log is no longer available after replacement. The current format detects checkpoint damage and cannot replay from a prior rollback root after such damage. Keep independent backups. See [the two-lane plan](FLATS-LANES.md) for the original format and future retention policy.
 
 ## Multi-page FlatsDB in Slang
 
@@ -282,6 +323,7 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | `path prefix width plan batchbytes` | `byte_batch` | Guard the file prefix and execute a sequence of block copies with byte patches. Return the count of blocks written |
 | `path expected replacement width last patchbytes` | `byte_patch` | Count changed blocks written, with zero-based block `last` written last |
 | `path offset count readbytes` | `byte_read` | Exact binary read. Zero count reads through EOF |
+| `path expected suffix appendbytes` | `byte_append` | Compare all bytes, append and sync under the publication lock. Returns the new byte count |
 | `path expected replacement publishbytes` | `byte_publish` | Write if the current contents match. Use `{-}` for exclusive creation |
 
 `batchbytes` takes a nonempty expected hex prefix and a nonempty hex plan. Each command starts with source block, destination block and patch count as unsigned little-endian 16-bit fields. Each patch gives a 16-bit byte offset and length followed by literal bytes. Blocks are zero-based with widths of 1 through 65,535. A plan can contain up to 4,096 commands, write a destination once and append one block. A later command cannot source an earlier destination. The host validates the plan before writing and syncs before the last command. I/O failure can leave partial writes. The caller supplies recovery.
@@ -302,7 +344,7 @@ These workloads reuse growing buffers. A one-off search pays index construction 
 
 `patchbytes` requires equal-length buffers made of whole blocks and checks the entire expected file before writing. It shares the publication lock, syncs earlier changes before the designated block and syncs the file at completion. It writes in place. An I/O failure may leave partial changes. Callers must provide recovery, as FlatsDB does with alternating generations. Reopen after a failed patch to check which transaction survived.
 
-Binary reads and publication accept at most 16 MiB per buffer. Cooperating writers use the same path and reserve its `.pending` sibling exclusively. For `publishbytes` the host syncs the new file before linking or replacing it. A crash can leave the sibling behind. Inspect it and verify there are no active writers before removing it. This protocol does not sync the parent directory, preserve file metadata, guard against external writes or provide database crash recovery.
+Binary reads and publication accept at most 16 MiB per buffer. Cooperating writers use the same path and reserve its `.pending` sibling exclusively. For `publishbytes` the host syncs the new file before linking or replacing it. A crash can leave the sibling behind. Inspect it and verify there are no active writers before removing it. On Unix, publication also syncs the containing directory after the link or rename. Directory persistence on other platforms is filesystem-dependent. This protocol does not preserve replacement metadata, guard against uncoordinated writers or supply database recovery by itself.
 
 ## JSON
 

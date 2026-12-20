@@ -45,6 +45,13 @@ def check(src, expected, stdin=b""):
 
 
 if __name__ == "__main__":
+    with TemporaryDirectory() as d:
+        append = Path(d) / "append.s"
+        append.write_text("""events.s3db {-} cafe status byte_publish
+events.s3db cafe abcdef size byte_append size~ >
+events.s3db cafe 11 problem byte_append problem~ >
+events.s3db 0 0 loaded byte_read loaded~ >""", encoding="ascii")
+        check(append, b"\n 5\n file changed\n cafeabcdef")
     check(JSON, JSON.with_suffix(".out").read_bytes())
     check(ROOT / "examples/framed.s", "\n timeout\n 5 hi λ\n empty frame\n frame too large\n unknown endpoint".encode())
     check(ROOT / "examples/datagram.s", b"\n same peer\n 4 4 00ff0041\n empty packet 0\n timeout")

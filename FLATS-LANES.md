@@ -1,6 +1,32 @@
 # FlatsDB staging and packed storage
 
-This is a recovery specification and experiment plan. The current Slang writer supports [guarded direct edits](DATA.md#direct-point-writes) and packed checkpoints. It does **not** yet acknowledge durable staged writes, run a compactor or implement `search_many`. Keep the fast path for replacing an inline value. Staging serves a different need, absorbing bursts of inserts, deletes and large replacements.
+[Durable staging](DATA.md#durable-staging-in-slang) now appends synced batches, replays them and packs on request. The Slang port uses one FLATSTG1 container for a checkpoint and log. This preserves a single compare-and-replace boundary and avoids coordinating two file paths during a pack. The recovered two-file implementation below remains the reference for semantics. Background packing and `search_many` remain open. [Guarded direct edits](DATA.md#direct-point-writes) still serve ordinary page files.
+
+The [staging tests](core/tests/staging.rs) exercise repeated writes, deletion, empty and binary values, stale writers, torn frames and shared borrows. A local probe of the recovered `stage.rs` and `codec.rs` in isolation at `65fe3b6` wrote the same first batch as `staged_batches_are_raw_ordered_and_guarded`. The archived first record occupied 34 bytes and the delete occupied 12. All 12 short prefixes of the delete retained the earlier value. The new format has different framing and requires explicit repair. The archived log is not a valid FLATSTG1 file.
+
+## First measurements
+
+Run these checks with an optimized CLI from the repository root.
+
+```sh
+python3 tools/check_flats_stage.py target/release/s3
+python3 tools/bench_flats_stage.py target/release/s3 --runs 7
+```
+
+The first check starts 12 processes, applies 120 deterministic edits, packs every third batch and compares sequence, packed watermark, ordered keys and complete values with a separate map after every reopen.
+
+The benchmark rotates through four groups of 16 keys, overwriting 256-byte zero-padded values for 16 synced batches. Each mode starts with a fresh file. Timers exclude startup, initial creation and result verification. The runner alternates the two modes, discards a warmup and verifies all 64 final values via a CRC calculated independently. Reopen measures a reload in the same process before the explicit drain. It does not measure cold disk access.
+
+Two local Linux runs gave these medians in milliseconds. The last column takes the median of paired times and excludes reopening.
+
+| Run and mode | Foreground | Reopen | Final pack | Foreground + final pack |
+| --- | ---: | ---: | ---: | ---: |
+| 1 · pack every batch | 286 | 34 | 0 | 286 |
+| 1 · stage | 52 | 70 | 14 | 66 |
+| 2 · pack every batch | 277 | 33 | 0 | 277 |
+| 2 · stage | 39 | 86 | 13 | 57 |
+
+Repeated updates benefit because only the last value per key reaches the packer. A reader opening before the drain replays every earlier change. Longer logs also increase the full-file comparison cost on append. Measure append-only keys, other devices and cold starts separately before choosing automatic drain thresholds.
 
 ## What survived
 
@@ -12,7 +38,7 @@ The recovered Flats checkout at `65fe3b6` contains both pieces. Paths below refe
 - `src/store/mod.rs::search_many` filters empty patterns while retaining original indices, tries a DFA, then a smaller implementation. `src/store/flats.rs::search_many` reads the candidate values under a key prefix and collects overlapping hits. The snapshot layer replaces shadowed results with matches from staged values. Aho–Corasick served user queries. The current Slang sampled XOR search serves storage reuse.
 - The archived SPEC describes the overlay behavior for counts, words, gematria, templates and ranges. Test it against the recovered executable. A correct point lookup alone does not establish snapshot compatibility.
 
-## Port order and boundaries
+## Remaining port work and design targets
 
 Keep framing, ordering, merge logic, policy and page encoding in Slang. The narrow host operations needed are coordinated append, sync, atomic publication, lock ownership and worker wakeup. Do not advertise a durable mode built from an unchecked text append. Use the archived format for comparison fixtures and a new version for the live design.
 

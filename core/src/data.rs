@@ -71,6 +71,64 @@ fn read_bytes(path: &str, offset: &str, count: &str) -> Reply {
     Ok(hex(&data))
 }
 
+// All publication operations reserve the same sibling. The caller owns
+// framing and must reopen on an uncertain write or sync failure.
+fn append_bytes(path: &str, base: &str, suffix: &str) -> Reply {
+    use std::fs::{self, OpenOptions};
+    let base = octets(base)?;
+    let extra = bytes(octets(suffix)?)?;
+    let total = base.len() / 2 + extra.len();
+    if total > BYTE_LIMIT {
+        return Err("file too large".into());
+    }
+    let tmp = format!("{path}.pending");
+    let lock = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&tmp)
+        .map_err(io)?;
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(path)
+            .map_err(io)?;
+        if file.metadata().map_err(io)?.len() != (base.len() / 2) as u64 {
+            return Err("file changed".into());
+        }
+        let mut buf = [0u8; 8192];
+        for chunk in base.as_bytes().chunks(buf.len() * 2) {
+            let portion = &mut buf[..chunk.len() / 2];
+            file.read_exact(portion).map_err(io)?;
+            // Compare without allocating a new hex string for every block.
+            const DIGITS: &[u8] = b"0123456789abcdef";
+            if portion.iter().zip(chunk.chunks_exact(2)).any(|(&b, pair)| {
+                pair[0].to_ascii_lowercase() != DIGITS[(b >> 4) as usize]
+                    || pair[1].to_ascii_lowercase() != DIGITS[(b & 15) as usize]
+            }) {
+                return Err("file changed".into());
+            }
+        }
+        file.write_all(&extra).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        Ok(total.to_string())
+    })();
+    drop(lock);
+    let _ = fs::remove_file(tmp);
+    result
+}
+
+#[cfg(unix)]
+fn sync_parent(path: &str) -> Result<(), String> {
+    let dir = std::path::Path::new(path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(io)
+}
+
 // Compare and publish under the same sibling lock. An existing lock
 // belongs to its creator, even after a crash.
 fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
@@ -115,6 +173,10 @@ fn publish_bytes(path: &str, base: &str, next: &str) -> Reply {
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
+    }
+    #[cfg(unix)]
+    if result.is_ok() {
+        sync_parent(path)?;
     }
     result
 }
@@ -441,6 +503,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
         "byte_read" => return read_bytes(a[0], a[1], a[2]),
         "byte_batch" => return batch_bytes(a[0], a[1], a[2], a[3]),
         "byte_patch" => return patch_bytes(a[0], a[1], a[2], a[3], a[4]),
+        "byte_append" => return append_bytes(a[0], a[1], a[2]),
         "byte_publish" => return publish_bytes(a[0], a[1], a[2]),
         "byte_le" => {
             let v = a[0]

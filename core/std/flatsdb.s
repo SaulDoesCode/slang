@@ -328,7 +328,7 @@ std/flats.s.
 {_shactive~ 1 eq {_shpublish} {0 _dbindex# 0 _dbwritten# {} _dbfile@ _dbpg~ inc _dbkeep~ max _dbmerge \&&&} if
  {~_fwhere~} {} same {{~_dbfile~} _fbase@} {_dbdisk} if
  _fgood {_dbwritten~ _dbwrites# _dbreused~ _dbhits# _dbleaves~ 1 gt {1 _findex#} when _ardone _dbtx~ _dbtxn# _dbpg~ inc _shactive~ add _dbkeep#} when} '_dbpublish' ><
-{_fstart _fwide~ 1 ne {{use-flatdbnew} _ffail} when
+{_fstart _stlive~ 1 eq {{use-flatstagecommit} _ffail} when _fwide~ 1 ne {{use-flatdbnew} _ffail} when
  _dbtxn~ 4294967295 ge {{transaction-limit} _ffail} when
  _fgood {_dbtxn~ inc _dbtx# _dbtx~ 2 mod _dbslot# _dbshared~ _shactive# 0 _shloading# 0 _sholdcount#
  _shactive~ 1 eq {0 _dbslot# _dbtxn~ 0 gt
@@ -481,7 +481,7 @@ std/flats.s.
 {1 \( _dbload {{} _fpath@} when _fgood \)} 'flatdbload' ><
 {1 \( _fwhere@ _fstart {~_fwhere~} 0 0 readbytes
  {_dbload {{~_fwhere~} _fpath@} when} {_ffail} if _fgood \)} 'flatdbopen' ><
-{0 \( _fwide~ 1 eq
+{0 \( _stlive~ 1 eq {{use-flatstageopen} _ffail} {_fwide~ 1 eq
  {_dbtxn~ 0 eq {_dbshared~ 1 eq {flatdbshared} {_dbx~ 1 eq {_dbsq~ 1 eq {flatdbsquare} {flatdbxor} if} {_dbpool~ 1 eq {flatdbpacked} {flatdbnew} if} if} if} {{~_fbase~} _dbload} if}
- {{use-flatrollback} _ffail} if _fgood \)} 'flatdbrollback' ><
+ {{use-flatrollback} _ffail} if} if _fgood \)} 'flatdbrollback' ><
 \)
