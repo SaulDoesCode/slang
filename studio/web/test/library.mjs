@@ -23,6 +23,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     '\n 50360a3120310a3235350ab28238' +
     '\n 524946462800000057415645666d7420100000000100020080bb000000ee02000400100064617461040000000080ff7f', file)
   output = ''
+  const hinge = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(hinge.runText(read('examples/hinge.s'), 1000000), 'done', file)
+  assert.equal(output, '\n 10 0 3\n 2 0 0\n 0 0 -1', file)
+  output = ''
   const walk = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(walk.runText(read('examples/byte-walk.s'), 10000), 'done', file)
   assert.equal(output, '\n 3 3\n 5 3', file)

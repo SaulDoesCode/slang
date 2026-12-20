@@ -77,3 +77,30 @@ fn media_requires_complete_pixels_and_frames() {
         );
     }
 }
+
+#[test]
+fn quaternion_frames_match_right_handed_rotations() {
+    assert_eq!(run(include_str!("../../examples/hinge.s")), "\n 10 0 3\n 2 0 0\n 0 0 -1");
+    let mut src = String::from("std/all.s. std/quat.s. ");
+    let mut expected = vec![];
+    for i in -40..=40 {
+        let turns = i as f64 / 32.0;
+        let (sin, cos) = (turns * std::f64::consts::TAU).sin_cos();
+        src.push_str(&format!("7 1 0 0 0 0 3 {turns} qturn qrotate > "));
+        expected.extend([7.0, cos, sin, 0.0]);
+    }
+    src.push_str("1 0 0 0 1 0 0.25 qturn 0 0 1 0.25 qturn qmul qrotate >
+        qidentity 0 0 0 -1 0.5 qnlerp >
+        0 0 0 0.25 qturn qidentity qdot >
+        1 0 0 1 0 0 -1 0.00000001 0 qbetween qrotate >
+        1 0 0 qidentity 0 0 1 0 0.5 qnlerp qrotate >
+        0 0 0 1 0 0 qbetween >
+        1 2 3 4 5 6 1 2 3 0.17 qturn qtransform 4 5 6 1 2 3 0.17 qturn quntransform >");
+    expected.extend([0.,1.,0., 0.,0.,0.,1., 1., -1.,1e-8,0., 0.,1.,0., 0.,0.,0.,1., 1.,2.,3.]);
+    let actual = run(&src);
+    let values: Vec<f64> = actual.split_whitespace().map(|s| s.parse().unwrap()).collect();
+    assert_eq!(values.len(), expected.len());
+    for (i, (a, b)) in values.iter().zip(expected).enumerate() {
+        assert!((a - b).abs() < 1e-10, "component {i}: {a} vs {b}");
+    }
+}

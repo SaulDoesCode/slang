@@ -130,6 +130,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [flats](DATA.md#a-flatsdb-leaf-in-slang) — ordered text and binary keys, prefix scans, commit and rollback on one [FlatsDB leaf](examples/flats.s)
 - [money](core/std/money.s) — moneyparse moneyfmt moneyadd moneysub moneytimes moneyok
 - [curve](core/std/curve.s) — range conversion, easing, bounded motion and turns
+- [quat](CREATIVE.md#rotate-a-door-or-camera) — axis turns, aiming, orientation blends and local/world transforms. Try [hinge.s](examples/hinge.s)
 - [vec3](core/std/vec3.s) — v3dup v3add v3sub v3scale v3dot v3cross v3len2 v3len v3dist2 v3dist v3unit v3lerp v3project v3slide v3reflect v3closest
 - [vec](core/std/vec.s) — vdup vadd vsub vscale vperp · vdot vcross vlen2 vlen vdist vunit vlerp · vproject vslide vreflect vclosest
 - `check` — expect expectn assert checked: each check prints ok, or what it got against what it wanted, beside its line in the room

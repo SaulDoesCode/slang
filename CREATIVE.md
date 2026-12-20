@@ -2,9 +2,33 @@
 
 Run `s3 run examples/creative.s` for the in-memory example. To make files, run `s3 run examples/beacon.s` in a writable directory with fresh output names. [Beacon](examples/beacon.s) draws a 64 × 64 brass glyph and synthesizes a 300 ms pickup sound. Each output uses exclusive creation. If one path exists, the other can still be created. The two writes are independent.
 
-Import only the modules you need. All four are written in Slang and available in the CLI and page library. File publication uses the CLI. The examples run on the machine. They have no real-time, GPU or strict standalone performance guarantee.
+Import only the modules you need. The modules are written in Slang and available in the CLI and page library. File publication uses the CLI. The examples run on the machine. They have no real-time, GPU or strict standalone performance guarantee.
 
 After a release build run `python3 tools/check_beacon.py target/release/s3`. This checks every pixel, compares each PCM sample to an independent calculation within one quantization step and retries with existing output files. `s3 native --strict examples/creative.s` currently rejects an unresolved line length in the standard conditional. Use `s3 run` for the examples.
+
+## Rotate a door or camera
+
+Import `std/quat.s.` or `std/all.s.`. A quaternion occupies four adjacent values in right-handed x y z w order. Earlier values stay on the line. Angles use turns, so 0.25 means 90 degrees.
+
+```
+std/quat.s.
+2 0 0  10 0 5  0 1 0 0.25 qturn qtransform >
+```
+
+The [door handle](examples/hinge.s) starts two units along local X. Turning around Y swings it toward negative Z. Adding the hinge position gives world point `10 0 3`.
+
+| Input and word | Result |
+| --- | --- |
+| `qidentity`, `q qdup` | Create an identity rotation or duplicate a quaternion |
+| `axis turns qturn` | Normalize the axis and construct the rotation |
+| `fromDirection toDirection qbetween` | Aim along the shortest arc. Opposite directions use a perpendicular axis |
+| `a b qmul` | Compose rotations, applying b first |
+| `q qunit`, `q qconj` | Normalize or conjugate. Conjugation undoes a unit rotation |
+| `a b qdot`, `a b t qnlerp` | Compute the dot product or blend along the shorter arc with t clamped to 0…1 |
+| `point q qrotate`, `point q qrotateunit` | Rotate a vector. Use the second form in loops with an already normalized quaternion |
+| `point translation q qtransform`, `point translation q quntransform` | Convert a point from local to world coordinates or back |
+
+A zero axis, zero direction or zero quaternion to normalize gives identity. Normalized linear blending can vary angular speed. Use ordinary finite scene coordinates. Squared lengths can overflow or underflow for extreme inputs.
 
 ## Draw once, use for collision too
 
