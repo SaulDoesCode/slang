@@ -37,6 +37,8 @@ pub static LIB: &[(&str, &str)] = &[
     ("std/flats.s", include_str!("../std/flats.s")),
     ("std/flatgem.s", include_str!("../std/flatgem.s")),
     ("std/flatread.s", include_str!("../std/flatread.s")),
+    ("std/flatpack.s", include_str!("../std/flatpack.s")),
+    ("std/flatsearch.s", include_str!("../std/flatsearch.s")),
     ("std/flatstage.s", include_str!("../std/flatstage.s")),
     ("std/flatwrite.s", include_str!("../std/flatwrite.s")),
     ("std/flatsdb.s", include_str!("../std/flatsdb.s")),

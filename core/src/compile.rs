@@ -426,6 +426,12 @@ impl Gen {
                 }
                 push_st(st, Some(t));
             }
+            Op::Interp(parts) if matches!(parts.as_slice(), [Part::V(_)]) => {
+                if let Part::V(k) = &parts[0] {
+                    let _ = write!(o, "rt.interp_one(Sym({}));", k.0);
+                }
+                push_st(st, None);
+            }
             Op::Interp(parts) => {
                 let _ = write!(o, "{{ let mut s = String::new();");
                 for part in parts {

@@ -36,7 +36,7 @@ Treat the single HTML build as a portable preview. Track native desktop acceptan
 
 ## FlatsDB storage and media experiments
 
-The [two-lane recovery plan](FLATS-LANES.md) records the original staged log, BTreeMap overlay, asynchronous packing and overlapping Aho–Corasick queries. The first [Slang staging implementation](DATA.md#durable-staging-in-slang) syncs uncompressed batches and packs explicitly. Next bound comparison and replay work, retain records for rollback roots and coordinate a worker with competing foreground commits. Compare the [staging benchmark](tools/bench_flats_stage.py) before and after each change.
+The [two-lane recovery plan](FLATS-LANES.md) records the original staged log, BTreeMap overlay, asynchronous packing and overlapping Aho–Corasick queries. The first [Slang staging implementation](DATA.md#durable-staging-in-slang) syncs uncompressed batches and packs explicitly. The [worker](DATA.md#background-packing) now packs a frozen prefix while the foreground accepts more commits. [Aho–Corasick queries](DATA.md#multi-pattern-search) cover overlapping binary patterns. Next bound comparison and replay work, retain records for rollback roots, and measure the foreground cost of collecting worker results. Compare the [staging benchmark](tools/bench_flats_stage.py) before and after each change.
 
 
 1. **Grow direct writes.** Update pooled values by allocating new immutable ranges and adjusting physical reference counts in the same commit. Replace the full rebuild for splits and root growth with path copying. Preserve the existing three-block cost when a resized inline record fits. Check stale writers, interruption before publication, recovery of either generation and the number of pages touched.

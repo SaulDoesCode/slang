@@ -204,3 +204,173 @@ fn identical_size_conflicts_and_reserved_writers_prevent_append() {
     assert_eq!(fs::read(&p).unwrap(), [0x01, 0xfe, 0x12]);
     fs::remove_file(p).unwrap();
 }
+
+fn background(src: &str) -> String {
+    run(&format!("std/flatpack.s. {src}"))
+}
+
+#[test]
+fn pack_preserves_later_batches_and_foreground_drafts() {
+    let p = path("async");
+    let src = include_str!("../../examples/flatsdb-background.s").replace("workshop.stage", &p);
+    assert_eq!(run(&src), "\n 1 2 1\n 1 3 2 open pick");
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} flatstageopen flatpackstart
+        flatpackstart flaterror > flatpackwait flatstagepacked >
+        flatpackstart flatpackbusy > flatpackwait flaterror >
+        {{door}} {{closed}} flatput flatstagecommit flatstagepack flatstagepacked >
+        {{{p}}} flatstageopen door flatget flatcount >"
+        )),
+        "\n pack-in-progress\n 3\n 0\n \n 4\n closed 2"
+    );
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn canceled_and_stale_workers_never_publish() {
+    let p = path("cancel");
+    let q = path("changed");
+    background(&format!(
+        "{{{p}}} flatstagecreate a one flatput flatstagecommit"
+    ));
+    let original = fs::read(&p).unwrap();
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} flatstageopen flatpackstart flatpackcancel
+        flatpackwait flatpackbusy flatstagepacked >
+        flatpackstart {{{q}}} flatstagecreate flatpackwait flaterror flatpackbusy flatcount >"
+        )),
+        "\n 0 0\n pack-conflict 0 0"
+    );
+    assert_eq!(fs::read(&p).unwrap(), original);
+    assert_eq!(fs::metadata(&q).unwrap().len(), 24);
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} flatstageopen flatpackstart
+        {{{p}}} 0 0 readbytes prev@ {{{p}}} {{~prev~}} 00 appendbytes drop
+        flatpackwait flaterror flatpackbusy flatstagepacked >
+        {{{p}}} flatstageopen flatstagetail a flatget >"
+        )),
+        "\n file changed 0 0\n 1 one"
+    );
+    fs::remove_file(p).unwrap();
+    fs::remove_file(q).unwrap();
+}
+
+#[test]
+fn polled_packing_keeps_borrowers_and_can_be_repeated() {
+    let p = path("poll");
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} flatstagecreate
+        01 00ff 5000 padbytes flatputb 02 00ff 5000 padbytes flatputb flatstagecommit
+        flatpackstart 01 flatdelb flatstagecommit
+        flatpackpoll flatpackwait flatstagepacked flatstageseq flatdbsaved >
+        {{{p}}} flatstageopen 02 flatgetb bytelen flatcount >
+        flatpackstart flatpackwait flatstagepacked flatpackbusy >
+        {{{p}}} flatstageopen 02 flatgetb bytelen flatcount >"
+        )),
+        "\n 1 2 5000\n 5000 1\n 2 0\n 5000 1"
+    );
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn worker_poll_reads_text_without_evaluating_it() {
+    assert_eq!(
+        run("std/core.s t threads~ 0 reply t_read {~reply~} >
+        {{123 boom#} out@} threads~ <t threads~ 1 reply t_read {~reply~} >
+        threads~ -t threads~ 0 reply t_read {~reply~} >"),
+        "\n worker-busy\n 123 boom#\n invalid-worker"
+    );
+}
+
+#[test]
+fn aho_search_tracks_staged_edits_and_reports_overlapping_ids() {
+    assert_eq!(
+        run(include_str!("../../examples/flatsdb-search.s")),
+        "\n room/a 0 0\n room/a 3 0\n room/a 1 1\n room/a 0 2\n room/a 3 2\n room/a 1 3"
+    );
+    let p = path("search");
+    assert_eq!(
+        stage(&format!(
+            "std/flatsearch.s. {{{p}}} flatstagecreate
+        a ababa flatput b beta flatput flatstagecommit flatstagepack
+        aba flatpattern {{}} flatsearch flathit >
+        a gone flatput flathit flaterror > b aba flatput flatstagecommit
+        {{{p}}} flatstageopen {{}} flatsearch flathit > flathit flaterror >
+        flatsearchnew {{}} flatpattern {{}} flatsearch flathit flaterror >"
+        )),
+        "\n a 0 0\n  0 0 cursor-invalid\n b 0 0\n  0 0 end\n  0 0 end"
+    );
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn aho_matches_byte_reference_across_blocks_without_crossing_values() {
+    let patterns: &[&[u8]] = &[
+        b"aa",
+        b"a",
+        b"baa",
+        b"",
+        b"aaa",
+        b"aa",
+        b"ab",
+        b"\xff",
+        b"\xff\xff",
+        b"baaaa",
+    ];
+    let mut seed = 456u32;
+    let random: Vec<u8> = (0..180)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            b"abc"[(seed >> 16) as usize % 3]
+        })
+        .collect();
+    let values = [
+        [vec![0; 127], b"baaaaab".to_vec()].concat(),
+        b"aa\xff\xff\xff".to_vec(),
+        random,
+    ];
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut source = String::from("std/flatsearch.s. flatdbshared ");
+    for pat in patterns {
+        source.push_str(&format!("{{{}}} flatpatternb ", hex(pat)));
+    }
+    let mut ids: Vec<_> = (0..patterns.len()).collect();
+    ids.sort_by_key(|&i| std::cmp::Reverse(patterns[i].len()));
+    let mut expected = String::new();
+    for (key, value) in values.iter().enumerate() {
+        source.push_str(&format!("{key:02x} {} flatputb ", hex(value)));
+        for end in 1..=value.len() {
+            for &id in &ids {
+                let pat = patterns[id];
+                if !pat.is_empty() && value[..end].ends_with(pat) {
+                    expected.push_str(&format!("\n {key:02x} {id} {}", end - pat.len()));
+                }
+            }
+        }
+    }
+    source.push_str("{} flatsearchb {flathitb offset@ id@ key@} {{~key~} {~id~} {~offset~} >} while flaterror >");
+    assert_eq!(run(&source), expected + "\n end");
+}
+
+#[test]
+fn lost_worker_and_binary_replies_stay_data() {
+    let p = path("lost");
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} flatstagecreate a one flatput flatstagecommit
+        flatpackstart threads~ -t flatpackwait flaterror flatpackbusy flatstagepacked >
+        {{{p}}} flatstageopen a flatget flatstageseq >"
+        )),
+        "\n invalid-worker 0 0\n one 1"
+    );
+    fs::remove_file(p).unwrap();
+    assert_eq!(
+        run("std/bytes.s t {006100 astext out@} threads~ <t
+        threads~ 1 result t_read std/bytes.s. {~result~} asbytes > threads~ -t"),
+        "\n 006100"
+    );
+}

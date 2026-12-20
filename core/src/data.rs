@@ -498,6 +498,14 @@ fn search_bytes(mut needle: Vec<u8>, masked: bool, input: impl Iterator<Item = u
     -1
 }
 
+pub(crate) fn slice_valid_hex(s: &str, offset: &str, count: &str) -> Reply {
+    let first = size(offset)? * 2;
+    let end = first + size(count)? * 2;
+    s.get(first..end)
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "slice out of bounds".into())
+}
+
 fn binary(word: &str, a: &[&str]) -> Reply {
     match word {
         "byte_read" => return read_bytes(a[0], a[1], a[2]),
@@ -599,13 +607,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 .map(|pos| u8::from_str_radix(&s[pos..pos + 2], 16).unwrap());
             Ok(search_bytes(bytes(pattern)?, masked, input).to_string())
         }
-        "byte_slice" => {
-            let first = size(a[1])? * 2;
-            let end = first + size(a[2])? * 2;
-            s.get(first..end)
-                .map(str::to_ascii_lowercase)
-                .ok_or_else(|| "slice out of bounds".into())
-        }
+        "byte_slice" => slice_valid_hex(s, a[1], a[2]),
         "byte_pad" => {
             let n = size(a[1])? * 2;
             if n < s.len() {

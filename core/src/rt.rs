@@ -285,7 +285,7 @@ cmds! {
     "#l" => LLen, "/l" => Split, "l/" => Join, "#s" => SLen,
     "f" => Open, "+f" => FWriteAt, "@f" => FReadAt, "f-" => FClose,
     "f_" => FWriteLn, "_f" => FReadLn, "?eof" => Eof,
-    "t" => Spawn, "-t" => Kill, "<t" => Send, ">t" => Recv,
+    "t" => Spawn, "-t" => Kill, "<t" => Send, ">t" => Recv, "t_read" => ThreadRead,
     "sys_unix" => SysUnix, "sys_unix_ms" => SysUnixMs, "sys_mono_ms" => SysMonoMs, "sys_pid" => SysPid,
     "#prng" => PrngN, "`prng" => PrngS,
     "><" => Replace, "//" => Comment, "<-" => Ret, "<--" => Exit,
@@ -360,7 +360,7 @@ impl Cmd {
         use Cmd::*;
         matches!(
             self,
-            ByteRead | BytePublish | ByteAppend | ByteBatch | BytePatch | Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | SysUnix | SysUnixMs | SysMonoMs | SysPid | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
+            ByteRead | BytePublish | ByteAppend | ByteBatch | BytePatch | Shell | ReadIn | Write | Append | Move | Read | ReadAt | Par | Open | FWriteAt | FReadAt | FWriteLn | FReadLn | Eof | FClose | Spawn | Kill | Send | Recv | ThreadRead | Tcp | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose | SysUnix | SysUnixMs | SysMonoMs | SysPid | PrngN | PrngS | PxSize | PxFill | Px | PxRect | PxGet | PxImage | PxFile | PxShow
         )
     }
     pub fn fixed(self) -> bool {
@@ -377,7 +377,7 @@ impl Cmd {
     }
     /// Commands that may have to wait for something outside the machine.
     pub fn may_wait(self) -> bool {
-        matches!(self, Cmd::Recv)
+        matches!(self, Cmd::Recv | Cmd::ThreadRead)
     }
 }
 
@@ -979,7 +979,7 @@ impl FileH {
 
 pub struct Worker {
     pub tx: Sender<String>,
-    pub rx: Receiver<String>,
+    pub rx: Receiver<Result<String, String>>,
 }
 
 pub struct Rng(pub [u64; 4]);
@@ -1191,6 +1191,9 @@ pub struct Rt {
     pub lists: Vec<Option<List>>,
     // Direct-mapped, lazy and bounded. Weak slots never keep a value live.
     list_strings: Vec<Option<std::rc::Weak<str>>>,
+    // Only successful byte_slice inputs enter this slot. A weak identity
+    // test cannot hit a fresh allocation, even if an address gets reused.
+    checked_hex: Option<std::rc::Weak<str>>,
     pub repl: FxMap<Rc<str>, Vec<Macro>>,
     pub repl_num: bool,
     pub gen: u64,
@@ -1275,6 +1278,7 @@ impl Rt {
             scripts: vec![None; n],
             lists: Vec::new(),
             list_strings: Vec::new(),
+            checked_hex: None,
             repl: FxMap::default(),
             repl_num: false,
             gen: 1,
@@ -1812,6 +1816,25 @@ impl Rt {
     pub fn add_num(&mut self, k: Sym, d: f64) {
         let x = self.nums.get(k.0 as usize).copied().flatten().unwrap_or(0.0);
         self.nset(k, x + d);
+    }
+    // A single quoted substitution is data. Keep the ordinary numeric
+    // canonicalization, including -0, and never dispatch its contents.
+    pub fn interp_one(&mut self, k: Sym) {
+        let k = self.l(k);
+        let item = match self.get_val(k) {
+            Val::R(s) | Val::K(s, _) => {
+                // fmt_num for binary64 always fits in 512 characters.
+                if s.len() < 512 {
+                    if let Some(n) = canon_num(&s) {
+                        self.args.push(Val::N(n));
+                        return;
+                    }
+                }
+                Val::R(s)
+            }
+            other => Val::of(other.text().into_owned()),
+        };
+        self.args.push(item);
     }
     pub fn interp(&mut self, s: &mut String, k: Sym) {
         let k = self.l(k);
@@ -2525,6 +2548,10 @@ impl Rt {
         match op {
             Op::Push(v) => self.args.push(v.clone()),
             Op::Interp(ps) => {
+                if let [Part::V(k)] = ps.as_slice() {
+                    self.interp_one(*k);
+                    return None;
+                }
                 let mut s = String::new();
                 for p in ps {
                     match p {
@@ -3239,7 +3266,25 @@ impl Rt {
                 let dest = self.arg_sym(n);
                 let values: Vec<_> = self.args[..n].iter().map(Val::text).collect();
                 let args: Vec<&str> = values.iter().map(|s| s.as_ref()).collect();
-                let reply = self.data.call(c.word(), &args);
+                let source = match (c, self.args.first()) {
+                    (ByteSlice, Some(Val::R(s) | Val::K(s, _)))
+                        if (4096..=2_097_152).contains(&s.len()) => Some(s),
+                    _ => None,
+                };
+                let reply = if let Some(s) = source {
+                    let previous = self.checked_hex.as_ref().and_then(std::rc::Weak::upgrade);
+                    if previous.as_ref().map_or(false, |p| Rc::ptr_eq(s, p)) {
+                        crate::data::slice_valid_hex(s, args[1], args[2])
+                    } else {
+                        let result = self.data.call(c.word(), &args);
+                        if result.is_ok() {
+                            self.checked_hex = Some(Rc::downgrade(s));
+                        }
+                        result
+                    }
+                } else {
+                    self.data.call(c.word(), &args)
+                };
                 self.ow = reply.is_ok();
                 self.mset(dest, Val::of(reply.unwrap_or_else(|e| e)));
             }
@@ -3342,13 +3387,13 @@ impl Rt {
                 let paths: Vec<String> = self.args.iter().map(|a| a.text().into_owned()).collect();
                 for p in paths {
                     let (to_tx, to_rx) = channel::<String>();
-                    let (from_tx, from_rx) = channel::<String>();
+                    let (from_tx, from_rx) = channel::<Result<String, String>>();
                     let prog = self.prog;
                     let out = self.out.fork();
                     let r = thread::Builder::new().stack_size(WORKER_STACK).spawn(move || {
                         let (mut w, err) = Rt::worker_run(prog, out, &p);
                         if let Some(e) = err {
-                            let _ = from_tx.send(format!("\u{0}{}", e));
+                            let _ = from_tx.send(Err(e));
                             return;
                         }
                         while let Ok(m) = to_rx.recv() {
@@ -3359,7 +3404,7 @@ impl Rt {
                             w.flush();
                             match st {
                                 Status::Error(e) => {
-                                    let _ = from_tx.send(format!("\u{0}{}", e));
+                                    let _ = from_tx.send(Err(e));
                                     return;
                                 }
                                 Status::Exit(c) => {
@@ -3371,7 +3416,7 @@ impl Rt {
                                 _ => {}
                             }
                             if let Some(o) = w.take_mem(S_OUT) {
-                                if from_tx.send(o).is_err() {
+                                if from_tx.send(Ok(o)).is_err() {
                                     break;
                                 }
                             }
@@ -3405,15 +3450,27 @@ impl Rt {
                     None => self.mset(S_ERR, Val::L("Invalid thread index")),
                 }
             }
-            Recv => {
-                self.need(1, c);
+            Recv | ThreadRead => {
+                let raw = c == ThreadRead;
+                self.need(if raw { 3 } else { 1 }, c);
+                if raw && (self.args.len() != 3 || !matches!(self.x(1), 0.0 | 1.0)) {
+                    self.fail("t_read: expected worker, 0 (poll) or 1 (wait), destination".into())
+                }
+                let dest = if raw { Some(self.arg_sym(2)) } else { None };
+                let poll = raw && self.x(1) == 0.0;
                 let i = self.x(0);
                 match self.worker(i) {
                     Some(k) => {
                         self.flush();
-                        let m = if self.nonblock {
+                        let m = if self.nonblock || poll {
                             match self.workers[k].as_ref().unwrap().rx.try_recv() {
                                 Ok(m) => Ok(m),
+                                Err(TryRecvError::Empty) if poll => {
+                                    self.args.clear();
+                                    self.ow = false;
+                                    self.mset(dest.unwrap(), Val::L("worker-busy"));
+                                    return false;
+                                }
                                 Err(TryRecvError::Empty) => {
                                     self.wait = Some(Wait::Recv(k));
                                     return false;
@@ -3424,19 +3481,31 @@ impl Rt {
                             self.workers[k].as_ref().unwrap().rx.recv().map_err(|_| ())
                         };
                         self.args.clear();
+                        if let Some(d) = dest {
+                            // Keep failures separate so even NUL-prefixed text is data.
+                            let (ok, value) = match m {
+                                Ok(Err(e)) => (false, Val::of(e)),
+                                Ok(Ok(s)) => (true, Val::of(s)),
+                                Err(_) => (false, Val::L("worker-closed")),
+                            };
+                            self.ow = ok;
+                            self.mset(d, value);
+                            return false;
+                        }
                         match m {
-                            Ok(m) => {
-                                if let Some(e) = m.strip_prefix('\u{0}') {
-                                    self.fail(e.to_string())
-                                }
-                                self.run_src(&m)
-                            }
+                            Ok(Ok(m)) => self.run_src(&m),
+                            Ok(Err(e)) => self.fail(e),
                             Err(_) => self.mset(S_ERR, Val::L("thread closed")),
                         }
                     }
                     None => {
                         self.args.clear();
-                        self.mset(S_ERR, Val::L("Invalid thread index"))
+                        if let Some(d) = dest {
+                            self.ow = false;
+                            self.mset(d, Val::L("invalid-worker"));
+                        } else {
+                            self.mset(S_ERR, Val::L("Invalid thread index"))
+                        }
                     }
                 }
                 return false;

@@ -117,6 +117,7 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("kern", "##", "… ##", "Push how many values are on the line."),
     ("thread", "t", "path… t", "Start a worker per file; numbers[threads] = last index."),
     ("thread", "<t", "code i <t", "Send code to worker i; it runs it and returns mem[out] if set."),
+    ("thread", "t_read", "i wait dest t_read", "Receive worker text as data. Zero polls, one waits. On failure ow clears and dest holds a diagnostic."),
     ("thread", ">t", "i >t", "Take worker i's next result and run it here."),
     ("thread", "-t", "i -t", "Stop worker i."),
     ("thread", "***", "path… ***", "Run each file in a fresh interpreter, then run each one's mem[out] here, in order."),

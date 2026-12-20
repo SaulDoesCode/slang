@@ -1,6 +1,6 @@
 # FlatsDB staging and packed storage
 
-[Durable staging](DATA.md#durable-staging-in-slang) now appends synced batches, replays them and packs on request. The Slang port uses one FLATSTG1 container for a checkpoint and log. This preserves a single compare-and-replace boundary and avoids coordinating two file paths during a pack. The recovered two-file implementation below remains the reference for semantics. Background packing and `search_many` remain open. [Guarded direct edits](DATA.md#direct-point-writes) still serve ordinary page files.
+[Durable staging](DATA.md#durable-staging-in-slang) now appends synced batches, replays them and packs on request. The Slang port uses one FLATSTG1 container for a checkpoint and log. This preserves a single compare-and-replace boundary and avoids coordinating two file paths during a pack. The recovered two-file implementation below remains the reference for semantics. [Background packing](DATA.md#background-packing) prepares one frozen prefix while the owner continues editing and committing. [Multi-pattern search](DATA.md#multi-pattern-search) now scans the visible workspace. [Guarded direct edits](DATA.md#direct-point-writes) still serve ordinary page files.
 
 The [staging tests](core/tests/staging.rs) exercise repeated writes, deletion, empty and binary values, stale writers, torn frames and shared borrows. A local probe of the recovered `stage.rs` and `codec.rs` in isolation at `65fe3b6` wrote the same first batch as `staged_batches_are_raw_ordered_and_guarded`. The archived first record occupied 34 bytes and the delete occupied 12. All 12 short prefixes of the delete retained the earlier value. The new format has different framing and requires explicit repair. The archived log is not a valid FLATSTG1 file.
 
@@ -11,11 +11,12 @@ Run these checks with an optimized CLI from the repository root.
 ```sh
 python3 tools/check_flats_stage.py target/release/s3
 python3 tools/bench_flats_stage.py target/release/s3 --runs 7
+python3 tools/bench_flats_background.py target/release/s3 --runs 7
 ```
 
-The first check starts 12 processes, applies 120 deterministic edits, packs every third batch and compares sequence, packed watermark, ordered keys and complete values with a separate map after every reopen.
+The first check runs in both synchronous and background modes. Each mode starts 12 processes, applies 120 deterministic edits, packs every third batch and compares sequence, packed watermark, ordered keys and complete values with a separate map after every reopen. In background mode a further batch lands between snapshot and collection on each packing cycle.
 
-The benchmark rotates through four groups of 16 keys, overwriting 256-byte zero-padded values for 16 synced batches. Each mode starts with a fresh file. Timers exclude startup, initial creation and result verification. The runner alternates the two modes, discards a warmup and verifies all 64 final values via a CRC calculated independently. Reopen measures a reload in the same process before the explicit drain. It does not measure cold disk access.
+The staging benchmark rotates through four groups of 16 keys, overwriting 256-byte zero-padded values for 16 synced batches. Each mode starts with a fresh file. Timers exclude startup, initial creation and result verification. The runner alternates the two modes, discards a warmup and verifies all 64 final values via a CRC calculated independently. Reopen measures a reload in the same process before the explicit drain. It does not measure cold disk access.
 
 Two local Linux runs gave these medians in milliseconds. The last column takes the median of paired times and excludes reopening.
 
@@ -27,6 +28,20 @@ Two local Linux runs gave these medians in milliseconds. The last column takes t
 | 2 · stage | 39 | 86 | 13 | 57 |
 
 Repeated updates benefit because only the last value per key reaches the packer. A reader opening before the drain replays every earlier change. Longer logs also increase the full-file comparison cost on append. Measure append-only keys, other devices and cold starts separately before choosing automatic drain thresholds.
+
+## Time to the next durable edit
+
+The background benchmark commits 96 values of 512 bytes, requests a pack, then replaces the first value with two bytes and commits again. Both clocks start at the pack request. Total time includes collection and publication. Each run reopens the file and checks the packed watermark (1), sequence (2), row count and independently computed value CRC (3573921726).
+
+Local Linux release medians over seven alternating trials after warmup, in milliseconds
+
+| Mode | Next synced commit | Total |
+| --- | ---: | ---: |
+| Synchronous | 39 | 39 |
+| Background before buffer reuse | 1 | 200 |
+| Background with buffer reuse | 0 | 58 |
+
+Zero means the timer stayed on the same millisecond tick. The worker replays the frozen log in a separate machine. A single variable substitution can now share immutable text, and repeated slices of the same eligible hex buffer reuse its validation. Bounds checks still run on every slice. The owner still compares the full file, replaces it and syncs during collection. Polling avoids waiting for unfinished work, but a ready result can still stall a frame. Measure publication separately before setting a frame budget.
 
 ## What survived
 
@@ -53,7 +68,7 @@ Example — a snapshot at sequence 42 sees a staged delete of key A. A new put a
 
 ## Where multi-pattern search earns its memory
 
-Restore exact binary query semantics first. Compile one automaton per pattern set and scan each visible logical value once. Reset at value boundaries, preserve state across segments of one value, and return byte offsets with original pattern IDs. For patterns `[aba, ba, empty, aba]` over `ababa`, expect two starts each for IDs 0 and 3 at 0 and 2, and ID 1 at 1 and 3. Pin ordering for ties against the reference. Bound result memory with a cursor and an explicit continuation. A high match count can dominate scanning time.
+Slang now builds one automaton per pattern set and scans each visible logical value once. Reset at value boundaries, preserve state across segments of one value, and return byte offsets with original pattern IDs. For patterns `[aba, ba, empty, aba]` over `ababa`, expect two starts each for IDs 0 and 3 at 0 and 2, and ID 1 at 1 and 3. The example emitted IDs 0, 3, 1 at each matching end, matching an independent run with the recovered DFA configuration and aho-corasick 1.1.5. The cursor retains its position among duplicates and terminal suffixes across calls. A high match count can dominate scanning time.
 
 For packing, test a separate batch strategy. Group pending values by size and scan immutable raw, reversed and expanded streams once per group. For constant XOR use adjacent-byte XOR differences as patterns. Recover the mask from the first byte and verify the full candidate. Handle single bytes separately. Include candidates crossing chunk boundaries, skip self references and require a strictly older source or a materialized literal. Tie-break by encoded cost, then stable source order. Compare to the sampled index and linear matcher. Keep the sampled index for isolated writes unless measurement favors a switch.
 

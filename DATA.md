@@ -37,13 +37,58 @@ Opening a short final frame keeps the preceding batches and reports the suffix l
 
 - Each batch allows 1…4095 operations and at most 1 MiB including sequence and count. Keys are at most 1000 bytes and values at most 65535 bytes. At most 4095 keys may be live.
 - The log plus checkpoint must fit the 16 MiB byte buffer limit. Schedule packing while space remains. A successful raw commit can exceed the smaller packed tree capacity. A failed pack leaves the log in place. Reduce live data before retrying. An oversized pending batch needs rollback and smaller batches.
-- This version holds the snapshot in memory and replays through the Slang ordered workspace. It reads the old file for every compare. Packing is explicit and synchronous. For a new generation, run it at an idle point or in a separate process prepared to lose a write race and reopen. Background integration, indexed partial replay and group commit across callers remain future work.
+- This version holds the snapshot in memory and replays through the Slang ordered workspace. It reads the old file for every compare. Use synchronous packing or the background API below. Indexed partial replay and group commit across callers remain future work.
 
 ### FLATSTG1 format
 
 All integers are unsigned and little-endian. After ASCII `FLATSTG1`, each frame contains a u32 payload length, a u32 CRC32 of those four length bytes, a u32 CRC32 of the payload, then the payload. The mandatory first payload is a u32 packed sequence followed by a complete shared v3 image. At sequence zero the image is empty. Each later payload begins with the next consecutive u32 sequence and u32 operation count. Each operation contains a one-byte tag, u16 key and value lengths, then the key and value bytes. Tag 0 puts, including empty values. Tag 1 deletes and requires zero value length. Operations retain call order.
 
 Packing replaces the container as one file. Its outer checksum covers the complete checkpoint. The prior log is no longer available after replacement. The current format detects checkpoint damage and cannot replay from a prior rollback root after such damage. Keep independent backups. See [the two-lane plan](FLATS-LANES.md) for the original format and future retention policy.
+
+### Background packing
+
+[std/flatpack.s](core/std/flatpack.s) includes the staging API. Run `s3 run examples/flatsdb-background.s` with a fresh `workshop.stage` path. The [example](examples/flatsdb-background.s) prints `1 2 1` after the worker finishes. The checkpoint covers batch 1, batch 2 is still in the log and one draft remains. Committing the draft and reopening prints `1 3 2 open pick`.
+
+| Word | Behavior |
+| --- | --- |
+| `flatpackstart` | Capture the locally committed bytes and sequence. Start one Slang worker if there are unpacked batches. A second start while active fails with `pack-in-progress` |
+| `flatpackbusy` | Return 1 while the job is outstanding, including a result waiting for collection. Otherwise return 0 |
+| `flatpackpoll` | Check once. If no reply is ready, leave the job active with `ow` set. A ready result is collected and published immediately |
+| `flatpackwait` | Wait for an outstanding reply and publish. With no job, both wait and poll succeed without writing |
+| `flatpackcancel` | Discard the job's reply. Computation already in flight can run to completion but has no publication path |
+
+For an editor, start a job after a burst of commits and poll at a point where a file write is acceptable. Check `ow` and `flaterror` before reading the busy flag. At shutdown call `flatpackwait` to finish or `flatpackcancel` to retain the log. These calls never commit drafts. Starting and collecting jobs are explicit. There is no automatic timer.
+
+The worker gets an immutable hex snapshot, with no database path. It replays and packs in an isolated workspace. Only the owner publishes. If the path or committed prefix changed, the result is discarded. Otherwise the owner prepends the packed root to the exact bytes appended beyond the frozen prefix, then checks the full old file under the publication lock. A different process that advanced the file can cause `file changed`. Reopen and reconcile edits before starting another job. A successful publication retains the existing foreground keys, cursor, drafts and later committed operations.
+
+The replay and packing cost moves to the worker. Snapshot transfer, prefix verification, suffix copying, replacement and sync still cost foreground time. Polling avoids waiting for a busy worker. Collecting a ready result can still stall a frame on disk I/O. Allow memory for both workspaces, temporary byte strings and the new image. The combined checkpoint and suffix must still fit the 16 MiB limit. Background packing requires the CLI's worker support.
+
+The general thread command `worker wait destination t_read` receives a reply as text without executing it. Use 0 for a poll or 1 for a wait. Success sets `ow` even for an empty reply. Failure clears it with `worker-busy`, `invalid-worker`, `worker-closed` or the worker diagnostic in the destination. Only a busy poll leaves the expected reply outstanding. Existing `>t` still evaluates a reply as source. Reserve the packing worker's channel for the module.
+
+## Multi-pattern search
+
+[std/flatsearch.s](core/std/flatsearch.s) implements an Aho–Corasick trie and failure links in Slang. It works with ordered workspace values, including current staged edits. Run `s3 run examples/flatsdb-search.s` for [a complete query](examples/flatsdb-search.s).
+
+```
+std/flatsearch.s.
+flatdbshared
+{room/a} {ababa} flatput
+{aba} flatpattern
+{ba} flatpattern
+{room/} flatsearch
+{flathit offset@ pattern@ key@} {{~key~} {~pattern~} {~offset~} >} while
+```
+
+| Word | Behavior |
+| --- | --- |
+| `flatsearchnew` | Clear the pattern set and stop a search. Import starts with an empty set |
+| `text flatpattern`, `hex flatpatternb` | Append a literal UTF-8 or binary pattern. IDs start at zero. Empty patterns consume an ID and emit no hits. Duplicates have distinct IDs |
+| `prefix flatsearch`, `hexPrefix flatsearchb` | Build links if needed and start at the first matching key. Use `{}` for all keys |
+| `flathit`, `flathitb` | Return key, pattern ID and zero-based byte offset. The binary word returns the key as hex. Test `ow` before using the triple |
+
+Hits are ordered by unsigned key bytes, then by increasing end offset. At a shared end the longest match comes first, with duplicate IDs in registration order. Matches can overlap. State continues across 128-byte scan blocks and resets at each value. UTF-8 offsets count bytes. Use `flathitb` for non-UTF-8 keys.
+
+The search shares the workspace's range cursor. A new range replaces a search, and vice versa. Editing the workspace or changing patterns invalidates a search. Exhaustion clears `ow`, returns `{} 0 0` and sets `flaterror` to `end`. A later call needs a new search. The cursor streams hits without collecting every result. Reuse the pattern set for multiple prefixes. This implementation still materializes workspace values and runs interpreted byte operations. It does not change the borrow encoder or claim the throughput of the archived Rust DFA.
 
 ## Multi-page FlatsDB in Slang
 

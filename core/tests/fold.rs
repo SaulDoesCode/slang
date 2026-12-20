@@ -149,3 +149,19 @@ fn shared_literal_tables_have_one_native_initializer() {
     assert_eq!(host.matches("opal").count(), 1);
     assert_eq!(host.matches("garnet").count(), 1);
 }
+
+#[test]
+fn single_substitution_keeps_literal_data_and_validates_new_buffers() {
+    let src = "src <_ {~src~} 0 1 first byte_slice first~ >
+        {~src~} 2047 1 last byte_slice last~ >
+        {~src~} 2048 1 beyond byte_slice beyond~ >
+        src <_ {~src~} 0 1 bad byte_slice bad~ >
+        src <_ {~src~} > {before ~src~ after} >";
+    let prefix = "aB".repeat(2047);
+    let input = format!("{prefix}CD\n{prefix}XZ\n1 2 + =~ >\n");
+    let expected = machine(src, &[], &input);
+    assert_eq!(expected.0, "\n ab\n cd\n slice out of bounds\n invalid hex\n 1 2 + =~ >\n before 1 2 + =~ > after");
+    assert_eq!(expected.2, 0);
+    let (bin, _) = build(src, true, "substitution");
+    assert_eq!(binary(&bin, &[], &input), expected);
+}

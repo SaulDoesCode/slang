@@ -62,7 +62,7 @@ function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 const CMD_WORDS = CMDS
@@ -1143,7 +1143,7 @@ const CMD = {
     const k = this.argSym(1)
     this.fs.push({ body: { rep: { k, i: 0, n, amp: true } }, pc: 0, bound: this.bound })
   },
-  '***': noThreads, 't': noThreads, '-t': noThreads, '<t': noThreads, '>t': noThreads, 'tcp': noThreads,
+  '***': noThreads, 't': noThreads, '-t': noThreads, '<t': noThreads, '>t': noThreads, 't_read': noThreads, 'tcp': noThreads,
   'n'(c) { this.need(2, c); const x = this.x(0); this.nset(this.argSym(1), x) },
   // the canvas the pixel words draw on, as pix.rs has it; a colour value is 1..256
   '#px'(c) {

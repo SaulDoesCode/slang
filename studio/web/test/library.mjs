@@ -23,6 +23,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     '\n 50360a3120310a3235350ab28238' +
     '\n 524946462800000057415645666d7420100000000100020080bb000000ee02000400100064617461040000000080ff7f', file)
   output = ''
+  const search = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(search.runText(read('examples/flatsdb-search.s'), 2000000), 'done', file)
+  assert.equal(output, '\n room/a 0 0\n room/a 3 0\n room/a 1 1\n room/a 0 2\n room/a 3 2\n room/a 1 3', file)
+  output = ''
   const flat = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(flat.runText(read('examples/flats.s'), 1000000), 'done', file)
   assert.equal(output, '\n loot/coin loot/ring\n gold\n 3\n bell tower', file)
