@@ -30,6 +30,23 @@ std/flatstage.s.
 
 Use ordinary `flatput`, `flatdel`, `flatget`, their binary counterparts and the existing ordered scans. Reads in the same workspace see drafts immediately. A new process sees complete batches on open. There is no automatic refresh of an existing reader. Check `ow` after each edit. A failed edit leaves earlier successful operations pending. Use rollback to abandon the whole batch. `flatdbcommit` and `flatdbrollback` reject attached staging sessions. `flatdbimage` describes only the embedded checkpoint, which can lag the log. Keep staged files separate from ordinary page files and direct point writes.
 
+### Incremental replay
+
+Use [flatsdb-replay.s](examples/flatsdb-replay.s) to step through a room save one committed batch at a time. The ordinary `flatstageopen` still validates the entire snapshot before replacing a workspace.
+
+| Word | Effect |
+| --- | --- |
+| `path count flatstageopenstep` | Read and pin the file, decode its checkpoint and replay up to `count` complete batches |
+| `count flatstageadvance` | Resume at the saved byte offset in that snapshot. Succeeds without work when caught up |
+| `flatstageremaining` | Return the number of unexamined bytes in the pinned snapshot. A positive count can include a torn final frame |
+| `count flatstagerefresh` | Read the attached file again, verify the entire previous prefix and apply up to `count` new batches using the current ordered workspace |
+
+Use a positive unsigned 32-bit batch count. Invalid counts report `invalid-replay-budget`. Check `ow` after each operation. A failed step restores all keys and values visible before that call and leaves its resume offset unchanged. Treat earlier successful steps as historical views. Later frames may still be damaged. A short final frame moves from remaining bytes to `flatstagetail` when examined.
+
+While bytes remain, reads see the last complete version reached. Writes, packing, rollback, repair and refresh return `replay-pending`. Continue with `flatstageadvance` or explicitly open another snapshot. Refresh requires no drafts and no torn tail. If a writer packed or replaced the prefix, refresh reports `stage-replaced` and keeps the old view. Reopen to accept the new checkpoint. Writers appending after a read remain invisible until the next refresh.
+
+The budget limits batches. Opening still reads the full file and decodes the checkpoint. Each step that processes frames saves the current key/value list entries for rollback. The cost depends on the number of live keys, edits and bytes in each batch. An application needing a short frame time should also limit the size of its writes.
+
 ### Recovery and limits
 
 The host compares the **entire** expected file under its sibling lock, writes just the suffix and calls `sync_all` before returning success. Two writers starting from the same bytes cannot both append different next batches through this protocol. Reopen and reconcile after a conflict. A read concurrent with append can observe a complete frame before its writer returns. There is no snapshot isolation between processes. After an I/O or sync error, reopen and check the sequence and values before retrying. A write might already be present.
@@ -38,7 +55,7 @@ Opening a short final frame keeps the preceding batches and reports the suffix l
 
 - Each batch allows 1…4095 operations and at most 1 MiB including sequence and count. Keys are at most 1000 bytes and values at most 65535 bytes. At most 4095 keys may be live.
 - The log plus checkpoint must fit the 16 MiB byte buffer limit. Schedule packing while space remains. A successful raw commit can exceed the smaller packed tree capacity. A failed pack leaves the log in place. Reduce live data before retrying. An oversized pending batch needs rollback and smaller batches.
-- This version holds the snapshot in memory and replays through the Slang ordered workspace. It reads the old file for every compare. Use synchronous packing or the background API below. Indexed partial replay and group commit across callers remain future work.
+- This version holds the snapshot in memory and replays through the Slang ordered workspace. It reads the old file for every compare. Use synchronous packing or the background API below. Persistent seek indexes and group commit across callers remain future work.
 
 ### FLATSTG1 format
 
@@ -66,7 +83,7 @@ Check `ow` and `flaterror` before reading the busy flag. At shutdown `flatpackwa
 
 Run [flatsdb-schedule.s](examples/flatsdb-schedule.s) with a fresh `editor.stage`. The second save starts packing. The third updates the door while the worker owns a snapshot. After collection, `2 3 33` means the checkpoint covers two of three batches and 33 bytes remain queued. Reopening reads `open lit`.
 
-The worker gets an immutable hex snapshot, with no database path. It replays and packs in an isolated workspace. Only the owner publishes. If the path or committed prefix changed, the result is discarded. Otherwise the owner prepends the packed root to the exact bytes appended beyond the frozen prefix, then checks the full old file under the publication lock. A different process that advanced the file can cause `file changed`. Reopen and reconcile edits before starting another job. A successful publication retains the existing foreground keys, cursor, drafts and later committed operations.
+The worker gets an immutable hex snapshot, with no database path. It replays, packs and builds the checksummed checkpoint header in an isolated workspace. The owner checks the reply tag, magic, size, alignment and sequence before publication. Only the owner publishes. If the path or committed prefix changed, the result is discarded. Otherwise the owner prepends the packed root to the exact bytes appended beyond the frozen prefix, then checks the full old file under the publication lock. A different process that advanced the file can cause `file changed`. Reopen and reconcile edits before starting another job. A successful publication retains the existing foreground keys, cursor, drafts and later committed operations.
 
 The replay and packing cost moves to the worker. Snapshot transfer, prefix verification, suffix copying, replacement and sync still cost foreground time. Polling avoids waiting for a busy worker. Collecting a ready result can still stall a frame on disk I/O. Allow memory for both workspaces, temporary byte strings and the new image. The combined checkpoint and suffix must still fit the 16 MiB limit. Background packing requires the CLI's worker support.
 

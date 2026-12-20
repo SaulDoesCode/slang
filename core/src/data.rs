@@ -656,12 +656,26 @@ fn binary(word: &str, a: &[&str]) -> Reply {
             Ok(u32::from_le_bytes(buf).to_string())
         }
         "byte_crc" => {
+            // Generate once at compile time. Keep decoding streaming so a
+            // checkpoint checksum never needs a second image allocation.
+            const CRC: [u32; 256] = {
+                let mut table = [0; 256];
+                let mut n = 0;
+                while n < table.len() {
+                    let mut v = n as u32;
+                    let mut bit = 0;
+                    while bit < 8 {
+                        v = (v >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(v & 1)));
+                        bit += 1;
+                    }
+                    table[n] = v;
+                    n += 1;
+                }
+                table
+            };
             let mut crc = !0u32;
             for b in hex_octets(s) {
-                crc ^= b as u32;
-                for _ in 0..8 {
-                    crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));
-                }
+                crc = (crc >> 8) ^ CRC[(crc as u8 ^ b) as usize];
             }
             Ok((!crc).to_string())
         }

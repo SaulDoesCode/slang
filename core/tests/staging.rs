@@ -424,3 +424,102 @@ fn scheduler_validates_limits_and_restarts_idle_time() {
     );
     fs::remove_file(p).unwrap();
 }
+
+#[test]
+fn replay_is_bounded_at_batch_boundaries_and_read_only_until_complete() {
+    let p = path("steps");
+    let src = include_str!("../../examples/flatsdb-replay.s").replace("archive.stage", &p);
+    assert_eq!(run(&src), "\n 1 1 closed 74\n 2 2 open 29\n 3 1 open 0");
+    let original = fs::read(&p).unwrap();
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} 0 flatstageopenstep flaterror >
+             {{{p}}} 1 flatstageopenstep flatstageseq flatstageremaining >
+             door bad flatput flaterror > door flatdel flaterror >
+             flatstagecommit flaterror > flatpackstart flaterror flatpackbusy >
+             flatstagepack flaterror > flatstagerollback flaterror >
+             0 flatstageadvance flaterror > door flatget flatstagepending >
+             2 flatstageadvance flatstageseq flatstageremaining flatcount >
+             1 flatstageadvance door flatget >"
+        )),
+        "\n invalid-replay-budget\n 1 74\n replay-pending\n replay-pending\n replay-pending\n replay-pending 0\n replay-pending\n replay-pending\n invalid-replay-budget\n closed 0\n 3 0 1\n open"
+    );
+    assert_eq!(fs::read(&p).unwrap(), original);
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn corrupt_late_frame_rolls_back_the_entire_advance() {
+    let p = path("step-corrupt");
+    stage(&format!(
+        "{{{p}}} flatstagecreate k first flatput flatstagecommit flatstagepack
+         k second flatput flatstagecommit k flatdel flatstagecommit
+         k final flatput flatstagecommit"
+    ));
+    let mut file = fs::read(&p).unwrap();
+    *file.last_mut().unwrap() ^= 1;
+    fs::write(&p, &file).unwrap();
+    assert_eq!(
+        stage(&format!(
+            "{{{p}}} 1 flatstageopenstep flatstagepacked flatstageseq flatstageremaining >
+             2 flatstageadvance flaterror flatstageseq flatstageremaining k flatget >
+             1 flatstageadvance flatstageseq flatcount >
+             1 flatstageadvance flaterror flatstageseq flatcount >"
+        )),
+        "\n 1 2 57\n invalid-stage 2 57 second\n 3 0\n invalid-stage 3 0"
+    );
+    assert_eq!(fs::read(&p).unwrap(), file);
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn refresh_verifies_prefix_and_resumes_a_pinned_suffix() {
+    let p = path("refresh");
+    stage(&format!(
+        "{{{p}}} flatstagecreate k a flatput flatstagecommit flatstagepack
+         k b flatput flatstagecommit k c flatput flatstagecommit"
+    ));
+    let file = fs::read(&p).unwrap();
+    let cut = file.len() - 54;
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    fs::write(&p, &file[..cut]).unwrap();
+    let suffix = hex(&file[cut..]);
+    assert_eq!(
+        stage(&format!(
+            "{{{p}}} flatstageopen 1 flatstagerefresh flatstageseq >
+             {{{p}}} {{~_stbase~}} {suffix} appendbytes drop
+             1 flatstagerefresh flatstageseq flatstageremaining k flatget >
+             {{{p}}} {{~_stbase~}} 00 appendbytes drop
+             1 flatstageadvance flatstageseq flatstageremaining flatstagetail k flatget >
+             1 flatstagerefresh flatstagetail flatstagebacklog >
+             flatstagerepair k draft flatput 1 flatstagerefresh flaterror >
+             flatstagerollback {{{p}}} {{~_stbase~}} 00 publishbytes drop
+             1 flatstagerefresh flaterror flatstageseq k flatget >"
+        )),
+        "\n 1\n 2 27 b\n 3 0 0 c\n 1 54\n uncommitted-edits\n stage-replaced 3 c"
+    );
+    fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn worker_checkpoint_is_identical_to_synchronous_publication() {
+    let p = path("worker-image");
+    let q = path("owner-image");
+    stage(&format!(
+        "{{{p}}} flatstagecreate 00 00abff flatputb flatstagecommit flatstagepack
+        door open flatput flatstagecommit"
+    ));
+    fs::copy(&p, &q).unwrap();
+    assert_eq!(
+        background(&format!(
+            "{{{p}}} flatstageopen flatpackstart door locked flatput flatstagecommit
+            flatpackwait flatstagepacked flatstageseq >
+            {{{q}}} flatstageopen flatstagepack door locked flatput flatstagecommit
+            flatstagepacked flatstageseq >"
+        )),
+        "\n 2 3\n 2 3"
+    );
+    assert_eq!(fs::read(&p).unwrap(), fs::read(&q).unwrap());
+    fs::remove_file(p).unwrap();
+    fs::remove_file(q).unwrap();
+}

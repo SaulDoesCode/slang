@@ -35,28 +35,34 @@ def main():
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--poll", action="store_true",
                         help="time only the publishing poll in the collect column")
+    parser.add_argument("--previous", type=Path,
+                        help="compare two background builds instead of synchronous packing")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("use a positive run count")
     expected = crc32(bytes([255, 0]) + b"".join(
         n.to_bytes(2, "little") + bytes(510) for n in range(1, 96)))
+    modes = [("synchronous", args.s3, False), ("background", args.s3, True)]
+    if args.previous:
+        modes[0] = ("previous", args.previous, True)
     timings = [[], []]
     for trial in range(args.runs + 1):
-        for background in (trial % 2, 1 - trial % 2):
+        for index in (trial % 2, 1 - trial % 2):
+            _, cli, background = modes[index]
             with TemporaryDirectory() as tmp:
                 src = Path(tmp) / "bench.s"
                 src.write_text(script(background, args.poll), encoding="ascii")
-                out = check_output([args.s3.resolve(), "run", src], cwd=tmp, timeout=120)
+                out = check_output([cli.resolve(), "run", src], cwd=tmp, timeout=120)
                 start, commit, collect, total, *snapshot = map(int, out.split())
                 if snapshot != [1, 2, 96, expected]:
                     raise ValueError(snapshot)
                 if trial:
-                    timings[background].append((start, commit, collect, total))
+                    timings[index].append((start, commit, collect, total))
     print(f"Median ms, {args.runs} runs after warmup, CRC {expected}")
     if args.poll:
         print("Busy polling. Collect measures only the final foreground poll.")
     print("mode               start   next commit    collect      total")
-    for name, rows in zip(("synchronous", "background"), timings):
+    for (name, _, _), rows in zip(modes, timings):
         print(f"{name:13}", *(f"{median(col):10.1f}" for col in zip(*rows)))
 
 

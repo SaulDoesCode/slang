@@ -6,11 +6,12 @@ std/flatstage.s.
 0 _bgactive#
 
 {The message contains only hex and a constant word. Replies are data.
- Success carries the packed image and four fixed-width counters.} //
+ Success carries four counters and a complete checksummed checkpoint.} //
 {_fstart _stload
  _fgood {0 _stlive# flatdbcommit} when
  _fgood {_dbtxn~ le32 _bgt@ _dbkeep~ le32 _bgk@ _dbsaving~ le32 _bgs@ _dbhits~ le32 _bgh@
- {00~_bgt~~_bgk~~_bgs~~_bgh~~_fbase~} out@}
+ _stseq~ {~_fbase~} _stheader _bgcheckpoint@
+ {00~_bgt~~_bgk~~_bgs~~_bgh~~_bgcheckpoint~} out@}
  {flaterror asbytes _bgwhy@ {01~_bgwhy~} out@} if} '_bgwork' ><
 
 {0 \( _bgactive~ \)} 'flatpackbusy' ><
@@ -28,20 +29,20 @@ std/flatstage.s.
  {~_bgprefix~} bytelen _bgcut#
  {~_bgprefix~} {~_stbase~} commonbytes _bgcut~ ne {_bgconflict} when} when} '_bgcheck' ><
 {_bgcheck _fgood
- {{~_bgreply~} 17 _bgsize~ 17 sub bytepart _bgimage@
- {~_stbase~} bytelen _bgcut~ sub _bgtail#
- _bgtail~ _bgsize~ add 7 add 16777216 gt {{file-too-large} _ffail} when
- _fgood {{~_stbase~} _bgcut~ _bgtail~ bytepart _bgsuffix@
- _bgseq~ {~_bgimage~} _stheader _bgroot@
- {~_bgroot~~_bgsuffix~} _streplace} when
- _fgood {{~_bgimage~} _fbase@ _bgseq~ _stwater# _bgtail~ _stlog#
+ {{~_stbase~} bytelen _bgcut~ sub _bgtail#
+ _bgtail~ _bgsize~ add 17 sub 16777216 gt {{file-too-large} _ffail} when
+ _fgood {{~_bgreply~} 17 _bgsize~ 17 sub bytepart _bgroot@
+ _bgtail~ 0 gt
+ {{~_stbase~} _bgcut~ _bgtail~ bytepart _bgsuffix@ {~_bgroot~~_bgsuffix~}}
+ {{~_bgroot~}} if _streplace} when
+ _fgood {{~_bgreply~} 41 _bgsize~ 41 sub bytepart _fbase@ _bgseq~ _stwater# _bgtail~ _stlog#
  {~_bgreply~} 1 4 bytepart levalue _dbtxn#
  {~_bgreply~} 5 4 bytepart levalue _dbkeep#
  {~_bgreply~} 9 4 bytepart levalue _dbsaving#
  {~_bgreply~} 13 4 bytepart levalue _dbhits#
  0 _dbwrites# 0 _dbfast# 0 _findex#
  _stseq~ _bgseq~ eq {_stcount~ 0 eq} when {0 _dbedited#} {1 _dbedited#} if} when
- {} _bgimage@ {} _bgroot@ {} _bgsuffix@ {} _stimage@ {} _stpayload@ {} _sthead@ {} _stnew@} when} '_bgpublish' ><
+ {} _bgroot@ {} _bgsuffix@ {} _stnew@} when} '_bgpublish' ><
 {{invalid-pack-result} _ffail} '_bgbad' ><
 {{~_bgreply~} bytelen _bglen@
  {{~_bglen~} 0 add _bgsize#
@@ -49,8 +50,12 @@ std/flatstage.s.
  {{~_bgreply~} 0 1 bytepart _bgtag@
  {~_bgtag~} 01 same
  {{~_bgreply~} 1 _bgsize~ dec bytepart astext _ffail}
- {{~_bgtag~} 00 same {_bgsize~ 24593 ge} when {_bgsize~ 540689 le} when
- {_bgsize~ 17 sub 4096 mod 0 eq} when {_bgpublish} {_bgbad} if} if} if}
+ {{~_bgtag~} 00 same {_bgsize~ 24617 ge} when {_bgsize~ 540713 le} when
+ {_bgsize~ 41 sub 4096 mod 0 eq} when
+ {{~_bgreply~} 17 8 bytepart 464c415453544731 same} when
+ {{~_bgreply~} 25 4 bytepart levalue _bgsize~ 37 sub eq} when
+ {{~_bgreply~} 37 4 bytepart levalue _bgseq~ eq} when
+ {_bgpublish} {_bgbad} if} if} if}
  {_bgbad} if} '_bgfinish' ><
 {_bgwait# _fstart _bgactive~ 1 eq
  {_bgid~ _bgwait~ _bgreply \t_read

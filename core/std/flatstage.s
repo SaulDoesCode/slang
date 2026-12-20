@@ -13,7 +13,7 @@ std/sys.s.
 {{~_fkey~} bytelen le16 _stkl@ {01~_stkl~0000~_fkey~} _strecord} '_stdel' ><
 {0 _stpending# 0 _stcount# _stops \l-} '_stclean' ><
 {_fstart _stlive~ 1 ne {{no-stage} _ffail} when} '_stcheck' ><
-{_stcheck _fgood {_sttail~ 0 gt {{repair-tail} _ffail} when} when} '_stwritable' ><
+{_stcheck _stready _fgood {_sttail~ 0 gt {{repair-tail} _ffail} when} when} '_stwritable' ><
 {0 \( _stlive~ 1 eq {_stseq~} {0} if \)} 'flatstageseq' ><
 {0 \( _stlive~ 1 eq {_stwater~} {0} if \)} 'flatstagepacked' ><
 {0 \( _stlive~ 1 eq {_sttail~} {0} if \)} 'flatstagetail' ><
@@ -47,7 +47,7 @@ std/sys.s.
 
 {_stnew@ {~_stpath~} {~_stbase~} {~_stnew~} publishbytes
  {drop {~_stnew~} _stbase@ 0 _sttail#} {_ffail} if} '_streplace' ><
-{0 \( _stcheck _fgood {_sttail~ 0 gt
+{0 \( _stcheck _stready _fgood {_sttail~ 0 gt
  {{~_stbase~} 0 {~_stbase~} bytelen _sttail~ sub bytepart _streplace} when} when _fgood \)} 'flatstagerepair' ><
 {_dbtxn~ _stprevtx# _dbkeep~ _stprevkeep# _dbsaving~ _stprevsaving#
  _dbhits~ _stprevhits# _dbwrites~ _stprevwrites# _dbedited~ _stprevedit#
@@ -103,20 +103,25 @@ std/sys.s.
  {~_stkold~} _fkeys \l {~_stvold~} _fvalues \l} _strestoreone$
 {_fn~ _stoldn# _fwide~ _stwide# _stlive~ _stattached# _dbedited~ _stedited#
  _stkeys \l- _stvalues \l- _fn~ _stsaveone \&&&
- _fkeys \l- _fvalues \l- 0 _stlive# 0 _fn# 1 _fwide# 0 _findex# 0 _dbfast#
+ 0 _stlive# 0 _dbfast# 0 _findex#} '_stsave' ><
+{_stsave _fkeys \l- _fvalues \l- 0 _fn# 1 _fwide#
  _stinitial~ 0 gt {_dbtotal~ _fn# _fn~ _finstall \&&&} when} '_stbegin' ><
 {_fkeys \l- _fvalues \l- _stoldn~ _fn# _fn~ _strestoreone \&&&
  _stattached~ _stlive# _stwide~ _fwide# _stedited~ _dbedited#} '_strestore' ><
+{_stpos~ _stresume# _sttotal~ _stpos~ sub _stshort~ sub _stremain#
+ _stpos~ _stlogstart~ sub _stlog# monoms _stchanged#
+ _stlast~ _stseq# _stshort~ _sttail# 1 _stlive#} '_stprogress' ><
 {_stclean 0 _dbhits# 0 _dbwrites# 0 _fcursor# 0 _gemvalid# {} _fpath@
  _stinitial~ 0 gt
  {_ardone _dbtx~ _dbtxn# _dbpg~ 2 add _dbkeep# {~_dbinput~} _fbase@}
  {0 _dbtxn# 0 _dbkeep# 0 _dbsaving# 1 _dbshared# 1 _dbpool# 1 _dbsq# 1 _dbx# {} _fbase@} if
  _stinitial~ _stlast~ ne {1 _dbedited#} {0 _dbedited#} if
  {~_stinput~} _stbase@ {~_stfile~} _stpath@ _stinitial~ _stwater#
- _stpos~ _stlogstart~ sub _stlog# monoms _stchanged#
- _stlast~ _stseq# _stshort~ _sttail# 1 _stlive#} '_staccept' ><
-{_stbegin
- {_fgood {_stshort~ 0 eq} when {_stpos~ _sttotal~ lt} when} {_stbatch} while
+ _stprogress} '_staccept' ><
+{_stlast~ _stbudget~ add _stlimit#
+ {_fgood {_stshort~ 0 eq} when {_stpos~ _sttotal~ lt} when
+ {_stlast~ _stlimit~ lt} when} {_stbatch} while} '_strun' ><
+{_stbegin _strun
  _fgood {_staccept} {_strestore} if
  _stkeys \l- _stvalues \l-} '_stscan' ><
 {_stinput@ {~_stinput~} bytelen _sttotal# 0 _stshort# 0 _stpos#
@@ -125,8 +130,35 @@ std/sys.s.
  _fgood {8 _stpos# _stnext _stshort~ 0 gt {_stbad} when} when
  _fgood {4 _sttake levalue _stinitial# _stinitial~ _stlast#
  _stinitial~ 0 eq {_stbytes~ 4 ne {_stbad} when} {_stroot} if} when
- _fgood {_stpos~ _stlogstart# _stscan} when {} _stinput@ {} _stdata@} '_stload' ><
+ _fgood {_stpos~ _stlogstart# _stscan} when {} _stinput@ {} _stdata@} '_stdecode' ><
+{0 \( 4294967296 _stbudget# \) _stdecode} '_stload' ><
 {1 \( _fstart _stfile@ {~_stfile~} 0 0 readbytes {_stload} {_ffail} if _fgood \)} 'flatstageopen' ><
-{0 \( _stcheck _fgood {{~_stpath~} _stfile@ {~_stbase~} _stload} when _fgood \)} 'flatstagerollback' ><
+{0 \( _stcheck _stready _fgood {{~_stpath~} _stfile@ {~_stbase~} _stload} when _fgood \)} 'flatstagerollback' ><
 {0 \( _stlive~ 1 eq {{~_stbase~} bytelen} {0} if \)} 'flatstagebytes' ><
+
+{Keep a byte offset into a pinned snapshot. Only complete verified batches
+ become visible. A short tail is classified when its frame is reached.} //
+{0 \( _stlive~ 1 eq {_stremain~} {0} if \)} 'flatstageremaining' ><
+{{invalid-replay-budget} _ffail} '_stbadbudget' ><
+{1 \( le32 {levalue _stbudget# _stbudget~ 1 lt {_stbadbudget} when}
+ {drop _stbadbudget} if \)} '_stbudgetcheck' ><
+{2 \( _fstart _stbudgetcheck _stfile@
+ _fgood {{~_stfile~} 0 0 readbytes {_stdecode} {_ffail} if} when _fgood \)} 'flatstageopenstep' ><
+
+{_stsave _stseq~ _stlast# 0 _stshort# _stpos~ _stlog~ sub _stlogstart#
+ _strun _fgood {{~_stinput~} _stbase@ _stprogress} {_strestore} if
+ _stkeys \l- _stvalues \l- {} _stinput@ {} _stdata@} '_stextend' ><
+{1 \( _stcheck _fgood {_stbudgetcheck} {drop} if
+ _fgood {_stremain~ 0 gt
+ {{~_stbase~} _stinput@ _stresume~ _stpos# _stpos~ _stremain~ add _sttotal# _stextend} when} when _fgood \)} 'flatstageadvance' ><
+
+{Refresh only a clean view. A replacement or shrink requires explicit open.
+ Verify all previously seen bytes before trusting the in-memory index.} //
+{_stinput@ {~_stbase~} bytelen _stpos#
+ {~_stbase~} {~_stinput~} commonbytes _stpos~ ne {{stage-replaced} _ffail}
+ {{~_stinput~} bytelen _sttotal# _sttotal~ _stpos~ gt {_stextend} when} if
+ {} _stinput@} '_strefresh' ><
+{1 \( _stwritable _fgood {_stbudgetcheck} {drop} if
+ _fgood {_stcount~ 0 gt {{uncommitted-edits} _ffail} when} when
+ _fgood {{~_stpath~} 0 0 readbytes {_strefresh} {_ffail} if} when _fgood \)} 'flatstagerefresh' ><
 \)

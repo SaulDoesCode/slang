@@ -45,9 +45,28 @@ Zero means the timer stayed on the same millisecond tick. The worker replays the
 
 ### Cost of collecting a ready checkpoint
 
-Run `python3 tools/bench_flats_background.py target/release/s3 --runs 7 --poll`. This variant loops until publication and measures the final poll separately. Two local Linux release runs after the guard changes gave medians of 16 and 14 ms for that poll, 112 and 82 ms through publication, and 0 and 1 ms to the next synced commit. The synchronous totals in those trials were 32 and 31 ms. Each run checked the same reopened snapshot as above.
+Run `python3 tools/bench_flats_background.py target/release/s3 --runs 7 --poll`. This variant loops until publication and measures the final poll separately. Two historical Linux release runs at `39ad2a3` gave medians of 16 and 14 ms for that poll, 112 and 82 ms through publication, and 0 and 1 ms to the next synced commit. The synchronous totals in those trials were 32 and 31 ms. Each run checked the same reopened snapshot as above.
 
-Busy polling competes with the worker. Use one tick at a convenient point in the application loop. The final poll alone can consume most of a 60 Hz frame on this workload. It includes taking the reply, checking the snapshot, joining the suffix, replacing and syncing the file, and releasing the worker. Measure those parts separately before optimizing the next step.
+Busy polling competes with the worker. Use one tick at a convenient point in the application loop. The final poll alone can consume most of a 60 Hz frame on this workload. It includes taking the reply, checking the snapshot, joining the suffix, replacing and syncing the file, and releasing the worker. Timing the individual steps identified the header and checksum preparation as work that could move to the isolated worker. The worker now sends a complete checkpoint. The owner checks the reply structure and sequence, adds any committed suffix and performs the guarded replacement. Synchronous and worker publication produce identical files on the same two-generation test.
+
+Run `python3 tools/bench_flats_background.py target/release/s3 --previous /path/to/old/s3 --runs 15 --poll` to alternate builds. Two local comparisons with `39ad2a3` gave these medians. Use paired runs because the host and disk load vary. Both builds committed the next edit within the starting timer tick at the median.
+
+| Trial | Old publishing poll | New publishing poll | Old total | New total |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5 ms | 2 ms | 40 ms | 35 ms |
+| 2 | 6 ms | 2 ms | 55 ms | 55 ms |
+
+A new poll took up to 10 ms in the first trial. A foreground sync still has variable latency. The measurements support a shorter median publication pause. They do not establish a fixed frame budget.
+
+### Incremental reader
+
+Run `python3 tools/bench_flats_replay.py target/release/s3 --runs 7`. Python writes independently checksummed frames updating 32 keys with 256-byte values. The reader knows the first 128 batches. After eight more arrive, the benchmark alternates reopening all 136 with verifying the prefix and refreshing eight. Median times were 21 ms and 2 ms respectively. Both paths reported sequence 136, zero remaining bytes, 32 keys and value CRC 1610622615. The [Slang reader](DATA.md#incremental-replay) tracks a byte offset in memory. Cold opens still read the entire file.
+
+### Testing multi-pattern borrow discovery
+
+A constant XOR mask cancels between neighboring bytes. For a needle of at least two bytes, an exact match between adjacent-XOR streams identifies a candidate at the original offset. The two first bytes give the mask. This also works after reversing a needle or generating a square or cube stream. A one-byte needle needs separate handling.
+
+Run `python3 tools/bench_flats_patterns.py target/release/s3 --runs 7`. The probe gives the Slang trie precomputed differences and compares it with `findxor` on the original bytes. Both found the same 16 unique hits among 64 patterns of 32 bytes against a 4096-byte arena. The median for all 64 existing probes was zero elapsed millisecond ticks. The trie took 78 ms to build and 94 ms to scan, excluding difference generation. Keep the existing borrow path. Revisit this comparison after native lowering of Slang byte and list loops. The probe covers a fixed arena with unique hits. Repeated hits and a growing arena need separate measurements.
 
 ## Guarded file operations
 

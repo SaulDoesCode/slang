@@ -121,7 +121,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [integers](DATA.md#exact-word-cubes) — cubeint cubewords · exact unsigned cubes up to 512-bit inputs
 - [flatpack](DATA.md#background-packing) — pack committed batches on a worker while editing. Try [explicit control](examples/flatsdb-background.s) or [idle and backlog scheduling](examples/flatsdb-schedule.s)
 - [flatsearch](DATA.md#multi-pattern-search) — streaming Aho–Corasick queries with binary patterns, key prefixes and overlapping matches. Try [flatsdb-search.s](examples/flatsdb-search.s)
-- [flatstage](DATA.md#durable-staging-in-slang) — synced raw batches, guarded replay, draft rollback and explicit packing. Try [flatsdb-stage.s](examples/flatsdb-stage.s)
+- [flatstage](DATA.md#durable-staging-in-slang) — synced raw batches, [incremental replay](DATA.md#incremental-replay), reader refresh and draft rollback. Try [flatsdb-stage.s](examples/flatsdb-stage.s) or [flatsdb-replay.s](examples/flatsdb-replay.s)
 - [flatwrite](DATA.md#direct-point-writes) — flatpoke flatpokeb · flatupdate flatupdateb · guarded replacement, resizing and shared-value edits
 - [flatread](DATA.md#direct-point-reads) — read one committed value without loading a workspace
 - [flatgem](DATA.md#gematria-ranges) — [persistent index files](DATA.md#saving-a-gematria-index) and [indexed value queries](examples/flatsdb-gem.s) by ordinal, reverse, byte sum and inverse byte sum
