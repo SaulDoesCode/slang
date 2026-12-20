@@ -127,3 +127,54 @@ fn matching_key_and_value_share_bytes_without_sharing_mutations() {
     assert_eq!(entry(&r, keys), key);
     assert_ne!(entry(&r, values), key);
 }
+
+#[test]
+fn list_snapshots_share_until_a_mutation() {
+    let mut a = List::from_vals(vec![Val::L("red"), Val::N(2.0)]);
+    let mut b = a.clone();
+    let shared = |x: &List, y: &List| match (x, y) {
+        (List::V(xs), List::V(ys)) => std::rc::Rc::ptr_eq(xs, ys),
+        _ => false,
+    };
+    assert!(shared(&a, &b));
+    a.set(0, Val::L("blue"));
+    assert!(!shared(&a, &b));
+    b.pop();
+    assert_eq!(b.get(0).unwrap().text(), "red");
+    assert_eq!(a.len(), 2);
+    let (mut r, out) = rt();
+    let src = r"1 2 x \l x y \lcopy {changed} x 0 \l=
+        x x \lcopy x z \lcopy x \-l {more} z \l
+        x ox \l/ y oy \l/ z oz \l/ {~ox~} {~oy~} {~oz~} >
+        absent z \lcopy z count \#l count~ >";
+    assert!(matches!(r.run_text(src), Status::Done));
+    r.flush();
+    assert_eq!(text(&out), "\n changed 1 2 changed 2 more\n 0");
+}
+
+#[test]
+fn byte_walk_resumes_and_rejects_corrupt_rows_without_partial_results() {
+    let (mut r, out) = rt();
+    let src = include_str!("../../examples/byte-walk.s").to_owned() + r"
+        std/core.s.
+        0 pos# 0 state# 6162ff input@ scan.. {pos~ state~} {bad} if >
+        0 pos# 0 state# 616261gg input@ scan.. {bad} {pos~ state~} if >
+        6161 input@ 1 failure 1 \l= scan.. {bad} {pos~ state~} if >
+        99 edges 0 \l= scan.. {bad} {pos~ state~} if >
+        1 edges 0 \l= {zz} labels 0 \l= scan.. {bad} {pos~ state~} if >";
+    assert!(matches!(r.run_text(&src), Status::Done));
+    r.flush();
+    assert_eq!(text(&out), "\n 3 3\n 5 3\n 3 0\n 0 0\n 0 0\n 0 0\n 0 0");
+}
+
+#[test]
+fn escaped_list_and_byte_commands_compile_to_direct_calls() {
+    let src = r"xs ys \lcopy ys 0 item \[l] 12 ys 0 \l=
+        61 0 0 labels bases targets failure stops pos state \byte_walk
+        xs zs lcopy";
+    let rust = s3_core::compile::compile_linked(("walk.s", src), &[], &[], None).unwrap();
+    for call in ["rt.copy_list();", "rt.list_get();", "rt.list_set();", "rt.walk_bytes();"] {
+        assert!(rust.contains(call), "missing {call}");
+    }
+    assert!(rust.contains("rt.cmd_site(Cmd::LCopy)"));
+}

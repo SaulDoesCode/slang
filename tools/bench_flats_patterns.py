@@ -13,7 +13,7 @@ def differences(data):
     return bytes(a ^ b for a, b in zip(data, data[1:]))
 
 
-def workload():
+def workload(scans=1):
     rng = Random(71)
     data = rng.randbytes(4096)
     stream = differences(data)
@@ -31,13 +31,15 @@ def workload():
             hits.append((pos, i))
         patterns.append(needle)
     src = ["std/flatsearch.s. std/sys.s. flatdbshared",
-           f"{data.hex()} arena@ 01 {stream.hex()} flatputb", "monoms begin@"]
+           f"{data.hex()} arena@ 01 {stream.hex()} flatputb", "{ "]
     src += [f"{{~arena~}} {p.hex()} findxor h{i}@" for i, p in enumerate(patterns)]
-    src.append("monoms probed@")
+    src.append("} probeall$ { {} flatsearchb")
+    src += [f"flathitb pos{i}@ id{i}@ drop" for i in range(len(hits))]
+    src.append("flathitb {1 sysexit} {drop drop drop} if } scanall$")
+    src.append(f"monoms begin@ {scans} probeall &&& monoms probed@")
     src += [f"{differences(p).hex()} flatpatternb" for p in patterns]
     src.append("{} flatsearchb monoms built@")
-    src += [f"flathitb pos{i}@ id{i}@ drop" for i in range(len(hits))]
-    src.append("flathitb {1 sysexit} {drop drop drop} if monoms done@")
+    src.append(f"{scans} scanall &&& monoms done@")
     src.append("{~probed~} {~begin~} sub {~built~} {~probed~} sub {~done~} {~built~} sub >")
     src += [f"{{~h{i}~}} >" for i in range(len(patterns))]
     src += [f"{{~pos{i}~}} {{~id{i}~}} >" for i in range(len(hits))]
@@ -50,10 +52,12 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("s3", type=Path)
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--scans", type=int, default=1,
+                        help="repeat both lookups while reusing the same trie")
     args = parser.parse_args()
-    if args.runs < 1:
-        parser.error("use a positive run count")
-    source, expected = workload()
+    if args.runs < 1 or args.scans < 1:
+        parser.error("use positive run and scan counts")
+    source, expected = workload(args.scans)
     samples = []
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "probe.s"
@@ -65,7 +69,7 @@ def main():
                 raise ValueError("borrow candidates differed from reference")
             if i:
                 samples.append((probe, build, scan))
-    print(f"Median ms, {args.runs} runs after warmup, 64 patterns, 4096 bytes, 16 hits")
+    print(f"Median ms, {args.runs} runs after warmup, 64 patterns, 4096 bytes, {args.scans} scans of 16 hits")
     for name, times in zip(("findxor", "trie build", "trie scan"), zip(*samples)):
         print(name, median(times))
 

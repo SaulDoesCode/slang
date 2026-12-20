@@ -3013,6 +3013,14 @@ impl Pe {
                     }
                 }
             }
+            LCopy => {
+                self.need(&st, 2, c)?;
+                let src = self.arg_sym(&st, 0)?;
+                let dst = self.arg_sym(&st, 1)?;
+                let snapshot = self.list_of(&st, src);
+                self.note(&mut st, dst);
+                self.set_list(&mut st, dst, snapshot);
+            }
             LDel => {
                 self.need(&st, 1, c)?;
                 let k = self.arg_sym(&st, 0)?;

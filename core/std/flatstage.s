@@ -97,16 +97,12 @@ std/sys.s.
  _fgood {_stextent~ _sttake _dbinput@ _stextent~ 4096 div _dbextent#
  0 _dbfast# 0 _findex# _dbchoose
  _fgood {_shactive~ 1 ne {_stbad} when} when} when} '_stroot' ><
-{_fkeys n~ _stkold \[l] _fvalues n~ _stvold \[l]
- {~_stkold~} _stkeys \l {~_stvold~} _stvalues \l} _stsaveone$
-{_stkeys n~ _stkold \[l] _stvalues n~ _stvold \[l]
- {~_stkold~} _fkeys \l {~_stvold~} _fvalues \l} _strestoreone$
 {_fn~ _stoldn# _fwide~ _stwide# _stlive~ _stattached# _dbedited~ _stedited#
- _stkeys \l- _stvalues \l- _fn~ _stsaveone \&&&
+ _fkeys _stkeys \lcopy _fvalues _stvalues \lcopy
  0 _stlive# 0 _dbfast# 0 _findex#} '_stsave' ><
 {_stsave _fkeys \l- _fvalues \l- 0 _fn# 1 _fwide#
  _stinitial~ 0 gt {_dbtotal~ _fn# _fn~ _finstall \&&&} when} '_stbegin' ><
-{_fkeys \l- _fvalues \l- _stoldn~ _fn# _fn~ _strestoreone \&&&
+{_stkeys _fkeys \lcopy _stvalues _fvalues \lcopy _stoldn~ _fn#
  _stattached~ _stlive# _stwide~ _fwide# _stedited~ _dbedited#} '_strestore' ><
 {_stpos~ _stresume# _sttotal~ _stpos~ sub _stshort~ sub _stremain#
  _stpos~ _stlogstart~ sub _stlog# monoms _stchanged#

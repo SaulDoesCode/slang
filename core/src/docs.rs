@@ -96,6 +96,8 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("cond", "!!", "!!", "ow = not ow."),
     ("list", "l", "values… list l", "Append each value to the list, in order."),
     ("list", "-l", "list -l", "mem[$] = removed last item, 404 when empty."),
+    ("list", "lcopy", "source destination lcopy", "Replace a list with an independent snapshot of the source."),
+    ("bytes", "byte_walk", "hex offset state labels bases targets fallback stops posDest stateDest byte_walk", "Consume bytes through sparse transition lists until a stop or end. Invalid input clears ow and preserves both destinations."),
     ("list", "[l]", "list i dest [l]", "mem[dest] = item i; negative i counts from the end."),
     ("list", "l=", "value list i l=", "Item i = value."),
     ("list", "l-", "list l-", "Delete the list."),

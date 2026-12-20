@@ -45,7 +45,7 @@ Use a positive unsigned 32-bit batch count. Invalid counts report `invalid-repla
 
 While bytes remain, reads see the last complete version reached. Writes, packing, rollback, repair and refresh return `replay-pending`. Continue with `flatstageadvance` or explicitly open another snapshot. Refresh requires no drafts and no torn tail. If a writer packed or replaced the prefix, refresh reports `stage-replaced` and keeps the old view. Reopen to accept the new checkpoint. Writers appending after a read remain invisible until the next refresh.
 
-The budget limits batches. Opening still reads the full file and decodes the checkpoint. Each step that processes frames saves the current key/value list entries for rollback. The cost depends on the number of live keys, edits and bytes in each batch. An application needing a short frame time should also limit the size of its writes.
+The budget limits batches. Opening still reads the full file and decodes the checkpoint. Each step takes [list snapshots](#list-snapshots) for rollback. On the native machine they initially share both columns. Replacing an existing value detaches only the value column. Inserting or deleting a key can detach both. The cost depends on the number of live keys, edits and bytes in each batch. An application needing a short frame time should also limit the size of its writes.
 
 ### Recovery and limits
 
@@ -110,9 +110,9 @@ flatdbshared
 | `prefix flatsearch`, `hexPrefix flatsearchb` | Build links if needed and start at the first matching key. Use `{}` for all keys |
 | `flathit`, `flathitb` | Return key, pattern ID and zero-based byte offset. The binary word returns the key as hex. Test `ow` before using the triple |
 
-Hits are ordered by unsigned key bytes, then by increasing end offset. At a shared end the longest match comes first, with duplicate IDs in registration order. Matches can overlap. State continues across 128-byte scan blocks and resets at each value. UTF-8 offsets count bytes. Use `flathitb` for non-UTF-8 keys.
+Hits are ordered by unsigned key bytes, then by increasing end offset. At a shared end the longest match comes first, with duplicate IDs in registration order. Matches can overlap. The [byte walker](#sparse-byte-loops) resumes after each hit and resets at each value. UTF-8 offsets count bytes. Use `flathitb` for non-UTF-8 keys.
 
-The search shares the workspace's range cursor. A new range replaces a search, and vice versa. Editing the workspace or changing patterns invalidates a search. Exhaustion clears `ow`, returns `{} 0 0` and sets `flaterror` to `end`. A later call needs a new search. The cursor streams hits without collecting every result. Reuse the pattern set for multiple prefixes. This implementation still materializes workspace values and runs interpreted byte operations. It does not change the borrow encoder or claim the throughput of the archived Rust DFA.
+The search shares the workspace's range cursor. A new range replaces a search, and vice versa. Editing the workspace or changing patterns invalidates a search. Exhaustion clears `ow`, returns `{} 0 0` and sets `flaterror` to `end`. A later call needs a new search. The cursor streams hits without collecting every result. Reuse the pattern set for multiple prefixes. Slang builds the failure links, reuses the breadth-first queue as the transition target list and computes the first output state for each node. The compiled byte loop returns to Slang only at a stop or the end of a value. Slang emits duplicate and suffix matches before resuming. The borrow encoder still uses `findxor`.
 
 ## Multi-page FlatsDB in Slang
 
@@ -367,6 +367,28 @@ Use `flatputb`, `flatgetb`, `flatdelb` and `flatkeysb` with hex byte strings for
 [std/integers.s](core/std/integers.s) treats a little-endian byte string as a single unsigned integer with `hex cubeint`. Use `hex width cubewords` for consecutive integers of a fixed width in bytes. Each result occupies exactly three times the input width, including high zero bytes. For example, `0101 cubeint` cubes 257 and yields `010303010000`. Cubing the two bytes separately with `0101 cubebytes` yields `010000010000`.
 
 Widths run from 1 to 64 bytes, with at most 4,096 input bytes per batch. Invalid hex, partial words and out-of-range widths clear `ow` and return `integer-width-error`. Slang multiplies byte limbs and propagates carries without rounding a wide operand to a single numeric cell. [Try the example](examples/word-cubes.s). The database currently searches byte-wise cubes only.
+
+## List snapshots
+
+`source destination lcopy` replaces the destination list with a snapshot. Later edits through either name are independent. Copying a missing list clears the destination. Copying onto the same name preserves the list. The command leaves `ow` unchanged.
+
+The Rust machine shares packed numeric and mixed list storage until a write. The first write to a shared list copies the entries, retaining shared immutable strings. The browser copies the array on snapshot. These choices have the same visible list semantics. The [standalone example](examples/standalone-snapshot.s) shows a snapshot that disappears during compilation.
+
+## Sparse byte loops
+
+[byte-walk.s](examples/byte-walk.s) recognizes overlapping occurrences of `aba` in `ababa`. The two calls stop at byte positions 3 and 5. Use the escaped form for a fixed command even when a program replaces ordinary words.
+
+```
+hex offset state labels bases targets fallback stops posDest stateDest \byte_walk
+```
+
+The five table arguments name lists. State zero is the restart state. Labels, bases, fallback and stops have one entry per state. Positions, states, bases and stop flags use unsigned 32-bit integers. Supply two different numeric destination names.
+
+1. Read the next byte from the zero-based offset. Each labels entry holds up to 256 bytes as hex. The first matching byte chooses a slot in that row.
+2. On a match, add the slot to the row's base and read the next state from targets at that index. On a miss outside state zero, follow the fallback and retry the same byte. A miss at zero stays at zero.
+3. Consume the byte. If the new state's stop flag is nonzero or input has ended, write the next offset and current state and set `ow`. A call at the end returns its input position and state. A stop on entry does not block resumption.
+
+Invalid hex, invalid offsets, an out-of-range transition, or a fallback cycle on the current byte clears `ow` and leaves both destinations unchanged. The walker validates the full input and checks table entries as it uses them. It can leave unused rows unchecked. On the native machine a scan indexes the restart row on first use and shares the validation of eligible immutable buffers across calls.
 
 ## Byte strings
 

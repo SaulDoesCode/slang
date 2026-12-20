@@ -61,7 +61,7 @@ fn decode_hex(s: &str) -> Vec<u8> {
 }
 
 // Call only after validating the entire source, including unused suffixes.
-fn hex_octets(s: &str) -> impl Iterator<Item = u8> + '_ {
+pub(crate) fn hex_octets(s: &str) -> impl Iterator<Item = u8> + '_ {
     fn value(c: u8) -> u8 {
         if c <= b'9' {
             c - b'0'
@@ -83,7 +83,7 @@ fn size(s: &str) -> Result<usize, String> {
         .filter(|n| *n <= BYTE_LIMIT)
         .ok_or_else(|| "invalid byte count".into())
 }
-fn octets(s: &str) -> Result<&str, String> {
+pub(crate) fn octets(s: &str) -> Result<&str, String> {
     if s.len() > BYTE_LIMIT * 2 || !valid_hex(s) {
         return Err("invalid hex".into());
     }

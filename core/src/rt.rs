@@ -79,13 +79,13 @@ impl Val {
     }
 }
 
-/// A list's items. A list whose items are all numbers keeps them as numbers; the first item
-/// that is not a number turns it into values. What a program sees is the same either way.
+/// Numeric lists share a packed buffer. Mixed lists share values and immutable
+/// strings. Both detach on mutation, so snapshots can outlive their source.
 #[derive(Clone, Debug)]
 pub enum List {
     /// Numbers, shared until one holder changes them.
     N(Arc<Vec<f64>>),
-    V(Vec<Val>),
+    V(Rc<Vec<Val>>),
 }
 
 impl Default for List {
@@ -102,7 +102,7 @@ impl List {
         if v.iter().all(|x| matches!(x, Val::N(_))) {
             List::nums_of(v.into_iter().map(|x| if let Val::N(n) = x { n } else { 0.0 }).collect())
         } else {
-            List::V(v)
+            List::V(Rc::new(v))
         }
     }
     pub fn len(&self) -> usize {
@@ -122,37 +122,37 @@ impl List {
     }
     fn vals(&mut self) -> &mut Vec<Val> {
         if let List::N(v) = self {
-            *self = List::V(v.iter().map(|x| Val::N(*x)).collect());
+            *self = List::V(Rc::new(v.iter().map(|x| Val::N(*x)).collect()));
         }
         match self {
-            List::V(v) => v,
+            List::V(v) => Rc::make_mut(v),
             List::N(_) => unreachable!(),
         }
     }
     pub fn push(&mut self, x: Val) {
         match (&mut *self, x) {
             (List::N(v), Val::N(n)) => Arc::make_mut(v).push(n),
-            (List::V(v), x) => v.push(x),
+            (List::V(v), x) => Rc::make_mut(v).push(x),
             (_, x) => self.vals().push(x),
         }
     }
     pub fn pop(&mut self) -> Option<Val> {
         match self {
             List::N(v) => Arc::make_mut(v).pop().map(Val::N),
-            List::V(v) => v.pop(),
+            List::V(v) => Rc::make_mut(v).pop(),
         }
     }
     pub fn set(&mut self, i: usize, x: Val) {
         match (&mut *self, x) {
             (List::N(v), Val::N(n)) => Arc::make_mut(v)[i] = n,
-            (List::V(v), x) => v[i] = x,
+            (List::V(v), x) => Rc::make_mut(v)[i] = x,
             (_, x) => self.vals()[i] = x,
         }
     }
     pub fn to_vals(&self) -> Vec<Val> {
         match self {
             List::N(v) => v.iter().map(|x| Val::N(*x)).collect(),
-            List::V(v) => v.clone(),
+            List::V(v) => (**v).clone(),
         }
     }
     /// The items as numbers, when the list holds only numbers.
@@ -281,7 +281,7 @@ cmds! {
     "n" => SetN, "+" => Add, "-" => Sub, "*" => Mul, "/" => Div, "^" => Pow, "%" => Mod,
     "!!" => Not, "=" => Eq, "!=" => Ne, ";" => AndNe, "&" => AndEq,
     "==" => NumEq, "<<" => Lt, ">>" => Gt, "<<=" => Le, ">>=" => Ge,
-    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel,
+    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk,
     "#l" => LLen, "/l" => Split, "l/" => Join, "#s" => SLen,
     "f" => Open, "+f" => FWriteAt, "@f" => FReadAt, "f-" => FClose,
     "f_" => FWriteLn, "_f" => FReadLn, "?eof" => Eof,
@@ -1191,7 +1191,7 @@ pub struct Rt {
     pub lists: Vec<Option<List>>,
     // Direct-mapped, lazy and bounded. Weak slots never keep a value live.
     list_strings: Vec<Option<std::rc::Weak<str>>>,
-    // Only successful byte_slice inputs enter this slot. A weak identity
+    // Only validated hex buffers enter this slot. A weak identity
     // test cannot hit a fresh allocation, even if an address gets reused.
     checked_hex: Option<std::rc::Weak<str>>,
     pub repl: FxMap<Rc<str>, Vec<Macro>>,
@@ -2731,6 +2731,189 @@ impl Rt {
         (w, err)
     }
 
+    pub fn list_push(&mut self) {
+        // every value before the list name is an entry, appended in order
+        self.need(2, Cmd::LPush);
+        let n = self.args.len();
+        let k = self.arg_sym(n - 1);
+        self.guard_w(k);
+        self.note(k);
+        let l = grow(&mut self.lists, k.0 as usize).get_or_insert_with(List::default);
+        // The command consumes this line. Move entries directly.
+        for mut v in self.args.drain(..n - 1) {
+            Self::share_list_string(&mut self.list_strings, &mut v);
+            l.push(v);
+        }
+    }
+
+    pub fn list_pop(&mut self) {
+        self.need(1, Cmd::LPop);
+        let k = self.arg_sym(0);
+        self.guard_w(k);
+        self.note(k);
+        let v = self.list(k).pop().unwrap_or(Val::L("404"));
+        self.mset(S_DOLLAR, v);
+    }
+
+    pub fn list_get(&mut self) {
+        self.need(3, Cmd::LGet);
+        let k = self.arg_sym(0);
+        self.guard_r(k);
+        let i = self.x(1) as i64;
+        let d = self.arg_sym(2);
+        let l = self.list(k);
+        let i = if i < 0 { i + l.len() as i64 } else { i };
+        if i >= 0 && (i as usize) < l.len() {
+            let v = l.get(i as usize).unwrap();
+            self.mset(d, v);
+        }
+    }
+
+    pub fn list_set(&mut self) {
+        self.need(3, Cmd::LSet);
+        let mut v = self.args[0].clone();
+        Self::share_list_string(&mut self.list_strings, &mut v);
+        let k = self.arg_sym(1);
+        self.guard_w(k);
+        self.note(k);
+        let i = self.x(2) as i64;
+        let l = self.list(k);
+        let i = if i < 0 { i + l.len() as i64 } else { i };
+        if i >= 0 && (i as usize) < l.len() {
+            l.set(i as usize, v);
+        }
+    }
+
+    pub fn list_len(&mut self) {
+        self.need(1, Cmd::LLen);
+        let k = self.arg_sym(0);
+        self.guard_r(k);
+        let n = self.lists.get(k.0 as usize).and_then(|l| l.as_ref()).map(|l| l.len()).unwrap_or(0);
+        let d = self.dest(1, S_EQ);
+        self.nset(d, n as f64);
+    }
+
+    pub fn list_delete(&mut self) {
+        self.need(1, Cmd::LDel);
+        let k = self.arg_sym(0);
+        self.guard_w(k);
+        self.note(k);
+        if let Some(l) = self.lists.get_mut(k.0 as usize) {
+            *l = None;
+        }
+    }
+
+    pub fn copy_list(&mut self) {
+        self.need(2, Cmd::LCopy);
+        let src = self.arg_sym(0);
+        let dst = self.arg_sym(1);
+        self.guard_r(src);
+        self.guard_w(dst);
+        self.note(dst);
+        let snapshot = self.lists.get(src.0 as usize).cloned().flatten();
+        *grow(&mut self.lists, dst.0 as usize) = snapshot;
+    }
+
+    // Check the complete input, including any suffix after an early stop.
+    // Repeated resume calls on one immutable value share that validation.
+    fn check_walk_input(&mut self) -> bool {
+        let v = &self.args[0];
+        if let Val::R(s) | Val::K(s, _) = v {
+            if (4096..=2_097_152).contains(&s.len()) {
+                if self.checked_hex.as_ref().and_then(std::rc::Weak::upgrade)
+                    .is_some_and(|prev| Rc::ptr_eq(s, &prev)) { return true; }
+                if crate::data::octets(s).is_err() { return false; }
+                self.checked_hex = Some(Rc::downgrade(s));
+                return true;
+            }
+        }
+        crate::data::octets(&v.text()).is_ok()
+    }
+
+    // Sparse byte transitions. The program owns the tables and decides which
+    // states end a scan. Never run a user script in the inner loop.
+    pub fn walk_bytes(&mut self) {
+        self.need(10, Cmd::ByteWalk);
+        let tables = [3, 4, 5, 6, 7].map(|i| self.arg_sym(i));
+        for k in tables { self.guard_r(k); }
+        let pos = self.arg_sym(8);
+        let state = self.arg_sym(9);
+        self.ow = false;
+        if pos == state || !self.check_walk_input() { return; }
+        let result = (|| {
+            fn index(v: &Val) -> Option<usize> {
+                match v {
+                    Val::N(x) if *x >= 0.0 && *x <= u32::MAX as f64 && x.fract() == 0.0 => Some(*x as usize),
+                    Val::N(_) => None,
+                    _ => v.text().parse::<u32>().ok().map(|x| x as usize),
+                }
+            }
+            let list = |k: Sym| self.lists.get(k.0 as usize)?.as_ref();
+            let [labels, bases, targets, fallback, stops] = tables.map(list);
+            let labels = labels?;
+            let (bases, fallback, stops) = (bases?, fallback?, stops?);
+            let states = labels.len();
+            if bases.len() != states || fallback.len() != states || stops.len() != states { return None; }
+            let mut at = index(&self.args[2])?;
+            if at >= states { return None; }
+            let mut offset = index(&self.args[1])?;
+            let input = self.args[0].text();
+            let data = input.get(offset.checked_mul(2)?..)?;
+            // State zero is the restart row. Index it once per scan, on
+            // demand, without assuming that other rows are reachable.
+            let mut root = [u16::MAX; 256];
+            let mut indexed = false;
+            for byte in crate::data::hex_octets(data) {
+                let mut left = states;
+                loop {
+                    left = left.checked_sub(1)?;
+                    let slot = if at == 0 {
+                        if !indexed {
+                            let entry = labels.get(0)?;
+                            let row = entry.text();
+                            if row.len() > 512 { return None; }
+                            let row = crate::data::octets(&row).ok()?;
+                            for (i, label) in crate::data::hex_octets(row).enumerate() {
+                                let cell = &mut root[label as usize];
+                                if *cell == u16::MAX { *cell = i as u16; }
+                            }
+                            indexed = true;
+                        }
+                        let i = root[byte as usize];
+                        if i == u16::MAX { break; }
+                        i as usize
+                    } else {
+                        let entry = labels.get(at)?;
+                        let row = entry.text();
+                        if row.len() > 512 { return None; }
+                        let row = crate::data::octets(&row).ok()?;
+                        let found = crate::data::hex_octets(row).position(|x| x == byte);
+                        match found {
+                            Some(i) => i,
+                            None => {
+                                at = index(&fallback.get(at)?)?;
+                                continue;
+                            }
+                        }
+                    };
+                    let base = index(&bases.get(at)?)?;
+                    at = index(&targets?.get(base.checked_add(slot)?)?)?;
+                    break;
+                }
+                offset += 1;
+                if index(&stops.get(at)?)? != 0 { break; }
+            }
+            Some((offset, at))
+        })();
+        if let Some((offset, at)) = result {
+            self.guard_w(pos);
+            self.guard_w(state);
+            self.nset(pos, offset as f64);
+            self.nset(state, at as f64);
+            self.ow = true;
+        }
+    }
+
     pub fn cmd(&mut self, c: Cmd) -> bool {
         use Cmd::*;
         if self.fold && c.outside() {
@@ -2966,72 +3149,14 @@ impl Rt {
             Add | Sub | Mul | Div | Pow | Mod => self.arith(c),
             Not => self.ow = !self.ow,
             Eq | Ne | AndNe | AndEq | NumEq | Lt | Gt | Le | Ge => self.cmp(c),
-            LPush => {
-                // every value before the list name is an entry, appended in order
-                self.need(2, c);
-                let n = self.args.len();
-                let k = self.arg_sym(n - 1);
-                self.guard_w(k);
-                self.note(k);
-                let l = grow(&mut self.lists, k.0 as usize).get_or_insert_with(List::default);
-                // The command consumes this line. Move entries directly.
-                for mut v in self.args.drain(..n - 1) {
-                    Self::share_list_string(&mut self.list_strings, &mut v);
-                    l.push(v);
-                }
-            }
-            LPop => {
-                self.need(1, c);
-                let k = self.arg_sym(0);
-                self.guard_w(k);
-                self.note(k);
-                let v = self.list(k).pop().unwrap_or(Val::L("404"));
-                self.mset(S_DOLLAR, v);
-            }
-            LGet => {
-                self.need(3, c);
-                let k = self.arg_sym(0);
-                self.guard_r(k);
-                let i = self.x(1) as i64;
-                let d = self.arg_sym(2);
-                let l = self.list(k);
-                let i = if i < 0 { i + l.len() as i64 } else { i };
-                if i >= 0 && (i as usize) < l.len() {
-                    let v = l.get(i as usize).unwrap();
-                    self.mset(d, v);
-                }
-            }
-            LSet => {
-                self.need(3, c);
-                let mut v = self.args[0].clone();
-                Self::share_list_string(&mut self.list_strings, &mut v);
-                let k = self.arg_sym(1);
-                self.guard_w(k);
-                self.note(k);
-                let i = self.x(2) as i64;
-                let l = self.list(k);
-                let i = if i < 0 { i + l.len() as i64 } else { i };
-                if i >= 0 && (i as usize) < l.len() {
-                    l.set(i as usize, v);
-                }
-            }
-            LDel => {
-                self.need(1, c);
-                let k = self.arg_sym(0);
-                self.guard_w(k);
-                self.note(k);
-                if let Some(l) = self.lists.get_mut(k.0 as usize) {
-                    *l = None;
-                }
-            }
-            LLen => {
-                self.need(1, c);
-                let k = self.arg_sym(0);
-                self.guard_r(k);
-                let n = self.lists.get(k.0 as usize).and_then(|l| l.as_ref()).map(|l| l.len()).unwrap_or(0);
-                let d = self.dest(1, S_EQ);
-                self.nset(d, n as f64);
-            }
+            LPush => self.list_push(),
+            LPop => self.list_pop(),
+            LGet => self.list_get(),
+            LSet => self.list_set(),
+            LCopy => self.copy_list(),
+            ByteWalk => self.walk_bytes(),
+            LDel => self.list_delete(),
+            LLen => self.list_len(),
             Split => {
                 self.need(2, c);
                 let text = self.t(0);

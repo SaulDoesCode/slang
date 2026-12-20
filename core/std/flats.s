@@ -40,7 +40,7 @@ std/line.s.
  {~_fk~} _fkeys _fto~ \l= {~_fv~} _fvalues _fto~ \l=} '_fshift' ><
 {_fn~ n~ sub _fto# _fto~ dec _ffrom# _fshift} _fright$
 {{} _fkeys \l {} _fvalues \l _fn~ _flo~ sub _fright \&&& _fn;} '_finsert' ><
-{{~_fkey~} _fkeys _flo~ \l= {~_fval~} _fvalues _flo~ \l=} '_fset' ><
+{_ffound~ 0 eq {{~_fkey~} _fkeys _flo~ \l=} when {~_fval~} _fvalues _flo~ \l=} '_fset' ><
 {Equal-width replacements preserve every split. Keep the encoded
  inline row current and invalidate only its containing leaf.} //
 {_fvalues _flo~ _foldval \[l]

@@ -458,6 +458,15 @@ impl Gen {
                 }
                 push_st(st, Some(t.to_string()));
             }
+            // Escaped primitives have fixed meaning even in a replaced scope.
+            Op::Native(Cmd::LPush) => { o.push_str("rt.list_push(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::LPop) => { o.push_str("rt.list_pop(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::LGet) => { o.push_str("rt.list_get(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::LSet) => { o.push_str("rt.list_set(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::LLen) => { o.push_str("rt.list_len(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::LDel) => { o.push_str("rt.list_delete(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::LCopy) => { o.push_str("rt.copy_list(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(Cmd::ByteWalk) => { o.push_str("rt.walk_bytes(); rt.args.clear();"); *st = Some(Vec::new()); }
             Op::Cmd(c) | Op::Native(c) => {
                 let m = if matches!(op, Op::Cmd(_)) { "cmd_site" } else { "cmd" };
                 let _ = write!(o, "if rt.{}(Cmd::{:?}) {{ return Flow::Done; }}", m, c);

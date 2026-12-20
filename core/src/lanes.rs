@@ -1912,7 +1912,7 @@ impl Rt {
     fn list_of_sl(&mut self, l: &SL) -> List {
         match l {
             SL::N(v) => List::N(v.clone()),
-            SL::V(v) => List::V(v.iter().map(|x| self.val_of_sv(x)).collect()),
+            SL::V(v) => List::V(Rc::new(v.iter().map(|x| self.val_of_sv(x)).collect())),
         }
     }
     fn script_of_ss(&mut self, s: &SS) -> Script {

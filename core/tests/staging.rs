@@ -523,3 +523,16 @@ fn worker_checkpoint_is_identical_to_synchronous_publication() {
     fs::remove_file(p).unwrap();
     fs::remove_file(q).unwrap();
 }
+
+#[test]
+fn rebuilt_search_keeps_terminal_and_inherited_output_order() {
+    let src = "std/flatsearch.s. flatdbshared key abc flatput
+        b flatpattern abcd flatpattern {} flatsearch flathit >
+        ab flatpattern {} flatsearch flathit > flathit >
+        abc flatpattern bc flatpattern {} flatsearch
+        flathit > flathit > flathit > flathit > flathit flaterror >";
+    assert_eq!(
+        run(src),
+        "\n key 0 1\n key 2 0\n key 0 1\n key 2 0\n key 0 1\n key 3 0\n key 4 1\n  0 0 end"
+    );
+}

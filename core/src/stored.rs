@@ -43,7 +43,7 @@ fn list(s: &str) -> Result<List, String> {
         items.push(decode(bytes.get(..size).ok_or("invalid item boundary")?)?);
         tail = &bytes[size..];
     }
-    Ok(List::V(items))
+    Ok(List::V(items.into()))
 }
 
 fn encode_list(xs: &List) -> String {

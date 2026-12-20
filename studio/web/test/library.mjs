@@ -23,6 +23,14 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
     '\n 50360a3120310a3235350ab28238' +
     '\n 524946462800000057415645666d7420100000000100020080bb000000ee02000400100064617461040000000080ff7f', file)
   output = ''
+  const walk = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(walk.runText(read('examples/byte-walk.s'), 10000), 'done', file)
+  assert.equal(output, '\n 3 3\n 5 3', file)
+  output = ''
+  assert.equal(walk.runText(String.raw`aa bb words \l words saved \lcopy cc words 0 \l=
+    saved x \l/ words y \l/ {~x~} {~y~} >`, 10000), 'done', file)
+  assert.equal(output, '\n aa bb cc bb', file)
+  output = ''
   const search = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(search.runText(read('examples/flatsdb-search.s'), 2000000), 'done', file)
   assert.equal(output, '\n room/a 0 0\n room/a 3 0\n room/a 1 1\n room/a 0 2\n room/a 3 2\n room/a 1 3', file)

@@ -60,7 +60,7 @@ export function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', 'lcopy', 'byte_walk', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 export const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 export const CMD_WORDS = CMDS
@@ -1387,6 +1387,57 @@ const CMD = {
     this.wrote(k)
     if (i < 0) i += l.length
     if (i >= 0 && i < l.length) l[i] = v
+  },
+  'lcopy'(c) {
+    this.need(2, c)
+    const src = this.argSym(0), dst = this.argSym(1)
+    this.read(src)
+    this.wrote(dst)
+    this.lists[dst] = this.lists[src]?.slice()
+  },
+  'byte_walk'(c) {
+    this.need(10, c)
+    const [rows, bases, targets, fallback, stops] = [3, 4, 5, 6, 7].map(i => {
+      const k = this.argSym(i)
+      this.read(k)
+      return this.lists[k]
+    })
+    const pos = this.argSym(8), state = this.argSym(9)
+    this.ow = false
+    const index = v => {
+      if (v === undefined || !/^\+?[0-9]+$/.test(text(v))) return NaN
+      const n = Number(text(v))
+      return n <= 4294967295 ? n : NaN
+    }
+    const size = rows?.length
+    let at = index(this.args[2]), offset = index(this.args[1])
+    if (pos === state || !(at < size) || [bases, fallback, stops].some(l => l?.length !== size)) return
+    const input = this.t(0)
+    if (!(offset <= input.length / 2) || input.length > 33554432 || input.length % 2 || /[^a-f0-9]/i.test(input)) return
+    while (offset < input.length / 2) {
+      const pair = input.slice(2 * offset, 2 * offset + 2).toLowerCase()
+      let left = size
+      for (;;) {
+        if (!left-- || !(at < size)) return
+        const row = text(rows[at]).toLowerCase()
+        if (row.length > 512 || row.length % 2 || /[^a-f0-9]/.test(row)) return
+        let slot = 0
+        while (slot < row.length && row.slice(slot, slot + 2) !== pair) slot += 2
+        if (slot < row.length) {
+          at = index(targets?.[index(bases[at]) + slot / 2])
+          break
+        }
+        if (at === 0) break
+        at = index(fallback[at])
+      }
+      offset++
+      const stop = index(stops[at])
+      if (Number.isNaN(stop)) return
+      if (stop) break
+    }
+    this.nset(pos, offset)
+    this.nset(state, at)
+    this.ow = true
   },
   'l-'(c) { this.need(1, c); const k = this.argSym(0); this.lists[k] = undefined; this.wrote(k) },
   '#l'(c) { this.need(1, c); const k = this.argSym(0); this.read(k); const l = this.lists[k]; this.nset(this.dest(1, S_EQ), l ? l.length : 0) },

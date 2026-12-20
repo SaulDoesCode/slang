@@ -113,6 +113,8 @@ fn standalone_matches_the_machine() {
     compare("1 2 3 xs l\n⟪xs…⟫ 2 / =~ ⨝ ys into\nys o l/ {~o~} >", &[0]);
     let sum = include_str!("../../examples/standalone-sum.s");
     let square = compare(sum, &[0, 1, 2, 17, 257]);
+    let snapshot = compare(include_str!("../../examples/standalone-snapshot.s"), &[0, 1, 7, 129]);
+    assert_eq!(snapshot, square, "copy followed by dropping the source should emit no extra code");
     // Sum of odd numbers. mov rax,r13 / imul rax,r13 without a loop.
     assert_eq!(
         &square[133..140],

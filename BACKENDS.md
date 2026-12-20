@@ -97,6 +97,12 @@ monoms start~ - =~ >
 
 The underlying commands `sys_unix`, `sys_unix_ms`, `sys_mono_ms` and `sys_pid` take an optional destination name and otherwise write to `=~`. [std/sys.s](core/std/sys.s) exposes stack-preserving wrappers. Rebuild compiled stages after updating the system query protocol.
 
+### Native list and byte commands
+
+The ordinary `s3 build` emitter generates direct machine helper calls for escaped list push, pop, read, write, length, deletion, snapshot and [byte walking](DATA.md#sparse-byte-loops). Unescaped commands keep replacement dispatch. The scan follows data tables without executing a Slang script per byte. This path still links the Rust machine.
+
+Bend tracks `lcopy` as a snapshot of a known list or an existing list variable. In [standalone-snapshot.s](examples/standalone-snapshot.s) the source is discarded after copying and only the sum is used. The Linux x86-64 standalone emitter produces the same 283-byte ELF as [standalone-sum.s](examples/standalone-sum.s). The test compares every byte and runs both programs for several argument counts. General byte walking still requires the machine or browser. Freestanding table emission remains open.
+
 ### Integer list pipelines
 
 [standalone-loop.s](examples/standalone-loop.s) takes the argument count as its length. The first map produces odd numbers and the second subtracts three.

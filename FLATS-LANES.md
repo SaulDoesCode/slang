@@ -66,7 +66,22 @@ Run `python3 tools/bench_flats_replay.py target/release/s3 --runs 7`. Python wri
 
 A constant XOR mask cancels between neighboring bytes. For a needle of at least two bytes, an exact match between adjacent-XOR streams identifies a candidate at the original offset. The two first bytes give the mask. This also works after reversing a needle or generating a square or cube stream. A one-byte needle needs separate handling.
 
-Run `python3 tools/bench_flats_patterns.py target/release/s3 --runs 7`. The probe gives the Slang trie precomputed differences and compares it with `findxor` on the original bytes. Both found the same 16 unique hits among 64 patterns of 32 bytes against a 4096-byte arena. The median for all 64 existing probes was zero elapsed millisecond ticks. The trie took 78 ms to build and 94 ms to scan, excluding difference generation. Keep the existing borrow path. Revisit this comparison after native lowering of Slang byte and list loops. The probe covers a fixed arena with unique hits. Repeated hits and a growing arena need separate measurements.
+The [Slang trie](core/std/flatsearch.s) builds a compact transition table. Each node records the starting index of its children in the breadth-first queue. A separate list gives the first output for each state. Slang takes a snapshot of the direct outputs and adds inherited matches while computing failure links. [The native byte loop](DATA.md#sparse-byte-loops) indexes the restart row on demand and walks to the next output. Slang then returns the matching pattern IDs and offsets in order.
+
+Run `python3 tools/bench_flats_patterns.py target/release/s3 --runs 7 --scans 5` with the same driver on both builds. The probe gives the trie precomputed adjacent differences and compares it with `findxor` on the original bytes. Both found the same 16 unique hits among 64 patterns of 32 bytes against a 4096-byte arena. Each trial builds the trie once and searches the same arena five times. The driver checks results against an independent search and discards a warmup.
+
+| Local release medians | Build trie | Five scans |
+| --- | ---: | ---: |
+| Previous CLI at `e48c40d` | 117 ms | 602 ms |
+| Native byte loop | 80 ms | 5 ms |
+
+Time excludes difference generation. The five-scan result measures reuse of a built trie. Construction dominates a short query. Repeating the new build with `--scans 100` took 103 ms for the scans and 67 ms for construction. The existing masked probes took 13 ms for those same 100 rounds, so packing keeps `findxor`. Revisit with larger pattern sets, repeated hits and growing arenas before changing the writer.
+
+### Replay snapshot costs
+
+Run `python3 tools/bench_flats_snapshots.py /path/to/previous/s3 target/release/s3 --runs 7`. One batch loads 256 keys. The timed section advances one batch at a time through 64 value replacements. Each step takes a rollback snapshot. The driver alternates builds and checks the final sequence, remaining bytes, key count, ordered value CRC (866800893) and unchanged input file.
+
+The median fell from 39 ms at `e48c40d` to 15 ms with [list snapshots](DATA.md#list-snapshots). Each update shares the key column. The first value mutation still detaches the value column, copying its entries while sharing immutable strings. Insertion, deletion and larger live sets need separate measurements.
 
 ## Guarded file operations
 
