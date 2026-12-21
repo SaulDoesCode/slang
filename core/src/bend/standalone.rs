@@ -69,6 +69,7 @@ struct Queries {
 }
 #[derive(Clone)]
 enum Value {
+    InputLine,
     Cursor(usize),
     Field(usize, u8),
     Digits(usize, u8),
@@ -151,6 +152,7 @@ impl Path<'_> {
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
+                    (P::VText, [InputLine]) => Ok(InputLine),
                     (P::PxC, [Cursor(id), Num(i)]) if *i == 0.0 || *i == 1.0 => {
                         Ok(Field(*id, *i as u8))
                     }
@@ -313,6 +315,10 @@ impl Path<'_> {
     fn block(&mut self, block: &Block) -> R<Result<Vec<Value>, Value>> {
         for s in &block.stmts {
             match s {
+                Stmt::ReadLine(v, _) => {
+                    self.scan.read()?;
+                    self.vars.insert(*v, InputLine);
+                }
                 Stmt::Args(_, n) => {
                     self.vars.insert(*n, Count);
                 }
@@ -320,6 +326,14 @@ impl Path<'_> {
                     self.vars.insert(*v, self.expr(ex)?);
                 }
                 Stmt::Call { f, args, outs } => {
+                    if outs.is_empty() {
+                        if let Some(plan) = walk::progress(self.funs, *f) {
+                            let values =
+                                args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
+                            self.scan.repeat(plan, &values)?;
+                            continue;
+                        }
+                    }
                     let vals = self.counted_loop(*f, args)?;
                     if vals.len() != outs.len() {
                         return reject("loop arity");

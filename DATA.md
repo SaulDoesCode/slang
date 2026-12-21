@@ -376,7 +376,7 @@ The Rust machine shares packed numeric and mixed list storage until a write. The
 
 ## Sparse byte loops
 
-[byte-walk.s](examples/byte-walk.s) recognizes overlapping occurrences of `aba` in `ababa`. The two calls stop at byte positions 3 and 5. Use the escaped form for a fixed command even when a program replaces ordinary words.
+[byte-walk.s](examples/byte-walk.s) recognizes overlapping occurrences of `aba` in `ababa`. The two calls stop at byte positions 3 and 5. [byte-stream.s](examples/byte-stream.s) repeats until the offset stops advancing and supports [freestanding compilation](BACKENDS.md#freestanding-byte-scans). Use the escaped form for a fixed command even when a program replaces ordinary words.
 
 ```
 hex offset state labels bases targets fallback stops posDest stateDest \byte_walk

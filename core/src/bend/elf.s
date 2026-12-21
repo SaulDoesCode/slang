@@ -349,7 +349,15 @@
    All choices occupy four bytes so the branch distances stay fixed.} //
   fields 6 columns [l]
   {2 478d0400 3 478d0440 5 478d0480 9 478d04c0} {~columns~} 450fafc2 ?) stride@
-  {~header~5b4883ec2041bc~arg1~41b8~arg2~41be~arg3~41b9~arg5~41ba~arg6~4c8dbb~arg7~4539cc7323430fb6042741ffc40fb60403~stride~4401c0440fb7844300010000410fbaf00f73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e641ffce758c31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
+  {walk_input.S validates one hex line before exposing its decoded bytes.} //
+  {41b9~arg5~4c8dbb~arg7~} inputcode@
+  {~op~} livewalk = {4150b80900000031ffbe00000001ba0300000041ba2200000049c7c0ffffffff4531c90f054885c0790cbf01000000b83c0000000f0541584989c74881ec001000004889e6ba0010000041baffffffff31ed31c00f054883f8fc74f64885c0787a746e31c9440fb61c0e4180fb0a74614180fb0d744985ed754a4183eb304183fb0976124183cb204183eb314183fb0577324183c30a4585d2781b4181f90000000173204509da4788140f41ffc141baffffffffeb134589da41c1e204eb0a83cd01eb05bd02000000ffc139c17296eb8183fd0273054585d278034531c94881c400100000} inputcode@? //
+  {Zero runs denotes a proven progress loop. Suppress the empty first
+   iteration and return after printing the final advancing cursor.} //
+  {} initial@ {41ffce758c} repeatcode@
+  fields 3 runs [l]
+  runs~ 0 == {4539cc7374} initial@? {4539cc728c} repeatcode@? //
+  {~header~5b4883ec2041bc~arg1~41b8~arg2~41be~arg3~~inputcode~41ba~arg6~~initial~4539cc7323430fb6042741ffc40fb60403~stride~4401c0440fb7844300010000410fbaf00f73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e6~repeatcode~31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } walk$
 { row <_ {~row~} fields /l fields 0 op [l]
@@ -358,6 +366,7 @@
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
   {~op~} {walk} = walk.? //
+  {~op~} {livewalk} = walk.? //
   {loop 1 post 1 real 1 fpleft 1 fpright 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$

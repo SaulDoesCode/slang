@@ -1,8 +1,11 @@
 # Reference for walk$ in elf.s. After call over the data, the stack
-# holds its address. The stage substitutes the six marked immediates.
+# holds its address. The stage substitutes the marked immediates.
+# Assemble from the repo root. Set LIVE=1 for stdin, PROGRESS=1 for
+# cursor-controlled termination, and THREE=1 for the example row width.
 .intel_syntax noprefix
 .text
 .ifdef BENCH
+.set THREE,1
 .global walk_loop
 walk_loop:
 push rbx
@@ -20,9 +23,17 @@ sub rsp, 32
 mov r12d, 0x11111111 # offset
 mov r8d, 0x22222222 # state
 mov r14d, 0x33333333 # scans
+.ifdef LIVE
+.include "tools/llvm/walk_input.S"
+.else
 mov r9d, 0x55555555 # input length
-mov r10d, 0x66666666 # row width
 lea r15, [rbx+0x77777777] # input
+.endif
+mov r10d, 0x66666666 # row width
+.endif
+.ifdef PROGRESS
+cmp r12d, r9d
+jae success
 .endif
 scan:
 cmp r12d, r9d
@@ -30,7 +41,7 @@ jae emit
 movzx eax, byte ptr [r15+r12]
 inc r12d
 movzx eax, byte ptr [rbx+rax]
-.ifdef BENCH
+.ifdef THREE
 lea r8d, [r8+r8*2] # width 3 in byte-walk.s
 .else
 imul r8d, r10d # elf.s substitutes LEA for widths 2, 3, 5 and 9
@@ -70,8 +81,14 @@ jle exit
 add rsi, rax
 sub rdx, rax
 jne write
+.ifdef PROGRESS
+cmp r12d, r9d
+jb scan
+.else
 dec r14d
 jne scan
+.endif
+success:
 xor edi, edi
 exit:
 mov eax, 60

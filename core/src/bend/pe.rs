@@ -2894,7 +2894,10 @@ impl Pe {
                                 AL::D(_) => 0,
                             }
                         };
-                        if len > KLIST {
+                        // Standalone tables can address 15-bit state IDs. Only
+                        // retain the larger budget for known constant columns.
+                        let limit = if self.standalone { 32768 } else { KLIST };
+                        if len > limit {
                             self.dyn_list(&mut st, k);
                         }
                     }
@@ -3017,7 +3020,8 @@ impl Pe {
             }
             ByteWalk if self.standalone => {
                 self.need(&st, 10, c)?;
-                let input = self.static_text(&st.args[0], "byte_walk input")?;
+                let live = matches!(st.args[0], A::D(_));
+                let input = if live { String::new() } else { self.static_text(&st.args[0], "byte_walk input")? };
                 let mut tables = Vec::new();
                 for i in 3..8 {
                     let name = self.arg_sym(&st, i)?;
@@ -3040,14 +3044,24 @@ impl Pe {
                         _ => return self.no("byte_walk needs numeric indices"),
                     }
                 }
+                if live {
+                    args.push(self.ex_text(&st.args[0]));
+                    for name in [pos, state] {
+                        let Some(value) = st.nums.get(&name) else {
+                            return self.no("initialize byte_walk destinations before reading live input");
+                        };
+                        args.push(self.ex_num(value));
+                    }
+                }
                 let raw = self.var(Ty::S);
                 st.emit(Stmt::Fx("byte_walk", Ex::App(P::Pack, args), Ex::Str(data.into()), raw));
                 for (i, name) in [pos, state].into_iter().enumerate() {
                     let x = self.bind_a(&mut st, Kind::Num, Ex::App(P::PxC, vec![Ex::Var(raw), Ex::Num(i as f64)]));
                     self.nset(&mut st, name, x);
                 }
-                // The standalone verifier must prove both indices in range.
-                st.ow = AB::K(true);
+                st.ow = if live {
+                    AB::D(self.bind(&mut st, Ty::B, Ex::App(P::FxOk, vec![Ex::Var(raw)])))
+                } else { AB::K(true) };
             }
             LCopy => {
                 self.need(&st, 2, c)?;

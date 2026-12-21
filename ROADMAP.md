@@ -2,8 +2,8 @@
 
 ## Next compiler session
 
-1. Extend [freestanding byte scans](BACKENDS.md#freestanding-byte-scans) to bounded runtime input and cursor-driven loops. Preserve failure behavior and allow offset and state to feed branches and arithmetic. Keep rejecting unresolved execution.
-2. Generalize native list loops and lift the 256-item constant-list limit for trie columns. Measure construction and repeated scans separately with [the pattern benchmark](tools/bench_flats_patterns.py). A per-byte fresh-suffix branch regressed the 64-pattern build benchmark. Try a bulk suffix insertion loop and measure failure-link construction before changing the packing policy.
+1. Extend [freestanding byte scans](BACKENDS.md#freestanding-byte-scans) beyond the advancing cursor loop. Support branches on live `ow` and stop flags, count matches without printing each cursor, and feed the count to numeric reductions. Compare dense and sparse matches separately.
+2. Generalize native list loops. Standalone now retains constant columns up to 32,768 entries. Measure construction and repeated scans separately with [the pattern benchmark](tools/bench_flats_patterns.py). A per-byte fresh-suffix branch regressed the 64-pattern build benchmark. Try a bulk suffix insertion loop and measure failure-link construction before changing the packing policy.
 3. Move transition planning into Slang. Compare precomputed row offsets against the current packed state IDs on larger alphabets with [the native loop benchmark](tools/llvm/bench_walk.rs). Keep code generation changes that produce repeatable gains against optimized Rust.
 
 ## Longer-term language goals

@@ -681,3 +681,88 @@ fn standalone_system_queries_are_live() {
         .success());
     fs::remove_dir_all(dir).unwrap();
 }
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_walk_reads_and_resumes_until_the_cursor_stops() {
+    let dir = sandbox("stream");
+    let stream = include_str!("../../examples/byte-stream.s");
+    let pair = include_str!("../../examples/byte-walk.s").replace("6162616261 input@", "input <_");
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        run(&dir, &["standalone", "main.s", "-o", "image"])
+    };
+    let compare = |src: &str, lines: &[&str]| {
+        let built = build(src);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        for line in lines {
+            fs::write(dir.join("stdin"), line).unwrap();
+            let execute = |cmd: &mut Command| {
+                cmd.current_dir(&dir)
+                    .stdin(fs::File::open(dir.join("stdin")).unwrap())
+                    .output()
+                    .unwrap()
+            };
+            let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+            let got = execute(&mut Command::new(dir.join("image")));
+            assert!(expected.status.success() && got.status.success());
+            assert_eq!(got.stdout, expected.stdout, "input length {}", line.len());
+        }
+    };
+    let boundary = format!("{}6162616261\r\n", "ff".repeat(2047));
+    let lines = [
+        "",
+        "\n",
+        "6162616261",
+        "616261ff\n",
+        "ff61",
+        "616261\r\r\n616261",
+        "616261FFaB",
+        "616261gg",
+        "6162610",
+        "61\r62",
+        "61 2",
+        "61\0f",
+        &boundary,
+    ];
+    compare(stream, &lines);
+    compare(&pair, &lines);
+    compare(&pair.replace("0 pos# 0 state#", "2 pos# 2 state#"), &lines);
+    compare(&stream.replace("input <_", "6162616261 input@"), &[""]);
+    // The last state and its incoming edge exceed the former 256-item cap.
+    let zeros = "0 ".repeat(301);
+    let column = |first: usize| {
+        (first..first + 300)
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let large = format!(
+        r"{} {{}} labels \l
+        {} 300 bases \l
+        {} edges \l
+        {zeros} failure \l
+        {zeros} stops \l
+        input <_ 0 pos# 0 state#
+        {{~input~}} pos~ state~ labels bases edges failure stops pos state \byte_walk
+        pos~ state~ >",
+        "61 ".repeat(300),
+        column(0),
+        column(1)
+    );
+    compare(&large, &[&"61".repeat(300), &"61".repeat(301)]);
+    // Never accept a changed guard or erase additional work from a loop.
+    for bad in [
+        stream.replace("prev~ >>", "prev~ >>="),
+        stream.replace("state~ > scan..", "state~ > extra > scan.."),
+        pair.replace("pos~ state~ labels", "1 state~ labels"),
+        pair.replace("input <_", "input <_ other <_"),
+        pair.replace("input <_", "input <_ input~ ~"),
+    ] {
+        assert!(!build(&bad).status.success(), "{bad}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
