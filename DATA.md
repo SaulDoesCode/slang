@@ -597,3 +597,51 @@ Use `key value cols` followed by `p/ db_keys emit_kvs` to stream a JSON column r
 The recovered name convention uses `s/<space>/` followed by slot m, n or l and the full caret name, such as `s/lobby/n^visits`. Text and numeric values carry t and n tags. Lists use N for packed numbers or V for byte-length-prefixed mixed values. Keys outside that prefix are shared. The s/ prefix is reserved against direct writes in query mode. Spaces organize names and do not enforce access control.
 
 This first implementation uses the existing snapshot file format. Binary FLATSDB2 import, per-key permissions, query limits, stored programs, explicit mid-run sync and native query compilation remain open.
+
+## CSV documents
+
+[std/csv.s](core/std/csv.s) keeps one decoded document in memory. [The frame report](examples/frame-report.s) turns a CSV column into summary statistics. Both modules are included in `std/all.s.`.
+
+```s
+std/csv.s.
+{name,price
+"tea, green",12
+coffee,14} csvload
+{csvcount > 1 csvat csvrow >} {csverror >} if
+```
+
+| Word | Behavior |
+| --- | --- |
+| `text csvload` | Replace the document, reset the cursor and set `ow` on success. Malformed input clears the document and `ow`. |
+| `csverror` | Return the last load error, or empty text on success. Errors are `unclosed-quote`, `unexpected-quote` and `after-quote`. |
+| `csvcount` | Return the number of rows, including any header. |
+| `csvnext` | Push the next row's fields in order. At end, push nothing and clear `ow`. |
+| `index csvat` | Read a zero-based row without moving the cursor. An invalid index clears `ow`. |
+| `csvrewind` | Return to the first row. |
+| `value csvfield` | Quote a field and double embedded double quotes. |
+| `fields… csvrow` | Encode the whole line as one comma-separated row without a terminator. Use `csvrow say` to print it with a newline. |
+
+The reader accepts LF, CRLF and CR. Inside quoted fields it preserves line breaks, spaces and commas. Empty input has zero rows. A blank record contains one empty field. A final line break does not add another row. Rows can have different widths. Headers and numeric conversions are up to the program.
+
+## Streaming statistics
+
+[std/stats.s](core/std/stats.s) maintains one running accumulator. It updates the mean and squared deviations with Welford's method and scales the sum of squares by the largest magnitude for RMS.
+
+```s
+std/stats.s.
+2 4 4 4 5 5 7 9 stats >
+variance stddev peak >
+```
+
+The first line prints `8 2 5 9` for count, minimum, mean and maximum. The second prints `4 2 9`.
+
+| Word | Behavior |
+| --- | --- |
+| `values… stats`, `listName lstats` | Reset, consume the line or read a named list, then return count, minimum, mean and maximum. The named list stays intact. |
+| `statsreset`, `value statsadd`, `listName statsappend` | Start over, add a sample or append a batch. Streaming uses constant extra storage. |
+| `statscount`, `statssummary` | Read count alone or all four summary fields. |
+| `variance`, `stddev` | Population variance and population standard deviation. |
+| `samplevariance` | Sample variance with the count minus one as divisor. Requires two samples. |
+| `rms`, `peak` | Root mean square and largest absolute sample. |
+
+Use finite numeric samples. Summary and measurement words return zero placeholders with `ow` clear when there are too few samples. The count is always available.

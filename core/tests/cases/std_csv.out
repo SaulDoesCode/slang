@@ -1,0 +1,16 @@
+
+ valid 3
+ "x","y","hello, ""you"""
+ "1","2",""
+ "a
+b","","z"
+ "1","2",""
+ end
+ "x","y","hello, ""you"""
+ invalid
+ unexpected-quote 0
+ after-quote
+ unclosed-quote 0
+ 0
+ "é","東京"," a ",""
+ 3

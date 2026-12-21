@@ -109,6 +109,8 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - `core` — drop dup swap over rot nip tuck clear depth · add sub mul div mod pow neg inc dec abs min max · lt gt le ge eq ne same differ not yes no · call if when unless test and or dip keep bi · times while until
 - `line` — the line as an array: gather spill show count · map filter fold foldr scan · rev sum product most least iota til take skip sort · [lsum lproduct lmin lmax](BACKENDS.md#numeric-list-reductions)
 - `text` — cat concat glue joinwith quote · words chars lines split len reversed repeat squish · has subst occurs · upper lower · format printf say · records: get set keys
+- [csv](DATA.md#csv-documents) — csvload csvcount csvat csvnext csvrewind csverror csvfield csvrow
+- [stats](DATA.md#streaming-statistics) — stats lstats statsreset statsadd statsappend statscount statssummary variance samplevariance stddev rms peak
 - [mixture](MIXTURE.md) — mix non decide residue dualize unilateral according heresy clone difference discrepancy coincide (opt in with `std/mixture.s.`)
 - `math` — frac floor ceil round trunc places · sign clamp within lerp sqrt sq hypot pi · even odd gcd lcm fact fib divisors prime range · mean median · rand dice seed
 - [sys](core/std/sys.s) — unixnow unixms monoms processid sysread syswrite sysload sysstore sysappend sysmove sysexit
