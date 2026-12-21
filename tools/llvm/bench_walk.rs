@@ -123,6 +123,21 @@ fn main() {
     assert!(elf[end..].windows(native.len()).any(|w| w == native));
     let measure =
         |case, input: &[u8], expected| measure(case, table, input, expected, width, pairs);
+    if cfg!(compact) {
+        let mut seed = 73u32;
+        let mut input = vec![0; 1 << 20];
+        let mut expected = Totals(0, 0);
+        let mut state = 0;
+        for b in &mut input {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *b = ((seed >> 24) % 31) as u8;
+            state = if state < 32 { 31 * state } else { 0 } + *b as usize + 1;
+            expected.0 += u64::from(state == 992);
+            expected.1 -= 3 * (state as i64 & 1);
+        }
+        measure("weighted trie", &input, expected);
+        return;
+    }
     if cfg!(mixed) {
         assert!(cfg!(weights) && width == 256);
         let mut seed = 73u32;

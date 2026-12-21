@@ -129,25 +129,21 @@ fn stmts(v: &mut Vec<Stmt>) {
             _ => {}
         }
     }
+    // Branches have already been visited. Never clone their subtrees
+    // while moving unrelated statements around a run of pixel writes.
+    if !v.iter().any(known) { return; }
     let mut out = Vec::with_capacity(v.len());
-    let mut i = 0;
-    while i < v.len() {
-        let mut j = i;
-        while j < v.len() && known(&v[j]) {
-            j += 1;
-        }
-        if j - i >= RUN_MIN {
-            if let Some(b) = bake(&v[i..j]) {
+    let mut input = std::mem::take(v).into_iter();
+    while !input.as_slice().is_empty() {
+        let count = input.as_slice().iter().take_while(|s| known(s)).count();
+        if count >= RUN_MIN {
+            if let Some(b) = bake(&input.as_slice()[..count]) {
                 out.extend(b);
-                i = j;
+                input.nth(count - 1);
                 continue;
             }
         }
-        if j == i {
-            j = i + 1;
-        }
-        out.extend(v[i..j].iter().cloned());
-        i = j;
+        out.extend(input.by_ref().take(count.max(1)));
     }
     *v = out;
 }

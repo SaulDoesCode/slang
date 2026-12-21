@@ -183,10 +183,17 @@ impl Scan {
         if plan.input.is_some_and(|i| !matches!(args[i], InputLine)) {
             return reject("byte_walk loop requires one input line");
         }
-        self.start_scan(
-            &plan.data,
-            &[args[plan.pos].clone(), args[plan.state].clone()],
-        )?;
+        let mut state = args[plan.state].clone();
+        if let Some(ids) = &plan.remap {
+            let Num(s) = state else {
+                return reject("expected constant byte_walk state");
+            };
+            if s.fract() != 0. || !(0.0..ids.len() as f64).contains(&s) {
+                return reject("byte_walk start outside original table");
+            }
+            state = Num(ids[s as usize] as f64);
+        }
+        self.start_scan(&plan.data, &[args[plan.pos].clone(), state])?;
         self.repeat = true;
         if plan.counters.is_empty() {
             return Ok(Vec::new());
@@ -357,6 +364,7 @@ pub(super) struct Progress {
     counters: Vec<(usize, u32)>,
     weights: Option<usize>,
     scale: usize,
+    remap: Option<Vec<u16>>,
     results: Vec<usize>,
     data: Rc<str>,
     checked: OnFailure,
@@ -490,6 +498,7 @@ fn update(body: &[Stmt], change: &Change, state: u32, n: usize) -> Option<Vec<i3
 struct Layout {
     data: Rc<str>,
     scale: usize,
+    remap: Option<Vec<u16>>,
     weights: Option<usize>,
     counters: Vec<(usize, u32)>,
 }
@@ -521,6 +530,47 @@ impl<'a> Plans<'a> {
     }
 }
 
+// Only verified totals escape a weighted loop. States with the same
+// outgoing row and both incoming deltas equal are indistinguishable.
+// Assign IDs in first-occurrence order, keeping root zero. Hash collisions
+// still compare the entire key. Preserve the inline input after the rows.
+fn compact_weights(
+    bytes: &mut Vec<u8>,
+    width: usize,
+    offset: &mut usize,
+    pairs: &[[i32; 2]],
+) -> Option<Vec<u16>> {
+    let row = width * 2;
+    let mut classes = std::collections::HashMap::new();
+    let mut ids = Vec::with_capacity(pairs.len());
+    for (data, pair) in bytes[256..*offset].chunks_exact(row).zip(pairs) {
+        let next = classes.len() as u16;
+        ids.push(*classes.entry((data, *pair)).or_insert(next));
+    }
+    if classes.len() == pairs.len() {
+        return None;
+    }
+    drop(classes);
+    let mut dest = 256;
+    for (i, &id) in ids.iter().enumerate() {
+        if dest != 256 + id as usize * row {
+            continue;
+        }
+        let src = 256 + i * row;
+        bytes.copy_within(src..src + row, dest);
+        dest += row;
+    }
+    for cell in bytes[256..dest].chunks_exact_mut(2) {
+        let word = u16::from_le_bytes([cell[0], cell[1]]);
+        let mapped = ids[(word & 32767) as usize] | (word & 32768);
+        cell.copy_from_slice(&mapped.to_le_bytes());
+    }
+    bytes.copy_within(*offset.., dest);
+    bytes.truncate(bytes.len() - (*offset - dest));
+    *offset = dest;
+    Some(ids)
+}
+
 fn layout(
     data: &str,
     mut body: &[Stmt],
@@ -532,7 +582,7 @@ fn layout(
     let n = index(fields.next()?)?;
     let len = fields.next()?;
     let width = index(fields.next()?)?;
-    let offset = index(fields.next()?)?;
+    let mut offset = index(fields.next()?)?;
     let mut bytes: Vec<_> = hex_octets(fields.next()?).collect();
     let mut counters = Vec::new();
     let mut pairs = vec![[0i32; 2]; n];
@@ -606,9 +656,18 @@ fn layout(
         }
         cell.copy_from_slice(&replacement.to_le_bytes());
     }
+    let remap = if !unit && n > 256 && offset + n * 8 > 32768 {
+        if offset != 256 + n * width * 2 || width == 0 {
+            return None;
+        }
+        compact_weights(&mut bytes, width, &mut offset, &pairs)
+    } else {
+        None
+    };
     let weights = (!unit).then_some(bytes.len());
+    let mut kept = 0;
     if !unit {
-        for pair in pairs {
+        for (i, pair) in pairs.into_iter().enumerate() {
             let word = fields.next()?;
             if word.len() != 16 {
                 return None;
@@ -619,16 +678,21 @@ fn layout(
             {
                 return None;
             }
-            bytes.extend(raw);
+            if remap.as_ref().is_none_or(|ids| ids[i] as usize == kept) {
+                bytes.extend(raw);
+                kept += 1;
+            }
         }
     }
     if fields.next().is_some() {
         return None;
     }
+    let n = if unit { n } else { kept };
     let data = format!("{n} {len} {stride} {offset} {}", hex(&bytes)).into();
     Some(Layout {
         data,
         scale,
+        remap,
         weights,
         counters,
     })
@@ -774,6 +838,7 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
         Layout {
             data: data.clone(),
             scale: 1,
+            remap: None,
             weights: None,
             counters: vec![],
         }
@@ -791,6 +856,7 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
         results,
         counters: layout.counters,
         scale: layout.scale,
+        remap: layout.remap,
         weights: layout.weights,
         data: layout.data,
         checked,
@@ -799,6 +865,24 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn identical_rows_need_both_deltas_to_match() {
+        let mut bytes = vec![0; 256];
+        for state in [2u16, 0x8003, 0x8003, 0x8003, 0x8003, 0] {
+            bytes.extend(state.to_le_bytes());
+        }
+        let mut end = bytes.len();
+        bytes.extend([0xfa, 0xce]);
+        let pairs = [[0, 0], [1, 2], [1, 2], [1, 3], [0, 3], [0, 0]];
+        let ids = super::compact_weights(&mut bytes, 1, &mut end, &pairs).unwrap();
+        assert_eq!(ids, [0, 1, 1, 2, 3, 4]);
+        assert_eq!(end, 266);
+        assert_eq!(
+            &bytes[256..],
+            &[1, 0, 2, 128, 2, 128, 2, 128, 0, 0, 0xfa, 0xce]
+        );
+    }
+
     fn plan(used: &[bool; 256], parents: &[usize]) -> Option<([u8; 256], usize, Vec<u8>)> {
         super::plan(
             used,

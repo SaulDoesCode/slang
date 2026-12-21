@@ -318,6 +318,12 @@ impl<'a> Fuse<'a> {
     fn picks(&mut self, b: &mut Block) {
         let mut m = 0;
         while m < b.stmts.len() {
+            // Only a single-output map can be picked. Counting reads walks
+            // the entire subtree, so never do it for scalar statements.
+            if !matches!(&b.stmts[m], Stmt::Map { outs, .. } if outs.len() == 1) {
+                m += 1;
+                continue;
+            }
             // counted again after each fork left out: its own reads go with it
             let (mut gn, mut un) = (HashMap::new(), HashMap::new());
             gets(b, &mut gn);

@@ -15,7 +15,7 @@ A top-level `law` checks a numeric contract when Slang parses the unit, before e
 
 Running this prints 127. Change 84 to 85 and parsing stops with `line 2: law 'gain stays in one byte': counterexample at x=85`. The last variable varies fastest. Slang removes successful declarations before specialization. They add no instructions to a standalone image. Quote `{law}` when using the word as text.
 
-Each range is a name and two signed 32-bit bounds. Up to 16 variables, 65,536 combinations and 256 expanded operations per clause, including calls are allowed. The per-unit budget is eight million variable bindings and operations. Empty domains, missing inputs, non-finite results and unsupported effects fail the check.
+Each range is a name and two signed 32-bit bounds. Up to 16 variables, 65,536 combinations and 256 expanded operations per clause, including calls, are allowed. The per-unit budget is eight million variable bindings and operations. Empty domains, missing inputs, non-finite results and unsupported effects fail the check.
 
 The checker runs the machine's numeric operations in isolation. Use finite numeric literals, variable reads, numeric assignments, arithmetic and one final numeric comparison (`==`, `<<`, `>>`, `<<=`, `>>=`). Direct calls expand the latest preceding literal script definitions up to 16 calls deep. Cycles fail during expansion. Keep scripts straight-line and use named slots for inputs. Dynamic replacements, ambient state, recursion and I/O are outside the checker. Put declarations at file scope for build-time checking. Dynamically generated text can only be checked once parsed.
 
@@ -30,6 +30,21 @@ The checker runs the machine's numeric operations in isolation. Use finite numer
 The checker evaluates the guard first and restores the declared inputs before testing the predicate. Each clause must define its own temporaries. A non-finite guard or a guard rejecting every assignment is an error. A false guard skips evaluation, so a nonzero precondition can protect a division.
 
 The standalone compiler independently checks comparisons on linear expressions of `argc~ 256 %` over all 256 residues. It folds a uniform result even through specialized calls. For the example, the maximum of `gain` is 766. The compiler can erase a branch testing that bound. A comparison against 256 varies and is rejected in this profile, even with the guarded law present.
+
+### Reusing a fact at a call site
+
+The standalone compiler can also reuse a checked law for a nonlinear calculation. [law-call.s](examples/law-call.s) prints `fits` and produces the same executable as `{fits} >`.
+
+```text
+{x~ x~ *} square$
+{square. =~ 1 +} curve$
+{small curve fits} {x 0 255} {x~ 16 <<} requires {curve. =~ 256 <<} law
+argc~ 16 % =~ x# curve. =~ 256 << {fits} >? // {overflow} >! //
+```
+
+The checker records how many consecutive integers starting at zero pass the guard and predicate. Here every remainder from 0 through 15 is covered. Changing the modulus to 17 leaves 16 uncovered, so Slang cannot apply this proof.
+
+This optimization accepts a single named input and a positive integer modulus at the entry of a plain standalone unit. Only unconditional literal script definitions may precede the declarations. The assignment, script name, numeric comparison and bound must match immediately after the declarations. The optimizer keeps the call and replaces the comparison with a known truth. Ordinary liveness analysis then removes unused calculations. Nested numeric calls must start and finish with an empty argument line because a pending argument can change a call into a repeat.
 
 A successful check covers the stated inputs and the literal body at that point. It gives no guarantee about later redefinitions or inputs outside the domain. General Bend proofs, enforcement at arbitrary call sites and automatic reduction reassociation remain open. Use [std/check.s](core/std/check.s) for runtime tests.
 

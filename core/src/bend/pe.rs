@@ -175,7 +175,8 @@ impl Buf {
     // Joining branches often gives us the only handle to a large statement
     // tree. Move its payload, cloning only where another path owns the prefix.
     fn into_vec(mut self) -> Vec<Stmt> {
-        let mut v = Vec::new();
+        let len = std::iter::successors(self.0.as_deref(), |n| n.prev.0.as_deref()).count();
+        let mut v = Vec::with_capacity(len);
         while let Some(node) = self.0 {
             let BufNode { s, prev } = Rc::unwrap_or_clone(node);
             v.push(s);
@@ -301,11 +302,11 @@ struct Head {
 
 #[derive(Clone)]
 pub struct FunInfo {
-    pub key: String,
+    pub key: Rc<str>,
     g: St,
     gb: Base,
     exit: Ex0,
-    pub fun: Option<Fun>,
+    pub fun: Option<Rc<Fun>>,
     body: HB,
     used: bool,
     provisional: bool,
@@ -340,7 +341,7 @@ pub struct Pe {
     pub(super) scan_error: Option<String>,
     pub tys: Vec<Ty>,
     pub funs: Vec<FunInfo>,
-    memo: FxMap<String, usize>,
+    memo: FxMap<Rc<str>, usize>,
     /// a depth taken over a line from input: its var, the line's list and the words above it
     lens: FxMap<u32, (u32, usize)>,
     /// a yes-flag saying a line from input is empty: the line's list and the flag's value then
@@ -373,7 +374,7 @@ pub struct Pe {
 
 /// The build's own state, kept before a path that may not build and put back when it does not.
 struct Snap {
-    memo: FxMap<String, usize>,
+    memo: FxMap<Rc<str>, usize>,
     texts: FxMap<u32, Vec<A>>,
     funs: Vec<FunInfo>,
     tys: usize,
@@ -816,9 +817,12 @@ impl Pe {
         if let Some(u) = self.units.get(src) {
             return Ok(u.clone());
         }
+        self.read_code(src, false)
+    }
+    fn read_code(&mut self, src: &str, entry: bool) -> R<Rc<Code>> {
         let c = if let Some(dir) = self.scanner.as_deref().filter(|_| !crate::lanes::has_marks(src)) {
             use super::llvm::Failure;
-            match super::llvm::scan_plain(dir, src, &mut self.it) {
+            match super::llvm::scan_plain(dir, src, &mut self.it, entry) {
                 Ok(c) => c,
                 Err(Failure::Unsupported(e)) => return Err(Stop::Build(e)),
                 Err(Failure::Compiler(e)) => {
@@ -827,10 +831,11 @@ impl Pe {
                 }
             }
         } else {
-            parse(src, &mut self.it).map_err(|e| Stop::Build(format!("parse: {e}")))?
+            let parser = if entry { parse_entry } else { parse };
+            parser(src, &mut self.it).map_err(|e| Stop::Build(format!("parse: {e}")))?
         };
         let u = Rc::new(c);
-        self.units.insert(src.to_string(), u.clone());
+        if !entry { self.units.insert(src.to_string(), u.clone()); }
         Ok(u)
     }
     fn file_src(&mut self, path: &str) -> Option<String> {
@@ -1094,6 +1099,14 @@ impl Pe {
             Err(e) => Err(e),
         }
     }
+    fn joined_live(base: Buf, c: u32, a: St, b: St, mut z: Z) -> St {
+        let mut m = z.st;
+        m.code = base;
+        let t = Block { stmts: a.code.into_vec(), end: End::Yield(std::mem::take(&mut z.vals[0])) };
+        let e = Block { stmts: b.code.into_vec(), end: End::Yield(std::mem::take(&mut z.vals[1])) };
+        m.emit(Stmt::Branch { c: Ex::Var(c), t, e, outs: z.outs });
+        m
+    }
     /// The two paths of a choice joined into one, the choice written out as a branch.
     fn join(&mut self, base: Buf, c: u32, a: Result<St, St>, b: Result<St, St>) -> R<St> {
         let dead_block = |s: St| Block { stmts: s.code.into_vec(), end: s.end.unwrap() };
@@ -1118,9 +1131,7 @@ impl Pe {
                     Ok(z) => z,
                     Err(m) => return self.no(&format!("the paths of a choice on input end differently: {}", m)),
                 };
-                let t = Block { stmts: a.code.into_vec(), end: End::Yield(z.vals[0].clone()) };
-                let e = Block { stmts: b.code.into_vec(), end: End::Yield(z.vals[1].clone()) };
-                (t, e, z)
+                return Ok(Self::joined_live(base, c, a, b, z));
             }
             (Ok(a), Err(b)) => {
                 let z = self.zip(&[&a], None, Mode::Merge).map_err(Stop::Build)?;
@@ -1308,10 +1319,15 @@ impl Pe {
         if let (Ok(a), Fl::End) = (&on, &fl) {
             // the paths join right after only when their lines have one shape: else a value
             // one path put on the line is still to be used by that path
-            if same_lines(a, &off) && self.zip(&[a, &off], None, Mode::Merge).is_ok() {
-                let (x, y) = order(on, Ok(off));
-                let m = self.join(base, c, x, y)?;
-                return Ok((m, None));
+            if same_lines(a, &off) {
+                // Merge in true/false order once. A successful probe already
+                // owns the output bindings and the values for each arm.
+                let sides = if t { [a, &off] } else { [&off, a] };
+                if let Ok(z) = self.zip(&sides, None, Mode::Merge) {
+                    let on = on.ok().unwrap();
+                    let (x, y) = if t { (on, off) } else { (off, on) };
+                    return Ok((Self::joined_live(base, c, x, y, z), None));
+                }
             }
         }
         if let Err(_) = &on {
@@ -3701,11 +3717,11 @@ impl Pe {
                 let fid = self.funs.len();
                 let code = self.code_of(&text)?;
                 self.funs.push(FunInfo {
-                    key: String::new(),
+                    key: Rc::from(""),
                     g: st.clone(),
                     gb: Base { d: st.depth(), r: st.reps.len() },
                     exit: Ex0::Never,
-                    fun: Some(Fun { name: format!("f{}", fid), params: params.clone(), outs: outs.iter().map(|o| o.1).collect(), body: Block { stmts, end }, what: format!("a lane of {}", text.chars().take(50).collect::<String>()) }),
+                    fun: Some(Rc::new(Fun { name: format!("f{}", fid), params: params.clone(), outs: outs.iter().map(|o| o.1).collect(), body: Block { stmts, end }, what: format!("a lane of {}", text.chars().take(50).collect::<String>()) })),
                     body: HB::Code(code, UNBOUND),
                     used: false,
                     provisional: false,
@@ -3788,11 +3804,11 @@ impl Pe {
         let lane_code = self.code_of(&f.shared)?;
         let outs_t = vec![Ty::V; vals.len()];
         self.funs.push(FunInfo {
-            key: String::new(),
+            key: Rc::from(""),
             g,
             gb: b,
             exit: Ex0::Never,
-            fun: Some(Fun { name: format!("f{}", fid), params, outs: outs_t, body: Block { stmts: ex.code.into_vec(), end: End::Yield(vals.clone()) }, what }),
+            fun: Some(Rc::new(Fun { name: format!("f{}", fid), params, outs: outs_t, body: Block { stmts: ex.code.into_vec(), end: End::Yield(vals.clone()) }, what })),
             body: HB::Code(lane_code, UNBOUND),
             used: false,
             provisional: false,
@@ -4408,6 +4424,9 @@ impl Pe {
             SV::L(_) => {
                 let v: Vec<AL> = xs.iter().map(|x| if let SV::L(a) = x { a.clone() } else { unreachable!() }).collect();
                 if let AL::K(l0) = &v[0] {
+                    if mode == Mode::Merge && v.iter().all(|x| matches!(x, AL::K(l) if Rc::ptr_eq(l, l0))) {
+                        return SV::L(v[0].clone());
+                    }
                     if v.iter().all(|x| matches!(x, AL::K(l) if l.len() == l0.len())) {
                         let mut items = Vec::new();
                         for j in 0..l0.len() {
@@ -4434,9 +4453,55 @@ impl Pe {
         }
     }
 
+    // Ordinary scalar branches with identical scope shape need neither
+    // missing-name padding nor serialized names. Walk the ordered slots
+    // in the same order as walk(), retaining shared maps where possible.
+    fn scalar_merge(&mut self, a: &St, b: &St) -> Option<Z> {
+        let plain = |s: &St| s.joined.is_none() && s.jdyn.is_none() && s.view.is_none()
+            && s.log.is_none() && s.workers.is_empty() && s.lane_at.is_none();
+        if !plain(a) || !plain(b) || a.gone != b.gone || a.repl_num != b.repl_num
+            || !Rc::ptr_eq(&a.scripts, &b.scripts) || !Rc::ptr_eq(&a.repl, &b.repl)
+            || a.maybe != b.maybe || a.frames.len() != b.frames.len() || a.reps.len() != b.reps.len()
+            || !a.mem.keys().eq(b.mem.keys()) || !a.nums.keys().eq(b.nums.keys())
+            || !a.lists.keys().eq(b.lists.keys()) {
+            return None;
+        }
+        let mut st = a.clone();
+        let mut outs = Vec::new();
+        let mut vals = vec![Vec::new(), Vec::new()];
+        let mut merge = |x, y| self.meet(&[x, y], Mode::Merge, &mut outs, &mut vals);
+        let line = |l, xs: &[A]| SV::L(line_al(l, xs));
+        if let SV::L(l) = merge(line(a.low, &a.args), line(b.low, &b.args)) {
+            (st.low, st.args) = al_line(l);
+        }
+        if let SV::B(flag) = merge(SV::B(a.ow), SV::B(b.ow)) { st.ow = flag; }
+        for (xs, ys) in [(&mut st.mem, &b.mem), (&mut st.nums, &b.nums)] {
+            if Rc::ptr_eq(xs, ys) { continue; }
+            for (x, y) in Rc::make_mut(xs).values_mut().zip(ys.values()) {
+                if let SV::A(v) = merge(SV::A(x.clone()), SV::A(y.clone())) { *x = v; }
+            }
+        }
+        for (x, y) in Rc::make_mut(&mut st.lists).values_mut().zip(b.lists.values()) {
+            if let SV::L(v) = merge(SV::L(x.clone()), SV::L(y.clone())) { *x = v; }
+        }
+        for (x, y) in st.frames.iter_mut().zip(&b.frames) {
+            if let SV::L(v) = merge(line(x.0, &x.1), line(y.0, &y.1)) { *x = al_line(v); }
+        }
+        for ((x, n), (y, m)) in st.reps.iter_mut().zip(&b.reps) {
+            for (lhs, rhs) in [(x, y), (n, m)] {
+                if let SV::A(v) = merge(SV::A(lhs.clone()), SV::A(rhs.clone())) { *lhs = v; }
+            }
+        }
+        st.gen = a.gen.max(b.gen);
+        Some(Z { st, outs, vals })
+    }
+
     /// States joined into one: what they share stays known, the rest is held in new
     /// variables, and each state gives its values for them.
     fn zip(&mut self, sides: &[&St], bases: Option<&[Base]>, mode: Mode) -> Result<Z, String> {
+        if mode == Mode::Merge && bases.is_none() && sides.len() == 2 {
+            if let Some(z) = self.scalar_merge(sides[0], sides[1]) { return Ok(z); }
+        }
         let b0 = bases.map(|b| b[0]);
         // a name with no text on one path reads as 404 there, when it holds no number either
         let mut filled: Vec<St> = Vec::new();
@@ -4548,6 +4613,10 @@ impl Pe {
             merged.push(self.meet(&col, mode, &mut outs, &mut vals));
         }
         let mut st = sides[0].clone();
+        // A joined state describes values only. The caller owns the IR.
+        // Holding a second handle here forces into_vec to clone whole
+        // function bodies and retains them in cached exit states.
+        st.code = Buf::default();
         let mut it = merged.into_iter();
         self.walk(&mut st, b0, &mut |_, sv| {
             *sv = it.next().unwrap();
@@ -4877,7 +4946,7 @@ impl Pe {
             eprintln!("residual at {}", self.here());
         }
         let gb = Base { d: sb.d, r: 0 };
-        let key = format!("{:?}|{}", Pe::hb_key(&body), self.sig(&g, gb));
+        let key: Rc<str> = format!("{:?}|{}", Pe::hb_key(&body), self.sig(&g, gb)).into();
         let fid = match self.memo.get(&key) {
             Some(&f) => f,
             None => {
@@ -4934,7 +5003,7 @@ impl Pe {
                         Ok(z) => z,
                         Err(m) => return self.no(&m),
                     };
-                    let blk = Block { stmts: s.code.into_vec(), end: End::Yield(z.vals[0].clone()) };
+                    let blk = Block { stmts: s.code.into_vec(), end: End::Yield(z.vals.into_iter().next().unwrap()) };
                     let tys = z.outs.iter().map(|o| o.1).collect();
                     (blk, Ex0::Known(z.st, tys))
                 }
@@ -4958,7 +5027,7 @@ impl Pe {
                     HB::Code(c, _) => c.src.chars().take(60).collect::<String>().replace('\n', " "),
                     HB::Rep(k, _) => format!("{}. repeated", self.it.name(k.0)),
                 };
-                self.funs[fid].fun = Some(Fun { name: format!("f{}", fid), params, outs, body: blk, what });
+                self.funs[fid].fun = Some(Rc::new(Fun { name: format!("f{}", fid), params, outs, body: blk, what }));
                 self.funs[fid].exit = exit;
                 return Ok(None);
             }
@@ -5011,7 +5080,8 @@ impl Pe {
     // ---------- the program ----------
 
     pub fn run_main(&mut self, src: &str) -> Result<Block, String> {
-        let code = match self.code_of(src) {
+        let entry = self.standalone && src.contains("law") && !crate::lanes::has_marks(src);
+        let code = match self.read_code(src, entry) {
             Ok(c) => c,
             Err(Stop::Build(m)) => return Err(m),
             Err(_) => unreachable!(),

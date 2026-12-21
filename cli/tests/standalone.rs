@@ -1063,3 +1063,33 @@ fn guarded_laws_isolate_inputs_and_only_fold_total_proofs() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn guarded_entry_proofs_require_coverage_and_stable_bindings() {
+    let dir = sandbox("law-call");
+    let source = include_str!("../../examples/law-call.s");
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        run(&dir, &["standalone", "main.s", "-o", "image"])
+    };
+    assert!(build(source).status.success());
+    let bytes = fs::read(dir.join("image")).unwrap();
+    assert_eq!(run(&dir, &["run", "main.s"]).stdout, b"\n fits");
+    assert!(build("{fits} >").status.success());
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    assert!(build(&source.replace("x# curve.", "x# 30 x# curve.")).status.success());
+    let rebound = fs::read(dir.join("image")).unwrap();
+    assert!(build("{overflow} >").status.success());
+    assert_eq!(rebound, fs::read(dir.join("image")).unwrap());
+    for src in [
+        source.replace("16 %", "17 %"),
+        source.replace("x~ 16 <<", "x~ 15 <<"),
+        source.replace("argc~", "{x~ x~ * =~ 300 +} square$ argc~"),
+        source.replace("x# curve. =~ 256", "x# curve. =~ 200"),
+        source.replace("x# curve.", "x# square."),
+        source.replace("square. =~ 1 +", "1 square. =~ 1 +"),
+    ] {
+        assert!(!build(&src).status.success(), "{src}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

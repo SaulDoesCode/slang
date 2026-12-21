@@ -281,7 +281,7 @@ cmds! {
     "n" => SetN, "+" => Add, "-" => Sub, "*" => Mul, "/" => Div, "^" => Pow, "%" => Mod,
     "!!" => Not, "=" => Eq, "!=" => Ne, ";" => AndNe, "&" => AndEq,
     "==" => NumEq, "<<" => Lt, ">>" => Gt, "<<=" => Le, ">>=" => Ge,
-    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk, "byte_find_rows" => ByteFindRows, "byte_xfind_rows" => ByteXfindRows,
+    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk, "byte_find_rows" => ByteFindRows, "byte_xfind_rows" => ByteXfindRows, "byte_find_many_rows" => ByteFindManyRows, "byte_xfind_many_rows" => ByteXfindManyRows,
     "#l" => LLen, "/l" => Split, "l/" => Join, "#s" => SLen,
     "f" => Open, "+f" => FWriteAt, "@f" => FReadAt, "f-" => FClose,
     "f_" => FWriteLn, "_f" => FReadLn, "?eof" => Eof,
@@ -579,21 +579,53 @@ fn lit_op(prefix: String, parts: Vec<Part>) -> Op {
 
 pub fn parse(src: &str, it: &mut Interner) -> Result<Code, String> {
     if lanes::has_marks(src) {
-        return laws(lanes::parse_beads(src, it)?, it);
+        return laws(lanes::parse_beads(src, it)?, it, false);
     }
-    laws(parse_plain(src, it)?, it)
+    laws(parse_plain(src, it)?, it, false)
 }
 
 // A law is a declaration, removed before execution and specialization.
 // Only literal script bodies and definitely assigned numeric slots can
 // participate. No ambient bindings or program effects enter the checker.
-fn laws(mut code: Code, it: &Interner) -> Result<Code, String> {
+pub(crate) fn parse_entry(src: &str, it: &mut Interner) -> Result<Code, String> {
+    laws(parse_plain(src, it)?, it, true)
+}
+
+// A checked prefix of a single axis covers every possible argc remainder.
+// Keep the call itself so its writes remain observable. Liveness can erase
+// the arithmetic only when no subsequent operation reads its results.
+struct LawFact {
+    at: usize,
+    variable: Sym,
+    covered: usize,
+    script: Sym,
+    limit: f64,
+    comparison: Cmd,
+}
+
+impl LawFact {
+    fn apply(self, ops: &mut [Op]) {
+        let [Op::Lookup(S_ARGC), Op::Word(_, _, Some(modulus)), Op::Cmd(Cmd::Mod),
+             Op::Lookup(S_EQ), Op::SetNum(input), Op::Call(script), Op::Lookup(S_EQ),
+             Op::Word(_, _, Some(limit)), Op::Cmd(test), ..] = &ops[self.at..] else { return };
+        if *input != self.variable || *script != self.script || *test != self.comparison
+            || limit.to_bits() != self.limit.to_bits() || modulus.fract() != 0.
+            || *modulus < 1. || *modulus > self.covered as f64 {
+            return;
+        }
+        ops[self.at + 6] = ops[self.at + 7].clone();
+        ops[self.at + 8] = Op::Native(Cmd::NumEq);
+    }
+}
+
+fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> {
     let marker = |op: &Op| matches!(op, Op::Word(w, _, _) if &**w == "law");
     if !code.ops.iter().any(marker) {
         return Ok(code);
     }
     let mut ops = Vec::new();
     let mut spans = Vec::new();
+    let mut facts = Vec::new();
     let mut budget = 8_000_000;
     for (op, at) in code.ops.into_iter().zip(code.spans) {
         if !marker(&op) {
@@ -626,7 +658,7 @@ fn laws(mut code: Code, it: &Interner) -> Result<Code, String> {
             }
         };
         let n = prior.len();
-        check_law(
+        let covered = check_law(
             &domain.text(),
             guard.as_deref(),
             &body.text(),
@@ -635,9 +667,22 @@ fn laws(mut code: Code, it: &Interner) -> Result<Code, String> {
             &mut budget,
         )
         .map_err(|e| format!("line {}: law '{}': {e}", line(), name.text()))?;
+        // Reject intervening writes, macro definitions, conditional bindings
+        // and calls. Later redefinitions cannot match the adjacent site.
+        if entry && covered > 0 && n % 2 == 0 && prior.chunks_exact(2).all(|pair|
+            matches!(pair, [Op::Push(_), Op::Def(k)] if !it.is_local(*k))) {
+            let predicate = parse_plain(&body.text(), it)?;
+            if let [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)), Op::Cmd(comparison)] = &predicate.ops[..] {
+                let variable = it.sym(domain.text().split_whitespace().next().unwrap());
+                if variable.0 as usize >= RESERVED.len() {
+                    facts.push(LawFact { at: n, variable, covered, script: *script, limit: *limit, comparison: *comparison });
+                }
+            }
+        }
         ops.truncate(n);
         spans.truncate(n);
     }
+    for fact in facts { fact.apply(&mut ops); }
     code.ops = ops;
     code.spans = spans;
     Ok(code)
@@ -650,7 +695,7 @@ fn check_law(
     prior: &[Op],
     outer: &Interner,
     budget: &mut usize,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let mut rt = Rt::new(&EMPTY);
     let mut axes = Vec::new();
     let mut defined = FxSet::default();
@@ -700,6 +745,7 @@ fn check_law(
         validate_clause(&ops, &rt.it, defined.clone())?;
         clauses.push(ops);
     }
+    let mut covered = 0;
     let mut admitted = false;
     'cases: for case in 0..cases {
         for (i, ops) in clauses.iter().enumerate() {
@@ -748,11 +794,14 @@ fn check_law(
             return Err(format!("{why} at {}", values.join(", ")));
         }
         admitted = true;
+        if axes.len() == 1 && axes[0].1 as i64 + case as i64 == covered as i64 {
+            covered += 1;
+        }
     }
     if !admitted {
         return Err("precondition excludes every case".into());
     }
-    Ok(())
+    Ok(covered)
 }
 
 // Count calls as well as operations so even empty nested scripts are bounded.
@@ -785,8 +834,18 @@ fn expand_law(
                     "expected a preceding literal definition for {name}"
                 ));
             };
+            // A pending argument changes a call into a repeat. Such a
+            // call cannot be verified by plain numeric substitution.
+            if matches!(ops.last(), Some(Op::Word(..) | Op::Lookup(_))) {
+                return Err("law call requires an empty argument line".into());
+            }
             active.push(k);
-            expand_law(&src.text(), prior, outer, it, active, remaining, ops)?;
+            let text = src.text().replace('|', "~");
+            if lanes::has_marks(&text) { return Err("expected pure numeric script".into()); }
+            expand_law(&text, prior, outer, it, active, remaining, ops)?;
+            if matches!(ops.last(), Some(Op::Word(..) | Op::Lookup(_))) {
+                return Err("law call must consume its arguments".into());
+            }
             active.pop();
         } else {
             ops.push(op);
@@ -834,7 +893,7 @@ fn validate_clause(ops: &[Op], it: &Interner, mut defined: FxSet<Sym>) -> Result
 
 /// Decode plain tokens delimited by scan.s. Preserve the scalar offsets
 /// used by the debugger, including after non-ASCII literals.
-pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str) -> Result<Code, String> {
+pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str, entry: bool) -> Result<Code, String> {
     let cs: Vec<_> = src.chars().collect();
     let mut ops = Vec::new();
     let mut spans = Vec::new();
@@ -896,7 +955,7 @@ pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str) -> Result<
         spans,
         unit: NO_UNIT,
         src: Rc::from(src),
-    }, it)
+    }, it, entry)
 }
 
 /// Text without bead marks.
@@ -3069,6 +3128,12 @@ impl Rt {
         self.guard_r(src);
         self.guard_w(dst);
         self.ow = false;
+        let batch = matches!(cmd, Cmd::ByteFindManyRows | Cmd::ByteXfindManyRows);
+        let needles = if batch {
+            let key = self.arg_sym(3);
+            self.guard_r(key);
+            Some(key)
+        } else { None };
         let offsets = (|| {
             let first = self.args[1].text().parse::<u32>().ok()? as usize;
             let end = self.args[2].text().parse::<u32>().ok()? as usize;
@@ -3079,7 +3144,17 @@ impl Rt {
                 None if first == 0 && end == 0 => Vec::new(),
                 None => return None,
             };
-            crate::data::find_rows(&rows, &self.args[3].text(), cmd == Cmd::ByteXfindRows).ok()
+            if let Some(key) = needles {
+                let list = self.lists.get(key.0 as usize)?.as_ref()?;
+                if list.len() > 64 { return None; }
+                let words: Vec<_> = match list {
+                    List::V(v) => v.iter().map(Val::text).collect(),
+                    List::N(v) => v.iter().map(|&n| Cow::Owned(fmt_num(n))).collect(),
+                };
+                crate::data::find_many_rows(&rows, &words, cmd == Cmd::ByteXfindManyRows).ok()
+            } else {
+                crate::data::find_rows(&rows, &self.args[3].text(), cmd == Cmd::ByteXfindRows).ok()
+            }
         })();
         if let Some(offsets) = offsets {
             self.note(dst);
@@ -3429,7 +3504,7 @@ impl Rt {
             LSet => self.list_set(),
             LCopy => self.copy_list(),
             ByteWalk => self.walk_bytes(),
-            ByteFindRows | ByteXfindRows => self.find_rows(c),
+            ByteFindRows | ByteXfindRows | ByteFindManyRows | ByteXfindManyRows => self.find_rows(c),
             LDel => self.list_delete(),
             LLen => self.list_len(),
             Split => {

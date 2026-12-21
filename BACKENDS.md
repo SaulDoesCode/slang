@@ -82,7 +82,7 @@ The compiler itself still uses Rust for partial evaluation, path analysis, stage
 
 Run `python3 tools/llvm/bench_memory.py` on Linux after a release build. Set `S3` to a second compiler executable and repeat on the same checkout. The benchmark measures peak resident memory separately for strict Slang generation of the ELF assembler and for rustc compiling the result with one codegen unit. Compare each process independently.
 
-Branch joins move uniquely owned statements and copy shared prefixes. For large scalar programs the compiler can extract closed branch bodies of at least 48 statements into helpers, with at most 96 parameters and 96 outputs. This trades more small functions for smaller individual functions during Rust compilation.
+Branch joins reuse successful merge probes and move unique statements. Cached function exit states retain bindings and release the emitted statements. The fusion pass counts reads only for eligible maps. For large scalar programs the compiler can extract closed branch bodies of at least 48 statements into helpers, with at most 96 parameters and 96 outputs. This trades more small functions for smaller individual functions during Rust compilation.
 
 ### Freestanding byte scans
 
@@ -169,6 +169,10 @@ target/bench-score target/score
 ```
 
 The example uses a numeric list with one signed 32-bit weight per state. Set non-stop weights to zero because a partial match can leave the cursor at a non-stop at end of input. The compiler verifies zero pairs for inactive states. It accumulates both weights on every transition to avoid unpredictable branches. This adds loads on sparse scans. The wide benchmark includes mixed transitions over all 256 byte values. Set `WALK_BASELINE=1` when comparing an older compiler that always used conditional loads. Both 64-bit totals must stay in the machine's exact integer range even if every remaining byte contributes the largest absolute weight. Live input uses the 16 MiB decoded limit for this check.
+
+For weighted loops with more than 256 states and over 32 KiB of classes, transitions and weights, the planner checks for equivalent states. It merges only byte-identical outgoing rows with equal deltas for both counters. The compiler remaps transition targets and the original initial state. Scans that expose state IDs retain the original layout.
+
+Run `python3 tools/llvm/bench_compact.py` to compare a 993-state trie with its compact 34-row image. This checks both counters against an independent recurrence, compares the loop bytes with the assembly reference and tests several initial states against the interpreter. Set `WALK_BASELINE=1 S3=path/to/previous/s3` for the uncompressed compiler. Tables with unique rows or distinct weight pairs may see no savings.
 
 Print either total, print both in either order, or replace the final line with `hits~ score~ - =~ >` or `hits~ score~ >> {win} >? {loss} >! //`. These continuations reuse the saved totals. The benchmark checks both results, verifies the loop bytes against [walk.S](tools/llvm/walk.S) and times the scan alone against optimized Rust on the same tables.
 

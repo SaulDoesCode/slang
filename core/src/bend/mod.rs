@@ -29,7 +29,7 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
             }
             let main = pe.run_main(&src)?;
             let mut main = main;
-            let mut owned: Vec<Option<ir::Fun>> = std::mem::take(&mut pe.funs).into_iter().map(|f| f.fun).collect();
+            let mut owned: Vec<Option<ir::Fun>> = std::mem::take(&mut pe.funs).into_iter().map(|f| f.fun.map(std::rc::Rc::unwrap_or_clone)).collect();
             let mut tys = std::mem::take(&mut pe.tys);
             if std::env::var("S3_NO_FOLD").is_err() {
                 opt::run(&mut owned, &mut main, &mut tys);
@@ -134,7 +134,7 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
                 return Err(error);
             }
             let mut main = result?;
-            let mut owned: Vec<Option<ir::Fun>> = std::mem::take(&mut pe.funs).into_iter().map(|f| f.fun).collect();
+            let mut owned: Vec<Option<ir::Fun>> = std::mem::take(&mut pe.funs).into_iter().map(|f| f.fun.map(std::rc::Rc::unwrap_or_clone)).collect();
             let mut tys = std::mem::take(&mut pe.tys);
             let mut made = Vec::new();
             if std::env::var("S3_NO_FOLD").is_err() {

@@ -1,6 +1,6 @@
 # Data words
 
-These 47 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 49 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -113,6 +113,23 @@ Output is `room/hall 0 room/vault 5`. Each key appears once, paired with its fir
 | `values first end hexNeedle offsets byte_find_rows` | Machine command. Search the half-open list range and replace the destination list with one offset per row, including −1 for misses. Invalid hex or range clears `ow` and preserves the destination. |
 
 An empty prefix selects every key. An empty needle matches every selected value at zero. A successful query with no matches leaves `ow` set and returns no pairs. Use `flatsearch` and `flathit` for overlapping matches or several patterns.
+
+### Batched first matches
+
+Supply a list of 1–64 hex needles. The binary FlatsDB words return triples in key order and then in zero-based pattern order. Each triple contains the hex key, pattern ID and earliest byte offset. Duplicate needles keep separate IDs. Missing matches contribute no triple.
+
+```s
+std/flatsearch.s. flatdbshared
+61 00fefdfc flatputb
+010203 0203 010203 patterns \l
+61 patterns flatfindmanyxorb >
+```
+
+This prints `61 0 1 61 1 2 61 2 1`. Use `flatfindmanyb` for exact matches. Both words preserve the streaming cursor. For every occurrence in end-position order, use `flatsearchb` and `flathitb`.
+
+The machine words `values first end patterns offsets byte_find_many_rows` and `byte_xfind_many_rows` produce one flat list of offsets in row order, with one column per pattern. A miss is -1. Empty needles match at zero. The limits are 64 KiB of decoded pattern bytes in total and 1,048,576 output slots. Invalid input clears `ow` and preserves the destination, even if it aliases an input. The FlatsDB wrappers report `invalid-batch`.
+
+The native machine builds one Aho–Corasick trie per batch, shares it across workers and clears a bit after each first hit. XOR mode searches adjacent byte differences. Worker scheduling follows the single-pattern policy. The browser uses serial searches with identical output. Compare `S3_SEARCH_THREADS=1` and `8` with `cargo test --release -p s3-core --lib time_batch_search -- --ignored --nocapture`.
 
 ## Multi-pattern search
 

@@ -31,6 +31,23 @@ flatsearchnew
 {2 \( 0 _ftext@ 1 _acxor@ _acfind \) _fmatch spill _fgood} 'flatfindxorb' ><
 {2 \( 1 _ftext@ 1 _acxor@ asbytes swap asbytes swap _acfind \) _fmatch spill _fgood} 'flatfindxor' ><
 
+{One first offset per pattern per key. Pattern IDs follow list order.
+ The batch owns scratch columns independent of the streaming trie.} //
+{_acoffsets _acindex~ _acwhere \[l] _acindex;
+ _acwhere~ 0 ge {{~_acbatchkey~} n~ _acwhere~ _fmatch \l} when} _accolumn$
+{_fkeys _acfirst~ n~ add _acbatchkey \[l] _accolumns~ _accolumn \&&&} _acbatchrow$
+{_aclist@ _fstart _fseek _fmatch \l-
+ _fgood {_flo~ _acfirst# _fn~ _fhi# 12 _acbound \&&&
+ {~_aclist~} _accolumns \#l
+ _acxor~ 1 eq
+ {_fvalues _acfirst~ _flo~ {~_aclist~} _acoffsets \byte_xfind_many_rows}
+ {_fvalues _acfirst~ _flo~ {~_aclist~} _acoffsets \byte_find_many_rows} if
+ {0 _acindex# _flo~ _acfirst~ sub _acbatchrow \&&&}
+ {{invalid-batch} _ffail} if} when
+ _fgood {} {_fmatch \l-} if} '_acmany' ><
+{2 \( 0 _acxor@ _acmany \) _fmatch spill _fgood} 'flatfindmanyb' ><
+{2 \( 1 _acxor@ _acmany \) _fmatch spill _fgood} 'flatfindmanyxorb' ><
+
 {_aclabels _acat~ _acset \[l]
  {~_acset~} {~_acbyte~} findbytes _acslot#
  _acslot~ 0 lt {-1 _acdest#}

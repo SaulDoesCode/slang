@@ -672,7 +672,7 @@ fn lower(
     let mut main = result?;
     let mut owned: Vec<_> = std::mem::take(&mut pe.funs)
         .into_iter()
-        .map(|f| f.fun)
+        .map(|f| f.fun.map(std::rc::Rc::unwrap_or_clone))
         .collect();
     super::constants::run(&mut owned, &mut main);
     opt::run(&mut owned, &mut main, &mut pe.tys);

@@ -275,6 +275,7 @@ pub(super) fn scan_plain(
     dir: &Path,
     src: &str,
     it: &mut crate::rt::Interner,
+    entry: bool,
 ) -> Result<crate::rt::Code, Failure> {
     use std::fmt::Write;
     let mut line = String::new();
@@ -293,7 +294,7 @@ pub(super) fn scan_plain(
             }
         )),
     })?;
-    crate::rt::parse_scanned(src, it, &output).map_err(|e| {
+    crate::rt::parse_scanned(src, it, &output, entry).map_err(|e| {
         match e.as_str() {
             "invalid scan index" | "invalid scan span" | "invalid brace span" | "truncated scan" => Failure::Compiler(e),
             _ => Failure::Unsupported(format!("parse: {e}")),

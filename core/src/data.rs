@@ -732,11 +732,6 @@ pub(crate) fn find_rows(
         differences(&mut needle);
     }
     let cost = |s: &std::borrow::Cow<'_, str>| s.len() / 2;
-    let total = rows
-        .iter()
-        .map(cost)
-        .try_fold(0usize, usize::checked_add)
-        .ok_or("row size overflow")?;
     let links = if rows.iter().any(|s| cost(s) >= required) {
         prefix_links(&needle)
     } else {
@@ -757,11 +752,148 @@ pub(crate) fn find_rows(
             })
             .collect()
     };
-    if cfg!(target_arch = "wasm32")
-        || rows.len() < 3
-        || total < 16 * PROBE_STARTS
-        || needle.is_empty()
-    {
+    scan_rows(rows, !needle.is_empty(), scan)
+}
+
+// One bit per pattern preserves duplicates without materializing a list
+// of every suffix hit. A row can retire each bit only once.
+#[derive(Default)]
+struct SearchNode {
+    edges: Vec<(u8, usize)>,
+    fail: usize,
+    hits: u64,
+}
+
+fn advance(nodes: &[SearchNode], mut state: usize, byte: u8) -> usize {
+    loop {
+        if let Some(&(_, next)) = nodes[state].edges.iter().find(|e| e.0 == byte) {
+            return next;
+        }
+        if state == 0 {
+            return 0;
+        }
+        state = nodes[state].fail;
+    }
+}
+
+pub(crate) fn find_many_rows(
+    rows: &[std::borrow::Cow<'_, str>],
+    patterns: &[std::borrow::Cow<'_, str>],
+    masked: bool,
+) -> Result<Vec<f64>, String> {
+    let count = patterns.len();
+    if !(1..=64).contains(&count) || rows.len() > (1 << 20) / count {
+        return Err("batch size out of range".into());
+    }
+    let mut nodes = vec![SearchNode::default()];
+    let mut widths = [0; 64];
+    let mut total = 0;
+    for (id, pattern) in patterns.iter().enumerate() {
+        total += pattern.len();
+        if total > 131072 {
+            return Err("batch patterns exceed 64 KiB".into());
+        }
+        let mut word = decode_hex(octets(pattern)?);
+        widths[id] = word.len();
+        if masked {
+            differences(&mut word);
+        }
+        let mut at = 0;
+        for b in word {
+            at = match nodes[at].edges.iter().find(|e| e.0 == b) {
+                Some(&(_, next)) => next,
+                None => {
+                    let next = nodes.len();
+                    nodes.push(SearchNode::default());
+                    nodes[at].edges.push((b, next));
+                    next
+                }
+            };
+        }
+        nodes[at].hits |= 1 << id;
+    }
+    let mut root = [0; 256];
+    let mut queue = std::collections::VecDeque::new();
+    for &(b, child) in &nodes[0].edges {
+        root[b as usize] = child;
+        queue.push_back(child);
+    }
+    while let Some(parent) = queue.pop_front() {
+        for i in 0..nodes[parent].edges.len() {
+            let (byte, child) = nodes[parent].edges[i];
+            let suffix = advance(&nodes, nodes[parent].fail, byte);
+            nodes[child].fail = suffix;
+            if suffix != 0 {
+                nodes[child].hits |= nodes[suffix].hits;
+            }
+            queue.push_back(child);
+        }
+    }
+    let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
+        let mut out = vec![-1.; batch.len() * count];
+        for (row, offsets) in batch.iter().zip(out.chunks_exact_mut(count)) {
+            let row = octets(row)?;
+            let mut pending = 0u64;
+            for (id, slot) in offsets.iter_mut().enumerate() {
+                if widths[id] > row.len() / 2 {
+                    continue;
+                }
+                if nodes[0].hits & (1 << id) != 0 {
+                    *slot = 0.;
+                } else {
+                    pending |= 1 << id;
+                }
+            }
+            let mut previous = 0;
+            let mut state = 0;
+            for (pos, byte) in hex_octets(row).enumerate() {
+                if pending == 0 {
+                    break;
+                }
+                let symbol = if masked {
+                    let delta = byte ^ previous;
+                    previous = byte;
+                    if pos == 0 {
+                        continue;
+                    }
+                    delta
+                } else {
+                    byte
+                };
+                state = if state == 0 {
+                    root[symbol as usize]
+                } else {
+                    advance(&nodes, state, symbol)
+                };
+                if state == 0 {
+                    continue;
+                }
+                let mut hits = nodes[state].hits & pending;
+                pending ^= hits;
+                while hits != 0 {
+                    let id = hits.trailing_zeros() as usize;
+                    offsets[id] = (pos + 1 - widths[id]) as f64;
+                    hits &= hits - 1;
+                }
+            }
+        }
+        Ok(out)
+    };
+    scan_rows(rows, nodes.len() > 1, scan)
+}
+
+fn scan_rows<'a>(
+    rows: &[std::borrow::Cow<'a, str>],
+    parallel: bool,
+    scan: impl Fn(&[std::borrow::Cow<'a, str>]) -> Result<Vec<f64>, String> + Sync,
+) -> Result<Vec<f64>, String> {
+    let cost = |s: &std::borrow::Cow<'_, str>| s.len() / 2;
+    let total = rows
+        .iter()
+        .map(cost)
+        .try_fold(0usize, usize::checked_add)
+        .ok_or("row size overflow")?;
+    if cfg!(target_arch = "wasm32") || rows.len() < 3 || total < 16 * PROBE_STARTS || !parallel {
         return scan(rows);
     }
     let mut bytes = 0;
@@ -1460,6 +1592,56 @@ mod tests {
                 println!("{word} {kib} KiB median {} us", samples[6]);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "run optimized with --nocapture for local timing"]
+    fn time_batch_search() {
+        let rows = vec![std::borrow::Cow::Owned("00".repeat(16384)); 256];
+        let patterns: Vec<_> = (1..=8).map(|i| format!("1234{i:02x}").into()).collect();
+        for masked in [false, true] {
+            let mut times = Vec::new();
+            for _ in 0..13 {
+                let start = Instant::now();
+                let hits = find_many_rows(&rows, &patterns, masked).unwrap();
+                times.push(start.elapsed().as_micros());
+                assert_eq!(hits, vec![-1.; 256 * 8]);
+            }
+            times.sort_unstable();
+            println!(
+                "8 patterns, 256 x 16 KiB, masked={masked}, median {} us",
+                times[6]
+            );
+        }
+    }
+
+    #[test]
+    fn batches_match_independent_searches() {
+        let mut patterns: Vec<std::borrow::Cow<'_, str>> =
+            ["", "00", "01", "0102", "0203", "010203", "0203", "ff00"]
+                .into_iter()
+                .map(Into::into)
+                .collect();
+        patterns.resize(64, "010203".into());
+        let mut rows: Vec<std::borrow::Cow<'_, str>> = (0..72)
+            .map(|i| format!("{}010203fefdfc", "00".repeat(i * 260)).into())
+            .collect();
+        rows.extend(["".into(), "01".into(), "0203".into(), "fefdfc".into()]);
+        for masked in [true, false] {
+            let actual = find_many_rows(&rows, &patterns, masked).unwrap();
+            for (i, word) in patterns.iter().enumerate() {
+                let expected = find_rows(&rows, word, masked).unwrap();
+                assert!(actual
+                    .chunks_exact(64)
+                    .zip(expected)
+                    .all(|(r, x)| r[i] == x));
+            }
+        }
+        assert!(find_many_rows(&rows, &[], false).is_err());
+        patterns.push("00".into());
+        assert!(find_many_rows(&rows, &patterns, false).is_err());
+        assert!(find_many_rows(&[], &["bad".into()], true).is_err());
+        assert!(find_many_rows(&[], &["ff".repeat(65537).into()], true).is_err());
     }
 
     #[test]
