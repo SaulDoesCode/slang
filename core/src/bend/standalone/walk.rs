@@ -159,7 +159,7 @@ pub(super) struct Scan {
     printed: usize,
     stdin: bool,
     repeat: bool,
-    tally: Option<bool>,
+    tally: Option<OnFailure>,
     weights: Option<usize>,
     totals: Option<(u8, u8)>,
 }
@@ -172,7 +172,11 @@ impl Scan {
         Ok(())
     }
 
-    pub(super) fn repeat(&mut self, plan: Progress, args: &[super::Value]) -> R<Vec<super::Value>> {
+    pub(super) fn repeat(
+        &mut self,
+        plan: &Progress,
+        args: &[super::Value],
+    ) -> R<Vec<super::Value>> {
         if self.data.is_some() || self.stdin != plan.input.is_some() || args.len() != plan.arity {
             return reject("expected one terminal byte_walk loop");
         }
@@ -188,7 +192,7 @@ impl Scan {
             return Ok(Vec::new());
         }
         self.start.1 *= plan.scale;
-        self.tally = Some(plan.checked);
+        self.tally = Some(plan.checked.clone());
         self.weights = plan.weights;
         let length = if self.stdin {
             16 << 20
@@ -277,7 +281,19 @@ impl Scan {
         Ok(())
     }
     pub(super) fn tally(&self) -> Option<String> {
-        let mode = if self.tally? { "checked" } else { "count" };
+        let mode = match self.tally.as_ref()? {
+            OnFailure::Continue => "count",
+            OnFailure::Exit(1, text) if text.is_empty() => "checked",
+            OnFailure::Exit(code, text) => {
+                return Some(format!(
+                    "{} handle {} {code} {} {}",
+                    self.row()?,
+                    self.weights.unwrap_or(0),
+                    text.len(),
+                    hex(text.as_bytes())
+                ));
+            }
+        };
         let mut row = format!("{} {mode}", self.row()?);
         if let Some(offset) = self.weights {
             row.push_str(&format!(" {offset}"))
@@ -307,6 +323,12 @@ impl Scan {
     }
 }
 
+#[derive(Clone)]
+enum OnFailure {
+    Continue,
+    Exit(u8, Rc<str>),
+}
+
 pub(super) struct Progress {
     arity: usize,
     input: Option<usize>,
@@ -317,7 +339,7 @@ pub(super) struct Progress {
     scale: usize,
     results: Vec<usize>,
     data: Rc<str>,
-    checked: bool,
+    checked: OnFailure,
 }
 
 use Ex::{App, Num as N, Str, Var};
@@ -452,7 +474,40 @@ struct Layout {
     counters: Vec<(usize, u32)>,
 }
 
-fn layout(data: &str, mut body: &[Stmt], changes: &[Change], state: u32) -> Option<Layout> {
+// A decision tree can revisit the same loop in many continuations.
+// Cache only its immutable layout. The actual cursor and input are
+// still checked for each call by Scan::repeat.
+#[derive(Default)]
+pub(super) struct Plans<'a> {
+    stages: Option<&'a std::path::Path>,
+    cache: std::cell::RefCell<std::collections::HashMap<usize, Option<Rc<Progress>>>>,
+}
+
+impl<'a> Plans<'a> {
+    pub(super) fn new(stages: Option<&'a std::path::Path>) -> Self {
+        Self {
+            stages,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn get(&self, funs: &[Option<Fun>], id: usize) -> Option<Rc<Progress>> {
+        funs.get(id)?.as_ref()?;
+        self.cache
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| progress(funs, id, self.stages).map(Rc::new))
+            .clone()
+    }
+}
+
+fn layout(
+    data: &str,
+    mut body: &[Stmt],
+    changes: &[Change],
+    state: u32,
+    stages: Option<&std::path::Path>,
+) -> Option<Layout> {
     let mut fields = data.split_whitespace();
     let n = index(fields.next()?)?;
     let len = fields.next()?;
@@ -482,27 +537,74 @@ fn layout(data: &str, mut body: &[Stmt], changes: &[Change], state: u32) -> Opti
     }
     // Retain the one-bit path for a single unit counter, including 0/1 lists.
     let unit = counters.len() == 1 && pairs.iter().all(|x| matches!(x[0], 0 | 1));
-    let scaled = unit && (n - 1) * width < 32768;
-    let scale = if scaled { width } else { 1 };
-    for cell in bytes.get_mut(256..offset)?.chunks_exact_mut(2) {
-        let entry = u16::from_le_bytes([cell[0], cell[1]]);
-        let target = (entry & 32767) as usize;
-        let hit = *pairs.get(target)? != [0, 0];
-        // A non-stop can be returned at EOF. Charging it on every visit
-        // would change the result, so decline the fusion in that case.
-        if hit && entry & 32768 == 0 {
+    let mode = if unit { "unit" } else { "weighted" };
+    let mask = pairs
+        .iter()
+        .map(|p| if *p == [0, 0] { "0" } else { "1" })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut input = std::collections::VecDeque::from([mode.into(), width.to_string(), mask]);
+    if !unit {
+        for i in 0..2 {
+            input.push_back(
+                pairs
+                    .iter()
+                    .map(|p| p[i].to_string())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+    }
+    use crate::bend::llvm::{run_stage, WALK};
+    let output = run_stage(stages, WALK, input).ok()?;
+    let mut fields = output.split_whitespace();
+    let stride = index(fields.next()?)?;
+    let scale = match stride {
+        0 if unit && (n - 1) * width < 32768 => width,
+        s if s == width => 1,
+        _ => return None,
+    };
+    // Validate once per state. The cell pass only substitutes verified words.
+    let mut replacements = Vec::with_capacity(n);
+    for (id, pair) in pairs.iter().enumerate() {
+        let word = fields.next()?;
+        let bits = u16::from_str_radix(word, 16).ok()?.swap_bytes();
+        if word.len() != 4
+            || (bits & 32767) as usize != id * scale
+            || (bits >= 32768) != (*pair != [0, 0])
+        {
             return None;
         }
-        let packed = (target * scale) as u16 | ((hit as u16) << 15);
-        cell.copy_from_slice(&packed.to_le_bytes());
+        replacements.push(bits);
     }
-    // Only a selected stop loads a pair. The original input stays in place.
-    let weights = (!unit).then(|| {
-        let at = bytes.len();
-        bytes.extend(pairs.into_iter().flatten().flat_map(i32::to_le_bytes));
-        at
-    });
-    let stride = if scaled { 0 } else { width };
+    for cell in bytes.get_mut(256..offset)?.chunks_exact_mut(2) {
+        let entry = u16::from_le_bytes([cell[0], cell[1]]);
+        let replacement = *replacements.get((entry & 32767) as usize)?;
+        // A non-stop can be returned at EOF. Never charge it on each visit.
+        if replacement >= 32768 && entry < 32768 {
+            return None;
+        }
+        cell.copy_from_slice(&replacement.to_le_bytes());
+    }
+    let weights = (!unit).then_some(bytes.len());
+    if !unit {
+        for pair in pairs {
+            let word = fields.next()?;
+            if word.len() != 16 {
+                return None;
+            }
+            let raw = u64::from_str_radix(word, 16).ok()?.to_be_bytes();
+            if i32::from_le_bytes(raw[..4].try_into().ok()?) != pair[0]
+                || i32::from_le_bytes(raw[4..].try_into().ok()?) != pair[1]
+            {
+                return None;
+            }
+            bytes.extend(raw);
+        }
+    }
+    if fields.next().is_some() {
+        return None;
+    }
     let data = format!("{n} {len} {stride} {offset} {}", hex(&bytes)).into();
     Some(Layout {
         data,
@@ -514,7 +616,7 @@ fn layout(data: &str, mut body: &[Stmt], changes: &[Change], state: u32) -> Opti
 
 // Verify the complete residual loop including both returns and the tail
 // edge. No extra effects or changes to the input may be elided.
-pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
+fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -> Option<Progress> {
     let fun = funs.get(id)?.as_ref()?;
     let [Stmt::Fx("byte_walk", App(P::Pack, scan), Str(data), raw), Stmt::Let(pos, _, App(P::PxC, p)), Stmt::Let(state, _, App(P::PxC, s)), guard @ .., Stmt::Let(test, _, App(P::Gt, cmp)), Stmt::Branch {
         c: Var(flag),
@@ -537,7 +639,7 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
         return None;
     }
     let checked = match guard {
-        [] => false,
+        [] => OnFailure::Continue,
         [Stmt::Let(ok, _, App(P::FxOk, check)), Stmt::Branch {
             c: Var(cond),
             t,
@@ -547,11 +649,20 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
             && var(check, raw)
             && outs.is_empty()
             && t.stmts.is_empty()
-            && e.stmts.is_empty()
-            && yields(t, &[])
-            && matches!(e.end, End::Exit(N(1.0))) =>
+            && yields(t, &[]) =>
         {
-            true
+            let End::Exit(N(code)) = e.end else {
+                return None;
+            };
+            if code.fract() != 0.0 || !(0.0..=255.0).contains(&code) {
+                return None;
+            }
+            let text = match e.stmts.as_slice() {
+                [] => Rc::from(""),
+                [Stmt::Write(Str(s))] if s.len() <= 4096 => s.clone(),
+                _ => return None,
+            };
+            OnFailure::Exit(code as u8, text)
         }
         _ => return None,
     };
@@ -626,7 +737,10 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
         results.push(i);
     }
     let layout = if changes.is_empty() {
-        if checked || !results.is_empty() || !prints(body, pos, state) {
+        if !matches!(checked, OnFailure::Continue)
+            || !results.is_empty()
+            || !prints(body, pos, state)
+        {
             return None;
         }
         Layout {
@@ -639,7 +753,7 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
         if !changes.iter().all(|change| results.contains(&change.slot)) {
             return None;
         }
-        layout(data, body, &changes, *state)?
+        layout(data, body, &changes, *state, stages)?
     };
     Some(Progress {
         arity: args.len(),

@@ -2,8 +2,8 @@
 
 ## Next compiler session
 
-1. Extend [weighted scans](BACKENDS.md#weighted-stops-and-two-independent-totals) to live failure branches and arithmetic between transformed totals. Preserve one input read and reject unresolved effects. Investigate packing row offsets alongside weight indices for dense matches.
-2. Move counted-row specialization into [walk.s](core/src/bend/walk.s). Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns and measure table footprint, planning time and throughput.
+1. Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns. Measure planning time, table footprint and throughput for both counted layouts from [walk.s](core/src/bend/walk.s). Compare packed row offsets plus weight indices against the existing state IDs on dense matches.
+2. Extend [weighted scans](BACKENDS.md#weighted-stops-and-two-independent-totals) beyond static failure exits to computed error results. Preserve one input read and reject unresolved effects.
 3. Extend bulk insertion to patterns that diverge below the root. Check long shared prefixes as well as random keys. Track insertion, failure links and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
 4. Profile peak memory in partial evaluation and rustc separately. Measure planner text serialization and repeated branch captures after outlining.
 5. Extend [independent value search](DATA.md#first-match-per-value) to masked needles and bounded batches of multi-pattern matches. Keep earliest offsets, duplicate IDs and streaming cursor order. Measure skewed value sizes and mixed early hits before changing dispatch thresholds.

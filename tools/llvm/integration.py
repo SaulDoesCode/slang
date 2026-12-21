@@ -112,6 +112,23 @@ def scan_checks():
 
 
 def walk_checks():
+    # The last row starts just below the stop bit, then exactly on it.
+    for mode, count, width in [("unit", 128, 256), ("unit", 129, 256), ("weighted", 3, 3)]:
+        stride = 0 if mode == "unit" and (count - 1) * width < 32768 else width
+        mask = [int(i > 0) for i in range(count)]
+        lines = [mode, str(width), " ".join(map(str, mask))]
+        expected = [str(stride)]
+        for i, bit in enumerate(mask):
+            word = (i if stride else i * width) | (bit << 15)
+            expected.append(word.to_bytes(2, "little").hex())
+        if mode == "weighted":
+            lines.extend(["0 -2147483648 1", "0 2147483647 -1"])
+            expected.extend(["0000000000000000", "00000080ffffff7f", "01000000ffffffff"])
+        data = ("\n".join(lines) + "\n").encode()
+        for cmd in [(S3, "run", "core/src/bend/walk.s"), (STAGES / ("walk" + EXT),)]:
+            if run(*cmd, stdin=data).stdout.decode().split() != expected:
+                raise SystemExit(f"Incorrect {mode} layout for {count} states using {cmd}")
+
     # Reverse-numbered chains require processing parents out of input order.
     # The largest case also exercises the stage pipes past a buffer boundary.
     for count, used in [(1, set()), (128, set(range(256))), (32768, {0, 255})]:
@@ -163,7 +180,8 @@ def standalone_checks():
              "examples/standalone-divergent.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
                    "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra,
-                   "examples/byte-walk.s", "examples/byte-count.s", "examples/byte-score.s"):
+                   "examples/byte-walk.s", "examples/byte-count.s", "examples/byte-score.s",
+                   "examples/byte-rating.s"):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)

@@ -107,6 +107,7 @@ fn reject<T>(msg: &str) -> R<T> {
 }
 
 struct Path<'a> {
+    plans: &'a walk::Plans<'a>,
     known: &'a [(Condition, bool)],
     funs: &'a [Option<Fun>],
     series: Option<Rc<Series>>,
@@ -289,6 +290,7 @@ impl Path<'_> {
     // recursive calls or a branch with multiple live outputs.
     fn lane_arm(&self, arm: &Block) -> R<Value> {
         let mut path = Path {
+            plans: self.plans,
             known: self.known,
             funs: &[],
             series: None,
@@ -335,9 +337,9 @@ impl Path<'_> {
                     self.vars.insert(*v, self.expr(ex)?);
                 }
                 Stmt::Call { f, args, outs } => {
-                    let vals = if let Some(plan) = walk::progress(self.funs, *f) {
+                    let vals = if let Some(plan) = self.plans.get(self.funs, *f) {
                         let values = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
-                        self.scan.repeat(plan, &values)?
+                        self.scan.repeat(&plan, &values)?
                     } else {
                         self.counted_loop(*f, args)?
                     };
@@ -567,6 +569,7 @@ impl Tree {
 }
 
 fn tree(
+    plans: &walk::Plans,
     funs: &[Option<Fun>],
     main: &Block,
     known: &mut Vec<(Condition, bool)>,
@@ -578,6 +581,7 @@ fn tree(
     }
     *budget -= 1;
     let mut path = Path {
+        plans,
         known,
         funs,
         series: None,
@@ -596,9 +600,9 @@ fn tree(
         Err(Stop::Error(e)) => return Err(e),
         Err(Stop::Split(t)) => {
             known.push((t.clone(), true));
-            let yes = tree(funs, main, known, budget, counted)?;
+            let yes = tree(plans, funs, main, known, budget, counted)?;
             known.last_mut().unwrap().1 = false;
-            let no = tree(funs, main, known, budget, counted)?;
+            let no = tree(plans, funs, main, known, budget, counted)?;
             known.pop();
             if yes != no {
                 Tree::Branch(t, Box::new(yes), Box::new(no))
@@ -640,7 +644,8 @@ fn lower(
     super::constants::run(&mut owned, &mut main);
     opt::run(&mut owned, &mut main, &mut pe.tys);
     super::choices::run(&mut main, &mut owned, &mut pe.tys, &mut pe.fork_at);
-    let result = tree(&owned, &main, &mut Vec::new(), &mut 127, false);
+    let plans = walk::Plans::new(stages);
+    let result = tree(&plans, &owned, &main, &mut Vec::new(), &mut 127, false);
     // Preserve fully folded small lists (including non-integer results).
     // If expansion left individual parallel calls, keep the original map
     // instead. Both forms must pass the same closed-program checks.

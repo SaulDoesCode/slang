@@ -18,6 +18,7 @@ fn argc_limit() -> R<u64> {
 #[derive(Clone, PartialEq, Eq)]
 enum Source {
     Matches(&'static str),
+    ScanPair(Rc<Series>, &'static str, Rc<Series>),
     Values(Rc<Vec<i32>>),
     Indices(Option<u32>), // None means the actual argument count
 }
@@ -100,6 +101,13 @@ impl Series {
 
     pub(super) fn match_slot(&self) -> Option<u8> {
         if self.is_float() || self.divisor.is_some() || !self.after.is_empty() {
+            return None;
+        }
+        self.scan_slot()
+    }
+
+    fn scan_slot(&self) -> Option<u8> {
+        if self.is_float() {
             return None;
         }
         match self.source {
@@ -335,7 +343,9 @@ impl Series {
         }
         let argc = argc_limit()?;
         let (len, input) = match &self.source {
-            Source::Matches(_) => return reject("already reduced byte count"),
+            Source::Matches(_) | Source::ScanPair(..) => {
+                return reject("already reduced byte count")
+            }
             Source::Indices(n) => {
                 let len = n.map_or(argc, u64::from);
                 (len, prove("indices", len, 0))
@@ -422,7 +432,7 @@ impl Series {
     // a previously unresolved loop. Bound compile time for long ranges.
     fn constant(&self, op: Fold) -> Option<f64> {
         let len = match &self.source {
-            Source::Matches(_) => return None,
+            Source::Matches(_) | Source::ScanPair(..) => return None,
             Source::Indices(n) => (*n)? as usize,
             Source::Values(xs) => xs.len(),
         };
@@ -432,7 +442,7 @@ impl Series {
         let mut acc = if op == Fold::Product { 1.0 } else { 0.0 };
         for i in 0..len {
             let x = match &self.source {
-                Source::Matches(_) => return None,
+                Source::Matches(_) | Source::ScanPair(..) => return None,
                 Source::Indices(_) => i as f64,
                 Source::Values(xs) => xs[i] as f64,
             };
@@ -547,17 +557,49 @@ impl Series {
     // or non-dyadic divisor starts a rounded suffix.
     pub(super) fn arithmetic(xs: &Rc<Self>, op: P, rhs: &Value) -> R<Value> {
         if let Value::Reduced(right) = rhs {
-            if let (Some(a), Some(b)) = (xs.match_slot(), right.match_slot()) {
-                let mode = match (op, a, b) {
-                    (P::Add, 0, 1) | (P::Add, 1, 0) => "bothsum",
-                    (P::Sub, 0, 1) => "leftdiff",
-                    (P::Sub, 1, 0) => "rightdiff",
-                    _ => return reject("expected addition or subtraction of distinct scan totals"),
+            if let (Some(a), Some(b)) = (xs.scan_slot(), right.scan_slot()) {
+                if a == b || !matches!(op, P::Add | P::Sub | P::Mul) {
+                    return reject("expected distinct scan totals and +, - or *");
+                }
+                let (mut lhs, mut rhs) = (xs.clone(), right.clone());
+                let kind = match op {
+                    P::Add => "add",
+                    P::Sub => "sub",
+                    _ => "mul",
                 };
-                let Some(bound) = prove("add", xs.bound, right.bound) else {
+                if op != P::Mul {
+                    Self::align(&mut lhs, &mut rhs)?;
+                }
+                let proof = if op == P::Mul { "mul" } else { "add" };
+                let Some(bound) = prove(proof, lhs.bound, rhs.bound) else {
                     return reject("combined scan totals exceed exact integer range");
                 };
-                return Ok(Value::Reduced(Rc::new(Self::matches(mode, bound))));
+                let steps = lhs.steps + rhs.steps + 1;
+                if steps > 128 {
+                    return reject("combined scan totals exceed 128 operations");
+                }
+                // Preserve compact memory operands for raw sums and differences.
+                let source = match (op, a, b) {
+                    _ if !lhs.after.is_empty() || !rhs.after.is_empty() || op == P::Mul => {
+                        Source::ScanPair(lhs.clone(), kind, rhs.clone())
+                    }
+                    (P::Add, _, _) => Source::Matches("bothsum"),
+                    (P::Sub, 0, _) => Source::Matches("leftdiff"),
+                    _ => Source::Matches("rightdiff"),
+                };
+                let mut result = Self {
+                    source,
+                    bound,
+                    steps,
+                    fold: Some(Fold::Sum),
+                    ..Self::empty()
+                };
+                result.set_scale(if op == P::Mul {
+                    lhs.scale().saturating_mul(rhs.scale())
+                } else {
+                    lhs.scale()
+                })?;
+                return Ok(Value::Reduced(Rc::new(result)));
             }
             if xs.fold.is_none() || right.fold.is_none() || !(xs.is_float() || right.is_float()) {
                 return reject("expected two reductions with a rounded operand");
@@ -764,6 +806,13 @@ impl Series {
             return "0 range 0 combined".into();
         }
         let (len, data) = match &self.source {
+            Source::ScanPair(a, op, b) => {
+                let term = |v: &Series| {
+                    let (n, tail) = Self::encode(&v.after);
+                    format!("{} {n}{tail}", v.scan_slot().unwrap())
+                };
+                return format!("0 range 0 totals {} {} {op}", term(a), term(b));
+            }
             Source::Matches(mode) => return format!("0 range 0 {mode}"),
             Source::Indices(len) => (
                 len.map_or("argc".into(), |n| n.to_string()),
@@ -993,6 +1042,7 @@ impl Path<'_> {
             return reject("expected one lane result");
         }
         let mut child = Path {
+            plans: self.plans,
             known: self.known,
             funs: &[],
             vars: Default::default(),

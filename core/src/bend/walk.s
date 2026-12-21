@@ -1,36 +1,6 @@
 {Plan byte classes and the order for inheriting fallback rows.
  The host passes 256 presence bits and one parent per state.} //
 alphabet <_ links <_
-{~alphabet~} used /l {~links~} parents /l parents count #l
-{ {invalid fallback graph} > 2 <-- } bad$
-{ used n~ flag [l] flag~ 0 == 1 width#? // } missing$
-{ used n~ flag [l]
-  flag~ 0 == 0 classes l? //
-  flag~ 0 == 0 >? <-? //
-  width~ classes l
-  width~ > width; } classify$
-0 width# 256 missing &&& 256 classify &&&
-width~ count~ * =~ 524288 >> bad.?
-width~ >
-{Build reverse links in flat lists. Root has no parent.} //
-{ -1 heads l } init$
-count~ init &&&
--1 siblings l
-{ n~ 0 == <-? //
-  parents n~ parent [l] parent~ count~ >>= bad.?
-  heads parent~ head [l] head~ siblings l
-  n~ heads parent~ l= } link$
-count~ link &&&
-{ child~ 0 << <-? //
-  child~ queue l siblings child~ next [l] {~next~} child@ expand. } expand$
-{ queue size #l n~ size~ >>= bad.?
-  queue n~ state [l] state~ >
-  heads state~ child [l] expand. } visit$
-0 queue l count~ visit &&&
-{Read one stop bit per state
- and one sparse row per line, each with a count and label/target pairs.} //
-bits <_
-{~bits~} stops /l
 {00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f
  10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f
  20 21 22 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f
@@ -47,15 +17,53 @@ bits <_
  d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df
  e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef
  f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff} octets /l
-{ n~ 256 % =~ low#
-  n~ low~ - =~ 256 / =~ high#
+{One replacement cell per target. Unit counts can use row offsets
+ when the last row fits below the stop bit. Weighted scans need IDs.} //
+{ n~ scale~ * =~ targetid#
+  targetid~ 256 % =~ low#
+  targetid~ low~ - =~ 256 / =~ high#
   stops n~ stop [l] stop~ 0 >> high~ 128 + =~ high#? //
   octets low~ lo [l] octets high~ hi [l]
-  {~lo~~hi~} words l
+  {~lo~~hi~} cell@ } packcell$
+{ value~ 256 % =~ digit#
+  octets digit~ byte [l] {~hex~~byte~} hex@
+  value~ digit~ - =~ 256 / =~ value# } octet$
+{ value~ 0 << value~ 4294967296 + =~ value#? //
+  4 octet &&& } signedword$
+{ lefts n~ first [l] rights n~ second [l] {} hex@
+  first~ value# signedword. second~ value# signedword. {~hex~} > } pair$
+{ packcell. {~cell~} > } replacement$
+{ 1 scale# links~ stride#
+  {~alphabet~} unit = <-! //
+  count~ 1 - =~ links~ * =~ 32768 << links~ scale#? 0 stride#? // } choose$
+{ mask <_ {~mask~} stops /l stops count #l choose. stride~ >
+  count~ replacement &&&
+  {~alphabet~} weighted = <-! //
+  leftline <_ rightline <_ {~leftline~} lefts /l {~rightline~} rights /l
+  count~ pair &&& } specialize$
+{ {invalid fallback graph} > 2 <-- } bad$
+{ used n~ flag [l] flag~ 0 == 1 width#? // } missing$
+{ used n~ flag [l]
+  flag~ 0 == 0 classes l? //
+  flag~ 0 == 0 >? <-? //
+  width~ classes l
+  width~ > width; } classify$
+{Build reverse links in flat lists. Root has no parent.} //
+{ -1 heads l } init$
+{ n~ 0 == <-? //
+  parents n~ parent [l] parent~ count~ >>= bad.?
+  heads parent~ head [l] head~ siblings l
+  n~ heads parent~ l= } link$
+{ child~ 0 << <-? //
+  child~ queue l siblings child~ next [l] {~next~} child@ expand. } expand$
+{ queue size #l n~ size~ >>= bad.?
+  queue n~ state [l] state~ >
+  heads state~ child [l] expand. } visit$
+{Read one stop bit per state
+ and one sparse row per line, each with a count and label/target pairs.} //
+{ packcell. {~cell~} words l
   line <_ {~line~} sparse l {} rows l } prepare$
-count~ prepare &&&
 { words 0 zero [l] {~zero~} row l } blank$
-width~ blank &&& row root l/
 {Apply explicit transitions backwards so the first duplicate wins.} //
 { fields cursor~ target [l] cursor:
   fields cursor~ label [l] cursor:
@@ -67,6 +75,21 @@ width~ blank &&& row root l/
   fields 0 degree [l] degree~ 2 * =~ cursor#
   degree~ edge &&&
   row packed l/ {~packed~} rows state~ l= } inherit$
-{~root~} rows 0 l= count~ inherit &&&
 { rows n~ packed [l] {~packed~} > } emit$
-count~ emit &&&
+{ 1 scale#
+  {~alphabet~} used /l {~links~} parents /l parents count #l
+  0 width# 256 missing &&& 256 classify &&&
+  width~ count~ * =~ 524288 >> bad.?
+  width~ >
+  count~ init &&&
+  -1 siblings l
+  count~ link &&&
+  0 queue l count~ visit &&&
+  bits <_
+  {~bits~} stops /l
+  count~ prepare &&&
+  width~ blank &&& row root l/
+  {~root~} rows 0 l= count~ inherit &&&
+  count~ emit &&& } plan$
+{unit 1 weighted 1} {~alphabet~} 0 ?) 1 == specialize.? //
+{unit 1 weighted 1} {~alphabet~} 0 ?) 0 == plan.? //

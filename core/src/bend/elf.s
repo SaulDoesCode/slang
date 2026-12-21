@@ -41,12 +41,13 @@
   leftsize~ 128 >>= far.? //
   {~test~~left~~right~} codes l
   leftsize~ rightsize~ + =~ width~ + =~ sizes l } branch$
-{ fields 1 rcword [l] fields 2 length [l] fields 3 payload [l]
-  rcword~ value# le. {bf~hex~b83c0000000f05} finish@
-  length~ 0 == {~finish~} codes l? 12 sizes l? <-? //
+{ rcword~ value# le. {bf~hex~b83c0000000f05} finish@
+  12 exitsize# length~ 0 == <-? //
   length~ value# le.
-  {e8~hex~~payload~5eba~hex~bf01000000b8010000000f05~finish~} codes l
-  length~ 35 + =~ sizes l } leaf$
+  {e8~hex~~payload~5eba~hex~bf01000000b8010000000f05~finish~} finish@
+  length~ 35 + =~ exitsize# } exitcode$
+{ fields 1 rcword [l] fields 2 length [l] fields 3 payload [l]
+  exitcode. {~finish~} codes l exitsize~ sizes l } leaf$
 {Only the low exit byte survives. Signed byte immediates have the same
  low bits as unsigned ones. Fold common scales and offsets into one LEA.} //
 { fields 1 scale [l] fields 2 bias [l]
@@ -184,7 +185,18 @@
 { fields pos~ countreads [l] pos; {4531c0} calls@
   countreads~ readone &&& {~calls~4c89c0} kernel@ } queries$
 { sizes -l // codes -l {~$~4889c3} kernel@ } combined$
+{Apply both checked suffixes to saved totals. Use r9 for the left
+ numerator so a surrounding comparison can still use r10 and r11.} //
+{ fields pos~ slot [l] pos;
+  {0 08 1 10} {~slot~} bad ?) where@
+  {~kernel~488b4424~where~} kernel@ postfold. } term$
+{ {4c8b342449ffce} kernel@ term. {~kernel~4989c1} kernel@ term.
+  fields pos~ arithmetic [l] pos;
+  {add 4c01c8 sub 4929c14c89c8 mul 490fafc1} {~arithmetic~} bad ?) math@
+  {~kernel~~math~4889c3} kernel@ } totals$
 { {~mode~} combined = combined.? <-? //
+  {~mode~} totals = totals.? //
+  {~mode~} totals = <-? //
   {queries 1} {~mode~} 0 ?) multi# //
   multi~ 1 == queries.? // multi~ 1 == <-? //
   {sys_pid 1 sys_unix 1 sys_unix_ms 1 sys_mono_ms 1} {~mode~} 0 ?) clockmode#
@@ -360,9 +372,16 @@
   {27} forward@ {d4} back@
   columns~ 0 == {23} forward@? {d8} back@? //
   {~prelude~~limitcheck~4539cc73~forward~~transition~4183d600eb~back~4883c4204156ff742408~continuation~} image@
-  fieldcount~ 11 == weights.? //
+  weighted~ 1 == weights.? //
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } tally$
+{Route malformed input through the same failure arm as a short
+ line. The sentinel offset exceeds the largest decoded input.} //
+{ fields 10 offsetword [l] offsetword~ 0 >> 1 weighted#? //
+  fields 11 rcword [l] fields 12 length [l] fields 13 payload [l]
+  exitcode. exitsize~ value# le.
+  {0641bcffffffff} invalid@
+  {4539cc0f86~hex~~finish~} limitcheck@ } handler$
 {Byte scan. See tools/llvm/walk.S for register allocation and branch spans.
  The call skips the class map, packed rows and input, leaving their address.} //
 { fields 8 payload [l] {~payload~} chars #s chars~ 2 / =~ value# le.
@@ -379,10 +398,12 @@
   {2 478d0400 3 478d0440 5 478d0480 9 478d04c0} {~columns~} 450fafc2 ?) stride@
   columns~ 0 == {} stride@? //
   {The optional tenth field requests a count followed by another
-   compiled block. Checked scans exit 1 on invalid hex or offset.} //
+   compiled block. A custom handler carries a static exit leaf.} //
   fields fieldcount #l {} tallymode@
   fieldcount~ 10 >>= fields 9 tallymode [l]? //
-  {034531c9} invalid@ {} limitcheck@
+  {034531c9} invalid@ {} limitcheck@ 0 weighted#
+  fieldcount~ 11 == 1 weighted#? //
+  {~tallymode~} handle = handler.? //
   {~tallymode~} checked = {0cbf01000000b83c0000000f05} invalid@? {4539cc760cbf01000000b83c0000000f05} limitcheck@? //
   {walk_input.S validates one hex line before exposing its decoded bytes.} //
   {41b9~arg5~4c8dbb~arg7~} inputcode@

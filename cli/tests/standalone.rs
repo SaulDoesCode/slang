@@ -821,6 +821,31 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
     assert!(out.status.success());
     assert_eq!(out.stdout, b"\n 100000");
     let score = include_str!("../../examples/byte-score.s");
+    compare(include_str!("../../examples/byte-rating.s"));
+    compare(&example.replace("1 <--!", "2 <--!"));
+    compare(&score.replace("1 <--!", "0 <--!"));
+    compare(&score.replace("1 <--!", "255 <--!"));
+    let diagnostic = example
+        .replace("{pos~ prev#", "{{malformed λ} > 64 <--} failed$\n{pos~ prev#")
+        .replace("1 <--! //", "failed.! //")
+        .replace("0 pos# 0 state#", "2 pos# 2 state#");
+    compare(&diagnostic);
+    compare(&diagnostic.replace("malformed λ", &"x".repeat(150)));
+    for expr in [
+        "hits~ score~ * =~ >",
+        "score~ 2 / =~ aa# hits~ 0.25 * =~ bb# aa~ bb~ + =~ >",
+        "hits~ 2 + =~ aa# score~ 3 - =~ bb# aa~ bb~ * =~ >",
+        "hits~ 2 * =~ score~ - =~ 5 >> {hi} >? {lo} >! //",
+        "score~ 2 * =~ hits~ - =~ aa# hits~ score~ + =~ bb# aa~ bb~ >> {hi} >? {lo} >! //",
+        "hits~ argc~ + =~ aa# score~ 3 * =~ bb# aa~ bb~ + =~ >",
+        "hits~ 2 / =~ aa# score~ 2 / =~ bb# aa~ bb~ * =~ >",
+        "hits~ 3 * =~ score~ - =~ nscore# {nscore~ >} large$ {hits~ >} small$ nscore~ 8 >> large.? small.! //",
+    ] {
+        compare(&score.replace("hits~ score~ >", expr));
+    }
+    // Both operands fit, but their worst-case product cannot be exact.
+    let overflow = score.replace("hits~ score~ >", "hits~ 32 * =~ score~ * =~ >");
+    assert!(!build(&overflow).status.success());
     for output in [
         "hits~ score~ >",
         "score~ hits~ >",
@@ -900,7 +925,7 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
         example.replace("state~ 3 ==", "state~ 1 =="),
         example.replace("prev~ >>", "prev~ >>="),
         example.replace("0 hits#", "1 hits#"),
-        example.replace("1 <--!", "2 <--!"),
+        example.replace("1 <--!", "256 <--!"),
         example.replace("hits;?", "extra > hits;?"),
         example.replace("state~ 3 ==", r"0 hit@ bases state~ hit \[l] {~hit~} 0 >>"),
     ] {

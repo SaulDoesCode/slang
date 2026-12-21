@@ -80,7 +80,7 @@ The compiler itself still uses Rust for partial evaluation, path analysis, stage
 
 ### Freestanding byte scans
 
-[walk.s](core/src/bend/walk.s) assigns columns to the used bytes, reserves column zero for missing bytes when needed and orders states so each fallback row precedes its descendants. A cycle leaves the queue incomplete and stops compilation. Slang builds each row from its parent and applies explicit transitions backwards so the first duplicate label wins. It emits each target as a little-endian word with the stop flag in bit 15. Rust verifies dimensions, class separation, dependency order, target bounds and stop flags before appending the input. Counted scans still specialize the packed rows in Rust. The `walk` input format changed to include stop flags and sparse rows. Rebuild older stage directories with `s3 stages --standalone -o target/stages` before using `--stages`. The planner runs at compile time only.
+[walk.s](core/src/bend/walk.s) assigns columns to the used bytes, reserves column zero for missing bytes when needed and orders states so each fallback row precedes its descendants. A cycle leaves the queue incomplete and stops compilation. Slang builds each row from its parent and applies explicit transitions backwards so the first duplicate label wins. It emits each target as a little-endian word with the stop flag in bit 15. Rust verifies dimensions, class separation, dependency order, target bounds and stop flags before appending the input. For counted scans, a second call to `walk.s` selects row offsets or state IDs, encodes one replacement word per state and packs signed weight pairs. Rust checks those results against the source updates and substitutes the words in the table. The compiler caches the plan per loop across branches and verifies each starting cursor separately. Both `walk` and `elf` have new input modes. Rebuild older stage directories with `s3 stages --standalone -o target/stages` before using `--stages`. The planner runs at compile time only.
 
 ```sh
 target/release/s3 standalone examples/byte-walk.s -o target/walk
@@ -136,7 +136,7 @@ To count several accepting states, use a numeric column with positive entries fo
  scan..} record$
 ```
 
-The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. The supported failure guard is the immediate exit shown above. Other live `ow` branches and per-hit I/O remain unsupported.
+The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. A failure guard immediately after `\byte_walk` can exit with a constant status from 0 through 255. It may first print one literal message (up to 4,096 bytes including output formatting). Malformed hex and a starting offset beyond the decoded line take this same branch. Computed exits and per-hit I/O remain unsupported.
 
 For one unit counter the compiler marks selected transitions with the top bit of each cell. For tables whose last row starts below 32,768 cells it stores the row offset in the remaining bits, removing a multiply or address calculation from each iteration. Larger tables retain state IDs. The Slang assembler emits `btr` and `adc` to add the bit directly to the count. At most one hit can occur per consumed byte. This bound feeds the same arithmetic checks as list reductions.
 
@@ -161,6 +161,22 @@ target/bench-score target/score
 The example uses a numeric list with one signed 32-bit weight per state. Set non-stop weights to zero because a partial match can leave the cursor at a non-stop at end of input. The compiler packs two weights per state and loads them only for selected transitions. Both 64-bit totals must stay in the machine's exact integer range even if every remaining byte contributes the largest absolute weight. Live input uses the 16 MiB decoded limit for this check.
 
 Print either total, print both in either order, or replace the final line with `hits~ score~ - =~ >` or `hits~ score~ >> {win} >? {loss} >! //`. These continuations reuse the saved totals. The benchmark checks both results, verifies the loop bytes against [walk.S](tools/llvm/walk.S) and times the scan alone against optimized Rust on the same tables.
+
+[byte-rating.s](examples/byte-rating.s) reads one line and computes a rating from both saved totals. It defines `{{invalid hex} > 65 <--} bad$` and calls `bad.! //` immediately after the walk. On success the final calculation is
+
+```
+hits~ 3 * =~ bonus#
+score~ 2 * =~ penalty#
+bonus~ penalty~ - =~ >
+```
+
+```sh
+s3 standalone examples/byte-rating.s -o target/rating
+printf '6162616261\n' | target/rating  # 3 * 2 - 2 * (-4) = 14
+printf '61gg\n' | target/rating        # invalid hex, status 65
+```
+
+Each operand can have its own exact arithmetic before addition, subtraction or multiplication. Sums and differences align binary fractions to a common denominator. Products multiply the denominators. The compiler rejects a calculation if it cannot prove the intermediate numerators fit the exact range. A result can feed further arithmetic or a branch without another scan.
 
 ### System queries
 
