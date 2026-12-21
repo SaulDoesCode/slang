@@ -582,10 +582,6 @@ fn adaptive_find(
     overlap: usize,
     find: impl Fn(usize, usize) -> isize + Sync,
 ) -> isize {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::OnceLock;
-    static LAUNCH: OnceLock<u128> = OnceLock::new();
-    static BUSY: AtomicBool = AtomicBool::new(false);
     if cfg!(target_arch = "wasm32") || starts < 16 * PROBE_STARTS || overlap > starts / 8 {
         return find(0, starts);
     }
@@ -597,13 +593,38 @@ fn adaptive_find(
     let sample = began.elapsed().as_nanos();
     let remaining = starts - PROBE_STARTS;
     let tail = |lo, hi| find(PROBE_STARTS + lo, PROBE_STARTS + hi);
+    with_search_width(remaining, overlap, sample, 8, |width| {
+        if width == 1 {
+            tail(0, remaining)
+        } else {
+            parallel_find(remaining, width, overlap, &tail)
+        }
+    })
+}
+
+fn with_search_width<T>(
+    remaining: usize,
+    overlap: usize,
+    sample: u128,
+    limit: usize,
+    run: impl FnOnce(usize) -> T,
+) -> T {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+    static LAUNCH: OnceLock<u128> = OnceLock::new();
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if limit < 2 {
+        return run(1);
+    }
     let cap = std::env::var("S3_SEARCH_THREADS")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(8);
-    let cpus = cap.min(std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let cpus = limit
+        .min(cap)
+        .min(std::thread::available_parallelism().map_or(1, |n| n.get()));
     if cpus < 2 || BUSY.swap(true, Ordering::Relaxed) {
-        return tail(0, remaining);
+        return run(1);
     }
     struct Permit;
     impl Drop for Permit {
@@ -622,9 +643,8 @@ fn adaptive_find(
     let width = search_width(remaining, overlap, sample, launch, cpus);
     if width == 1 {
         drop(permit);
-        return tail(0, remaining);
     }
-    parallel_find(remaining, width, overlap, &tail)
+    run(width)
 }
 
 fn search_bytes<Input: Iterator<Item = u8>>(
@@ -643,6 +663,13 @@ fn search_bytes<Input: Iterator<Item = u8>>(
         }
         needle.pop();
     }
+    let links = prefix_links(&needle);
+    adaptive_find(len - overlap, overlap, |start, end| {
+        first_match(&needle, &links, masked, start, read(start, end + overlap))
+    })
+}
+
+fn prefix_links(needle: &[u8]) -> Vec<u32> {
     let mut links = vec![0u32; needle.len()];
     let mut j = 0;
     for i in 1..needle.len() {
@@ -652,30 +679,135 @@ fn search_bytes<Input: Iterator<Item = u8>>(
         j += usize::from(needle[j] == needle[i]);
         links[i] = j as u32;
     }
-    adaptive_find(len - overlap, overlap, |start, end| {
-        let mut j = 0;
-        let mut previous = 0;
-        for (i, b) in read(start, end + overlap).enumerate() {
-            let b = if masked {
-                let delta = previous ^ b;
-                previous = b;
-                if i == 0 {
-                    continue;
-                }
-                delta
-            } else {
-                b
-            };
-            while j > 0 && needle[j] != b {
-                j = links[j - 1] as usize;
+    links
+}
+
+fn first_match(
+    needle: &[u8],
+    links: &[u32],
+    masked: bool,
+    start: usize,
+    input: impl Iterator<Item = u8>,
+) -> isize {
+    let mut j = 0;
+    let mut previous = 0;
+    for (i, b) in input.enumerate() {
+        let b = if masked {
+            let delta = previous ^ b;
+            previous = b;
+            if i == 0 {
+                continue;
             }
-            j += usize::from(needle[j] == b);
-            if j == needle.len() {
-                return (start + i + 1 - j - usize::from(masked)) as isize;
+            delta
+        } else {
+            b
+        };
+        while j > 0 && needle[j] != b {
+            j = links[j - 1] as usize;
+        }
+        j += usize::from(needle[j] == b);
+        if j == needle.len() {
+            return (start + i + 1 - j - usize::from(masked)) as isize;
+        }
+    }
+    -1
+}
+
+// Borrow the machine's value text only for this call. Workers never see
+// the mutable lists or any Rc, and share one immutable KMP failure table.
+pub(crate) fn find_rows(
+    rows: &[std::borrow::Cow<'_, str>],
+    pattern: &str,
+) -> Result<Vec<f64>, String> {
+    let needle = decode_hex(octets(pattern)?);
+    let cost = |s: &std::borrow::Cow<'_, str>| s.len() / 2;
+    let total = rows
+        .iter()
+        .map(cost)
+        .try_fold(0usize, usize::checked_add)
+        .ok_or("row size overflow")?;
+    let links = if rows.iter().any(|s| cost(s) >= needle.len()) {
+        prefix_links(&needle)
+    } else {
+        Vec::new()
+    };
+    let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
+        batch
+            .iter()
+            .map(|row| {
+                let row = octets(row)?;
+                Ok(if needle.is_empty() {
+                    0.0
+                } else if row.len() / 2 < needle.len() {
+                    -1.0
+                } else {
+                    first_match(&needle, &links, false, 0, hex_octets(row)) as f64
+                })
+            })
+            .collect()
+    };
+    if cfg!(target_arch = "wasm32")
+        || rows.len() < 3
+        || total < 16 * PROBE_STARTS
+        || needle.is_empty()
+    {
+        return scan(rows);
+    }
+    let mut bytes = 0;
+    let mut split = 0;
+    while bytes < PROBE_STARTS {
+        bytes += cost(&rows[split]);
+        split += 1;
+    }
+    let began = Instant::now();
+    let mut results = scan(&rows[..split])?;
+    let sample = began.elapsed().as_nanos() * PROBE_STARTS as u128 / bytes as u128;
+    let rest = &rows[split..];
+    // Near-immediate hits only pay for hex validation. Dispatching that
+    // bandwidth-bound workload regresses small and medium batches.
+    if results.iter().all(|&offset| (0.0..64.0).contains(&offset)) {
+        results.extend(scan(rest)?);
+        return Ok(results);
+    }
+    let remaining = total - bytes;
+    // A single dominant value cannot be split at a row boundary.
+    let largest = rest.iter().map(cost).max().unwrap_or(0).max(1);
+    let limit = remaining / largest;
+    let tail = with_search_width(remaining, 0, sample, limit, |width| {
+        if width == 1 {
+            return scan(rest);
+        }
+        let mut cuts = vec![0];
+        let mut consumed = 0;
+        for (i, row) in rest.iter().enumerate() {
+            consumed += cost(row);
+            if cuts.len() < width && consumed >= (remaining / width) * cuts.len() {
+                cuts.push(i + 1);
             }
         }
-        -1
-    })
+        cuts.push(rest.len());
+        std::thread::scope(|scope| {
+            let mut jobs = Vec::new();
+            let mut end = rest.len();
+            for pair in cuts.windows(2).rev().take(width - 1) {
+                let slice = &rest[pair[0]..pair[1]];
+                let scan = &scan;
+                let Ok(job) = std::thread::Builder::new().spawn_scoped(scope, move || scan(slice))
+                else {
+                    break;
+                };
+                jobs.push(job);
+                end = pair[0];
+            }
+            let mut out = scan(&rest[..end])?;
+            for job in jobs.into_iter().rev() {
+                out.extend(job.join().unwrap()?);
+            }
+            Ok(out)
+        })
+    })?;
+    results.extend(tail);
+    Ok(results)
 }
 
 pub(crate) fn slice_valid_hex(s: &str, offset: &str, count: &str) -> Reply {
@@ -1316,6 +1448,41 @@ mod tests {
                 samples.sort_unstable();
                 println!("{word} {kib} KiB median {} us", samples[6]);
             }
+        }
+    }
+
+    #[test]
+    fn independent_rows_keep_order_and_validate_every_suffix() {
+        let mut rows: Vec<std::borrow::Cow<'_, str>> = (0..64)
+            .map(|i| format!("{}ff01{}", "00".repeat(i * 37), "00".repeat(16000)).into())
+            .collect();
+        let expected: Vec<_> = (0..64).map(|i| (i * 37) as f64).collect();
+        assert_eq!(find_rows(&rows, "ff01").unwrap(), expected);
+        assert_eq!(find_rows(&rows, "0100ff").unwrap(), vec![-1.; 64]);
+        rows[63].to_mut().push_str("xy");
+        assert!(find_rows(&rows, "ff01").is_err());
+    }
+
+    #[test]
+    #[ignore = "run optimized with --nocapture for local timing"]
+    fn time_row_search() {
+        let data = "00".repeat(16384);
+        let rows = vec![std::borrow::Cow::Owned(data); 256];
+        for pattern in ["0000", "00ff"] {
+            let mut samples = Vec::new();
+            for i in 0..14 {
+                let start = Instant::now();
+                let hits = find_rows(&rows, pattern).unwrap();
+                let us = start.elapsed().as_micros();
+                assert_eq!(hits, vec![if pattern == "0000" { 0. } else { -1. }; 256]);
+                if i == 0 {
+                    println!("first {us} us");
+                } else {
+                    samples.push(us);
+                }
+            }
+            samples.sort_unstable();
+            println!("256 x 16 KiB {pattern} median {} us", samples[6]);
         }
     }
 

@@ -281,7 +281,7 @@ cmds! {
     "n" => SetN, "+" => Add, "-" => Sub, "*" => Mul, "/" => Div, "^" => Pow, "%" => Mod,
     "!!" => Not, "=" => Eq, "!=" => Ne, ";" => AndNe, "&" => AndEq,
     "==" => NumEq, "<<" => Lt, ">>" => Gt, "<<=" => Le, ">>=" => Ge,
-    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk,
+    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk, "byte_find_rows" => ByteFindRows,
     "#l" => LLen, "/l" => Split, "l/" => Join, "#s" => SLen,
     "f" => Open, "+f" => FWriteAt, "@f" => FReadAt, "f-" => FClose,
     "f_" => FWriteLn, "_f" => FReadLn, "?eof" => Eof,
@@ -2814,6 +2814,32 @@ impl Rt {
         *grow(&mut self.lists, dst.0 as usize) = snapshot;
     }
 
+    pub fn find_rows(&mut self) {
+        self.need(5, Cmd::ByteFindRows);
+        let src = self.arg_sym(0);
+        let dst = self.arg_sym(4);
+        self.guard_r(src);
+        self.guard_w(dst);
+        self.ow = false;
+        let offsets = (|| {
+            let first = self.args[1].text().parse::<u32>().ok()? as usize;
+            let end = self.args[2].text().parse::<u32>().ok()? as usize;
+            let range = first..end;
+            let rows: Vec<_> = match self.lists.get(src.0 as usize).and_then(Option::as_ref) {
+                Some(List::V(v)) => v.get(range)?.iter().map(Val::text).collect(),
+                Some(List::N(v)) => v.get(range)?.iter().map(|&n| Cow::Owned(fmt_num(n))).collect(),
+                None if first == 0 && end == 0 => Vec::new(),
+                None => return None,
+            };
+            crate::data::find_rows(&rows, &self.args[3].text()).ok()
+        })();
+        if let Some(offsets) = offsets {
+            self.note(dst);
+            self.set_list(dst, List::nums_of(offsets));
+            self.ow = true;
+        }
+    }
+
     // Check the complete input, including any suffix after an early stop.
     // Repeated resume calls on one immutable value share that validation.
     fn check_walk_input(&mut self) -> bool {
@@ -3155,6 +3181,7 @@ impl Rt {
             LSet => self.list_set(),
             LCopy => self.copy_list(),
             ByteWalk => self.walk_bytes(),
+            ByteFindRows => self.find_rows(),
             LDel => self.list_delete(),
             LLen => self.list_len(),
             Split => {

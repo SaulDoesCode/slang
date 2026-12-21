@@ -37,6 +37,7 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("bytes", "byte_cmp", "a b dest byte_cmp", "Compare byte strings in unsigned lexical order. ow marks success."),
     ("bytes", "byte_view", "hex mode dest byte_view", "XOR each byte with mode modulo 256. Modes 256 through 511 also reverse byte order."),
     ("bytes", "byte_xfind", "haystack needle dest byte_xfind", "First byte offset matching under any constant XOR mask, or -1."),
+    ("bytes", "byte_find_rows", "values first end needle offsets byte_find_rows", "First byte offset or -1 per value in [first,end). Invalid hex or range clears ow and preserves the output list."),
     ("bytes", "byte_find", "haystack needle dest byte_find", "First byte offset of a binary substring or -1. ow marks valid input."),
     ("bytes", "byte_common", "a b dest byte_common", "Count leading equal bytes. ow marks success."),
     ("bytes", "byte_le", "integer width dest byte_le", "Encode a checked little-endian unsigned integer in one to four bytes. ow marks success."),

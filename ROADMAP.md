@@ -2,11 +2,11 @@
 
 ## Next compiler session
 
-1. Move transition packing into Slang after [class and fallback planning](core/src/bend/walk.s). Check first-label precedence and compare packed rows byte for byte. Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns and measure table footprint alongside throughput.
-2. Extend [adaptive search](DATA.md#adaptive-multicore-byte-search) to independent FlatsDB values. Partition at value boundaries, preserve key and hit order, and measure early exits, index hits and cold dispatch separately. Stateful scans need an explicit proof of independence before splitting.
-3. Extend [weighted scans](BACKENDS.md#weighted-stops-and-two-independent-totals) to live failure branches and arithmetic between transformed totals. Preserve one input read and reject unresolved effects. Investigate packing row offsets alongside weight indices for dense matches.
-4. Extend bulk insertion to patterns that diverge below the root. Check long shared prefixes as well as random keys. Track insertion, failure links and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
-5. Profile peak memory in partial evaluation and rustc separately. Evaluate a lower-cost representation of repeated branch captures after outlining and track the largest generated function across bootstrap edits.
+1. Extend [weighted scans](BACKENDS.md#weighted-stops-and-two-independent-totals) to live failure branches and arithmetic between transformed totals. Preserve one input read and reject unresolved effects. Investigate packing row offsets alongside weight indices for dense matches.
+2. Move counted-row specialization into [walk.s](core/src/bend/walk.s). Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns and measure table footprint, planning time and throughput.
+3. Extend bulk insertion to patterns that diverge below the root. Check long shared prefixes as well as random keys. Track insertion, failure links and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
+4. Profile peak memory in partial evaluation and rustc separately. Measure planner text serialization and repeated branch captures after outlining.
+5. Extend [independent value search](DATA.md#first-match-per-value) to masked needles and bounded batches of multi-pattern matches. Keep earliest offsets, duplicate IDs and streaming cursor order. Measure skewed value sizes and mixed early hits before changing dispatch thresholds.
 
 ## Longer-term language goals
 

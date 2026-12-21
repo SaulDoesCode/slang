@@ -2,31 +2,37 @@
 //! and one packed (stop bit, next state) entry per consumed byte.
 use super::super::pe::{A, AL};
 use crate::data::{hex, hex_octets, octets};
+use std::fmt::Write;
 
 fn index(s: &str) -> Option<usize> {
     s.parse::<u32>().ok().map(|i| i as usize)
 }
 
-// Slang assigns dense classes and orders row inheritance. Only bounded
-// numeric data crosses the stage boundary. Keep the binary copies here.
+// Slang assigns classes, resolves fallback rows and emits little-endian
+// cells. Validate all offsets before the native loop can index a row.
 fn plan(
     used: &[bool; 256],
     parents: &[usize],
+    stops: &[bool],
+    rows: Vec<String>,
     stages: Option<&std::path::Path>,
     error: &mut Option<String>,
-) -> Option<([u8; 256], usize, Vec<usize>)> {
+) -> Option<([u8; 256], usize, Vec<u8>)> {
     use crate::bend::llvm::{run_stage, Failure, WALK};
-    let alphabet = used
-        .iter()
-        .map(|&b| if b { "1" } else { "0" })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let bits = |xs: &[bool]| {
+        xs.iter()
+            .map(|&b| if b { "1" } else { "0" })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     let links = parents
         .iter()
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(" ");
-    let output = match run_stage(stages, WALK, [alphabet, links].into()) {
+    let mut input = std::collections::VecDeque::from([bits(used), links, bits(stops)]);
+    input.extend(rows);
+    let output = match run_stage(stages, WALK, input) {
         Ok(text) => text,
         Err(Failure::Unsupported(_)) => return None,
         Err(Failure::Compiler(reason)) => {
@@ -61,16 +67,28 @@ fn plan(
         return None;
     }
     let mut ready = vec![false; parents.len()];
-    let mut order = Vec::with_capacity(parents.len());
-    for field in fields {
-        let i = index(field)?;
+    for _ in parents {
+        let i = index(fields.next()?)?;
         if *ready.get(i)? || (i != 0 && !ready[parents[i]]) {
             return None;
         }
         ready[i] = true;
-        order.push(i);
     }
-    (order.len() == parents.len()).then_some((classes, width, order))
+    let mut cells = Vec::with_capacity(2 * parents.len() * width);
+    for _ in 0..parents.len() * width {
+        let word = fields.next()?;
+        if word.len() != 4 {
+            return None;
+        }
+        let mut bytes = hex_octets(octets(word).ok()?);
+        let pair = [bytes.next()?, bytes.next()?];
+        let value = u16::from_le_bytes(pair);
+        if *stops.get((value & 32767) as usize)? != (value >= 32768) {
+            return None;
+        }
+        cells.extend(pair);
+    }
+    fields.next().is_none().then_some((classes, width, cells))
 }
 
 pub(crate) fn compile(
@@ -104,37 +122,23 @@ pub(crate) fn compile(
         if text.len() > 512 {
             return None;
         }
-        let row: Vec<_> = hex_octets(octets(&text).ok()?).collect();
-        for &b in &row {
-            used[b as usize] = true;
+        let labels = octets(&text).ok()?;
+        let base = number(&bases[i])?;
+        let mut row = (labels.len() / 2).to_string();
+        for (slot, byte) in hex_octets(labels).enumerate() {
+            used[byte as usize] = true;
+            let to = number(edges.get(base.checked_add(slot)?)?).filter(|&v| v < n)?;
+            write!(row, " {byte} {to}").ok()?;
         }
         rows.push(row);
         if i != 0 {
             parents[i] = number(&failure[i]).filter(|&p| p < n)?;
         }
-        flags.push(if number(&stops[i])? != 0 {
-            0x8000u16
-        } else {
-            0
-        });
+        flags.push(number(&stops[i])? != 0);
     }
-    let (classes, width, order) = plan(&used, &parents, stages, error)?;
-    let mut cells = vec![flags[0]; n * width];
-    for i in order {
-        let start = i * width;
-        if i != 0 {
-            let from = parents[i] * width;
-            cells.copy_within(from..from + width, start);
-        }
-        let base = number(&bases[i])?;
-        // The machine selects the first occurrence of duplicate labels.
-        for (slot, &byte) in rows[i].iter().enumerate().rev() {
-            let to = number(edges.get(base.checked_add(slot)?)?)?;
-            cells[start + classes[byte as usize] as usize] = *flags.get(to)? | to as u16;
-        }
-    }
+    let (classes, width, cells) = plan(&used, &parents, &flags, rows, stages, error)?;
     let mut data = classes.to_vec();
-    data.extend(cells.into_iter().flat_map(u16::to_le_bytes));
+    data.extend(cells);
     let offset = data.len();
     data.extend(hex_octets(input));
     Some(format!(
@@ -653,8 +657,15 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
 
 #[cfg(test)]
 mod tests {
-    fn plan(used: &[bool; 256], parents: &[usize]) -> Option<([u8; 256], usize, Vec<usize>)> {
-        super::plan(used, parents, None, &mut None)
+    fn plan(used: &[bool; 256], parents: &[usize]) -> Option<([u8; 256], usize, Vec<u8>)> {
+        super::plan(
+            used,
+            parents,
+            &vec![false; parents.len()],
+            vec!["0".into(); parents.len()],
+            None,
+            &mut None,
+        )
     }
 
     #[test]
@@ -663,9 +674,9 @@ mod tests {
         used[0] = true;
         used[255] = true;
         let parents = [0, 3, 0, 2, 3];
-        let (classes, width, order) = plan(&used, &parents).unwrap();
+        let (classes, width, cells) = plan(&used, &parents).unwrap();
         assert_eq!((classes[0], classes[1], classes[255], width), (1, 0, 2, 3));
-        assert_eq!(order, [0, 2, 3, 4, 1]);
+        assert_eq!(cells, vec![0; 30]);
         let (classes, width, _) = plan(&[true; 256], &[0]).unwrap();
         assert_eq!(width, 256);
         assert!(classes.iter().copied().eq(0..=255));
@@ -674,5 +685,46 @@ mod tests {
         assert!(plan(&used, &[0, 2, 1]).is_none());
         assert!(plan(&used, &[0, 1]).is_none());
         assert!(plan(&[true; 256], &[0; 2049]).is_none());
+    }
+
+    #[test]
+    fn packed_rows_inherit_first_duplicate_and_root_stop() {
+        let mut used = [false; 256];
+        used[97] = true;
+        used[98] = true;
+        let (_, width, cells) = super::plan(
+            &used,
+            &[0, 3, 0, 2],
+            &[true, false, true, false],
+            ["2 97 1 97 2", "0", "1 98 3", "1 97 2"]
+                .map(String::from)
+                .into(),
+            None,
+            &mut None,
+        )
+        .unwrap();
+        assert_eq!(width, 3);
+        let root = 0x8000u16;
+        let expected = [
+            root,
+            1,
+            root,
+            root,
+            root + 2,
+            3,
+            root,
+            1,
+            3,
+            root,
+            root + 2,
+            3,
+        ];
+        assert_eq!(
+            cells,
+            expected
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
     }
 }

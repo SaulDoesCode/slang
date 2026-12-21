@@ -39,6 +39,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(search.runText(read('examples/flatsdb-search.s'), 2000000), 'done', file)
   assert.equal(output, '\n room/a 0 0\n room/a 3 0\n room/a 1 1\n room/a 0 2\n room/a 3 2\n room/a 1 3', file)
   output = ''
+  const batch = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(batch.runText(read('examples/flatsdb-find.s'), 2000000), 'done', file)
+  assert.equal(output, '\n room/hall 0 room/vault 5\n room/vault 5', file)
+  output = ''
   const flat = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(flat.runText(read('examples/flats.s'), 1000000), 'done', file)
   assert.equal(output, '\n loot/coin loot/ring\n gold\n 3\n bell tower', file)

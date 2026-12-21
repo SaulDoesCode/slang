@@ -62,7 +62,7 @@ function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', 'lcopy', 'byte_walk', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', 'lcopy', 'byte_walk', 'byte_find_rows', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 const CMD_WORDS = CMDS
@@ -1248,6 +1248,25 @@ const CMD = {
     this.read(src)
     this.wrote(dst)
     this.lists[dst] = this.lists[src]?.slice()
+  },
+  'byte_find_rows'(c) {
+    this.need(5, c)
+    const src = this.argSym(0), dst = this.argSym(4)
+    this.read(src)
+    this.ow = false
+    const rows = this.lists[src] || [], pattern = this.t(3)
+    const index = s => /^\+?[0-9]+$/.test(s) ? Number(s) : NaN
+    const lo = index(this.t(1)), hi = index(this.t(2))
+    if (!(lo <= hi && hi <= rows.length) || pattern.length > 33554432 ||
+        pattern.length % 2 || /[^0-9a-f]/i.test(pattern)) return
+    const offsets = []
+    try {
+      for (let i = lo; i < hi; i++)
+        offsets.push(Number(byteWord('byte_find', text(rows[i]), pattern)))
+    } catch { return }
+    this.wrote(dst)
+    this.lists[dst] = offsets
+    this.ow = true
   },
   'byte_walk'(c) {
     this.need(10, c)

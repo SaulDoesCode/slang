@@ -118,13 +118,29 @@ def walk_checks():
         classes = {b: i for i, b in enumerate(sorted(used), int(len(used) < 256))}
         flags = " ".join(str(int(b in used)) for b in range(256))
         parents = [0] + [i + 1 if i + 1 < count else 0 for i in range(1, count)]
-        data = (flags + "\n" + " ".join(map(str, parents)) + "\n").encode()
-        expected = [classes.get(b, 0) for b in range(256)]
-        expected.extend([len(used) + int(len(used) < 256), 0])
-        expected.extend(range(count - 1, 0, -1))
+        stops = [int(i % 3 == 0) for i in range(count)]
+        # Two copies of the same label exercise first-entry precedence.
+        rows = [[] for _ in range(count)]
+        if used:
+            rows[0] = [(b, b % count) for b in sorted(used)]
+            rows[-1] = [(max(used), count - 1), (max(used), 0)]
+        sparse = [str(len(row)) + "".join(f" {b} {target}" for b, target in row) for row in rows]
+        data = "\n".join([flags, " ".join(map(str, parents)), " ".join(map(str, stops)), *sparse, ""]).encode()
+        width = len(used) + int(len(used) < 256)
+        order = [0, *range(count - 1, 0, -1)]
+        expected = [classes.get(b, 0) for b in range(256)] + [width] + order
+        dense = [None] * count
+        for i in order:
+            row = dense[parents[i]].copy() if i else [0] * width
+            for b, target in reversed(rows[i]):
+                row[classes[b]] = target
+            dense[i] = row
+        cells = [(v | stops[v] << 15).to_bytes(2, "little").hex().encode()
+                 for row in dense for v in row]
         for cmd in [(S3, "run", "core/src/bend/walk.s"), (STAGES / ("walk" + EXT),)]:
-            if list(map(int, run(*cmd, stdin=data).stdout.split())) != expected:
-                raise SystemExit(f"Incorrect byte plan for {count} states using {cmd}")
+            fields = run(*cmd, stdin=data).stdout.split()
+            if list(map(int, fields[:len(expected)])) != expected or fields[len(expected):] != cells:
+                raise SystemExit(f"Incorrect byte table for {count} states using {cmd}")
 
 
 def standalone_checks():

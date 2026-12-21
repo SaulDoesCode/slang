@@ -11,6 +11,20 @@ std/flatsdb.s.
 {0 \( _acreset 0 _acsize# 0 _acpatterns# _aclens \l-
  _aclabels \l- _acfail \l- _acdict \l- _acbase \l- _acown \l- _acstop \l- _acnode _fstart _fgood \)} 'flatsearchnew' ><
 flatsearchnew
+{One first match per value. The prefix lower bound comes from _fseek.
+ Find the end without replacing an active search or range cursor.} //
+{_flo~ _fhi~ lt {_fmid _fkeys _fm~ _fprobe \[l]
+ {~_fprobe~} {~_fkey~} commonbytes {~_fkl~} eq
+ {_fm~ inc _flo#} {_fm~ _fhi#} if} when} _acbound$
+{_acoffsets n~ _acwhere \[l] _acwhere~ 0 ge
+ {_fkeys _acfirst~ n~ add _fk \[l] _femitkey _acwhere~ _fmatch \l} when} _acfound$
+{_acneedle@ _fstart _fseek _fmatch \l-
+ _fgood {_flo~ _acfirst# _fn~ _fhi# 12 _acbound \&&&
+ _fvalues _acfirst~ _flo~ {~_acneedle~} _acoffsets \byte_find_rows
+ {_flo~ _acfirst~ sub _acfound \&&&} {{invalid-needle} _ffail} if} when
+ _fgood {} {_fmatch \l-} if} '_acfind' ><
+{2 \( 0 _ftext@ _acfind \) _fmatch spill _fgood} 'flatfindb' ><
+{2 \( 1 _ftext@ asbytes swap asbytes swap _acfind \) _fmatch spill _fgood} 'flatfind' ><
 
 {_aclabels _acat~ _acset \[l]
  {~_acset~} {~_acbyte~} findbytes _acslot#

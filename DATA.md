@@ -89,6 +89,28 @@ The replay and packing cost moves to the worker. Snapshot transfer, prefix verif
 
 The general thread command `worker wait destination t_read` receives a reply as text without executing it. Use 0 for a poll or 1 for a wait. Success sets `ow` even for an empty reply. Failure clears it with `worker-busy`, `invalid-worker`, `worker-closed` or the worker diagnostic in the destination. Only a busy poll leaves the expected reply outstanding. Existing `>t` still evaluates a reply as source. Reserve the packing worker's channel for the module.
 
+## First match per value
+
+Import [std/flatsearch.s](core/std/flatsearch.s) to search visible values by key prefix. [flatsdb-find.s](examples/flatsdb-find.s) includes a live edit between queries.
+
+```s
+std/flatsearch.s.
+flatdbshared
+{room/vault} {iron door and a brass door} flatput
+{room/hall} {door ajar} flatput
+{room/} door flatfind >
+```
+
+Output is `room/hall 0 room/vault 5`. Each key appears once, paired with its first zero-based byte offset. A query leaves the active range or multi-pattern cursor in place. It sees current edits and returns results in unsigned key order.
+
+| Word | Behavior |
+| --- | --- |
+| `prefix needle flatfind` | UTF-8 input and keys. Offsets count bytes. A matching key with invalid UTF-8 fails the entire query. |
+| `hexPrefix hexNeedle flatfindb` | Binary input and hex keys. Invalid patterns set `flaterror` to `invalid-needle`. |
+| `values first end hexNeedle offsets byte_find_rows` | Machine command. Search the half-open list range and replace the destination list with one offset per row, including −1 for misses. Invalid hex or range clears `ow` and preserves the destination. |
+
+An empty prefix selects every key. An empty needle matches every selected value at zero. A successful query with no matches leaves `ow` set and returns no pairs. Use `flatsearch` and `flathit` for overlapping matches or several patterns.
+
 ## Multi-pattern search
 
 [std/flatsearch.s](core/std/flatsearch.s) implements an Aho–Corasick trie and failure links in Slang. It works with ordered workspace values, including current staged edits. Run `s3 run examples/flatsdb-search.s` for [a complete query](examples/flatsdb-search.s).
@@ -427,11 +449,15 @@ The Rust-backed machine uses this policy for linear `findbytes` and `findxor` se
 
 Starting at 524,288 candidate positions, the caller searches the first 32,768 starts and times that work. An early match returns immediately. For the remaining starts the scheduler estimates the cost of the longest chunk, including the extra bytes needed to cover boundary matches, plus the measured cost of starting and joining each additional thread. The first eligible query measures one empty thread launch per process. Dispatch requires a predicted time saving above 25%. The caller participates and only one search at a time can recruit helpers. Results are checked in source order and later chunks can stop after an earlier hit.
 
+For `flatfind` and `flatfindb`, Slang locates both bounds of the key prefix. The Rust-backed machine shares one KMP table across all selected values. At 512 KiB or more, it times whole rows covering at least 32 KiB, then uses the same dispatch policy to divide the remaining bytes at row boundaries. A sample consisting entirely of hits before byte 64 stays serial. One large value can also cap the worker count. The web machine executes the same query serially.
+
 Set `S3_SEARCH_THREADS=1` to force serial search. The default ceiling is eight participants including the caller, limited by available CPUs. Compare repeated misses locally with the following commands. The benchmark includes hex validation and excludes process startup.
 
 ```sh
 S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib time_large_search -- --ignored --nocapture
 S3_SEARCH_THREADS=8 cargo test --release -p s3-core --lib time_large_search -- --ignored --nocapture
+S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib time_row_search -- --ignored --nocapture
+S3_SEARCH_THREADS=8 cargo test --release -p s3-core --lib time_row_search -- --ignored --nocapture
 ```
 
 Run `python3 tools/bench_flats_search.py OLD_CLI NEW_CLI --runs 7` with two optimized binaries. The runner alternates process order, discards a warmup, compares outputs including database image CRCs and reports median elapsed time including startup. Both CLIs use the same on-disk Slang library. Two local runs against `3cbc90c` gave these ratios of old to new median time.

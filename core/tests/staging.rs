@@ -536,3 +536,31 @@ fn rebuilt_search_keeps_terminal_and_inherited_output_order() {
         "\n key 0 1\n key 2 0\n key 0 1\n key 2 0\n key 0 1\n key 3 0\n key 4 1\n  0 0 end"
     );
 }
+
+#[test]
+fn flatfind_sees_drafts_and_preserves_streaming_cursor() {
+    let src = "std/flatsearch.s. flatdbshared
+        a cat flatput aa cats flatput ab scatter flatput b cat flatput z dog flatput
+        a cat flatfind >
+        61 636174 flatfindb >
+        {} {f} flatfindb flaterror >
+        cat flatpattern {} flatsearch flathit >
+        {} cat flatfind > flathit >
+        aa dog flatput ab flatdel {} cat flatfind >
+        {} {} flatfind >";
+    assert_eq!(
+        run(src),
+        "\n a 0 aa 0 ab 1\n 61 0 6161 0 6162 1\n invalid-needle\n a 0 0\n a 0 aa 0 ab 1 b 0\n aa 0 0\n a 0 b 0\n a 0 aa 0 b 0 z 0"
+    );
+}
+
+#[test]
+fn row_matches_are_byte_aligned_and_commit_together() {
+    let src = r"std/flatsearch.s. 61 62 a6162b 006162 {} bad rows \l
+        rows 0 5 6162 offsets \byte_find_rows
+        offsets spill >
+        rows 0 6 62 offsets \byte_find_rows
+        {accepted} {invalid} if > offsets spill >
+        rows 1 3 62 rows \byte_find_rows rows spill >";
+    assert_eq!(run(src), "\n -1 -1 -1 1 -1\n invalid\n -1 -1 -1 1 -1\n 0 -1");
+}

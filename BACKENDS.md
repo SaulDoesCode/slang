@@ -80,7 +80,7 @@ The compiler itself still uses Rust for partial evaluation, path analysis, stage
 
 ### Freestanding byte scans
 
-[walk.s](core/src/bend/walk.s) assigns columns to the used bytes, reserves column zero for missing bytes when needed and orders states so each fallback row precedes its descendants. A cycle leaves the queue incomplete and stops compilation. Rust validates the plan, copies inherited rows and writes explicit transitions in reverse order so the first duplicate label wins. Rebuild older stage directories before compiling byte loops with `--stages`. The new `walk` executable runs at compile time only.
+[walk.s](core/src/bend/walk.s) assigns columns to the used bytes, reserves column zero for missing bytes when needed and orders states so each fallback row precedes its descendants. A cycle leaves the queue incomplete and stops compilation. Slang builds each row from its parent and applies explicit transitions backwards so the first duplicate label wins. It emits each target as a little-endian word with the stop flag in bit 15. Rust verifies dimensions, class separation, dependency order, target bounds and stop flags before appending the input. Counted scans still specialize the packed rows in Rust. The `walk` input format changed to include stop flags and sparse rows. Rebuild older stage directories with `s3 stages --standalone -o target/stages` before using `--stages`. The planner runs at compile time only.
 
 ```sh
 target/release/s3 standalone examples/byte-walk.s -o target/walk
