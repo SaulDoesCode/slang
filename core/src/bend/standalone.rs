@@ -2,6 +2,7 @@
 //! Only compiler values cross the assembler boundary. No source enters the image.
 mod fold;
 mod series;
+pub(super) mod walk;
 use super::{
     ir::*,
     llvm, opt,
@@ -68,6 +69,10 @@ struct Queries {
 }
 #[derive(Clone)]
 enum Value {
+    Cursor(usize),
+    Field(usize, u8),
+    Digits(usize, u8),
+    CursorLine(usize),
     Count,
     System(Contributions),
     SystemText(Contributions),
@@ -105,6 +110,7 @@ struct Path<'a> {
     series: Option<Rc<Series>>,
     vars: HashMap<u32, Value>,
     output: String,
+    scan: walk::Scan,
     system: Queries,
 }
 impl Path<'_> {
@@ -145,6 +151,15 @@ impl Path<'_> {
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
+                    (P::PxC, [Cursor(id), Num(i)]) if *i == 0.0 || *i == 1.0 => {
+                        Ok(Field(*id, *i as u8))
+                    }
+                    (P::Fmt, [Field(id, i)]) => Ok(Digits(*id, *i)),
+                    (P::Cat, [Text(prefix), Digits(a, 0), Text(space), Digits(b, 1)])
+                        if prefix == "\n " && space == " " && a == b =>
+                    {
+                        Ok(CursorLine(*a))
+                    }
                     (P::VX, []) => Ok(Unset),
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
                     (P::Add | P::Sub, [System(a), System(b)]) => {
@@ -268,6 +283,7 @@ impl Path<'_> {
             series: None,
             vars: self.vars.clone(),
             output: String::new(),
+            scan: Default::default(),
             system: Default::default(),
         };
         for stmt in &arm.stmts {
@@ -320,6 +336,10 @@ impl Path<'_> {
                 }
                 Stmt::Write(x) => {
                     let text = match self.expr(x)? {
+                        CursorLine(id) => {
+                            self.scan.print(id)?;
+                            continue;
+                        }
                         SystemLine(c) if self.output.is_empty() && self.series.is_none() => {
                             if self.system.printed.replace(c).is_some() {
                                 return reject("expected one printed system expression");
@@ -363,6 +383,11 @@ impl Path<'_> {
                         self.vars.insert(*v, val);
                     }
                 }
+                Stmt::Fx("byte_walk", Ex::App(P::Pack, args), Ex::Str(data), id) => {
+                    let args = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
+                    let cursor = self.scan.step(data, &args)?;
+                    self.vars.insert(*id, Cursor(cursor));
+                }
                 Stmt::Fx("sys", Ex::Str(word), _, id)
                     if self.system.printed.is_none()
                         && self.system.reads.len() < 8
@@ -389,6 +414,16 @@ impl Path<'_> {
     }
     fn leaf(&mut self, block: &Block) -> R<Tree> {
         let result = self.block(block)?;
+        if let Some(row) = self.scan.finish()? {
+            if matches!(&result,Ok(v) if v.is_empty())
+                && self.output.is_empty()
+                && self.series.is_none()
+                && self.system.reads.is_empty()
+            {
+                return Ok(Tree::Row(row));
+            }
+            return reject("byte_walk requires only cursor output and normal termination");
+        }
         if !self.system.reads.is_empty() {
             if let (Some(terms), Ok(v)) = (self.system.printed, &result) {
                 if v.is_empty() && self.output.is_empty() && self.series.is_none() {
@@ -518,6 +553,7 @@ fn tree(
         series: None,
         vars: HashMap::new(),
         output: String::new(),
+        scan: Default::default(),
         system: Default::default(),
     };
     match path.leaf(main) {
@@ -548,6 +584,7 @@ fn lower(
         .collect();
     let mut pe = Pe::new(lib, src);
     pe.native = true;
+    pe.standalone = true;
     pe.small_maps = if keep_maps {
         SmallMaps::Preserve
     } else {

@@ -2,9 +2,9 @@
 
 ## Next compiler session
 
-1. Emit constant byte-transition tables and a scan loop directly in freestanding Linux x86-64 programs. Start with [byte-walk.s](examples/byte-walk.s) and compare offsets, state and overlapping matches with the machine.
-2. Accelerate trie construction and generalize native list loops. Measure construction and repeated scans separately with [the pattern benchmark](tools/bench_flats_patterns.py).
-3. Move more code generation into Slang. Compare machine code and timing with optimized Rust on identical inputs.
+1. Extend [freestanding byte scans](BACKENDS.md#freestanding-byte-scans) to bounded runtime input and cursor-driven loops. Preserve failure behavior and allow offset and state to feed branches and arithmetic. Keep rejecting unresolved execution.
+2. Generalize native list loops and lift the 256-item constant-list limit for trie columns. Measure construction and repeated scans separately with [the pattern benchmark](tools/bench_flats_patterns.py). Fresh suffixes now skip edge lookup. Next measure failure-link construction and simplify the per-node lists before changing the packing policy.
+3. Move transition planning into Slang. Compare precomputed row offsets against the current packed state IDs on larger alphabets with [the native loop benchmark](tools/llvm/bench_walk.rs). Keep code generation changes that produce repeatable gains against optimized Rust.
 
 ## Longer-term language goals
 

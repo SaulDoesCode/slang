@@ -335,11 +335,29 @@
   {~work~} chars #s chars~ 2 / =~ width#
   {~mode~} loop = stream.? //
   {~mode~} loop = scalar.! // } series$
+{Byte scan. See tools/llvm/walk.S for register allocation and branch spans.
+ The call skips the class map, packed rows and input, leaving their address.} //
+{ fields 8 payload [l] {~payload~} chars #s chars~ 2 / =~ value# le.
+  {e8~hex~~payload~} header@
+  fields 1 parameter [l] parameter~ value# le. {~hex~} arg1@
+  fields 2 parameter [l] parameter~ value# le. {~hex~} arg2@
+  fields 3 parameter [l] parameter~ value# le. {~hex~} arg3@
+  fields 5 parameter [l] parameter~ value# le. {~hex~} arg5@
+  fields 6 parameter [l] parameter~ value# le. {~hex~} arg6@
+  fields 7 parameter [l] parameter~ value# le. {~hex~} arg7@
+  {Scale a state with one effective address when the row width allows it.
+   All choices occupy four bytes so the branch distances stay fixed.} //
+  fields 6 columns [l]
+  {2 478d0400 3 478d0440 5 478d0480 9 478d04c0} {~columns~} 450fafc2 ?) stride@
+  {~header~5b4883ec2041bc~arg1~41b8~arg2~41be~arg3~41b9~arg5~41ba~arg6~4c8dbb~arg7~4539cc7323430fb6042741ffc40fb60403~stride~4401c0440fb7844300010000410fbaf00f73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e641ffce758c31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
+  {~image~} chars #s chars~ 2 / =~ sizes l
+  {~image~} codes l } walk$
 { row <_ {~row~} fields /l fields 0 op [l]
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
+  {~op~} {walk} = walk.? //
   {loop 1 post 1 real 1 fpleft 1 fpright 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$

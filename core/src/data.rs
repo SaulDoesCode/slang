@@ -33,7 +33,7 @@ fn encode_hex(src: &[u8], dst: &mut [u8]) {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut out = vec![0; bytes.len() * 2];
     encode_hex(bytes, &mut out);
     String::from_utf8(out).unwrap()

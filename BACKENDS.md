@@ -70,13 +70,30 @@ objdump -D -b binary -m i386:x86-64 --start-address=120 target/choice
 
 The [numeric example](examples/standalone.s) returns 6 with two arguments. Its nested script selects multiplication by three for that case and addition of three otherwise. The [printing example](tools/llvm/correlated.s) prints 6 with one argument and 14 otherwise.
 
-This experimental profile accepts closed scalar programs and [integer list pipelines](#integer-list-pipelines) after partial evaluation. Runtime inputs include the argument count and the [system queries](#system-queries) below. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
+This experimental profile accepts closed scalar programs, [integer list pipelines](#integer-list-pipelines) and [byte scans](#freestanding-byte-scans) after partial evaluation. Runtime inputs include the argument count and the [system queries](#system-queries) below. Supported cases include comparisons with nonnegative integer constants, constant output per path (up to 4,096 bytes), constant exits, and exit-only integer expressions starting with `argc~ 256 % =~` followed by bounded additions, subtractions or multiplications by integer literals. The compiler checks intermediate bounds before reducing the exit to a byte. Linux includes the executable name in its count, so the emitter adjusts both comparisons and affine offsets.
 
 The compiler follows each condition through the remaining statements, reuses known decisions and merges identical alternatives. It stops after 127 tree nodes or 32 nested decisions. Unresolved script text, dynamic argument strings, unrecognized calls and maps, input and unsupported effects fail compilation. There is no interpreter fallback. The output gets replaced only after a successful build.
 
-[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls, plus clock_gettime or getpid for system queries. Scalar printing uses one write to blocking stdout. Only the list writer retries interrupted or short writes. The fixed-address image has no section or symbol table.
+[elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls, plus clock_gettime or getpid for system queries. Scalar printing uses one write to blocking stdout. The list and byte scan writers retry interrupted or short writes. The fixed-address image has no section or symbol table.
 
 The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner and assembler, run `s3 stages --standalone -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The standalone bootstrap builds only the scanner and ELF assembler with one code generation unit and optimization disabled. The [bootstrap pass](core/src/bend/outline.rs) moves large branch bodies into separate functions after specialization. It passes their free variables as parameters and leaves the surrounding loop in place. Use `s3 stages -o target/stages` for all five optimized stages. Both bootstraps still use rustc. The native emitter shares identical typed list initializers across generated functions. The standalone compiler shares literal source arrays across alternatives and copies them on mutation. Full compiler self-hosting remains open.
+
+### Freestanding byte scans
+
+```sh
+target/release/s3 standalone examples/byte-walk.s -o target/walk
+target/walk
+rustc -O tools/llvm/bench_walk.rs -o target/bench-walk
+target/bench-walk target/walk
+```
+
+[The example](examples/byte-walk.s) finds both occurrences of `aba` in `ababa`. It prints offset and state pairs `3 3` and `5 3`. Each scan resumes from the preceding pair. End of input leaves the cursor unchanged on subsequent calls. The executable shares one copy of the input, a 256-byte byte-to-column map and the transition rows across all calls.
+
+The standalone profile requires constant hex input (up to 1 MiB), five constant lists and an initial in-range offset and state. The partial evaluator currently materializes lists longer than 256 entries dynamically, so keep each column at or below that size. Use distinct numeric destinations. Print the two results together after every call, then resume on the same data or finish normally. Invalid rows, cyclic fallback links, changing tables, unresolved starts and other output forms fail compilation. The [machine](DATA.md#sparse-byte-loops) can also handle dynamic tables and validate individual rows as it reaches them.
+
+The compiler visits children after their fallback row, copies its transitions, then applies explicit labels. Earlier duplicates win. All absent bytes share a column. Each little-endian 16-bit entry contains a state ID and a stop bit. The [Slang assembler](core/src/bend/elf.s) selects a four-byte effective-address instruction for strides 2, 3, 5 and 9, and a multiply otherwise. The [reference assembly](tools/llvm/walk.S) also supplies the benchmark loop.
+
+The [benchmark](tools/llvm/bench_walk.rs) checks the loop bytes against this particular ELF and compares the cursor against optimized Rust. Both read the same packed table and a 1 MiB repeated prefix followed by a match. It alternates run order, omits a warmup and reports median nanoseconds per byte excluding startup and output. This measures one small transition table. Measure FlatsDB construction and repeated queries separately with `python3 tools/bench_flats_patterns.py target/release/s3 --scans 5 --runs 7`.
 
 ### System queries
 

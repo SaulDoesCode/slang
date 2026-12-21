@@ -329,6 +329,7 @@ pub(super) enum SmallMaps { Default, Track, Expanded, Preserve }
 
 pub struct Pe {
     pub native: bool,
+    pub(super) standalone: bool,
     pub(super) small_maps: SmallMaps,
     pub it: Interner,
     units: FxMap<String, Rc<Code>>,
@@ -438,6 +439,7 @@ impl Pe {
     pub fn new(lib: Vec<(String, String)>, main_src: &str) -> Pe {
         Pe {
             native: false,
+            standalone: false,
             small_maps: SmallMaps::Default,
             it: Interner::new(),
             units: FxMap::default(),
@@ -3012,6 +3014,40 @@ impl Pe {
                         self.set_list(&mut st, k, AL::D(l2));
                     }
                 }
+            }
+            ByteWalk if self.standalone => {
+                self.need(&st, 10, c)?;
+                let input = self.static_text(&st.args[0], "byte_walk input")?;
+                let mut tables = Vec::new();
+                for i in 3..8 {
+                    let name = self.arg_sym(&st, i)?;
+                    tables.push(self.list_of(&st, name));
+                }
+                let pos = self.arg_sym(&st, 8)?;
+                let state = self.arg_sym(&st, 9)?;
+                if pos == state { return self.no("byte_walk needs distinct destinations"); }
+                let Some(data) = super::standalone::walk::compile(&input, &tables) else {
+                    return self.no("byte_walk needs valid bounded constant tables and hex input");
+                };
+                let mut args = Vec::new();
+                for a in &st.args[1..3] {
+                    match a {
+                        A::K(v) => match v.text().parse::<u32>() {
+                            Ok(i) => args.push(Ex::Num(i as f64)),
+                            Err(_) => return self.no("byte_walk needs unsigned indices"),
+                        },
+                        A::D(d) if d.k == Kind::Num => args.push(Ex::Var(d.v)),
+                        _ => return self.no("byte_walk needs numeric indices"),
+                    }
+                }
+                let raw = self.var(Ty::S);
+                st.emit(Stmt::Fx("byte_walk", Ex::App(P::Pack, args), Ex::Str(data.into()), raw));
+                for (i, name) in [pos, state].into_iter().enumerate() {
+                    let x = self.bind_a(&mut st, Kind::Num, Ex::App(P::PxC, vec![Ex::Var(raw), Ex::Num(i as f64)]));
+                    self.nset(&mut st, name, x);
+                }
+                // The standalone verifier must prove both indices in range.
+                st.ow = AB::K(true);
             }
             LCopy => {
                 self.need(&st, 2, c)?;

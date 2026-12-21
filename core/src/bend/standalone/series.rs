@@ -959,6 +959,7 @@ impl Path<'_> {
             funs: &[],
             vars: Default::default(),
             output: String::new(),
+            scan: Default::default(),
             system: Default::default(),
             series: None,
         };

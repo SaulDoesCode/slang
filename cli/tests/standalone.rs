@@ -63,6 +63,71 @@ fn standalone_matches_the_machine() {
         }
         image
     };
+    let walk = include_str!("../../examples/byte-walk.s");
+    let image = compare(walk, &[0]);
+    // Change only the embedded final byte. Both matches must be computed
+    // by the image itself and the two calls must share the same input.
+    let mut patched = image.clone();
+    let locations: Vec<_> = image
+        .windows(5)
+        .enumerate()
+        .filter_map(|(i, w)| (w == b"ababa").then_some(i))
+        .collect();
+    assert_eq!(locations.len(), 1);
+    patched[locations[0] + 4] = b'x';
+    fs::write(dir.join("image"), patched).unwrap();
+    let got = Command::new(dir.join("image")).output().unwrap();
+    assert!(got.status.success());
+    assert_eq!(got.stdout, b"\n 3 3\n 5 0");
+    for (hex, start) in [
+        ("{}", "0 pos# 0 state#"),
+        ("616261", "3 pos# 3 state#"),
+        ("616261", "1 pos# 1 state#"),
+        ("6162ff", "0 pos# 0 state#"),
+        ("ffffffffffffffffffffff616261", "0 pos# 0 state#"),
+    ] {
+        compare(
+            &walk
+                .replace("6162616261", hex)
+                .replace("0 pos# 0 state#", start),
+            &[0],
+        );
+    }
+    compare(
+        &walk
+            .replace("61 62 61 {}", "6161 62 61 {}")
+            .replace("0 1 2 3 bases", "0 2 3 4 bases")
+            .replace("1 2 3 edges", "1 0 2 3 edges"),
+        &[0],
+    );
+    // Row strides cover each LEA encoding and the general multiply.
+    for symbols in [1, 3, 4, 8] {
+        let labels = &"6162636465666768"[..symbols * 2];
+        let edges = "1 ".repeat(symbols);
+        let src = format!(
+            r"{labels} 61 labels \l
+            0 {symbols} bases \l
+            {edges}0 edges \l
+            0 0 failure \l
+            0 0 stops \l
+            616161 0 0 labels bases edges failure stops pos state \byte_walk
+            pos~ state~ >"
+        );
+        compare(&src, &[0]);
+    }
+    for bad in [
+        walk.replace("6162616261", "616261zz"),
+        walk.replace("0 pos#", "6 pos#"),
+        walk.replace("0 state#", "4 state#"),
+        walk.replace("0 0 0 1 failure", "0 2 1 1 failure"),
+        walk.replace("1 2 3 edges", "1 2 4 edges"),
+        walk.replace("pos state \\byte_walk", "pos pos \\byte_walk"),
+    ] {
+        fs::write(dir.join("main.s"), bad).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(!built.status.success());
+        assert!(String::from_utf8_lossy(&built.stderr).contains("byte_walk"));
+    }
     let small = compare(
         include_str!("../../examples/standalone.s"),
         &[0, 1, 2, 3, 255, 256, 257],
