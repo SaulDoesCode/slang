@@ -181,7 +181,7 @@ def standalone_checks():
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
                    "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra,
                    "examples/byte-walk.s", "examples/byte-count.s", "examples/byte-score.s",
-                   "examples/byte-rating.s"):
+                   "examples/byte-rating.s", "examples/laws.s"):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)

@@ -377,9 +377,18 @@
   {~image~} codes l } tally$
 {Route malformed input through the same failure arm as a short
  line. The sentinel offset exceeds the largest decoded input.} //
+{ fields 11 rcword [l] fields 12 length [l] fields 13 payload [l]
+  exitcode. } staticexit$
+{ The scan reserves 32 bytes above the kernel argument count. } //
+{ fields 11 factor [l] fields 12 bias [l]
+  factor~ value# u8. {~hex~} multiplier@
+  bias~ value# u8.
+  {8b4424206bf8~multiplier~83c7~hex~b83c0000000f05} finish@
+  17 exitsize# } dynamicexit$
 { fields 10 offsetword [l] offsetword~ 0 >> 1 weighted#? //
-  fields 11 rcword [l] fields 12 length [l] fields 13 payload [l]
-  exitcode. exitsize~ value# le.
+  {~tallymode~} handle = staticexit.? //
+  {~tallymode~} failcode = dynamicexit.? //
+  exitsize~ value# le.
   {0641bcffffffff} invalid@
   {4539cc0f86~hex~~finish~} limitcheck@ } handler$
 {Byte scan. See tools/llvm/walk.S for register allocation and branch spans.
@@ -393,9 +402,11 @@
   fields 6 parameter [l] parameter~ value# le. {~hex~} arg6@
   fields 7 parameter [l] parameter~ value# le. {~hex~} arg7@
   {Scale a state with one effective address when the row width allows it.
+   Power-of-two strides above two use shl r8d, imm8.
    Precomputed row offsets omit this four-byte instruction.} //
   fields 6 columns [l]
-  {2 478d0400 3 478d0440 5 478d0480 9 478d04c0} {~columns~} 450fafc2 ?) stride@
+  {2 478d0400 3 478d0440 4 41c1e002 5 478d0480 8 41c1e003 9 478d04c0
+   16 41c1e004 32 41c1e005 64 41c1e006 128 41c1e007 256 41c1e008} {~columns~} 450fafc2 ?) stride@
   columns~ 0 == {} stride@? //
   {The optional tenth field requests a count followed by another
    compiled block. A custom handler carries a static exit leaf.} //
@@ -403,7 +414,7 @@
   fieldcount~ 10 >>= fields 9 tallymode [l]? //
   {034531c9} invalid@ {} limitcheck@ 0 weighted#
   fieldcount~ 11 == 1 weighted#? //
-  {~tallymode~} handle = handler.? //
+  {handle 1 failcode 1} {~tallymode~} 0 ?) 1 == handler.? //
   {~tallymode~} checked = {0cbf01000000b83c0000000f05} invalid@? {4539cc760cbf01000000b83c0000000f05} limitcheck@? //
   {walk_input.S validates one hex line before exposing its decoded bytes.} //
   {41b9~arg5~4c8dbb~arg7~} inputcode@

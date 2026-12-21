@@ -579,9 +579,184 @@ fn lit_op(prefix: String, parts: Vec<Part>) -> Op {
 
 pub fn parse(src: &str, it: &mut Interner) -> Result<Code, String> {
     if lanes::has_marks(src) {
-        return lanes::parse_beads(src, it);
+        return laws(lanes::parse_beads(src, it)?, it);
     }
-    parse_plain(src, it)
+    laws(parse_plain(src, it)?, it)
+}
+
+// A law is a declaration, removed before execution and specialization.
+// Only literal script bodies and definitely assigned numeric slots can
+// participate. No ambient bindings or program effects enter the checker.
+fn laws(mut code: Code, it: &Interner) -> Result<Code, String> {
+    let marker = |op: &Op| matches!(op, Op::Word(w, _, _) if &**w == "law");
+    if !code.ops.iter().any(marker) {
+        return Ok(code);
+    }
+    let mut ops = Vec::new();
+    let mut spans = Vec::new();
+    let mut budget = 8_000_000;
+    for (op, at) in code.ops.into_iter().zip(code.spans) {
+        if !marker(&op) {
+            ops.push(op);
+            spans.push(at);
+            continue;
+        }
+        let line = || {
+            code.src
+                .chars()
+                .take(at as usize)
+                .filter(|&c| c == '\n')
+                .count()
+                + 1
+        };
+        let [prior @ .., Op::Push(name), Op::Push(domain), Op::Push(body)] = ops.as_slice() else {
+            return Err(format!(
+                "line {}: expected {{name}} {{ranges}} {{predicate}} law",
+                line()
+            ));
+        };
+        let n = prior.len();
+        check_law(&domain.text(), &body.text(), prior, it, &mut budget)
+            .map_err(|e| format!("line {}: law '{}': {e}", line(), name.text()))?;
+        ops.truncate(n);
+        spans.truncate(n);
+    }
+    code.ops = ops;
+    code.spans = spans;
+    Ok(code)
+}
+
+fn check_law(
+    domain: &str,
+    body: &str,
+    prior: &[Op],
+    outer: &Interner,
+    budget: &mut usize,
+) -> Result<(), String> {
+    use Cmd::*;
+    let mut rt = Rt::new(&EMPTY);
+    let mut axes = Vec::new();
+    let mut defined = FxSet::default();
+    let mut cases = 1usize;
+    let fields: Vec<_> = domain.split_whitespace().collect();
+    if fields.is_empty() || fields.len() % 3 != 0 {
+        return Err("expected name low high triples".into());
+    }
+    for range in fields.chunks_exact(3) {
+        let key = rt.it.sym(range[0]);
+        if axes.len() >= 16 {
+            return Err("expected at most 16 variables".into());
+        }
+        if !range[0].chars().all(|c| c.is_alphanumeric() || c == '_') || !defined.insert(key) {
+            return Err(format!("invalid or repeated variable {}", range[0]));
+        }
+        let bound = |s: &str| {
+            s.parse::<i32>()
+                .map_err(|_| format!("invalid integer bound {s}"))
+        };
+        let (lo, hi) = (bound(range[1])?, bound(range[2])?);
+        if lo > hi {
+            return Err(format!("empty range for {}", range[0]));
+        }
+        let size = (hi as i64 - lo as i64 + 1) as u64;
+        if size > 65536 / cases as u64 {
+            return Err("domain exceeds 65536 cases".into());
+        }
+        cases *= size as usize;
+        axes.push((key, lo, size as usize));
+    }
+    let mut ops = Vec::new();
+    for op in parse_plain(body, &mut rt.it)?.ops {
+        if let Op::Call(k) = op {
+            let name = rt.it.name(k);
+            let i = prior
+                .iter()
+                .rposition(|o| matches!(o, Op::Def(s) if outer.name(*s) == name));
+            let Some(Op::Push(src)) = i.and_then(|i| i.checked_sub(1)).map(|i| &prior[i]) else {
+                return Err(format!(
+                    "expected a preceding literal definition for {name}"
+                ));
+            };
+            ops.extend(parse_plain(&src.text(), &mut rt.it)?.ops);
+        } else {
+            ops.push(op);
+        }
+        if ops.len() > 256 {
+            return Err("predicate exceeds 256 operations".into());
+        }
+    }
+    *budget = budget
+        .checked_sub(cases * (axes.len() + ops.len()))
+        .ok_or("law budget exceeded")?;
+    let mut depth = 0;
+    let mut compared = false;
+    for op in &ops {
+        if compared {
+            return Err("comparison must be last".into());
+        }
+        match op {
+            Op::Word(_, _, Some(n)) if n.is_finite() => depth += 1,
+            Op::Lookup(k) if defined.contains(k) => depth += 1,
+            Op::Lookup(k) => return Err(format!("undefined variable {}", rt.it.name(*k))),
+            Op::SetNum(k) if depth == 1 && !rt.it.is_local(*k) => {
+                defined.insert(*k);
+                depth = 0;
+            }
+            Op::Cmd(c) | Op::Native(c) if depth == 2 => {
+                match c {
+                    Add | Sub | Mul | Div | Mod | Pow => {
+                        defined.insert(S_EQ);
+                    }
+                    NumEq | Lt | Le | Gt | Ge => compared = true,
+                    _ => return Err(format!("unsupported operation {}", c.word())),
+                }
+                depth = 0;
+            }
+            _ => {
+                return Err("expected pure numeric operations with matching argument counts".into())
+            }
+        }
+    }
+    if !compared {
+        return Err("expected a final numeric comparison".into());
+    }
+    for case in 0..cases {
+        let mut index = case;
+        for &(key, lo, size) in axes.iter().rev() {
+            rt.nset(key, lo as f64 + (index % size) as f64);
+            index /= size;
+        }
+        let mut finite = true;
+        for op in &ops {
+            rt.step(op, false);
+            if matches!(op, Op::Cmd(_) | Op::Native(_))
+                && rt.nums[S_EQ.0 as usize].is_some_and(|n| !n.is_finite())
+            {
+                finite = false;
+                break;
+            }
+        }
+        if !finite || !rt.ow {
+            let mut index = case;
+            let mut values = Vec::new();
+            for &(key, lo, size) in axes.iter().rev() {
+                values.push(format!(
+                    "{}={}",
+                    rt.it.name(key),
+                    lo as i64 + (index % size) as i64
+                ));
+                index /= size;
+            }
+            values.reverse();
+            let why = if finite {
+                "counterexample"
+            } else {
+                "non-finite arithmetic"
+            };
+            return Err(format!("{why} at {}", values.join(", ")));
+        }
+    }
+    Ok(())
 }
 
 /// Decode plain tokens delimited by scan.s. Preserve the scalar offsets
@@ -643,12 +818,12 @@ pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str) -> Result<
     if !cs[cursor..].iter().copied().all(is_ws) {
         return Err("truncated scan".into());
     }
-    Ok(Code {
+    laws(Code {
         ops,
         spans,
         unit: NO_UNIT,
         src: Rc::from(src),
-    })
+    }, it)
 }
 
 /// Text without bead marks.

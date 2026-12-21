@@ -6,7 +6,6 @@
 .intel_syntax noprefix
 .text
 .ifdef BENCH
-.set THREE,1
 .global walk_loop
 walk_loop:
 push rbx
@@ -16,6 +15,7 @@ mov rbx, rdi
 mov r15, rsi
 mov r9d, edx
 mov r10d, ecx
+mov r11, r8
 xor r12d, r12d
 xor r8d, r8d
 .ifdef TALLY
@@ -26,7 +26,7 @@ xor r14d, r14d
 push r14
 push r13
 push rbp
-lea r13, [rbx+280]
+lea r13, [rbx+r11] # table-relative weight offset from the fifth argument
 xor ebp, ebp
 xor r14d, r14d
 .endif
@@ -72,7 +72,11 @@ movzx eax, byte ptr [rbx+rax]
 .ifdef THREE
 lea r8d, [r8+r8*2] # width 3 in byte-walk.s
 .else
-imul r8d, r10d # elf.s substitutes LEA for widths 2, 3, 5 and 9
+.ifdef SHIFT
+shl r8d, SHIFT
+.else
+imul r8d, r10d
+.endif
 .endif
 .endif
 add eax, r8d

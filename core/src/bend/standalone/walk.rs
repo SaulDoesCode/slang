@@ -192,7 +192,17 @@ impl Scan {
             return Ok(Vec::new());
         }
         self.start.1 *= plan.scale;
-        self.tally = Some(plan.checked.clone());
+        self.tally = Some(match plan.checked {
+            OnFailure::Capture(i) => match args[i] {
+                Count => OnFailure::Affine(1, 255),
+                Linear(a, b) => OnFailure::Affine(a as u8, (b - a) as u8),
+                Num(n) if n.fract() == 0.0 && (0.0..=255.0).contains(&n) => {
+                    OnFailure::Exit(n as u8, Rc::from(""))
+                }
+                _ => return reject("unsupported byte_walk failure status"),
+            },
+            _ => plan.checked.clone(),
+        });
         self.weights = plan.weights;
         let length = if self.stdin {
             16 << 20
@@ -283,6 +293,14 @@ impl Scan {
     pub(super) fn tally(&self) -> Option<String> {
         let mode = match self.tally.as_ref()? {
             OnFailure::Continue => "count",
+            OnFailure::Capture(_) => return None,
+            OnFailure::Affine(scale, bias) => {
+                return Some(format!(
+                    "{} failcode {} {scale} {bias}",
+                    self.row()?,
+                    self.weights.unwrap_or(0)
+                ));
+            }
             OnFailure::Exit(1, text) if text.is_empty() => "checked",
             OnFailure::Exit(code, text) => {
                 return Some(format!(
@@ -327,6 +345,8 @@ impl Scan {
 enum OnFailure {
     Continue,
     Exit(u8, Rc<str>),
+    Capture(usize),
+    Affine(u8, u8),
 }
 
 pub(super) struct Progress {
@@ -651,18 +671,20 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
             && t.stmts.is_empty()
             && yields(t, &[]) =>
         {
-            let End::Exit(N(code)) = e.end else {
-                return None;
-            };
-            if code.fract() != 0.0 || !(0.0..=255.0).contains(&code) {
-                return None;
-            }
-            let text = match e.stmts.as_slice() {
-                [] => Rc::from(""),
-                [Stmt::Write(Str(s))] if s.len() <= 4096 => s.clone(),
+            match &e.end {
+                End::Exit(N(code)) if code.fract() == 0.0 && (0.0..=255.0).contains(code) => {
+                    let text = match e.stmts.as_slice() {
+                        [] => Rc::from(""),
+                        [Stmt::Write(Str(s))] if s.len() <= 4096 => s.clone(),
+                        _ => return None,
+                    };
+                    OnFailure::Exit(*code as u8, text)
+                }
+                End::Exit(Var(v)) if e.stmts.is_empty() => {
+                    OnFailure::Capture(fun.params.iter().position(|(id, _)| id == v)?)
+                }
                 _ => return None,
-            };
-            OnFailure::Exit(code as u8, text)
+            }
         }
         _ => return None,
     };
@@ -719,6 +741,12 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
                 acc: *original,
                 next: *next,
             });
+        }
+    }
+    // An exit can only reuse a value invariant across all loop iterations.
+    if let OnFailure::Capture(i) = checked {
+        if !matches!(args[i], Var(id) if id == fun.params[i].0) {
+            return None;
         }
     }
     let End::Yield(values) = &e.end else {

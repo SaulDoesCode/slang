@@ -136,7 +136,7 @@ To count several accepting states, use a numeric column with positive entries fo
  scan..} record$
 ```
 
-The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. A failure guard immediately after `\byte_walk` can exit with a constant status from 0 through 255. It may first print one literal message (up to 4,096 bytes including output formatting). Malformed hex and a starting offset beyond the decoded line take this same branch. Computed exits and per-hit I/O remain unsupported.
+The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. A failure guard immediately after `\byte_walk` can exit with a constant status from 0 through 255. It may first print one literal message (up to 4,096 bytes including output formatting). Malformed hex and a starting offset beyond the decoded line take this same branch. For a computed status without a message, use `argc~ <--! //` or calculate an invariant before reading input. For example, put `argc~ 256 % =~ 3 * =~ 17 + =~ status#` before `input <_` and `status~ <--! //` after the walk. The failure path uses the low exit byte. Only range-checked integer scaling and offsets of the argument count modulo 256 are supported here. Changing counters and per-hit I/O remain unsupported.
 
 For one unit counter the compiler marks selected transitions with the top bit of each cell. For tables whose last row starts below 32,768 cells it stores the row offset in the remaining bits, removing a multiply or address calculation from each iteration. Larger tables retain state IDs. The Slang assembler emits `btr` and `adc` to add the bit directly to the count. At most one hit can occur per consumed byte. This bound feeds the same arithmetic checks as list reductions.
 
@@ -146,6 +146,10 @@ target/bench-count target/hits
 ```
 
 This benchmark checks the emitted loop against the reference assembly and compares it with optimized Rust on identical packed rows. Its sparse input has one final hit, and its dense input has 524,288 overlaps. It excludes hex decoding, process startup and output.
+
+Run `python3 tools/llvm/bench_wide.py` from the repository root after a release build on Linux x86-64. It compiles unit and weighted chains at 4, 17 and 256 columns, including 128 and 129 states at width 256, where the last row crosses the offset limit. It reports table bytes and median end-to-end compilation time separately from loop timing. Set `S3` to select another compiler executable.
+
+The runner validates the emitted loop bytes and checks sparse and dense totals against known answers. Both Slang and optimized Rust know the row width. Slang uses a four-byte shift for power-of-two widths from 4 through 256 when the table holds state IDs. This preserves the two-byte cells and all branch distances. The chain test repeatedly visits the final state on dense input. It measures dependent lookups with hot rows, not random access across the whole table.
 
 ### Weighted stops and two independent totals
 

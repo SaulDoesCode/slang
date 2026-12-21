@@ -825,8 +825,24 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
     compare(&example.replace("1 <--!", "2 <--!"));
     compare(&score.replace("1 <--!", "0 <--!"));
     compare(&score.replace("1 <--!", "255 <--!"));
+    for (src, factor) in [(score, 3), (example, 7), (score, -2)] {
+        let captured = src
+            .replace(
+                "input <_",
+                &format!("argc~ 256 % =~ {factor} * =~ 17 + =~ status# input <_"),
+            )
+            .replace("1 <--!", "status~ <--!");
+        compare(&captured);
+    }
+    compare(&example.replace("1 <--!", "argc~ <--!"));
+    assert!(!build(&score.replace("1 <--!", "hits~ <--!"))
+        .status
+        .success());
     let diagnostic = example
-        .replace("{pos~ prev#", "{{malformed λ} > 64 <--} failed$\n{pos~ prev#")
+        .replace(
+            "{pos~ prev#",
+            "{{malformed λ} > 64 <--} failed$\n{pos~ prev#",
+        )
         .replace("1 <--! //", "failed.! //")
         .replace("0 pos# 0 state#", "2 pos# 2 state#");
     compare(&diagnostic);
@@ -917,7 +933,10 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
             "0 ".repeat(last)
         );
         let body = &example[example.find("input <_").unwrap()..];
-        compare(&format!("{tables}\n{}", body.replace("state~ 3 ==", &format!("state~ {last} =="))));
+        compare(&format!(
+            "{tables}\n{}",
+            body.replace("state~ 3 ==", &format!("state~ {last} =="))
+        ));
     }
     // A final non-stop may advance the cursor. Never count every transition
     // into it. Altered guards, extra effects and unmatched exits also reject.
@@ -930,6 +949,67 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
         example.replace("state~ 3 ==", r"0 hit@ bases state~ hit \[l] {~hit~} 0 >>"),
     ] {
         assert!(!build(&bad).status.success(), "{bad}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn finite_laws_check_before_emission_and_erase() {
+    let dir = sandbox("laws");
+    let source = include_str!("../../examples/laws.s");
+    let file = dir.join("main.s");
+    fs::write(&file, source).unwrap();
+    let image = |name: &str| run(&dir, &["standalone", "main.s", "-o", name]);
+    let built = image("checked");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let expected = fs::read(dir.join("checked")).unwrap();
+    let out = run(&dir, &["run", "main.s"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"\n 127");
+    let plain = source
+        .lines()
+        .filter(|s| !s.ends_with(" law"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&file, plain).unwrap();
+    assert!(image("plain").status.success());
+    assert_eq!(expected, fs::read(dir.join("plain")).unwrap());
+
+    for (src, msg) in [
+        (source.replace("0 84", "0 85"), "counterexample at x=85"),
+        (source.replace("3 *", "4 *"), "counterexample at x=64"),
+        (
+            "{order} {x -1 0 y 1 2} {x~ y~ + =~ 1 <<} law".into(),
+            "x=-1, y=2",
+        ),
+        ("{empty} {x 2 1} {1 1 ==} law".into(), "empty range"),
+        (
+            "{large} {x -2147483648 2147483647} {1 1 ==} law".into(),
+            "65536",
+        ),
+        (
+            "{read} {x 0 1} {input <_ 1 1 ==} law".into(),
+            "pure numeric",
+        ),
+        (
+            "{missing} {x 0 1} {y~ 1 ==} law".into(),
+            "undefined variable",
+        ),
+        ("{div} {x -1 1} {1 x~ / =~ 1 <<=} law".into(), "non-finite"),
+    ] {
+        fs::write(&file, src).unwrap();
+        for result in [image("checked"), run(&dir, &["run", "main.s"])] {
+            let err = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                !result.status.success() && err.contains(msg),
+                "{msg}: {err}"
+            );
+        }
+        assert_eq!(expected, fs::read(dir.join("checked")).unwrap());
     }
     fs::remove_dir_all(dir).unwrap();
 }

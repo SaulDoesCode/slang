@@ -1,8 +1,27 @@
 # s to Bend
 
-s builds to Bend 2. Bend compiles the result to C (clang), to the GPU (CUDA, Metal) and to JavaScript.
+The original target was Bend 2 with C, GPU and JavaScript output. See [current backends](BACKENDS.md) for implemented compilation paths.
 
-## Method
+## Finite laws
+
+A top-level `law` checks a numeric contract when Slang parses the unit, before executing its first instruction. It takes three literals on its left, a label, one or more inclusive integer ranges, and a predicate. For example, [laws.s](examples/laws.s) checks the same script it later calls.
+
+```
+{x~ 3 * =~ 1 +} gain$
+{gain stays in one byte} {x 0 84} {gain. =~ 256 <<} law
+{addition commutes} {x -8 8 y -8 8} {x~ y~ + =~ sum# y~ x~ + =~ sum~ ==} law
+42 x# gain. =~ >
+```
+
+Running this prints 127. Change 84 to 85 and parsing stops with `line 2: law 'gain stays in one byte': counterexample at x=85`. The last variable varies fastest. Slang removes successful declarations before specialization. They add no instructions to a standalone image. Quote `{law}` when using the word as text.
+
+Each range is a name and two signed 32-bit bounds. Up to 16 variables, 65,536 combinations and 256 expanded operations per predicate are allowed. The per-unit budget is eight million variable bindings and operations. Empty domains, missing inputs, non-finite results and unsupported effects fail the check.
+
+The checker runs the machine's numeric operations in isolation. Use finite numeric literals, variable reads, numeric assignments, arithmetic and one final numeric comparison (`==`, `<<`, `>>`, `<<=`, `>>=`). Direct calls expand the latest preceding literal script definition one level. Keep scripts straight-line and use named slots for inputs. Dynamic replacements, ambient state, recursion and I/O are outside the checker. Put declarations at file scope for build-time checking. Dynamically generated text can only be checked once parsed.
+
+A successful check covers the stated inputs and the literal body at that point. It gives no guarantee about later redefinitions or inputs outside the domain. General Bend proofs, caller preconditions and automatic reduction reassociation remain open. Use [std/check.s](core/std/check.s) for runtime tests.
+
+## Original Bend design
 
 The Bend program is what the s machine leaves to do when it runs the program at build time. The machine runs with every value either known or unknown, where an unknown is what comes from input, the outside, or a known bound being passed. Known work is done at build time. Each operation on an unknown value is written out as Bend. An s construct the run never reaches needs no Bend form.
 
@@ -11,7 +30,7 @@ The Bend program is what the s machine leaves to do when it runs the program at 
 - The line at each op is function arguments, because its depth is known there.
 - Effects are `IO` `do` blocks in s order: print, files, process (`<`), arguments, TCP, time, random, spawn and channels. Reading stdin (`<_`) is a Bend effect that s adds, as a `.c` file and a `.js` twin.
 - A fork is a fork-join parallel call over the lane range, and `!` sends it to the GPU. A lane is a pure function from the state at the fork to its line and its writes, and the join gathers the halves. `reduce` is a tree fold where a law states that its body is associative.
-- A `law` compiles to a Bend law, checked by Bend's proof check. A law over a finite domain is also checked by running it at build time.
+- The proposed Bend backend would also send laws to its proof checker. The finite checker above runs directly in Slang’s parser.
 - Text built and run at runtime (`~`, `?)`, `><`) is a build error naming the site. That program builds through Rust.
 
 ## Numbers
