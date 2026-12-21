@@ -21,17 +21,28 @@ flatsearchnew
  {{~_acset~~_acbyte~} _aclabels _acat~ \l=
  _acsize~ {_acE~_acat~} \l _acsize~ _acdest# _acnode} when
  _acdest~ _acat#} _acinsert$
+{A new first byte guarantees the rest of this path is fresh.
+ For a shared first byte keep the ordinary counted prefix walk.} //
+{{~_acpat~} n~ 1 add 1 bytepart _acbyte@
+ {~_acbyte~} _aclabels _acat~ \l=
+ _acsize~ {_acE~_acat~} \l _acsize~ _acat# _acnode} _acsuffixbyte$
+{0 _acat# {~_acpat~} 0 1 bytepart _acbyte@ _aclookup
+ _acdest~ 0 lt
+ {{~_acset~~_acbyte~} _aclabels 0 \l=
+ _acsize~ _acE0 \l _acsize~ _acat# _acnode
+ {~_acwidth~} 1 sub _acsuffixbyte \&&&}
+ {{~_acwidth~} _acinsert \&&&} if} '_acpath' ><
 {_fstart _acpat@ {~_acpat~} bytelen _acwidth@
  {_acreset {~_acwidth~} _aclens \l
- {~_acwidth~} 0 gt {0 _acat# {~_acwidth~} _acinsert \&&&
+ {~_acwidth~} 0 gt {_acpath
  _acpatterns~ {_acO~_acat~} \l _acat~ _acown _acat~ \l=} when _acpatterns;}
  {{invalid-pattern} _ffail} if _fgood} '_acadd' ><
 {1 \( _acadd \)} 'flatpatternb' ><
 {1 \( asbytes _acadd \)} 'flatpattern' ><
 
 {_aclookup
- {_acdest~ 0 lt {_acat~ 0 gt} when}
- {_acfail _acat~ _acback \[l] _acback~ 0 add _acat# _aclookup} while
+ _acat~ 0 gt {{_acdest~ 0 lt {_acat~ 0 gt} when}
+ {_acfail _acat~ _acback \[l] _acback~ 0 add _acat# _aclookup} while} when
  _acdest~ 0 max 0 add _acat#} '_acadvance' ><
 {{_acE~_acparent~} n~ _acchild \[l] _acchild~ _acqueue \l
  _acparent~ 0 gt

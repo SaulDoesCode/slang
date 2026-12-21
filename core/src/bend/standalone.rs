@@ -74,6 +74,7 @@ enum Value {
     Field(usize, u8),
     Digits(usize, u8),
     CursorLine(usize),
+    Totals(u8, u8),
     Count,
     System(Contributions),
     SystemText(Contributions),
@@ -161,6 +162,14 @@ impl Path<'_> {
                         if prefix == "\n " && space == " " && a == b =>
                     {
                         Ok(CursorLine(*a))
+                    }
+                    (P::Cat, [Text(prefix), Formatted(a), Text(space), Formatted(b)])
+                        if prefix == "\n " && space == " " =>
+                    {
+                        match (a.match_slot(), b.match_slot()) {
+                            (Some(i), Some(j)) => Ok(Totals(i, j)),
+                            _ => reject("expected two unmodified scan totals"),
+                        }
                     }
                     (P::VX, []) => Ok(Unset),
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
@@ -347,6 +356,10 @@ impl Path<'_> {
                 }
                 Stmt::Write(x) => {
                     let text = match self.expr(x)? {
+                        Totals(i, j) => {
+                            self.scan.print_totals(i, j)?;
+                            continue;
+                        }
                         CursorLine(id) => {
                             self.scan.print(id)?;
                             continue;
@@ -576,7 +589,7 @@ fn tree(
     // Emit the read exactly once, before the first decision following it.
     // Earlier branches (e.g. argc) may bypass the scan altogether.
     let result = path.leaf(main);
-    let prefix = path.scan.tally().filter(|_| !counted);
+    let prefix = if counted { None } else { path.scan.tally() };
     let counted = counted || prefix.is_some();
     let tree = match result {
         Ok(row) => row,

@@ -103,6 +103,8 @@ pub(super) struct Scan {
     stdin: bool,
     repeat: bool,
     tally: Option<bool>,
+    weights: Option<usize>,
+    totals: Option<(u8, u8)>,
 }
 impl Scan {
     pub(super) fn read(&mut self) -> R<()> {
@@ -125,33 +127,39 @@ impl Scan {
             &[args[plan.pos].clone(), args[plan.state].clone()],
         )?;
         self.repeat = true;
-        let Some(counter) = plan.counter else {
-            return Ok(vec![]);
-        };
-        if !matches!(args[counter], Num(0.0)) {
-            return reject("byte_walk count must start at zero");
+        if plan.counters.is_empty() {
+            return Ok(Vec::new());
         }
-        // Validate the original state ID before converting it to a row offset.
         self.start.1 *= plan.scale;
         self.tally = Some(plan.checked);
+        self.weights = plan.weights;
         let length = if self.stdin {
             16 << 20
         } else {
             plan.data.split_whitespace().nth(1).and_then(index).unwrap()
         };
-        let bound = length.saturating_sub(self.start.0) as u64;
-        let hits = Reduced(Rc::new(super::Series::matches(bound)));
-        Ok(plan
-            .results
-            .iter()
-            .map(|&i| {
-                if i == counter {
-                    hits.clone()
-                } else {
-                    args[i].clone()
-                }
-            })
-            .collect())
+        let bytes = length.saturating_sub(self.start.0) as u64;
+        let mut values = args.to_vec();
+        for (slot, (counter, max_weight)) in plan.counters.iter().enumerate() {
+            if !matches!(args[*counter], Num(0.0)) {
+                return reject("byte_walk accumulators must start at zero");
+            }
+            // Even adversarial input can contribute only once per byte per slot.
+            let bound = bytes * u64::from(*max_weight);
+            if bound > 1 << 53 {
+                return reject("byte_walk weights exceed exact integer range");
+            }
+            let mode = if slot == 0 { "matches" } else { "second" };
+            values[*counter] = Reduced(Rc::new(super::Series::matches(mode, bound)));
+        }
+        Ok(plan.results.iter().map(|&i| values[i].clone()).collect())
+    }
+
+    pub(super) fn print_totals(&mut self, i: u8, j: u8) -> R<()> {
+        if self.tally.is_none() || self.totals.replace((i, j)).is_some() {
+            return reject("expected one pair of scan totals");
+        }
+        Ok(())
     }
 
     pub(super) fn step(&mut self, data: &Rc<str>, args: &[super::Value]) -> R<usize> {
@@ -213,12 +221,16 @@ impl Scan {
     }
     pub(super) fn tally(&self) -> Option<String> {
         let mode = if self.tally? { "checked" } else { "count" };
-        Some(format!("{} {mode}", self.row()?))
+        let mut row = format!("{} {mode}", self.row()?);
+        if let Some(offset) = self.weights {
+            row.push_str(&format!(" {offset}"))
+        }
+        Some(row)
     }
 
     pub(super) fn finish(&self) -> R<Option<String>> {
         if self.tally.is_some() {
-            return Ok(None);
+            return Ok(self.totals.map(|(i, j)| format!("duet {i} {j}")));
         }
         if self.stdin && self.data.is_none() {
             return reject("input is supported only for byte_walk");
@@ -243,7 +255,8 @@ pub(super) struct Progress {
     input: Option<usize>,
     pos: usize,
     state: usize,
-    counter: Option<usize>,
+    counters: Vec<(usize, u32)>,
+    weights: Option<usize>,
     scale: usize,
     results: Vec<usize>,
     data: Rc<str>,
@@ -268,101 +281,63 @@ fn prints(body: &[Stmt], pos: &u32, state: &u32) -> bool {
         if &**prefix=="\n " && &**space==" " && var(left,pos) && var(right,state))
 }
 
-// Extract a constant boolean mask from a numeric list. The lookup must
-// cover every state, so its fallback operand is never observed.
-fn mask(mut list: &Ex) -> Option<Vec<bool>> {
-    let mut flags = Vec::new();
+// The state is in range on every advancing edge. Both the bounds test
+// and the lookup must cover every state so the old value is never used.
+fn column(mut list: &Ex) -> Option<Vec<f64>> {
+    let mut values = Vec::new();
     while let App(P::LPush, push) = list {
         let [prior, App(P::VN, item)] = push.as_slice() else {
             return None;
         };
-        let [N(value)] = item.as_slice() else {
-            return None;
-        };
-        flags.push(*value > 0.);
+        let [N(v)] = item.as_slice() else { return None };
+        values.push(*v);
         list = prior;
     }
-    if !matches!(list,App(P::LNew,v) if v.is_empty()) {
+    if !matches!(list, App(P::LNew,v) if v.is_empty()) {
         return None;
     }
-    flags.reverse();
-    Some(flags)
+    values.reverse();
+    Some(values)
 }
 
-// No output observes the intermediate cursor. Fusing successive scans
-// therefore only needs the transitions which actually increment the count.
-// Reject predicates selecting a non-stop: they could count a final miss.
-fn selected(data: &Rc<str>, body: &[Stmt], state: &u32) -> Option<(Rc<str>, usize)> {
-    let mut fields = data.split_whitespace();
-    let n = index(fields.next()?)?;
-    let len = fields.next()?;
-    let width = index(fields.next()?)?;
-    // Small tables can store the next row offset directly. A zero
-    // stride in the stage protocol means no multiply in the loop.
-    let scaled = (n - 1) * width < 32768;
-    let scale = if scaled { width } else { 1 };
-    let offset = index(fields.next()?)?;
-    let mut bytes: Vec<_> = hex_octets(fields.next()?).collect();
-    let flags = match body {
-        [Stmt::Let(_, _, App(P::NEq, cmp))] => {
-            let [Var(v), N(k)] = cmp.as_slice() else {
-                return None;
-            };
-            if v != state || k.fract() != 0. || !(0.0..n as f64).contains(k) {
-                return None;
-            }
-            let mut flags = vec![false; n];
-            flags[*k as usize] = true;
-            flags
-        }
-        [Stmt::Let(dst, _, App(P::If, lookup)), Stmt::Let(_, _, App(P::Gt, cmp))] => {
-            let [App(P::LHas, has), App(P::LGet, get), _] = lookup.as_slice() else {
-                return None;
-            };
-            let [haystack, Var(i)] = has.as_slice() else {
-                return None;
-            };
-            let [list, Var(j)] = get.as_slice() else {
-                return None;
-            };
-            if i != state
-                || j != state
-                || !matches!(cmp.as_slice(),[App(P::VNum,x),N(0.0)] if var(x,dst))
-            {
-                return None;
-            }
-            let flags = mask(list)?;
-            if flags.len() != n || mask(haystack)?.len() != n {
-                return None;
-            }
-            flags
-        }
-        _ => return None,
+fn lookup(expr: &[Ex], state: u32, n: usize) -> Option<Vec<f64>> {
+    let [App(P::LHas, has), App(P::LGet, get), _] = expr else {
+        return None;
     };
-    for cell in bytes.get_mut(256..offset)?.chunks_exact_mut(2) {
-        let entry = u16::from_le_bytes([cell[0], cell[1]]);
-        let state = (entry & 32767) as usize;
-        let hit = *flags.get(state)?;
-        if hit && entry & 32768 == 0 {
+    let [haystack, Var(i)] = has.as_slice() else {
+        return None;
+    };
+    let [list, Var(j)] = get.as_slice() else {
+        return None;
+    };
+    if *i != state || *j != state || column(haystack)?.len() != n {
+        return None;
+    }
+    let values = column(list)?;
+    (values.len() == n).then_some(values)
+}
+
+fn weight(x: f64) -> Option<i32> {
+    (x.fract() == 0. && x >= i32::MIN as f64 && x <= i32::MAX as f64).then_some(x as i32)
+}
+
+struct Change {
+    slot: usize,
+    acc: u32,
+    next: u32,
+}
+
+// Each update consumes an independent, complete group of statements.
+// No update may observe the other accumulator or depend on the last byte.
+fn update(body: &[Stmt], change: &Change, state: u32, n: usize) -> Option<Vec<i32>> {
+    if let [Stmt::Let(dst, _, App(P::If, expr)), Stmt::Let(out, _, App(P::Add, args))] = body {
+        if *out != change.next
+            || !matches!(args.as_slice(),[Var(v),App(P::VNum,x)] if *v==change.acc && var(x,dst))
+        {
             return None;
         }
-        let packed = (state * scale) as u16 | ((hit as u16) << 15);
-        cell.copy_from_slice(&packed.to_le_bytes());
+        return lookup(expr, state, n)?.into_iter().map(weight).collect();
     }
-    let stride = if scaled { 0 } else { width };
-    Some((
-        format!("{n} {len} {stride} {offset} {}", hex(&bytes)).into(),
-        scale,
-    ))
-}
-
-fn increment(
-    body: &[Stmt],
-    acc: &u32,
-    next: &u32,
-    state: &u32,
-    data: &Rc<str>,
-) -> Option<(Rc<str>, usize)> {
     let [test @ .., Stmt::Branch {
         c: Var(flag),
         t,
@@ -372,22 +347,112 @@ fn increment(
     else {
         return None;
     };
-    let Stmt::Let(id, _, _) = test.last()? else {
-        return None;
-    };
     let [Stmt::Let(sum, _, App(P::Add, args))] = t.stmts.as_slice() else {
         return None;
     };
-    if flag != id
-        || !matches!(outs.as_slice(),[(v,_)] if v==next)
-        || !matches!(args.as_slice(),[Var(v),N(1.0)] if v==acc)
+    let [Var(v), N(k)] = args.as_slice() else {
+        return None;
+    };
+    if *v != change.acc
+        || !matches!(outs.as_slice(),[(out,_)] if *out==change.next)
         || !yields(t, &[*sum])
         || !e.stmts.is_empty()
-        || !yields(e, &[*acc])
+        || !yields(e, &[change.acc])
     {
         return None;
     }
-    selected(data, test, state)
+    let delta = weight(*k)?;
+    match test {
+        [Stmt::Let(id, _, App(P::NEq, cmp))] if id == flag => {
+            let [Var(v), N(k)] = cmp.as_slice() else {
+                return None;
+            };
+            if *v != state || k.fract() != 0. || !(0.0..n as f64).contains(k) {
+                return None;
+            }
+            let mut values = vec![0; n];
+            values[*k as usize] = delta;
+            Some(values)
+        }
+        [Stmt::Let(dst, _, App(P::If, expr)), Stmt::Let(id, _, App(P::Gt, cmp))]
+            if id == flag && matches!(cmp.as_slice(),[App(P::VNum,x),N(0.0)] if var(x,dst)) =>
+        {
+            Some(
+                lookup(expr, state, n)?
+                    .into_iter()
+                    .map(|x| if x > 0. { delta } else { 0 })
+                    .collect(),
+            )
+        }
+        _ => None,
+    }
+}
+
+struct Layout {
+    data: Rc<str>,
+    scale: usize,
+    weights: Option<usize>,
+    counters: Vec<(usize, u32)>,
+}
+
+fn layout(data: &str, mut body: &[Stmt], changes: &[Change], state: u32) -> Option<Layout> {
+    let mut fields = data.split_whitespace();
+    let n = index(fields.next()?)?;
+    let len = fields.next()?;
+    let width = index(fields.next()?)?;
+    let offset = index(fields.next()?)?;
+    let mut bytes: Vec<_> = hex_octets(fields.next()?).collect();
+    let mut counters = Vec::new();
+    let mut pairs = vec![[0i32; 2]; n];
+    for slot in 0..changes.len() {
+        let (change, values, size) = changes.iter().find_map(|change| {
+            [2, 3]
+                .into_iter()
+                .find_map(|size| Some((change, update(body.get(..size)?, change, state, n)?, size)))
+        })?;
+        if counters.iter().any(|&(i, _)| i == change.slot) {
+            return None;
+        }
+        let bound = values.iter().map(|x| x.unsigned_abs()).max()?;
+        counters.push((change.slot, bound));
+        for (pair, value) in pairs.iter_mut().zip(values) {
+            pair[slot] = value
+        }
+        body = &body[size..];
+    }
+    if !body.is_empty() {
+        return None;
+    }
+    // Retain the one-bit path for a single unit counter, including 0/1 lists.
+    let unit = counters.len() == 1 && pairs.iter().all(|x| matches!(x[0], 0 | 1));
+    let scaled = unit && (n - 1) * width < 32768;
+    let scale = if scaled { width } else { 1 };
+    for cell in bytes.get_mut(256..offset)?.chunks_exact_mut(2) {
+        let entry = u16::from_le_bytes([cell[0], cell[1]]);
+        let target = (entry & 32767) as usize;
+        let hit = *pairs.get(target)? != [0, 0];
+        // A non-stop can be returned at EOF. Charging it on every visit
+        // would change the result, so decline the fusion in that case.
+        if hit && entry & 32768 == 0 {
+            return None;
+        }
+        let packed = (target * scale) as u16 | ((hit as u16) << 15);
+        cell.copy_from_slice(&packed.to_le_bytes());
+    }
+    // Only a selected stop loads a pair. The original input stays in place.
+    let weights = (!unit).then(|| {
+        let at = bytes.len();
+        bytes.extend(pairs.into_iter().flatten().flat_map(i32::to_le_bytes));
+        at
+    });
+    let stride = if scaled { 0 } else { width };
+    let data = format!("{n} {len} {stride} {offset} {}", hex(&bytes)).into();
+    Some(Layout {
+        data,
+        scale,
+        weights,
+        counters,
+    })
 }
 
 // Verify the complete residual loop including both returns and the tail
@@ -466,7 +531,7 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
     {
         return None;
     }
-    let mut change = None;
+    let mut changes = Vec::new();
     for (i, ((original, _), arg)) in fun.params.iter().zip(args).enumerate() {
         let Var(next) = arg else { return None };
         if i == pos_slot {
@@ -477,8 +542,15 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
             if next != state {
                 return None;
             }
-        } else if next != original && change.replace((i, original, next)).is_some() {
-            return None;
+        } else if next != original {
+            if changes.len() == 2 || input == Some(i) {
+                return None;
+            }
+            changes.push(Change {
+                slot: i,
+                acc: *original,
+                next: *next,
+            });
         }
     }
     let End::Yield(values) = &e.end else {
@@ -496,24 +568,32 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
         }
         results.push(i);
     }
-    let (counter, (data, scale)) = match change {
-        None if !checked && results.is_empty() && prints(body, pos, state) => {
-            (None, (data.clone(), 1))
+    let layout = if changes.is_empty() {
+        if checked || !results.is_empty() || !prints(body, pos, state) {
+            return None;
         }
-        Some((idx, acc, next)) if results.contains(&idx) && input != Some(idx) => {
-            (Some(idx), increment(body, acc, next, state, data)?)
+        Layout {
+            data: data.clone(),
+            scale: 1,
+            weights: None,
+            counters: vec![],
         }
-        _ => return None,
+    } else {
+        if !changes.iter().all(|change| results.contains(&change.slot)) {
+            return None;
+        }
+        layout(data, body, &changes, *state)?
     };
     Some(Progress {
         arity: args.len(),
         pos: pos_slot,
         state: state_slot,
         input,
-        counter,
-        scale,
         results,
-        data,
+        counters: layout.counters,
+        scale: layout.scale,
+        weights: layout.weights,
+        data: layout.data,
         checked,
     })
 }

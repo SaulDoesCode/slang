@@ -22,6 +22,14 @@ xor r8d, r8d
 push r14
 xor r14d, r14d
 .endif
+.ifdef WEIGHTS
+push r14
+push r13
+push rbp
+lea r13, [rbx+280]
+xor ebp, ebp
+xor r14d, r14d
+.endif
 .global bench_scan, bench_done
 bench_scan:
 .else
@@ -37,6 +45,11 @@ mov r9d, 0x55555555 # input length
 lea r15, [rbx+0x77777777] # input
 .endif
 mov r10d, 0x66666666 # row width
+.ifdef WEIGHTS
+# Two signed i32 weights per state, after the input.
+lea r13, [rbx+0x55555555]
+xor ebp, ebp
+.endif
 .endif
 .ifdef CHECKED
 cmp r12d, r9d
@@ -65,6 +78,32 @@ imul r8d, r10d # elf.s substitutes LEA for widths 2, 3, 5 and 9
 add eax, r8d
 movzx r8d, word ptr [rbx+rax*2+256]
 btr r8d, 15
+.ifdef WEIGHTS
+jnc scan
+movsxd rax, dword ptr [r13+r8*8]
+add r14, rax
+movsxd rax, dword ptr [r13+r8*8+4]
+add rbp, rax
+jmp scan
+emit:
+.ifdef BENCH
+bench_done:
+mov rax, r14
+mov rdx, rbp
+pop rbp
+pop r13
+pop r14
+pop r15
+pop r12
+pop rbx
+ret
+.else
+add rsp, 32
+push rbp
+push r14
+push qword ptr [rsp+16]
+.endif
+.else
 .ifdef TALLY
 # The compiler proves that the increment depends only on the stop bit.
 # Accumulate carry directly and keep the kernel argc at the stack top.
@@ -141,5 +180,6 @@ jne digits
 dec rsi
 mov byte ptr [rsi], 32
 ret
+.endif
 .endif
 .endif

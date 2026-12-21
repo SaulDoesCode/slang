@@ -38,9 +38,9 @@ def workload(scans=1):
     src.append("flathitb {1 sysexit} {drop drop drop} if } scanall$")
     src.append(f"monoms begin@ {scans} probeall &&& monoms probed@")
     src += [f"{differences(p).hex()} flatpatternb" for p in patterns]
-    src.append("{} flatsearchb monoms built@")
+    src.append("monoms inserted@ {} flatsearchb monoms built@")
     src.append(f"{scans} scanall &&& monoms done@")
-    src.append("{~probed~} {~begin~} sub {~built~} {~probed~} sub {~done~} {~built~} sub >")
+    src.append("{~probed~} {~begin~} sub {~inserted~} {~probed~} sub {~built~} {~inserted~} sub {~done~} {~built~} sub >")
     src += [f"{{~h{i}~}} >" for i in range(len(patterns))]
     src += [f"{{~pos{i}~}} {{~id{i}~}} >" for i in range(len(hits))]
     expected = [stream.find(differences(p)) for p in patterns]
@@ -64,13 +64,13 @@ def main():
         path.write_text(source, encoding="ascii")
         for i in range(args.runs + 1):
             out = check_output([args.s3.resolve(), "run", path], cwd=tmp, timeout=120)
-            probe, build, scan, *actual = map(int, out.split())
+            probe, insert, links, scan, *actual = map(int, out.split())
             if actual != expected:
                 raise ValueError("borrow candidates differed from reference")
             if i:
-                samples.append((probe, build, scan))
+                samples.append((probe, insert, links, insert + links, scan))
     print(f"Median ms, {args.runs} runs after warmup, 64 patterns, 4096 bytes, {args.scans} scans of 16 hits")
-    for name, times in zip(("findxor", "trie build", "trie scan"), zip(*samples)):
+    for name, times in zip(("findxor", "insert", "failure links", "trie build", "trie scan"), zip(*samples)):
         print(name, median(times))
 
 

@@ -820,6 +820,45 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
         .unwrap();
     assert!(out.status.success());
     assert_eq!(out.stdout, b"\n 100000");
+    let score = include_str!("../../examples/byte-score.s");
+    for output in [
+        "hits~ score~ >",
+        "score~ hits~ >",
+        "hits~ score~ + =~ >",
+        "hits~ score~ - =~ >",
+        "score~ hits~ - =~ >",
+        "hits~ score~ >> {win} >? {loss} >! //",
+        "score~ 0 << hits~ >? score~ >! //",
+        "score~ 3 * =~ >",
+    ] {
+        compare(&score.replace("hits~ score~ >", output));
+    }
+    compare(&score.replace("input <_", "6162616261 input@"));
+    compare(&score.replace("0 pos# 0 state#", "2 pos# 2 state#"));
+    compare(&score.replace("1 <--! //", ""));
+    compare(&score.replace(
+        r"0 weight@ weights state~ weight \[l]
+ score~ {~weight~} + =~ score#",
+        "state~ 1 == score;? //",
+    ));
+    // The paired table stores i32 deltas, but each total must stay 64-bit.
+    compare(&score.replace("0 2 0 -3", "0 100000 0 -100000"));
+    fs::write(dir.join("stdin"), "61".repeat(50000)).unwrap();
+    let out = Command::new(dir.join("image"))
+        .stdin(fs::File::open(dir.join("stdin")).unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"\n 0 5000000000");
+    for bad in [
+        score.replace("0 2 0 -3", "0 536870913 0 -3"),
+        score.replace("0 2 0 -3", "0 2.5 0 -3"),
+        score.replace("0 2 0 -3", "0 2 7 -3"),
+        score.replace("0 2 0 -3", "0 2 0"),
+        score.replace("0 score#", "1 score#"),
+    ] {
+        assert!(!build(&bad).status.success(), "{bad}");
+    }
     for output in [
         "hits~ 3 * =~ 7 - =~ >",
         "hits~ 3 / =~ >",

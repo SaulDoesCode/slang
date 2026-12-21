@@ -2,9 +2,10 @@
 
 ## Next compiler session
 
-1. Generalize native list loops. Use the [byte counter](BACKENDS.md#counting-matches-in-native-code) as the first consumer of multiple independent accumulators, weighted stop columns and live failure branches. Keep the single-read guarantee. Compare results against the machine on malformed lines and final partial matches.
-2. Speed up trie construction in Slang. Try bulk suffix insertion after the first new edge. A per-byte fresh-suffix branch regressed the 64-pattern build benchmark. Measure construction, failure-link creation and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
-3. Move byte-class and fallback planning into Slang. Native counting now precomputes row offsets when they fit in 15 bits. Extend [the loop benchmark](tools/llvm/bench_walk.rs) to larger alphabets and compare table footprint and throughput against optimized Rust. Reduce bootstrap memory for edited versions of the assembler by generalizing the branch outlining pass.
+1. Move byte-class and fallback planning into Slang. Compare generated tables byte for byte on duplicate labels, cycles, missing labels and full alphabets. Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns and measure table footprint alongside throughput.
+2. Reduce bootstrap memory for edited versions of the assembler by generalizing branch outlining. Verify identical output with the compiled stage and track peak memory on a clean build.
+3. Extend [weighted scans](BACKENDS.md#weighted-stops-and-two-independent-totals) to live failure branches and arithmetic between transformed totals. Preserve one input read and reject unresolved effects. Investigate packing row offsets alongside weight indices for dense matches.
+4. Extend bulk insertion to patterns that diverge below the root. Check long shared prefixes as well as random keys. Track insertion, failure links and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
 
 ## Longer-term language goals
 

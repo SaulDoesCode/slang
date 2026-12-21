@@ -134,9 +134,9 @@ To count several accepting states, use a numeric column with positive entries fo
  scan..} record$
 ```
 
-The verifier requires a zero initial count, a strict progress test, a unit increment selected by state equality or a constant numeric mask, and a tail call carrying the updated cursor. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. The supported failure guard is the immediate exit shown above. Other live `ow` branches, multiple independent counters and per-hit effects remain outside this count profile.
+The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. The supported failure guard is the immediate exit shown above. Other live `ow` branches and per-hit I/O remain unsupported.
 
-The compiler marks selected transitions with the top bit of each cell. For tables whose last row starts below 32,768 cells it stores the row offset in the remaining bits, removing a multiply or address calculation from each iteration. Larger tables retain state IDs. The Slang assembler emits `btr` and `adc` to add the bit directly to the count. At most one hit can occur per consumed byte. This bound feeds the same arithmetic checks as list reductions.
+For one unit counter the compiler marks selected transitions with the top bit of each cell. For tables whose last row starts below 32,768 cells it stores the row offset in the remaining bits, removing a multiply or address calculation from each iteration. Larger tables retain state IDs. The Slang assembler emits `btr` and `adc` to add the bit directly to the count. At most one hit can occur per consumed byte. This bound feeds the same arithmetic checks as list reductions.
 
 ```sh
 rustc -O --cfg tally tools/llvm/bench_walk.rs -o target/bench-count
@@ -144,6 +144,21 @@ target/bench-count target/hits
 ```
 
 This benchmark checks the emitted loop against the reference assembly and compares it with optimized Rust on identical packed rows. Its sparse input has one final hit, and its dense input has 524,288 overlaps. It excludes hex decoding, process startup and output.
+
+### Weighted stops and two independent totals
+
+[byte-score.s](examples/byte-score.s) counts overlapping matches and computes a signed score from the same input. Each entry into state 1 earns two points. Each entry into state 3 counts one match and costs three points. The last three letters of `ababa` reuse the middle `a`, so the visited stops are 1, 3 and 3.
+
+```sh
+target/release/s3 standalone examples/byte-score.s -o target/score
+printf '6162616261\n' | target/score  # 2 -4
+rustc -O --cfg weights tools/llvm/bench_walk.rs -o target/bench-score
+target/bench-score target/score
+```
+
+The example uses a numeric list with one signed 32-bit weight per state. Set non-stop weights to zero because a partial match can leave the cursor at a non-stop at end of input. The compiler packs two weights per state and loads them only for selected transitions. Both 64-bit totals must stay in the machine's exact integer range even if every remaining byte contributes the largest absolute weight. Live input uses the 16 MiB decoded limit for this check.
+
+Print either total, print both in either order, or replace the final line with `hits~ score~ - =~ >` or `hits~ score~ >> {win} >? {loss} >! //`. These continuations reuse the saved totals. The benchmark checks both results, verifies the loop bytes against [walk.S](tools/llvm/walk.S) and times the scan alone against optimized Rust on the same tables.
 
 ### System queries
 

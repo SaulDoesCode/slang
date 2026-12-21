@@ -193,7 +193,10 @@
   {~mode~} rawprior = {4c89d34c89d0} kernel@? <-? //
   {Load the match count saved below argc. Keep the raw result in rbx
    for later arms using a different arithmetic suffix.} //
-  {~mode~} matches = {4c8b342449ffce488b4424084889c3} kernel@? <-? //
+  {matches 488b442408 second 488b442410
+   bothsum 488b4424084803442410 leftdiff 488b442408482b442410
+   rightdiff 488b442410482b442408} {~mode~} none ?) fetch@
+  {~fetch~} none = {4c8b342449ffce~fetch~4889c3} kernel@! <-! //
   {~mode~} current = {} kernel@? <-? //
   {~mode~} saved = {4889d8} kernel@? <-? //
   reduction.
@@ -338,12 +341,26 @@
   {~work~} chars #s chars~ 2 / =~ width#
   {~mode~} loop = stream.? //
   {~mode~} loop = scalar.! // } series$
+{Print two signed results in source order. Reserve 64 bytes, then
+ read the saved slots at rsp+72 and rsp+80.} //
+{ fields 1 firstslot [l] fields 2 secondslot [l]
+  {0 48 1 50} {~firstslot~} bad ?) addrone@
+  {0 48 1 50} {~secondslot~} bad ?) addrtwo@
+  digitscode.
+  {4883ec404889e766c7070a204883c702488b4424~addrone~} init@
+  {~signcode~~decimal~c6072048ffc7488b4424~addrtwo~} work@
+  {} advance@ writecode. } duet$
+{The optional last field points at pairs of signed weights. Keep the
+ two totals in r14 and rbp until the continuation needs them.} //
+{ fields 10 tableoffset [l] tableoffset~ value# le.
+  {~prelude~4c8dab~hex~31ed~limitcheck~4539cc7335~transition~73d84b6344c5004901c64b6344c5044801c5ebc64883c420554156ff742410~continuation~} image@ } weights$
 {Consume the stop bit with adc, avoiding a branch per match.
  Restore the stack and put argc on top of the count for the next block.} //
 { sizes -l // codes -l {~$~} continuation@
   {27} forward@ {d4} back@
   columns~ 0 == {23} forward@? {d8} back@? //
   {~prelude~~limitcheck~4539cc73~forward~~transition~4183d600eb~back~4883c4204156ff742408~continuation~} image@
+  fieldcount~ 11 == weights.? //
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } tally$
 {Byte scan. See tools/llvm/walk.S for register allocation and branch spans.
@@ -364,7 +381,7 @@
   {The optional tenth field requests a count followed by another
    compiled block. Checked scans exit 1 on invalid hex or offset.} //
   fields fieldcount #l {} tallymode@
-  fieldcount~ 10 == fields 9 tallymode [l]? //
+  fieldcount~ 10 >>= fields 9 tallymode [l]? //
   {034531c9} invalid@ {} limitcheck@
   {~tallymode~} checked = {0cbf01000000b83c0000000f05} invalid@? {4539cc760cbf01000000b83c0000000f05} limitcheck@? //
   {walk_input.S validates one hex line before exposing its decoded bytes.} //
@@ -377,7 +394,7 @@
   runs~ 0 == {4539cc7374} initial@? {4539cc728c} repeatcode@? //
   {~header~5b4883ec2041bc~arg1~41b8~arg2~41be~arg3~~inputcode~41ba~arg6~} prelude@
   {430fb6042741ffc40fb60403~stride~4401c0440fb7844300010000410fbaf00f} transition@
-  fieldcount~ 10 == tally.? // fieldcount~ 10 == <-? //
+  fieldcount~ 10 >>= tally.? // fieldcount~ 10 >>= <-? //
   {~prelude~~initial~4539cc7323~transition~73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e6~repeatcode~31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } walk$
@@ -386,6 +403,7 @@
   {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
+  {~op~} {duet} = duet.? //
   {walk 1 livewalk 1} {~op~} 0 ?) 1 == walk.? //
   {loop 1 post 1 real 1 fpleft 1 fpright 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //

@@ -17,7 +17,7 @@ fn argc_limit() -> R<u64> {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Source {
-    Matches,
+    Matches(&'static str),
     Values(Rc<Vec<i32>>),
     Indices(Option<u32>), // None means the actual argument count
 }
@@ -89,12 +89,23 @@ fn proof_input(kind: &str, input: String, amount: u64) -> Option<u64> {
 
 impl Series {
     // A byte can complete at most one counted transition.
-    pub(super) fn matches(bound: u64) -> Self {
+    pub(super) fn matches(mode: &'static str, bound: u64) -> Self {
         Self {
-            source: Source::Matches,
+            source: Source::Matches(mode),
             fold: Some(Fold::Sum),
             bound,
             ..Self::empty()
+        }
+    }
+
+    pub(super) fn match_slot(&self) -> Option<u8> {
+        if self.is_float() || self.divisor.is_some() || !self.after.is_empty() {
+            return None;
+        }
+        match self.source {
+            Source::Matches("matches") => Some(0),
+            Source::Matches("second") => Some(1),
+            _ => None,
         }
     }
 
@@ -324,7 +335,7 @@ impl Series {
         }
         let argc = argc_limit()?;
         let (len, input) = match &self.source {
-            Source::Matches => return reject("already reduced byte count"),
+            Source::Matches(_) => return reject("already reduced byte count"),
             Source::Indices(n) => {
                 let len = n.map_or(argc, u64::from);
                 (len, prove("indices", len, 0))
@@ -411,7 +422,7 @@ impl Series {
     // a previously unresolved loop. Bound compile time for long ranges.
     fn constant(&self, op: Fold) -> Option<f64> {
         let len = match &self.source {
-            Source::Matches => return None,
+            Source::Matches(_) => return None,
             Source::Indices(n) => (*n)? as usize,
             Source::Values(xs) => xs.len(),
         };
@@ -421,7 +432,7 @@ impl Series {
         let mut acc = if op == Fold::Product { 1.0 } else { 0.0 };
         for i in 0..len {
             let x = match &self.source {
-                Source::Matches => return None,
+                Source::Matches(_) => return None,
                 Source::Indices(_) => i as f64,
                 Source::Values(xs) => xs[i] as f64,
             };
@@ -536,6 +547,18 @@ impl Series {
     // or non-dyadic divisor starts a rounded suffix.
     pub(super) fn arithmetic(xs: &Rc<Self>, op: P, rhs: &Value) -> R<Value> {
         if let Value::Reduced(right) = rhs {
+            if let (Some(a), Some(b)) = (xs.match_slot(), right.match_slot()) {
+                let mode = match (op, a, b) {
+                    (P::Add, 0, 1) | (P::Add, 1, 0) => "bothsum",
+                    (P::Sub, 0, 1) => "leftdiff",
+                    (P::Sub, 1, 0) => "rightdiff",
+                    _ => return reject("expected addition or subtraction of distinct scan totals"),
+                };
+                let Some(bound) = prove("add", xs.bound, right.bound) else {
+                    return reject("combined scan totals exceed exact integer range");
+                };
+                return Ok(Value::Reduced(Rc::new(Self::matches(mode, bound))));
+            }
             if xs.fold.is_none() || right.fold.is_none() || !(xs.is_float() || right.is_float()) {
                 return reject("expected two reductions with a rounded operand");
             }
@@ -741,7 +764,7 @@ impl Series {
             return "0 range 0 combined".into();
         }
         let (len, data) = match &self.source {
-            Source::Matches => return "0 range 0 matches".into(),
+            Source::Matches(mode) => return format!("0 range 0 {mode}"),
             Source::Indices(len) => (
                 len.map_or("argc".into(), |n| n.to_string()),
                 "range".to_string(),
