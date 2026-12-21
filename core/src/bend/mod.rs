@@ -149,7 +149,9 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
                 }
                 pixfold::run(&mut main, &mut owned);
             }
-            if src == llvm::ELF.source {
+            // Outline large scalar programs by specialized IR size. Edits to
+            // the assembler must not silently disable the bootstrap pass.
+            if llvm.is_none() && tys.len() >= 4096 && pe.fork_at.is_empty() && pe.lmaps.is_empty() {
                 outline::run(&mut owned, &mut tys, &mut main);
             }
             let funs: Vec<Option<&ir::Fun>> = owned.iter().map(|f| f.as_ref()).collect();

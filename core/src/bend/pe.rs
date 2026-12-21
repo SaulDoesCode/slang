@@ -3030,7 +3030,7 @@ impl Pe {
                 let pos = self.arg_sym(&st, 8)?;
                 let state = self.arg_sym(&st, 9)?;
                 if pos == state { return self.no("byte_walk needs distinct destinations"); }
-                let Some(data) = super::standalone::walk::compile(&input, &tables) else {
+                let Some(data) = super::standalone::walk::compile(&input, &tables, self.scanner.as_deref(), &mut self.scan_error) else {
                     return self.no("byte_walk needs valid bounded constant tables and hex input");
                 };
                 let mut args = Vec::new();

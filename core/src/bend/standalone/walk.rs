@@ -7,7 +7,78 @@ fn index(s: &str) -> Option<usize> {
     s.parse::<u32>().ok().map(|i| i as usize)
 }
 
-pub(crate) fn compile(input: &str, tables: &[AL]) -> Option<String> {
+// Slang assigns dense classes and orders row inheritance. Only bounded
+// numeric data crosses the stage boundary. Keep the binary copies here.
+fn plan(
+    used: &[bool; 256],
+    parents: &[usize],
+    stages: Option<&std::path::Path>,
+    error: &mut Option<String>,
+) -> Option<([u8; 256], usize, Vec<usize>)> {
+    use crate::bend::llvm::{run_stage, Failure, WALK};
+    let alphabet = used
+        .iter()
+        .map(|&b| if b { "1" } else { "0" })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let links = parents
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let output = match run_stage(stages, WALK, [alphabet, links].into()) {
+        Ok(text) => text,
+        Err(Failure::Unsupported(_)) => return None,
+        Err(Failure::Compiler(reason)) => {
+            error.get_or_insert(reason);
+            return None;
+        }
+    };
+    let mut fields = output.split_whitespace();
+    let mut classes = [0; 256];
+    for c in &mut classes {
+        *c = fields.next()?.parse::<u8>().ok()?;
+    }
+    let width = index(fields.next()?)?;
+    if width > 256 || parents.len() * width > 524288 || classes.iter().any(|&c| c as usize >= width)
+    {
+        return None;
+    }
+    // A compiled stage must never alias two used bytes or give an
+    // absent byte a transition belonging to a real label.
+    let mut seen = [false; 256];
+    seen[0] = used.contains(&false);
+    for (&present, &c) in used.iter().zip(&classes) {
+        if present {
+            if std::mem::replace(&mut seen[c as usize], true) {
+                return None;
+            }
+        } else if c != 0 {
+            return None;
+        }
+    }
+    if !seen[..width].iter().all(|&b| b) {
+        return None;
+    }
+    let mut ready = vec![false; parents.len()];
+    let mut order = Vec::with_capacity(parents.len());
+    for field in fields {
+        let i = index(field)?;
+        if *ready.get(i)? || (i != 0 && !ready[parents[i]]) {
+            return None;
+        }
+        ready[i] = true;
+        order.push(i);
+    }
+    (order.len() == parents.len()).then_some((classes, width, order))
+}
+
+pub(crate) fn compile(
+    input: &str,
+    tables: &[AL],
+    stages: Option<&std::path::Path>,
+    error: &mut Option<String>,
+) -> Option<String> {
     let [AL::K(labels), AL::K(bases), AL::K(edges), AL::K(failure), AL::K(stops)] = tables else {
         return None;
     };
@@ -23,10 +94,9 @@ pub(crate) fn compile(input: &str, tables: &[AL]) -> Option<String> {
         A::K(k) => index(&k.text()),
         _ => None,
     };
-    let mut classes = [0u8; 256];
     let mut used = [false; 256];
     let mut rows = Vec::new();
-    let mut children = vec![vec![]; n];
+    let mut parents = vec![0; n];
     let mut flags = Vec::new();
     for i in 0..n {
         let A::K(v) = &labels[i] else { return None };
@@ -40,7 +110,7 @@ pub(crate) fn compile(input: &str, tables: &[AL]) -> Option<String> {
         }
         rows.push(row);
         if i != 0 {
-            children.get_mut(number(&failure[i])?)?.push(i);
+            parents[i] = number(&failure[i]).filter(|&p| p < n)?;
         }
         flags.push(if number(&stops[i])? != 0 {
             0x8000u16
@@ -48,37 +118,20 @@ pub(crate) fn compile(input: &str, tables: &[AL]) -> Option<String> {
             0
         });
     }
-    // Reserve class zero for absent bytes unless all 256 occur.
-    let mut width = usize::from(used.contains(&false));
-    for (b, present) in used.into_iter().enumerate() {
-        if present {
-            classes[b] = width as u8;
-            width += 1;
-        }
-    }
-    if n * width > 524288 {
-        return None;
-    }
+    let (classes, width, order) = plan(&used, &parents, stages, error)?;
     let mut cells = vec![flags[0]; n * width];
-    let mut pending = vec![0usize];
-    let mut visited = 0;
-    while let Some(i) = pending.pop() {
-        visited += 1;
+    for i in order {
         let start = i * width;
+        if i != 0 {
+            let from = parents[i] * width;
+            cells.copy_within(from..from + width, start);
+        }
         let base = number(&bases[i])?;
         // The machine selects the first occurrence of duplicate labels.
         for (slot, &byte) in rows[i].iter().enumerate().rev() {
             let to = number(edges.get(base.checked_add(slot)?)?)?;
             cells[start + classes[byte as usize] as usize] = *flags.get(to)? | to as u16;
         }
-        for &child in &children[i] {
-            cells.copy_within(start..start + width, child * width);
-            pending.push(child);
-        }
-    }
-    // A failure cycle cannot be reached from the root.
-    if visited != n {
-        return None;
     }
     let mut data = classes.to_vec();
     data.extend(cells.into_iter().flat_map(u16::to_le_bytes));
@@ -596,4 +649,30 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
         data: layout.data,
         checked,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    fn plan(used: &[bool; 256], parents: &[usize]) -> Option<([u8; 256], usize, Vec<usize>)> {
+        super::plan(used, parents, None, &mut None)
+    }
+
+    #[test]
+    fn slang_orders_fallbacks_and_reserves_only_needed_classes() {
+        let mut used = [false; 256];
+        used[0] = true;
+        used[255] = true;
+        let parents = [0, 3, 0, 2, 3];
+        let (classes, width, order) = plan(&used, &parents).unwrap();
+        assert_eq!((classes[0], classes[1], classes[255], width), (1, 0, 2, 3));
+        assert_eq!(order, [0, 2, 3, 4, 1]);
+        let (classes, width, _) = plan(&[true; 256], &[0]).unwrap();
+        assert_eq!(width, 256);
+        assert!(classes.iter().copied().eq(0..=255));
+        let (classes, width, _) = plan(&[false; 256], &[0]).unwrap();
+        assert_eq!((classes, width), ([0; 256], 1));
+        assert!(plan(&used, &[0, 2, 1]).is_none());
+        assert!(plan(&used, &[0, 1]).is_none());
+        assert!(plan(&[true; 256], &[0; 2049]).is_none());
+    }
 }

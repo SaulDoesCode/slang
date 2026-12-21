@@ -30,8 +30,8 @@ const USAGE: &str = "usage:
   s3 standalone [--stages dir] file.s -o bin  scalars, integer maps and folds in ELF for Linux x86-64
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
-  s3 stages -o directory                  build the five s compiler stages
-  s3 stages --standalone -o directory     build just scan and elf
+  s3 stages -o directory                  build the six s compiler stages
+  s3 stages --standalone -o directory     build scan, walk and elf
   s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep] [--strict] [--report]
                                           compile numeric forks with LLVM or emit their IR
     --report                              print the backend decision as JSON on stdout

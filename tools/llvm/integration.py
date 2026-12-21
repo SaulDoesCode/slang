@@ -111,7 +111,24 @@ def scan_checks():
     print("Unicode spans, adjacent literals and three unclosed delimiters passed")
 
 
+def walk_checks():
+    # Reverse-numbered chains require processing parents out of input order.
+    # The largest case also exercises the stage pipes past a buffer boundary.
+    for count, used in [(1, set()), (128, set(range(256))), (32768, {0, 255})]:
+        classes = {b: i for i, b in enumerate(sorted(used), int(len(used) < 256))}
+        flags = " ".join(str(int(b in used)) for b in range(256))
+        parents = [0] + [i + 1 if i + 1 < count else 0 for i in range(1, count)]
+        data = (flags + "\n" + " ".join(map(str, parents)) + "\n").encode()
+        expected = [classes.get(b, 0) for b in range(256)]
+        expected.extend([len(used) + int(len(used) < 256), 0])
+        expected.extend(range(count - 1, 0, -1))
+        for cmd in [(S3, "run", "core/src/bend/walk.s"), (STAGES / ("walk" + EXT),)]:
+            if list(map(int, run(*cmd, stdin=data).stdout.split())) != expected:
+                raise SystemExit(f"Incorrect byte plan for {count} states using {cmd}")
+
+
 def standalone_checks():
+    walk_checks()
     # Exercise every octet (including leading zeros) in little-endian immediates.
     for i in range(0, 256, 4):
         expected = bytes(range(i, i + 4))
@@ -129,14 +146,15 @@ def standalone_checks():
              "examples/standalone-float-guard.s", "examples/standalone-real.s", "examples/standalone-ordered.s", "examples/standalone-balance.s",
              "examples/standalone-divergent.s")
     for source in ("examples/standalone-loop.s", "tools/llvm/lane-correlated.s", sums,
-                   "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra):
+                   "examples/standalone-score.s", "examples/standalone-clock.s", "examples/standalone-elapsed.s", choice, *extra,
+                   "examples/byte-walk.s", "examples/byte-count.s", "examples/byte-score.s"):
         local = OUT / "embedded-elf"
         compiled = OUT / ("compiled-" + Path(source).stem)
         run(S3, "standalone", source, "-o", local)
         run(S3, "standalone", "--stages", STAGES, source, "-o", compiled)
         if local.read_bytes() != compiled.read_bytes():
             raise SystemExit(f"ELF stages disagree on {source}")
-    print("Embedded and bootstrapped stages emitted identical numeric loops and sums")
+    print("Embedded and bootstrapped stages emitted identical numeric loops, sums and byte scans")
     if platform.system() == "Linux" and platform.machine() == "x86_64":
         checker = OUT / "decimal-check"
         run("rustc", "--edition=2021", "-O", "tools/llvm/decimal-check.rs", "-o", checker)

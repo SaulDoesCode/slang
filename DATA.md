@@ -421,6 +421,19 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 
 The CLI caches up to three source streams for `findbytes` and `findxor` with 4 KiB to 1 MiB of source bytes and needles at least 23 bytes long. It checks the exact hex prefix before indexing appended data. One eight-byte window per 16 bytes covers every eligible alignment. Normalizing each window by XOR with its first byte allows a shared index for all constant masks. Full comparisons select the earliest match. Long collision chains switch to linear search over the decoded bytes. Each stream retains the hex prefix, decoded bytes, a four-byte link per sampled window and a 64 KiB bucket table. Cache eviction has no effect on stored references.
 
+### Adaptive multicore byte search
+
+The Rust-backed machine uses this policy for linear `findbytes` and `findxor` searches, including a sampled index that exceeds its collision budget. Index hits, small queries, WebAssembly and stateful `byte_walk` loops keep their existing execution paths.
+
+Starting at 524,288 candidate positions, the caller searches the first 32,768 starts and times that work. An early match returns immediately. For the remaining starts the scheduler estimates the cost of the longest chunk, including the extra bytes needed to cover boundary matches, plus the measured cost of starting and joining each additional thread. The first eligible query measures one empty thread launch per process. Dispatch requires a predicted time saving above 25%. The caller participates and only one search at a time can recruit helpers. Results are checked in source order and later chunks can stop after an earlier hit.
+
+Set `S3_SEARCH_THREADS=1` to force serial search. The default ceiling is eight participants including the caller, limited by available CPUs. Compare repeated misses locally with the following commands. The benchmark includes hex validation and excludes process startup.
+
+```sh
+S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib time_large_search -- --ignored --nocapture
+S3_SEARCH_THREADS=8 cargo test --release -p s3-core --lib time_large_search -- --ignored --nocapture
+```
+
 Run `python3 tools/bench_flats_search.py OLD_CLI NEW_CLI --runs 7` with two optimized binaries. The runner alternates process order, discards a warmup, compares outputs including database image CRCs and reports median elapsed time including startup. Both CLIs use the same on-disk Slang library. Two local runs against `3cbc90c` gave these ratios of old to new median time.
 
 | Work per process | Run 1 | Run 2 |

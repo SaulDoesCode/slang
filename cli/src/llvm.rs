@@ -46,8 +46,8 @@ pub fn bootstrap(args: &[String]) {
     }
     fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
     let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
-    for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::ELF]) {
-        if minimal && !matches!(stage.name, "scan" | "elf") {
+    for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::WALK, s3_core::bend::llvm::ELF]) {
+        if minimal && !matches!(stage.name, "scan" | "walk" | "elf") {
             continue;
         }
         let title = format!("<s3-{}.s>", stage.name);

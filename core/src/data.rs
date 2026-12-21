@@ -478,9 +478,11 @@ impl ByteSearch {
             .map(|(i, _)| i);
         let mut item = index.map(|i| self.recent.remove(i)).unwrap_or_default();
         item.append(&source[item.source.len()..])?;
-        let found = item
-            .probe(&needle, masked)
-            .unwrap_or_else(|| search_bytes(needle, masked, item.decoded.iter().copied()));
+        let found = item.probe(&needle, masked).unwrap_or_else(|| {
+            search_bytes(needle, masked, item.decoded.len(), |i, j| {
+                item.decoded[i..j].iter().copied()
+            })
+        });
         if self.recent.len() == 3 {
             self.recent.pop();
         }
@@ -489,7 +491,149 @@ impl ByteSearch {
     }
 }
 
-fn search_bytes(mut needle: Vec<u8>, masked: bool, input: impl Iterator<Item = u8>) -> isize {
+// Count candidate starts, not bytes. Each partition reads the following
+// overlap bytes too, so a match spanning the cut belongs to its left side.
+const PROBE_STARTS: usize = 32768;
+fn search_width(
+    starts: usize,
+    overlap: usize,
+    sample_ns: u128,
+    launch_ns: u128,
+    cpus: usize,
+) -> usize {
+    let cost = |n: usize| sample_ns * n as u128 / (PROBE_STARTS + overlap) as u128;
+    let serial = cost(starts + overlap);
+    let mut best = serial;
+    let mut width = 1;
+    for n in 2..=cpus.min(8) {
+        let chunk = (starts + n - 1) / n;
+        if chunk < PROBE_STARTS.max(overlap * 4) {
+            break;
+        }
+        let time = cost(chunk + overlap) + launch_ns * (n - 1) as u128;
+        if time < best {
+            best = time;
+            width = n;
+        }
+    }
+    // Require at least 25% headroom for contention and timing noise.
+    if best * 4 < serial * 3 {
+        width
+    } else {
+        1
+    }
+}
+
+fn parallel_find(
+    starts: usize,
+    width: usize,
+    overlap: usize,
+    find: &(impl Fn(usize, usize) -> isize + Sync),
+) -> isize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let cutoff = AtomicUsize::new(starts);
+    // Later ranges can stop once an earlier range succeeds. Recheck at
+    // block boundaries so there is no atomic operation per byte.
+    let scan = |lo: usize, hi: usize| {
+        let block = (64 * 1024).max(8 * overlap);
+        for start in (lo..hi).step_by(block) {
+            if start >= cutoff.load(Ordering::Relaxed) {
+                break;
+            }
+            let hit = find(start, hi.min(start + block));
+            if hit >= 0 {
+                cutoff.fetch_min(start, Ordering::Relaxed);
+                return hit;
+            }
+        }
+        -1
+    };
+    std::thread::scope(|scope| {
+        let scan = &scan;
+        let mut tasks = Vec::new();
+        // The caller searches the earliest range. A failed launch leaves
+        // a contiguous prefix for it to finish, even after earlier launches.
+        let mut end = starts;
+        for i in (1..width).rev() {
+            let start = starts * i / width;
+            let Ok(task) =
+                std::thread::Builder::new().spawn_scoped(scope, move || scan(start, end))
+            else {
+                break;
+            };
+            tasks.push(task);
+            end = start;
+        }
+        let first = scan(0, end);
+        if first >= 0 {
+            return first;
+        }
+        tasks
+            .into_iter()
+            .rev()
+            .map(|t| t.join().unwrap())
+            .find(|&v| v >= 0)
+            .unwrap_or(-1)
+    })
+}
+
+fn adaptive_find(
+    starts: usize,
+    overlap: usize,
+    find: impl Fn(usize, usize) -> isize + Sync,
+) -> isize {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+    static LAUNCH: OnceLock<u128> = OnceLock::new();
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if cfg!(target_arch = "wasm32") || starts < 16 * PROBE_STARTS || overlap > starts / 8 {
+        return find(0, starts);
+    }
+    let began = Instant::now();
+    let early = find(0, PROBE_STARTS);
+    if early >= 0 {
+        return early;
+    }
+    let sample = began.elapsed().as_nanos();
+    let remaining = starts - PROBE_STARTS;
+    let tail = |lo, hi| find(PROBE_STARTS + lo, PROBE_STARTS + hi);
+    let cap = std::env::var("S3_SEARCH_THREADS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(8);
+    let cpus = cap.min(std::thread::available_parallelism().map_or(1, |n| n.get()));
+    if cpus < 2 || BUSY.swap(true, Ordering::Relaxed) {
+        return tail(0, remaining);
+    }
+    struct Permit;
+    impl Drop for Permit {
+        fn drop(&mut self) {
+            BUSY.store(false, Ordering::Relaxed);
+        }
+    }
+    let permit = Permit;
+    let launch = *LAUNCH.get_or_init(|| {
+        let start = Instant::now();
+        if let Ok(worker) = std::thread::Builder::new().spawn(|| ()) {
+            worker.join().unwrap();
+        }
+        start.elapsed().as_nanos().max(1)
+    });
+    let width = search_width(remaining, overlap, sample, launch, cpus);
+    if width == 1 {
+        drop(permit);
+        return tail(0, remaining);
+    }
+    parallel_find(remaining, width, overlap, &tail)
+}
+
+fn search_bytes<Input: Iterator<Item = u8>>(
+    mut needle: Vec<u8>,
+    masked: bool,
+    len: usize,
+    read: impl Fn(usize, usize) -> Input + Sync,
+) -> isize {
+    let overlap = needle.len() - 1;
     // Adjacent XOR differences agree iff a single byte mask maps
     // the entire substring. Stream the haystack through the same KMP.
 
@@ -508,28 +652,30 @@ fn search_bytes(mut needle: Vec<u8>, masked: bool, input: impl Iterator<Item = u
         j += usize::from(needle[j] == needle[i]);
         links[i] = j as u32;
     }
-    j = 0;
-    let mut previous = 0;
-    for (i, b) in input.enumerate() {
-        let b = if masked {
-            let delta = previous ^ b;
-            previous = b;
-            if i == 0 {
-                continue;
+    adaptive_find(len - overlap, overlap, |start, end| {
+        let mut j = 0;
+        let mut previous = 0;
+        for (i, b) in read(start, end + overlap).enumerate() {
+            let b = if masked {
+                let delta = previous ^ b;
+                previous = b;
+                if i == 0 {
+                    continue;
+                }
+                delta
+            } else {
+                b
+            };
+            while j > 0 && needle[j] != b {
+                j = links[j - 1] as usize;
             }
-            delta
-        } else {
-            b
-        };
-        while j > 0 && needle[j] != b {
-            j = links[j - 1] as usize;
+            j += usize::from(needle[j] == b);
+            if j == needle.len() {
+                return (start + i + 1 - j - usize::from(masked)) as isize;
+            }
         }
-        j += usize::from(needle[j] == b);
-        if j == needle.len() {
-            return (i + 1 - j - usize::from(masked)) as isize;
-        }
-    }
-    -1
+        -1
+    })
 }
 
 pub(crate) fn slice_valid_hex(s: &str, offset: &str, count: &str) -> Reply {
@@ -635,7 +781,12 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 }
                 .into());
             }
-            Ok(search_bytes(decode_hex(pattern), masked, hex_octets(s)).to_string())
+            Ok(
+                search_bytes(decode_hex(pattern), masked, s.len() / 2, |i, j| {
+                    hex_octets(&s[2 * i..2 * j])
+                })
+                .to_string(),
+            )
         }
         "byte_slice" => slice_valid_hex(s, a[1], a[2]),
         "byte_pad" => {
@@ -1087,6 +1238,85 @@ mod tests {
         publish_bytes(name, &(base + "ff"), "42").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), [0x42]);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn search_dispatch_accounts_for_launch_cost_and_duplicate_work() {
+        let n = 64 * PROBE_STARTS;
+        assert_eq!(search_width(n, 3, 100, 10, 1), 1);
+        assert_eq!(search_width(n, 3, 100, 10000, 8), 1);
+        assert_eq!(search_width(n, n / 4, 100, 1, 8), 1);
+        assert_eq!(search_width(n, 3, 100, 1, 32), 8);
+        assert_eq!(search_width(n, 3, 100, 1, 3), 3);
+        assert_eq!(
+            adaptive_find(n, 3, |lo, hi| {
+                assert_eq!((lo, hi), (0, PROBE_STARTS));
+                7
+            }),
+            7
+        );
+    }
+
+    #[test]
+    fn partitions_preserve_first_match_across_boundaries() {
+        let needle = [3, 8, 7, 9, 1, 6];
+        for mask in [0, 0x92] {
+            for pos in [0, 254, 255, 256, 511, 768, 1023] {
+                let mut data = vec![0; 1024 + needle.len() - 1];
+                for i in [1023, pos] {
+                    data[i..i + needle.len()].copy_from_slice(&needle.map(|b| b ^ mask));
+                }
+                let find = |start, end| {
+                    let slice = &data[start..end + needle.len() - 1];
+                    let hit = search_bytes(needle.to_vec(), mask != 0, slice.len(), |i, j| {
+                        slice[i..j].iter().copied()
+                    });
+                    if hit < 0 {
+                        -1
+                    } else {
+                        hit + start as isize
+                    }
+                };
+                assert_eq!(
+                    parallel_find(1024, 4, needle.len() - 1, &find),
+                    pos as isize
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn large_hex_search_respects_probe_seam_and_invalid_tail() {
+        let mut data = vec![0; 1 << 20];
+        let p = PROBE_STARTS - 2;
+        data[p..p + 4].copy_from_slice(&[1, 2, 3, 4]);
+        let mut source = hex(&data);
+        for (word, pattern) in [("byte_find", "01020304"), ("byte_xfind", "FEFDFCFB")] {
+            assert_eq!(binary(word, &[&source, pattern]).unwrap(), p.to_string());
+            assert_eq!(binary(word, &[&source, "ff1234"]).unwrap(), "-1");
+        }
+        source.push_str("0x");
+        assert!(binary("byte_find", &[&source, "01020304"]).is_err());
+    }
+
+    #[test]
+    #[ignore = "run optimized with --nocapture for local timing"]
+    fn time_large_search() {
+        for word in ["byte_find", "byte_xfind"] {
+            for kib in [64, 256, 1024, 4096] {
+                let s = "00".repeat(kib * 1024);
+                let mut samples = Vec::new();
+                for i in 0..14 {
+                    let start = Instant::now();
+                    assert_eq!(binary(word, &[&s, "01020304"]).unwrap(), "-1");
+                    if i > 0 {
+                        samples.push(start.elapsed().as_micros());
+                    }
+                }
+                samples.sort_unstable();
+                println!("{word} {kib} KiB median {} us", samples[6]);
+            }
+        }
     }
 
     #[test]

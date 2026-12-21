@@ -2,10 +2,11 @@
 
 ## Next compiler session
 
-1. Move byte-class and fallback planning into Slang. Compare generated tables byte for byte on duplicate labels, cycles, missing labels and full alphabets. Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns and measure table footprint alongside throughput.
-2. Reduce bootstrap memory for edited versions of the assembler by generalizing branch outlining. Verify identical output with the compiled stage and track peak memory on a clean build.
+1. Move transition packing into Slang after [class and fallback planning](core/src/bend/walk.s). Check first-label precedence and compare packed rows byte for byte. Extend [the loop benchmark](tools/llvm/bench_walk.rs) beyond three columns and measure table footprint alongside throughput.
+2. Extend [adaptive search](DATA.md#adaptive-multicore-byte-search) to independent FlatsDB values. Partition at value boundaries, preserve key and hit order, and measure early exits, index hits and cold dispatch separately. Stateful scans need an explicit proof of independence before splitting.
 3. Extend [weighted scans](BACKENDS.md#weighted-stops-and-two-independent-totals) to live failure branches and arithmetic between transformed totals. Preserve one input read and reject unresolved effects. Investigate packing row offsets alongside weight indices for dense matches.
 4. Extend bulk insertion to patterns that diverge below the root. Check long shared prefixes as well as random keys. Track insertion, failure links and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
+5. Profile peak memory in partial evaluation and rustc separately. Evaluate a lower-cost representation of repeated branch captures after outlining and track the largest generated function across bootstrap edits.
 
 ## Longer-term language goals
 
