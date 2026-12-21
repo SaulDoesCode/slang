@@ -50,6 +50,8 @@ pub static LIB: &[(&str, &str)] = &[
     ("std/vec3.s", include_str!("../std/vec3.s")),
     ("std/quat.s", include_str!("../std/quat.s")),
     ("std/curve.s", include_str!("../std/curve.s")),
+    ("std/noise.s", include_str!("../std/noise.s")),
+    ("std/sequence.s", include_str!("../std/sequence.s")),
     ("std/color.s", include_str!("../std/color.s")),
     ("std/field.s", include_str!("../std/field.s")),
     ("std/music.s", include_str!("../std/music.s")),

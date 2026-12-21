@@ -564,3 +564,40 @@ fn row_matches_are_byte_aligned_and_commit_together() {
         rows 1 3 62 rows \byte_find_rows rows spill >";
     assert_eq!(run(src), "\n -1 -1 -1 1 -1\n invalid\n -1 -1 -1 1 -1\n 0 -1");
 }
+
+#[test]
+fn shared_routes_survive_divergence_rebuild_and_reset() {
+    let stem = "ab00ff".repeat(48);
+    let other = "ba00ff".repeat(48);
+    // Include a nonadjacent branch, a shorter prefix, a duplicate with
+    // different hex case and a miss after a previously terminal prefix.
+    let pats = [
+        format!("{stem}010203"), format!("{stem}010405"), other.clone(),
+        format!("{stem}0102"), stem.to_uppercase(), String::new(),
+        format!("{stem}010203").to_uppercase(), format!("{stem}010201"),
+        format!("{other}ff"), "0203".into(),
+    ];
+    let text = format!("{stem}010203{stem}010405{other}ff{stem}010201");
+    let mut src = format!("std/flatsearch.s. flatdbshared 01 {text} flatputb ");
+    for (i, pat) in pats.iter().enumerate() {
+        src.push_str(&format!("{{{pat}}} flatpatternb "));
+        if i == 2 || i == 4 {
+            src.push_str("{} flatsearchb flathitb drop drop drop ");
+        }
+    }
+    src.push_str("{} flatsearchb {flathitb at@ id@ drop} {{~id~} {~at~} >} while flaterror > ");
+    let mut expected = String::new();
+    let mut ids: Vec<_> = (0..pats.len()).collect();
+    ids.sort_by_key(|&id| std::cmp::Reverse(pats[id].len()));
+    for end in (2..=text.len()).step_by(2) {
+        for &id in &ids {
+            let p = &pats[id];
+            if !p.is_empty() && text[..end].ends_with(&p.to_lowercase()) {
+                expected.push_str(&format!("\n {id} {}", (end - p.len()) / 2));
+            }
+        }
+    }
+    src.push_str(&format!("flatsearchnew {} flatpatternb {{}} flatsearchb flathitb >", pats[7]));
+    expected.push_str(&format!("\n end\n 01 0 {}", (text.len() - pats[7].len()) / 2));
+    assert_eq!(run(&src), expected);
+}

@@ -136,6 +136,10 @@ Hits are ordered by unsigned key bytes, then by increasing end offset. At a shar
 
 The search shares the workspace's range cursor. A new range replaces a search, and vice versa. Editing the workspace or changing patterns invalidates a search. Exhaustion clears `ow`, returns `{} 0 0` and sets `flaterror` to `end`. A later call needs a new search. The cursor streams hits without collecting every result. Reuse the pattern set for multiple prefixes. Slang builds the failure links, reuses the breadth-first queue as the transition target list and computes the first output state for each node. The compiled byte loop returns to Slang only at a stop or the end of a value. Slang emits duplicate and suffix matches before resuming. The borrow encoder still uses `findxor`.
 
+Insertion caches the previous nonempty pattern and one node ID per depth, using extra space proportional to the longest pattern. A bytewise prefix comparison resumes at the deepest shared node. Insertion follows existing edges until the first miss, then appends the entire fresh suffix without further edge searches. Prefixes and duplicates can end on existing nodes. No sorting is needed, so registration IDs stay stable. `flatsearchnew` clears the cache.
+
+Benchmark with `python3 tools/bench_flats_patterns.py target/release/s3 --runs 9 --scans 6` and repeat with `--shared 25`. The second workload has 25 common bytes before the XOR difference transform and 24 after it. Each run checks candidate offsets and IDs against direct byte searches, timing registration, failure links and repeated scans separately.
+
 ## Multi-page FlatsDB in Slang
 
 See [the staging and search recovery plan](FLATS-LANES.md) for the archived fast write path and multi-pattern queries. The current APIs below operate on workspaces and committed files.

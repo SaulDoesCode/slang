@@ -6,6 +6,50 @@ Import only the modules you need. The modules are written in Slang and available
 
 After a release build run `python3 tools/check_beacon.py target/release/s3`. This checks every pixel, compares each PCM sample to an independent calculation within one quantization step and retries with existing output files. `s3 native --strict examples/creative.s` currently rejects an unresolved line length in the standard conditional. Use `s3 run` for the examples.
 
+## Generative textures and music
+
+Run `s3 run examples/tidelands.s` in a writable directory. [Tidelands](examples/tidelands.s) uses one seed to draw a 96 × 96 periodic relief map and synthesize a melody against a second rhythm. It writes `tidelands.ppm` and `tidelands.wav` with exclusive creation. Move existing outputs before rerunning. Change `37 key#` to vary the texture and tune together.
+
+Import `std/noise.s.` and `std/sequence.s.` separately or use `std/all.s.`. Both modules are written in Slang. Sampling in a different order gives the same values and leaves the random generator alone.
+
+### Fields and motion
+
+| Input and word | Result |
+| --- | --- |
+| `x y seed cellnoise` | A repeatable value in [0, 1) for the cell containing the point |
+| `time seed noise1` | Smooth control signal for pitch, camera drift or light intensity |
+| `x y seed noise2` | Smooth value noise with quintic interpolation |
+| `x y columns rows seed tilenoise` | Same interpolation with independent horizontal and vertical periods |
+| `x y columns rows seed octaves tilefbm` | Normalized sum of 1–12 layers. Each doubles the frequency, halves the amplitude and advances the seed |
+| `x y columns rows seed strength tilewarp` | Two displaced coordinates. Strength sets the maximum displacement per axis in cells |
+| `value ridge` | Fold a unit interval into a peak at 0.5 |
+
+Coordinates are in cells. For a seamless texture sample pixel centers across one period. For example, a width of 96 pixels across four cells puts pixel 0 at 0.5 / 24 and pixel 95 at 95.5 / 24. The warp repeats its displacement, so feed its two outputs to a field with the same periods. Dimensions round down with a minimum of one. Seeds round down and repeat every 65,519. The underlying lattice also repeats after 65,519 cells. The mixer uses integer arithmetic representable in binary64.
+
+```s
+std/noise.s.
+0.25 -1.75 4 5 17 0.6 tilewarp 4 5 17 4 tilefbm ridge >
+4.25  3.25 4 5 17 0.6 tilewarp 4 5 17 4 tilefbm ridge >
+```
+
+### Steps and pitches
+
+| Input and word | Result |
+| --- | --- |
+| `step pulses steps rotation pulseat` | 1 on a Euclidean rhythm hit, 0 on a rest. Positive rotation delays the pattern |
+| `step size stride cyclestep` | Wrapped index. Negative strides run backward |
+| `step beatsPerStep swing swingbeat` | Absolute beat. Swing from −1 to 1 shifts odd steps by a fraction of one step |
+| `degree root list scalenote` | MIDI note from a list of semitone offsets. Each wrap changes pitch by one octave. Empty lists return 0 with `ow` clear |
+
+Steps and degrees are zero-based and round down. Pulse counts clamp to the cycle length. Cycle lengths have a minimum of one. Use absolute beats with `beatframe` to avoid accumulating rounding errors.
+
+```s
+std/sequence.s. std/music.s.
+0 2 3 7 10 pentatonic \l
+-1 60 pentatonic scalenote notehz >
+3 0.25 0.25 swingbeat 100 48000 beatframe >
+```
+
 ## Rotate a door or camera
 
 Import `std/quat.s.` or `std/all.s.`. A quaternion occupies four adjacent values in right-handed x y z w order. Earlier values stay on the line. Angles use turns, so 0.25 means 90 degrees.

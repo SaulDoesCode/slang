@@ -104,3 +104,41 @@ fn quaternion_frames_match_right_handed_rotations() {
         assert!((a - b).abs() < 1e-10, "component {i}: {a} vs {b}");
     }
 }
+
+#[test]
+fn seeded_fields_repeat_and_preserve_the_random_stream() {
+    let out = run("std/noise.s. std/noise.s.
+        123 seed rand > 123 seed
+        -0.25 1.5 5 3 7 tilenoise 4.75 -1.5 5 3 7 tilenoise >
+        -0.25 1.5 5 3 7 5 tilefbm 4.75 -1.5 5 3 7 5 tilefbm >
+        -0.25 1.5 5 3 7 0.75 tilewarp 4.75 -1.5 5 3 7 0.75 tilewarp >
+        -1 0 7 cellnoise -1 7 noise1 -1 0 7 noise2 -1 0 8 noise2 >
+        0.25 1.5 5 3 7 1 tilefbm 0.25 1.5 5 3 7 tilenoise >
+        rand >");
+    let v: Vec<f64> = out.split_whitespace().map(|s| s.parse().unwrap()).collect();
+    assert_eq!(v.len(), 16);
+    assert_eq!(v[0], v[15]);
+    assert_eq!(v[1], v[2]);
+    assert_eq!(v[3], v[4]);
+    assert!((v[7] - v[5] - 5.0).abs() < 1e-12);
+    assert!((v[8] - v[6] + 3.0).abs() < 1e-12);
+    assert_eq!(v[9], v[10]);
+    assert_eq!(v[9], v[11]);
+    assert_ne!(v[9], v[12]);
+    assert_eq!(v[13], v[14]);
+    assert_eq!(run("std/noise.s. tag 0 ridge 0.5 ridge 1 ridge >"), "\n tag 0 1 0");
+}
+
+#[test]
+fn rhythms_rotate_and_scales_extend_below_root() {
+    assert_eq!(
+        run("std/sequence.s. 0 2 3 7 10 pent \\l
+        tag -1 60 pent scalenote -6 60 pent scalenote 5 60 pent scalenote >
+        2 60 missing scalenote {bad} {empty} if >
+        -1 5 2 cyclestep 4 5 -1 cyclestep >
+        1 0.5 0.25 swingbeat 2 0.5 0.25 swingbeat >
+        {n~ 3 8 1 pulseat >} beat$ 8 beat &&&
+        1 0 8 0 pulseat -1 8 8 0 pulseat >"),
+        "\n tag 58 46 72\n 0 empty\n 3 1\n 0.625 1\n 0\n 1\n 0\n 0\n 1\n 0\n 0\n 1\n 0 1"
+    );
+}

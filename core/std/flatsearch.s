@@ -8,7 +8,8 @@ std/flatsdb.s.
 {{} _aclabels \l 0 _acfail \l 0 _acdict \l 0 _acbase \l 0 _acown \l
  {_acE~_acsize~} \l- {_acO~_acsize~} \l- _acsize;} '_acnode' ><
 {_fcursor~ 2 eq {0 _fcursor#} when 0 _acbuilt#} '_acreset' ><
-{0 \( _acreset 0 _acsize# 0 _acpatterns# _aclens \l-
+{0 \( _acreset 0 _acsize# 0 _acpatterns# {} _acprev@ _acroute \l- 0 _acroute \l
+ _aclens \l-
  _aclabels \l- _acfail \l- _acdict \l- _acbase \l- _acown \l- _acstop \l- _acnode _fstart _fgood \)} 'flatsearchnew' ><
 flatsearchnew
 {One first match per value. The prefix lower bound comes from _fseek.
@@ -30,22 +31,28 @@ flatsearchnew
  {~_acset~} {~_acbyte~} findbytes _acslot#
  _acslot~ 0 lt {-1 _acdest#}
  {{_acE~_acat~} _acslot~ _acedge \[l] _acedge~ 0 add _acdest#} if} '_aclookup' ><
-{{~_acpat~} n~ 1 bytepart _acbyte@ _aclookup
- _acdest~ 0 lt
- {{~_acset~~_acbyte~} _aclabels _acat~ \l=
- _acsize~ {_acE~_acat~} \l _acsize~ _acdest# _acnode} when
- _acdest~ _acat#} _acinsert$
-{A new first byte guarantees the rest of this path is fresh.
- For a shared first byte keep the ordinary counted prefix walk.} //
-{{~_acpat~} n~ 1 add 1 bytepart _acbyte@
- {~_acbyte~} _aclabels _acat~ \l=
- _acsize~ {_acE~_acat~} \l _acsize~ _acat# _acnode} _acsuffixbyte$
-{0 _acat# {~_acpat~} 0 1 bytepart _acbyte@ _aclookup
- _acdest~ 0 lt
- {{~_acset~~_acbyte~} _aclabels 0 \l=
- _acsize~ _acE0 \l _acsize~ _acat# _acnode
- {~_acwidth~} 1 sub _acsuffixbyte \&&&}
- {{~_acwidth~} _acinsert \&&&} if} '_acpath' ><
+{The route holds one node ID per depth of the previous nonempty pattern.
+ Only the common prefix is valid for reuse. Node IDs survive link rebuilds.} //
+{0 _acroute \l} _acroom$
+{_acsize~ {_acE~_acat~} \l _acsize~ _acat# _acnode
+ _acdepth; _acat~ _acroute _acdepth~ \l=} _acgrow$
+{{~_acpat~} _acdepth~ 1 bytepart _aclabels _acat~ \l=
+ _acgrow.} _acsuffixbyte$
+{At the first missing edge only the parent has existing labels.
+ All remaining nodes are new and need no searches.} //
+{{~_acset~~_acbyte~} _aclabels _acat~ \l= _acgrow.
+ {~_acwidth~} _acdepth~ sub _acsuffixbyte \&&&} _acbranch$
+{_acdepth~ {~_acwidth~} \== <-? //
+ {~_acpat~} _acdepth~ 1 bytepart _acbyte@ _aclookup
+ _acdest~ 0 \<< _acbranch.? //
+ _acdepth~ {~_acwidth~} \== <-? //
+ _acdest~ _acat# _acdepth; _acat~ _acroute _acdepth~ \l=
+ _acwalkpath..} _acwalkpath$
+{_acroute _acspace \#l
+ {~_acwidth~} _acspace~ ge {{~_acwidth~} inc _acspace~ sub _acroom \&&&} when
+ {~_acprev~} {~_acpat~} commonbytes _acdepth#
+ _acroute _acdepth~ _acparentid \[l] _acparentid~ 0 add _acat#
+ {~_acpat~} _acprev@ _acwalkpath.} '_acpath' ><
 {_fstart _acpat@ {~_acpat~} bytelen _acwidth@
  {_acreset {~_acwidth~} _aclens \l
  {~_acwidth~} 0 gt {_acpath
