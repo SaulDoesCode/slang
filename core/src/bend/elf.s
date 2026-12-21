@@ -191,6 +191,9 @@
   clockmode~ 1 == query.? // clockmode~ 1 == <-? //
   {~mode~} prior = {4c89d34c89d8} kernel@? <-? //
   {~mode~} rawprior = {4c89d34c89d0} kernel@? <-? //
+  {Load the match count saved below argc. Keep the raw result in rbx
+   for later arms using a different arithmetic suffix.} //
+  {~mode~} matches = {4c8b342449ffce488b4424084889c3} kernel@? <-? //
   {~mode~} current = {} kernel@? <-? //
   {~mode~} saved = {4889d8} kernel@? <-? //
   reduction.
@@ -335,6 +338,14 @@
   {~work~} chars #s chars~ 2 / =~ width#
   {~mode~} loop = stream.? //
   {~mode~} loop = scalar.! // } series$
+{Consume the stop bit with adc, avoiding a branch per match.
+ Restore the stack and put argc on top of the count for the next block.} //
+{ sizes -l // codes -l {~$~} continuation@
+  {27} forward@ {d4} back@
+  columns~ 0 == {23} forward@? {d8} back@? //
+  {~prelude~~limitcheck~4539cc73~forward~~transition~4183d600eb~back~4883c4204156ff742408~continuation~} image@
+  {~image~} chars #s chars~ 2 / =~ sizes l
+  {~image~} codes l } tally$
 {Byte scan. See tools/llvm/walk.S for register allocation and branch spans.
  The call skips the class map, packed rows and input, leaving their address.} //
 { fields 8 payload [l] {~payload~} chars #s chars~ 2 / =~ value# le.
@@ -346,18 +357,28 @@
   fields 6 parameter [l] parameter~ value# le. {~hex~} arg6@
   fields 7 parameter [l] parameter~ value# le. {~hex~} arg7@
   {Scale a state with one effective address when the row width allows it.
-   All choices occupy four bytes so the branch distances stay fixed.} //
+   Precomputed row offsets omit this four-byte instruction.} //
   fields 6 columns [l]
   {2 478d0400 3 478d0440 5 478d0480 9 478d04c0} {~columns~} 450fafc2 ?) stride@
+  columns~ 0 == {} stride@? //
+  {The optional tenth field requests a count followed by another
+   compiled block. Checked scans exit 1 on invalid hex or offset.} //
+  fields fieldcount #l {} tallymode@
+  fieldcount~ 10 == fields 9 tallymode [l]? //
+  {034531c9} invalid@ {} limitcheck@
+  {~tallymode~} checked = {0cbf01000000b83c0000000f05} invalid@? {4539cc760cbf01000000b83c0000000f05} limitcheck@? //
   {walk_input.S validates one hex line before exposing its decoded bytes.} //
   {41b9~arg5~4c8dbb~arg7~} inputcode@
-  {~op~} livewalk = {4150b80900000031ffbe00000001ba0300000041ba2200000049c7c0ffffffff4531c90f054885c0790cbf01000000b83c0000000f0541584989c74881ec001000004889e6ba0010000041baffffffff31ed31c00f054883f8fc74f64885c0787a746e31c9440fb61c0e4180fb0a74614180fb0d744985ed754a4183eb304183fb0976124183cb204183eb314183fb0577324183c30a4585d2781b4181f90000000173204509da4788140f41ffc141baffffffffeb134589da41c1e204eb0a83cd01eb05bd02000000ffc139c17296eb8183fd0273054585d278034531c94881c400100000} inputcode@? //
+  {~op~} livewalk = {4150b80900000031ffbe00000001ba0300000041ba2200000049c7c0ffffffff4531c90f054885c0790cbf01000000b83c0000000f0541584989c74881ec001000004889e6ba0010000041baffffffff31ed31c00f054883f8fc74f64885c0787a746e31c9440fb61c0e4180fb0a74614180fb0d744985ed754a4183eb304183fb0976124183cb204183eb314183fb0577324183c30a4585d2781b4181f90000000173204509da4788140f41ffc141baffffffffeb134589da41c1e204eb0a83cd01eb05bd02000000ffc139c17296eb8183fd0273054585d278~invalid~4881c400100000} inputcode@? //
   {Zero runs denotes a proven progress loop. Suppress the empty first
    iteration and return after printing the final advancing cursor.} //
   {} initial@ {41ffce758c} repeatcode@
   fields 3 runs [l]
   runs~ 0 == {4539cc7374} initial@? {4539cc728c} repeatcode@? //
-  {~header~5b4883ec2041bc~arg1~41b8~arg2~41be~arg3~~inputcode~41ba~arg6~~initial~4539cc7323430fb6042741ffc40fb60403~stride~4401c0440fb7844300010000410fbaf00f73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e6~repeatcode~31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
+  {~header~5b4883ec2041bc~arg1~41b8~arg2~41be~arg3~~inputcode~41ba~arg6~} prelude@
+  {430fb6042741ffc40fb60403~stride~4401c0440fb7844300010000410fbaf00f} transition@
+  fieldcount~ 10 == tally.? // fieldcount~ 10 == <-? //
+  {~prelude~~initial~4539cc7323~transition~73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e6~repeatcode~31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } walk$
 { row <_ {~row~} fields /l fields 0 op [l]
@@ -365,8 +386,7 @@
   {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
-  {~op~} {walk} = walk.? //
-  {~op~} {livewalk} = walk.? //
+  {walk 1 livewalk 1} {~op~} 0 ?) 1 == walk.? //
   {loop 1 post 1 real 1 fpleft 1 fpright 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //
 } link$

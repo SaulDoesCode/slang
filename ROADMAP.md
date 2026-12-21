@@ -2,9 +2,9 @@
 
 ## Next compiler session
 
-1. Extend [freestanding byte scans](BACKENDS.md#freestanding-byte-scans) beyond the advancing cursor loop. Support branches on live `ow` and stop flags, count matches without printing each cursor, and feed the count to numeric reductions. Compare dense and sparse matches separately.
-2. Generalize native list loops. Standalone now retains constant columns up to 32,768 entries. Measure construction and repeated scans separately with [the pattern benchmark](tools/bench_flats_patterns.py). A per-byte fresh-suffix branch regressed the 64-pattern build benchmark. Try a bulk suffix insertion loop and measure failure-link construction before changing the packing policy.
-3. Move transition planning into Slang. Compare precomputed row offsets against the current packed state IDs on larger alphabets with [the native loop benchmark](tools/llvm/bench_walk.rs). Keep code generation changes that produce repeatable gains against optimized Rust.
+1. Generalize native list loops. Use the [byte counter](BACKENDS.md#counting-matches-in-native-code) as the first consumer of multiple independent accumulators, weighted stop columns and live failure branches. Keep the single-read guarantee. Compare results against the machine on malformed lines and final partial matches.
+2. Speed up trie construction in Slang. Try bulk suffix insertion after the first new edge. A per-byte fresh-suffix branch regressed the 64-pattern build benchmark. Measure construction, failure-link creation and repeated queries separately with [the pattern benchmark](tools/bench_flats_patterns.py).
+3. Move byte-class and fallback planning into Slang. Native counting now precomputes row offsets when they fit in 15 bits. Extend [the loop benchmark](tools/llvm/bench_walk.rs) to larger alphabets and compare table footprint and throughput against optimized Rust. Reduce bootstrap memory for edited versions of the assembler by generalizing the branch outlining pass.
 
 ## Longer-term language goals
 

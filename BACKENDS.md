@@ -99,13 +99,51 @@ printf '616261ff\n' | target/stream
 
 The first line produces `3 3` and `5 3`. The second produces `3 3` and `4 0`. The program prints **each advancing cursor**, including the final miss or partial match. An empty or invalid line prints nothing. The compiler recognizes the strict `pos~ prev~ >>` guard, the pair print and the tail call with the updated cursor. It emits a loop with constant stack use. The same form also works with embedded input. A fixed sequence of calls instead prints one pair per call, even at end of input.
 
-The [input decoder](tools/llvm/walk_input.S) reads in 4 KiB chunks and validates the entire line before scanning. It accepts either hex case, strips trailing carriage returns and stops at the first newline or EOF. Linux `mmap` reserves space for up to 16 MiB of decoded bytes. This is a single buffered line, so do not rely on subsequent lines remaining unread. Invalid hex, an odd digit count, oversize data or an offset beyond the line leaves the cursor unchanged. Initialize both numeric destinations with the starting cursor and resume in place. Branching on the live `ow` flag remains unsupported.
+The [input decoder](tools/llvm/walk_input.S) reads in 4 KiB chunks and validates the entire line before scanning. It accepts either hex case, strips trailing carriage returns and stops at the first newline or EOF. Linux `mmap` reserves space for up to 16 MiB of decoded bytes. This is a single buffered line, so do not rely on subsequent lines remaining unread. Invalid hex, an odd digit count, oversize data or an offset beyond the line leaves the cursor unchanged. Initialize both numeric destinations with the starting cursor and resume in place. The [counting loop](#counting-matches-in-native-code) supports an immediate failure exit on live `ow`.
 
 The standalone profile accepts five constant lists, distinct numeric destinations, a constant starting offset and a valid starting state. Embedded input is limited to 1 MiB. The compiler retains up to 32,768 entries per constant column and limits the packed table to 524,288 cells. Invalid rows, cyclic fallback links, changing tables, unresolved starts and unsupported output forms fail compilation. The [machine](DATA.md#sparse-byte-loops) can also handle dynamic tables and validate individual rows as it reaches them.
 
 The compiler visits children after their fallback row, copies its transitions, then applies explicit labels. Earlier duplicates win. All absent bytes share a column. Each little-endian 16-bit entry contains a state ID and a stop bit. The [Slang assembler](core/src/bend/elf.s) selects a four-byte effective-address instruction for strides 2, 3, 5 and 9, and a multiply otherwise. The [reference assembly](tools/llvm/walk.S) also supplies the benchmark loop.
 
 The [benchmark](tools/llvm/bench_walk.rs) checks the loop bytes against the fixed byte-walk.s ELF and compares the cursor against optimized Rust. Both read the same packed table and a 1 MiB repeated prefix followed by a match. It alternates run order, omits a warmup and reports median nanoseconds per byte excluding startup and output. This measures one small transition table. Measure FlatsDB construction and repeated queries separately with `python3 tools/bench_flats_patterns.py target/release/s3 --scans 5 --runs 7`.
+
+### Counting matches in native code
+
+[byte-count.s](examples/byte-count.s) counts overlapping occurrences of `aba` and prints once. Build it on Linux x86-64 and send a hex line to stdin.
+
+```sh
+target/release/s3 standalone examples/byte-count.s -o target/hits
+printf '6162616261\n' | target/hits
+printf '61626161\n' | target/hits
+```
+
+The first line contains two hits. The second contains one hit and ends on a partial match. An empty line returns zero. The source checks `ow` immediately after the walk using `1 <--! //`. An invalid line or an offset beyond its end exits with status 1 before printing. Omit that guard to keep the walker's unchanged cursor on failure, which terminates this loop with zero hits.
+
+To give hits a score, replace the final `hits~ >` with `hits~ 3 * =~ 7 - =~ >`. The same count can select a script and feed its arithmetic, with one read and one pass over the input.
+
+```s
+{hits~ 7 * =~ >} high$
+{hits~ 1 + =~ >} low$
+hits~ 2 >>= high.? low.! //
+```
+
+To count several accepting states, use a numeric column with positive entries for the selected stops. Replace the example's `record$` definition with the following.
+
+```s
+{0 hit@ stops state~ hit \[l] {~hit~} 0 >> hits;? //
+ scan..} record$
+```
+
+The verifier requires a zero initial count, a strict progress test, a unit increment selected by state equality or a constant numeric mask, and a tail call carrying the updated cursor. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. The supported failure guard is the immediate exit shown above. Other live `ow` branches, multiple independent counters and per-hit effects remain outside this count profile.
+
+The compiler marks selected transitions with the top bit of each cell. For tables whose last row starts below 32,768 cells it stores the row offset in the remaining bits, removing a multiply or address calculation from each iteration. Larger tables retain state IDs. The Slang assembler emits `btr` and `adc` to add the bit directly to the count. At most one hit can occur per consumed byte. This bound feeds the same arithmetic checks as list reductions.
+
+```sh
+rustc -O --cfg tally tools/llvm/bench_walk.rs -o target/bench-count
+target/bench-count target/hits
+```
+
+This benchmark checks the emitted loop against the reference assembly and compares it with optimized Rust on identical packed rows. Its sparse input has one final hit, and its dense input has 524,288 overlaps. It excludes hex decoding, process startup and output.
 
 ### System queries
 

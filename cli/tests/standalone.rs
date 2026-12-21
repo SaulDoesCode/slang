@@ -766,3 +766,106 @@ fn native_walk_reads_and_resumes_until_the_cursor_stops() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
+    let dir = sandbox("tally");
+    let example = include_str!("../../examples/byte-count.s");
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        run(&dir, &["standalone", "main.s", "-o", "image"])
+    };
+    let compare = |src: &str| {
+        let built = build(src);
+        assert!(
+            built.status.success(),
+            "{src}\n{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        for line in [
+            "",
+            "61",
+            "6162",
+            "616261",
+            "6162616261ff",
+            "61626162616261\r\n",
+            "616261gg",
+            "f",
+        ] {
+            fs::write(dir.join("stdin"), line).unwrap();
+            let execute = |cmd: &mut Command| {
+                let out = cmd
+                    .current_dir(&dir)
+                    .args(["x", "x"])
+                    .stdin(fs::File::open(dir.join("stdin")).unwrap())
+                    .output()
+                    .unwrap();
+                (out.status.code().unwrap(), out.stdout)
+            };
+            let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+            assert_eq!(
+                execute(&mut Command::new(dir.join("image"))),
+                expected,
+                "{src} on {line}"
+            );
+        }
+    };
+    compare(example);
+    // Dense overlaps must require constant stack space and only one write.
+    fs::write(dir.join("stdin"), format!("61{}", "6261".repeat(100000))).unwrap();
+    let out = Command::new(dir.join("image"))
+        .stdin(fs::File::open(dir.join("stdin")).unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"\n 100000");
+    for output in [
+        "hits~ 3 * =~ 7 - =~ >",
+        "hits~ 3 / =~ >",
+        "hits~ argc~ + =~ >",
+        "hits~ 2 >>= {many} >? {few} >! //",
+        "{hits~ 7 * =~ >} high$\n{hits~ 1 + =~ >} low$\nhits~ 2 >>= high.? low.! //",
+        "hits~ 0 == 7 <--? // hits~ 2 * =~ >",
+    ] {
+        compare(&example.replace("hits~ >", output));
+    }
+    compare(&example.replace("0 pos# 0 state#", "2 pos# 2 state#"));
+    compare(&example.replace("1 <--! //", ""));
+    compare(&example.replace("input <_", "6162616261 input@"));
+    let multi = example.replace("0 0 0 1 stops", "0 2 0 1 stops");
+    compare(&multi);
+    compare(&multi.replace("state~ 3 ==", r"0 hit@ stops state~ hit \[l] {~hit~} 0 >>"));
+    // Width 256 puts state 128 just beyond the 15-bit row-offset limit.
+    // Force both layouts to follow a transition to the very last state.
+    let alphabet: String = (0..256).map(|b| format!("{b:02x}")).collect();
+    for last in [127, 128] {
+        let tables = format!(
+            r"{{{alphabet}}} {}labels \l
+            {}bases \l
+            {}edges \l
+            {}failure \l
+            {}1 stops \l",
+            "{} ".repeat(last),
+            "0 ".repeat(last + 1),
+            format!("{last} ").repeat(256),
+            "0 ".repeat(last + 1),
+            "0 ".repeat(last)
+        );
+        let body = &example[example.find("input <_").unwrap()..];
+        compare(&format!("{tables}\n{}", body.replace("state~ 3 ==", &format!("state~ {last} =="))));
+    }
+    // A final non-stop may advance the cursor. Never count every transition
+    // into it. Altered guards, extra effects and unmatched exits also reject.
+    for bad in [
+        example.replace("state~ 3 ==", "state~ 1 =="),
+        example.replace("prev~ >>", "prev~ >>="),
+        example.replace("0 hits#", "1 hits#"),
+        example.replace("1 <--!", "2 <--!"),
+        example.replace("hits;?", "extra > hits;?"),
+        example.replace("state~ 3 ==", r"0 hit@ bases state~ hit \[l] {~hit~} 0 >>"),
+    ] {
+        assert!(!build(&bad).status.success(), "{bad}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

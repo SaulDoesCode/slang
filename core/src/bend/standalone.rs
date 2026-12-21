@@ -326,15 +326,12 @@ impl Path<'_> {
                     self.vars.insert(*v, self.expr(ex)?);
                 }
                 Stmt::Call { f, args, outs } => {
-                    if outs.is_empty() {
-                        if let Some(plan) = walk::progress(self.funs, *f) {
-                            let values =
-                                args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
-                            self.scan.repeat(plan, &values)?;
-                            continue;
-                        }
-                    }
-                    let vals = self.counted_loop(*f, args)?;
+                    let vals = if let Some(plan) = walk::progress(self.funs, *f) {
+                        let values = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
+                        self.scan.repeat(plan, &values)?
+                    } else {
+                        self.counted_loop(*f, args)?
+                    };
                     if vals.len() != outs.len() {
                         return reject("loop arity");
                     }
@@ -477,6 +474,7 @@ impl Path<'_> {
 // Otherwise a deleted guard could leave a child reading an uninitialized fold.
 #[derive(PartialEq, Eq)]
 enum Tree {
+    Scan(String, Box<Tree>),
     Row(String),
     Print(Rc<Series>),
     Branch(Condition, Box<Tree>, Box<Tree>),
@@ -495,6 +493,10 @@ enum Output<'a> {
 impl Tree {
     fn emit(&self, saved: Saved, rows: &mut VecDeque<String>) {
         match self {
+            Tree::Scan(row, next) => {
+                next.emit((None, None), rows);
+                rows.push_back(row.clone());
+            }
             Tree::Row(row) => rows.push_back(row.clone()),
             Tree::Print(xs) => {
                 xs.prepare(saved, rows);
@@ -556,6 +558,7 @@ fn tree(
     main: &Block,
     known: &mut Vec<(Condition, bool)>,
     budget: &mut usize,
+    counted: bool,
 ) -> Result<Tree, String> {
     if *budget == 0 || known.len() > 32 {
         return Err("standalone: decision budget exceeded".into());
@@ -570,21 +573,31 @@ fn tree(
         scan: Default::default(),
         system: Default::default(),
     };
-    match path.leaf(main) {
-        Ok(row) => Ok(row),
-        Err(Stop::Error(e)) => Err(e),
+    // Emit the read exactly once, before the first decision following it.
+    // Earlier branches (e.g. argc) may bypass the scan altogether.
+    let result = path.leaf(main);
+    let prefix = path.scan.tally().filter(|_| !counted);
+    let counted = counted || prefix.is_some();
+    let tree = match result {
+        Ok(row) => row,
+        Err(Stop::Error(e)) => return Err(e),
         Err(Stop::Split(t)) => {
             known.push((t.clone(), true));
-            let yes = tree(funs, main, known, budget)?;
+            let yes = tree(funs, main, known, budget, counted)?;
             known.last_mut().unwrap().1 = false;
-            let no = tree(funs, main, known, budget)?;
+            let no = tree(funs, main, known, budget, counted)?;
             known.pop();
             if yes != no {
-                return Ok(Tree::Branch(t, Box::new(yes), Box::new(no)));
+                Tree::Branch(t, Box::new(yes), Box::new(no))
+            } else {
+                yes
             }
-            Ok(yes)
         }
-    }
+    };
+    Ok(match prefix {
+        Some(row) => Tree::Scan(row, Box::new(tree)),
+        None => tree,
+    })
 }
 
 fn lower(
@@ -614,7 +627,7 @@ fn lower(
     super::constants::run(&mut owned, &mut main);
     opt::run(&mut owned, &mut main, &mut pe.tys);
     super::choices::run(&mut main, &mut owned, &mut pe.tys, &mut pe.fork_at);
-    let result = tree(&owned, &main, &mut Vec::new(), &mut 127);
+    let result = tree(&owned, &main, &mut Vec::new(), &mut 127, false);
     // Preserve fully folded small lists (including non-integer results).
     // If expansion left individual parallel calls, keep the original map
     // instead. Both forms must pass the same closed-program checks.

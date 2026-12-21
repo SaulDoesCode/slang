@@ -102,6 +102,7 @@ pub(super) struct Scan {
     printed: usize,
     stdin: bool,
     repeat: bool,
+    tally: Option<bool>,
 }
 impl Scan {
     pub(super) fn read(&mut self) -> R<()> {
@@ -112,18 +113,45 @@ impl Scan {
         Ok(())
     }
 
-    pub(super) fn repeat(&mut self, plan: Progress<'_>, args: &[super::Value]) -> R<()> {
-        let pair = match (plan.live, args) {
-            (true, [InputLine, rest @ ..]) => rest,
-            (false, pair) => pair,
-            _ => return reject("byte_walk loop requires one input line"),
-        };
-        if self.data.is_some() || self.stdin != plan.live || pair.len() != 2 {
+    pub(super) fn repeat(&mut self, plan: Progress, args: &[super::Value]) -> R<Vec<super::Value>> {
+        if self.data.is_some() || self.stdin != plan.input.is_some() || args.len() != plan.arity {
             return reject("expected one terminal byte_walk loop");
         }
-        self.start_scan(plan.data, pair)?;
+        if plan.input.is_some_and(|i| !matches!(args[i], InputLine)) {
+            return reject("byte_walk loop requires one input line");
+        }
+        self.start_scan(
+            &plan.data,
+            &[args[plan.pos].clone(), args[plan.state].clone()],
+        )?;
         self.repeat = true;
-        Ok(())
+        let Some(counter) = plan.counter else {
+            return Ok(vec![]);
+        };
+        if !matches!(args[counter], Num(0.0)) {
+            return reject("byte_walk count must start at zero");
+        }
+        // Validate the original state ID before converting it to a row offset.
+        self.start.1 *= plan.scale;
+        self.tally = Some(plan.checked);
+        let length = if self.stdin {
+            16 << 20
+        } else {
+            plan.data.split_whitespace().nth(1).and_then(index).unwrap()
+        };
+        let bound = length.saturating_sub(self.start.0) as u64;
+        let hits = Reduced(Rc::new(super::Series::matches(bound)));
+        Ok(plan
+            .results
+            .iter()
+            .map(|&i| {
+                if i == counter {
+                    hits.clone()
+                } else {
+                    args[i].clone()
+                }
+            })
+            .collect())
     }
 
     pub(super) fn step(&mut self, data: &Rc<str>, args: &[super::Value]) -> R<usize> {
@@ -151,7 +179,11 @@ impl Scan {
                 let mut fields = data.split_whitespace();
                 let states = fields.next().and_then(index).unwrap_or(0);
                 let length = fields.next().and_then(index).unwrap_or(0);
-                let limit = if self.stdin { u32::MAX as usize } else { length };
+                let limit = if self.stdin {
+                    u32::MAX as usize
+                } else {
+                    length
+                };
                 if !(0.0..=limit as f64).contains(p)
                     || !(0.0..states as f64).contains(s)
                     || p.fract() != 0.0
@@ -179,37 +211,190 @@ impl Scan {
         self.printed = id;
         Ok(())
     }
+    pub(super) fn tally(&self) -> Option<String> {
+        let mode = if self.tally? { "checked" } else { "count" };
+        Some(format!("{} {mode}", self.row()?))
+    }
+
     pub(super) fn finish(&self) -> R<Option<String>> {
+        if self.tally.is_some() {
+            return Ok(None);
+        }
         if self.stdin && self.data.is_none() {
             return reject("input is supported only for byte_walk");
         }
         if !self.repeat && self.printed != self.runs {
             return reject("print the byte_walk offset and state together");
         }
+        Ok(self.row())
+    }
+
+    fn row(&self) -> Option<String> {
         let op = if self.stdin { "livewalk" } else { "walk" };
         let count = if self.repeat { 0 } else { self.runs };
-        Ok(self
-            .data
+        self.data
             .as_ref()
-            .map(|d| format!("{op} {} {} {count} {d}", self.start.0, self.start.1)))
+            .map(|d| format!("{op} {} {} {count} {d}", self.start.0, self.start.1))
     }
 }
 
-pub(super) struct Progress<'a> {
-    live: bool,
-    data: &'a Rc<str>,
+pub(super) struct Progress {
+    arity: usize,
+    input: Option<usize>,
+    pos: usize,
+    state: usize,
+    counter: Option<usize>,
+    scale: usize,
+    results: Vec<usize>,
+    data: Rc<str>,
+    checked: bool,
 }
 
-// Recognize the residual control flow, independent of source names. Every
-// continuing edge must print the new pair and tail-call the identical scan.
-// The strict offset increase bounds recursion by the decoded input length.
-pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress<'_>> {
-    use Ex::{App, Num as N, Str, Var};
-    fn empty(b: &Block) -> bool {
-        matches!(&b.end,End::Yield(v) if v.is_empty())
+use Ex::{App, Num as N, Str, Var};
+
+fn var(xs: &[Ex], v: &u32) -> bool {
+    matches!(xs, [Var(x)] if x == v)
+}
+fn yields(b: &Block, ids: &[u32]) -> bool {
+    matches!(&b.end, End::Yield(xs) if xs.len()==ids.len() &&
+        xs.iter().zip(ids).all(|(x,id)|matches!(x,Var(v) if v==id)))
+}
+
+fn prints(body: &[Stmt], pos: &u32, state: &u32) -> bool {
+    let [Stmt::Write(App(P::Cat, line))] = body else {
+        return false;
+    };
+    matches!(line.as_slice(), [Str(prefix), App(P::Fmt,left), Str(space), App(P::Fmt,right)]
+        if &**prefix=="\n " && &**space==" " && var(left,pos) && var(right,state))
+}
+
+// Extract a constant boolean mask from a numeric list. The lookup must
+// cover every state, so its fallback operand is never observed.
+fn mask(mut list: &Ex) -> Option<Vec<bool>> {
+    let mut flags = Vec::new();
+    while let App(P::LPush, push) = list {
+        let [prior, App(P::VN, item)] = push.as_slice() else {
+            return None;
+        };
+        let [N(value)] = item.as_slice() else {
+            return None;
+        };
+        flags.push(*value > 0.);
+        list = prior;
     }
+    if !matches!(list,App(P::LNew,v) if v.is_empty()) {
+        return None;
+    }
+    flags.reverse();
+    Some(flags)
+}
+
+// No output observes the intermediate cursor. Fusing successive scans
+// therefore only needs the transitions which actually increment the count.
+// Reject predicates selecting a non-stop: they could count a final miss.
+fn selected(data: &Rc<str>, body: &[Stmt], state: &u32) -> Option<(Rc<str>, usize)> {
+    let mut fields = data.split_whitespace();
+    let n = index(fields.next()?)?;
+    let len = fields.next()?;
+    let width = index(fields.next()?)?;
+    // Small tables can store the next row offset directly. A zero
+    // stride in the stage protocol means no multiply in the loop.
+    let scaled = (n - 1) * width < 32768;
+    let scale = if scaled { width } else { 1 };
+    let offset = index(fields.next()?)?;
+    let mut bytes: Vec<_> = hex_octets(fields.next()?).collect();
+    let flags = match body {
+        [Stmt::Let(_, _, App(P::NEq, cmp))] => {
+            let [Var(v), N(k)] = cmp.as_slice() else {
+                return None;
+            };
+            if v != state || k.fract() != 0. || !(0.0..n as f64).contains(k) {
+                return None;
+            }
+            let mut flags = vec![false; n];
+            flags[*k as usize] = true;
+            flags
+        }
+        [Stmt::Let(dst, _, App(P::If, lookup)), Stmt::Let(_, _, App(P::Gt, cmp))] => {
+            let [App(P::LHas, has), App(P::LGet, get), _] = lookup.as_slice() else {
+                return None;
+            };
+            let [haystack, Var(i)] = has.as_slice() else {
+                return None;
+            };
+            let [list, Var(j)] = get.as_slice() else {
+                return None;
+            };
+            if i != state
+                || j != state
+                || !matches!(cmp.as_slice(),[App(P::VNum,x),N(0.0)] if var(x,dst))
+            {
+                return None;
+            }
+            let flags = mask(list)?;
+            if flags.len() != n || mask(haystack)?.len() != n {
+                return None;
+            }
+            flags
+        }
+        _ => return None,
+    };
+    for cell in bytes.get_mut(256..offset)?.chunks_exact_mut(2) {
+        let entry = u16::from_le_bytes([cell[0], cell[1]]);
+        let state = (entry & 32767) as usize;
+        let hit = *flags.get(state)?;
+        if hit && entry & 32768 == 0 {
+            return None;
+        }
+        let packed = (state * scale) as u16 | ((hit as u16) << 15);
+        cell.copy_from_slice(&packed.to_le_bytes());
+    }
+    let stride = if scaled { 0 } else { width };
+    Some((
+        format!("{n} {len} {stride} {offset} {}", hex(&bytes)).into(),
+        scale,
+    ))
+}
+
+fn increment(
+    body: &[Stmt],
+    acc: &u32,
+    next: &u32,
+    state: &u32,
+    data: &Rc<str>,
+) -> Option<(Rc<str>, usize)> {
+    let [test @ .., Stmt::Branch {
+        c: Var(flag),
+        t,
+        e,
+        outs,
+    }] = body
+    else {
+        return None;
+    };
+    let Stmt::Let(id, _, _) = test.last()? else {
+        return None;
+    };
+    let [Stmt::Let(sum, _, App(P::Add, args))] = t.stmts.as_slice() else {
+        return None;
+    };
+    if flag != id
+        || !matches!(outs.as_slice(),[(v,_)] if v==next)
+        || !matches!(args.as_slice(),[Var(v),N(1.0)] if v==acc)
+        || !yields(t, &[*sum])
+        || !e.stmts.is_empty()
+        || !yields(e, &[*acc])
+    {
+        return None;
+    }
+    selected(data, test, state)
+}
+
+// Verify the complete residual loop including both returns and the tail
+// edge. No extra effects or changes to the input may be elided.
+pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress> {
     let fun = funs.get(id)?.as_ref()?;
-    let [Stmt::Fx("byte_walk", App(P::Pack, scan), Str(data), raw), Stmt::Let(pos, _, App(P::PxC, p)), Stmt::Let(state, _, App(P::PxC, s)), Stmt::Let(test, _, App(P::Gt, cmp)), Stmt::Branch {
+    let [Stmt::Fx("byte_walk", App(P::Pack, scan), Str(data), raw), Stmt::Let(pos, _, App(P::PxC, p)), Stmt::Let(state, _, App(P::PxC, s)), guard @ .., Stmt::Let(test, _, App(P::Gt, cmp)), Stmt::Branch {
         c: Var(flag),
         t,
         e,
@@ -218,56 +403,117 @@ pub(super) fn progress(funs: &[Option<Fun>], id: usize) -> Option<Progress<'_>> 
     else {
         return None;
     };
-    if !fun.outs.is_empty()
-        || !outs.is_empty()
-        || test != flag
-        || !e.stmts.is_empty()
-        || ![&fun.body, t, e].into_iter().all(empty)
-    {
-        return None;
-    }
-    let [Stmt::Write(App(P::Cat, line)), Stmt::Call { f, args, outs }] = t.stmts.as_slice() else {
-        return None;
-    };
-    if *f != id || !outs.is_empty() {
-        return None;
-    }
-    let [Str(prefix), App(P::Fmt, left), Str(space), App(P::Fmt, right)] = line.as_slice() else {
-        return None;
-    };
-    let var = |xs: &[Ex], v: &u32| matches!(xs,[Var(x)] if x==v);
-    if &**prefix != "\n "
-        || &**space != " "
-        || !var(left, pos)
-        || !var(right, state)
-        || !matches!(p.as_slice(),[Var(x),N(0.0)] if x==raw)
-        || !matches!(s.as_slice(),[Var(x),N(1.0)] if x==raw)
-    {
-        return None;
-    }
     let [Var(a), Var(b), rest @ ..] = scan.as_slice() else {
         return None;
     };
-    if !matches!(cmp.as_slice(),[Var(x),Var(y)] if x==pos && y==a) {
+    if test != flag
+        || !e.stmts.is_empty()
+        || !matches!(p.as_slice(),[Var(x),N(0.0)] if x==raw)
+        || !matches!(s.as_slice(),[Var(x),N(1.0)] if x==raw)
+        || !matches!(cmp.as_slice(),[Var(x),Var(y)] if x==pos && y==a)
+    {
         return None;
     }
-    let [head @ .., Var(x), Var(y)] = args.as_slice() else {
-        return None;
-    };
-    let [params @ .., (u, _), (v, _)] = fun.params.as_slice() else {
-        return None;
-    };
-    if x != pos || y != state || u != a || v != b {
-        return None;
-    }
-    let live = match (rest, params, head) {
-        ([], [], []) => false,
-        ([App(P::VText, text), Var(i), Var(j)], [(source, _)], [Var(next)])
-            if var(text, source) && source == next && i == a && j == b =>
+    let checked = match guard {
+        [] => false,
+        [Stmt::Let(ok, _, App(P::FxOk, check)), Stmt::Branch {
+            c: Var(cond),
+            t,
+            e,
+            outs,
+        }] if ok == cond
+            && var(check, raw)
+            && outs.is_empty()
+            && t.stmts.is_empty()
+            && e.stmts.is_empty()
+            && yields(t, &[])
+            && matches!(e.end, End::Exit(N(1.0))) =>
         {
             true
         }
         _ => return None,
     };
-    Some(Progress { live, data })
+    let [body @ .., Stmt::Call {
+        f,
+        args,
+        outs: returned,
+    }] = t.stmts.as_slice()
+    else {
+        return None;
+    };
+    if *f != id || fun.outs.len() != outs.len() {
+        return None;
+    }
+    // Locate cursor, input and count by their SSA uses. Unchanged captures
+    // (including argc) can pass through the loop in any parameter order.
+    let slot = |v: &u32| fun.params.iter().position(|(x, _)| x == v);
+    let input = match rest {
+        [] => None,
+        [App(P::VText, text), Var(i), Var(j)] if i == a && j == b => {
+            let [Var(source)] = text.as_slice() else {
+                return None;
+            };
+            Some(slot(source)?)
+        }
+        _ => return None,
+    };
+    let (pos_slot, state_slot) = (slot(a)?, slot(b)?);
+    if args.len() != fun.params.len()
+        || pos_slot == state_slot
+        || returned.len() != outs.len()
+        || !yields(&fun.body, &outs.iter().map(|o| o.0).collect::<Vec<_>>())
+        || !yields(t, &returned.iter().map(|o| o.0).collect::<Vec<_>>())
+    {
+        return None;
+    }
+    let mut change = None;
+    for (i, ((original, _), arg)) in fun.params.iter().zip(args).enumerate() {
+        let Var(next) = arg else { return None };
+        if i == pos_slot {
+            if next != pos {
+                return None;
+            }
+        } else if i == state_slot {
+            if next != state {
+                return None;
+            }
+        } else if next != original && change.replace((i, original, next)).is_some() {
+            return None;
+        }
+    }
+    let End::Yield(values) = &e.end else {
+        return None;
+    };
+    if values.len() != outs.len() {
+        return None;
+    }
+    let mut results = Vec::new();
+    for value in values {
+        let Var(v) = value else { return None };
+        let i = slot(v)?;
+        if i == pos_slot || i == state_slot {
+            return None;
+        }
+        results.push(i);
+    }
+    let (counter, (data, scale)) = match change {
+        None if !checked && results.is_empty() && prints(body, pos, state) => {
+            (None, (data.clone(), 1))
+        }
+        Some((idx, acc, next)) if results.contains(&idx) && input != Some(idx) => {
+            (Some(idx), increment(body, acc, next, state, data)?)
+        }
+        _ => return None,
+    };
+    Some(Progress {
+        arity: args.len(),
+        pos: pos_slot,
+        state: state_slot,
+        input,
+        counter,
+        scale,
+        results,
+        data,
+        checked,
+    })
 }

@@ -80,6 +80,12 @@ jae invalid
 test r10d, r10d
 js ready
 invalid:
+.ifdef CHECKED
+mov edi, 1
+mov eax, 60
+syscall
+.else
 xor r9d, r9d
+.endif
 ready:
 add rsp, 4096

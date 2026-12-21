@@ -17,6 +17,7 @@ fn argc_limit() -> R<u64> {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Source {
+    Matches,
     Values(Rc<Vec<i32>>),
     Indices(Option<u32>), // None means the actual argument count
 }
@@ -87,6 +88,16 @@ fn proof_input(kind: &str, input: String, amount: u64) -> Option<u64> {
 }
 
 impl Series {
+    // A byte can complete at most one counted transition.
+    pub(super) fn matches(bound: u64) -> Self {
+        Self {
+            source: Source::Matches,
+            fold: Some(Fold::Sum),
+            bound,
+            ..Self::empty()
+        }
+    }
+
     pub(super) fn empty() -> Self {
         Self {
             choices: Vec::new(),
@@ -313,6 +324,7 @@ impl Series {
         }
         let argc = argc_limit()?;
         let (len, input) = match &self.source {
+            Source::Matches => return reject("already reduced byte count"),
             Source::Indices(n) => {
                 let len = n.map_or(argc, u64::from);
                 (len, prove("indices", len, 0))
@@ -399,6 +411,7 @@ impl Series {
     // a previously unresolved loop. Bound compile time for long ranges.
     fn constant(&self, op: Fold) -> Option<f64> {
         let len = match &self.source {
+            Source::Matches => return None,
             Source::Indices(n) => (*n)? as usize,
             Source::Values(xs) => xs.len(),
         };
@@ -408,6 +421,7 @@ impl Series {
         let mut acc = if op == Fold::Product { 1.0 } else { 0.0 };
         for i in 0..len {
             let x = match &self.source {
+                Source::Matches => return None,
                 Source::Indices(_) => i as f64,
                 Source::Values(xs) => xs[i] as f64,
             };
@@ -727,6 +741,7 @@ impl Series {
             return "0 range 0 combined".into();
         }
         let (len, data) = match &self.source {
+            Source::Matches => return "0 range 0 matches".into(),
             Source::Indices(len) => (
                 len.map_or("argc".into(), |n| n.to_string()),
                 "range".to_string(),

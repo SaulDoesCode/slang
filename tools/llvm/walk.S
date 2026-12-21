@@ -2,6 +2,7 @@
 # holds its address. The stage substitutes the marked immediates.
 # Assemble from the repo root. Set LIVE=1 for stdin, PROGRESS=1 for
 # cursor-controlled termination, and THREE=1 for the example row width.
+# Set TALLY=1, OFFSETS=1 and CHECKED=1 for the checked count example.
 .intel_syntax noprefix
 .text
 .ifdef BENCH
@@ -17,6 +18,12 @@ mov r9d, edx
 mov r10d, ecx
 xor r12d, r12d
 xor r8d, r8d
+.ifdef TALLY
+push r14
+xor r14d, r14d
+.endif
+.global bench_scan, bench_done
+bench_scan:
 .else
 pop rbx
 sub rsp, 32
@@ -31,6 +38,13 @@ lea r15, [rbx+0x77777777] # input
 .endif
 mov r10d, 0x66666666 # row width
 .endif
+.ifdef CHECKED
+cmp r12d, r9d
+jbe scan
+mov edi, 1
+mov eax, 60
+syscall
+.endif
 .ifdef PROGRESS
 cmp r12d, r9d
 jae success
@@ -41,17 +55,40 @@ jae emit
 movzx eax, byte ptr [r15+r12]
 inc r12d
 movzx eax, byte ptr [rbx+rax]
+.ifndef OFFSETS
 .ifdef THREE
 lea r8d, [r8+r8*2] # width 3 in byte-walk.s
 .else
 imul r8d, r10d # elf.s substitutes LEA for widths 2, 3, 5 and 9
 .endif
+.endif
 add eax, r8d
 movzx r8d, word ptr [rbx+rax*2+256]
 btr r8d, 15
+.ifdef TALLY
+# The compiler proves that the increment depends only on the stop bit.
+# Accumulate carry directly and keep the kernel argc at the stack top.
+adc r14d, 0
+jmp scan
+emit:
+.ifdef BENCH
+bench_done:
+mov eax, r14d
+pop r14
+pop r15
+pop r12
+pop rbx
+ret
+.else
+add rsp, 32
+push r14
+push qword ptr [rsp+8]
+.endif
+.else
 jnc scan
 emit:
 .ifdef BENCH
+bench_done:
 mov eax, r12d
 shl rax, 32
 or rax, r8
@@ -104,4 +141,5 @@ jne digits
 dec rsi
 mov byte ptr [rsi], 32
 ret
+.endif
 .endif
