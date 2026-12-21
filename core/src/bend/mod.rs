@@ -29,8 +29,8 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
             }
             let main = pe.run_main(&src)?;
             let mut main = main;
-            let mut owned: Vec<Option<ir::Fun>> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
-            let mut tys = pe.tys.clone();
+            let mut owned: Vec<Option<ir::Fun>> = std::mem::take(&mut pe.funs).into_iter().map(|f| f.fun).collect();
+            let mut tys = std::mem::take(&mut pe.tys);
             if std::env::var("S3_NO_FOLD").is_err() {
                 opt::run(&mut owned, &mut main, &mut tys);
                 pixfold::run(&mut main, &mut owned);
@@ -49,7 +49,7 @@ pub fn build(src: &str, title: &str) -> Result<(String, Vec<(&'static str, &'sta
             }
             let funs: Vec<Option<&ir::Fun>> = owned.iter().map(|f| f.as_ref()).collect();
             let mut e = emit::Emit::new(&funs, &tys, &pe.keysets);
-            e.lmaps = pe.lmaps.iter().map(|m| m.1.clone()).collect();
+            e.lmaps = pe.lmaps.into_iter().map(|m| m.1).collect();
             Ok(e.program(&main, &title))
         })
         .map_err(|e| e.to_string())?;
@@ -134,8 +134,8 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
                 return Err(error);
             }
             let mut main = result?;
-            let mut owned: Vec<Option<ir::Fun>> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
-            let mut tys = pe.tys.clone();
+            let mut owned: Vec<Option<ir::Fun>> = std::mem::take(&mut pe.funs).into_iter().map(|f| f.fun).collect();
+            let mut tys = std::mem::take(&mut pe.tys);
             let mut made = Vec::new();
             if std::env::var("S3_NO_FOLD").is_err() {
                 constants::run(&mut owned, &mut main);
@@ -156,8 +156,8 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
             }
             let funs: Vec<Option<&ir::Fun>> = owned.iter().map(|f| f.as_ref()).collect();
             let mut e = emit_rs::EmitRs::new(&funs, &tys, &pe.keysets);
-            e.lmaps = pe.lmaps.iter().map(|m| m.1.clone()).collect();
-            e.fork_at = pe.fork_at.clone();
+            e.lmaps = pe.lmaps.into_iter().map(|m| m.1).collect();
+            e.fork_at = pe.fork_at;
             let fusions = made.len();
             e.strict_rebuild = strict;
             for (c, a, b) in made {
@@ -166,7 +166,7 @@ fn build_host(src: &str, title: &str, again: Option<String>, llvm: Option<llvm::
                 }
                 e.inl.extend([a, b]);
             }
-            e.pulled = pe.pulled.clone();
+            e.pulled = pe.pulled;
             e.again = match (again, std::fs::canonicalize(&title)) {
                 (Some(s3), Ok(main)) => Some((s3, main.to_string_lossy().into_owned())),
                 _ => None,

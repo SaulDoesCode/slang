@@ -265,6 +265,35 @@ impl Path<'_> {
                         }
                         Ok(Linear(a, b))
                     }
+                    // Prove uniform comparisons on the actual residual values.
+                    // No user declaration can narrow the reachable domain.
+                    (
+                        P::NEq | P::Lt | P::Gt | P::Le | P::Ge,
+                        [Linear(..), Num(_)] | [Num(_), Linear(..)] | [Linear(..), Linear(..)],
+                    ) => {
+                        let eval = |v: &Value, residue: i64| match v {
+                            Linear(a, b) => (a * residue + b) as f64,
+                            Num(n) => *n,
+                            _ => unreachable!(),
+                        };
+                        let test = |i| {
+                            let (a, b) = (eval(&vs[0], i), eval(&vs[1], i));
+                            match op {
+                                P::NEq => a == b,
+                                P::Lt => a < b,
+                                P::Gt => a > b,
+                                P::Le => a <= b,
+                                P::Ge => a >= b,
+                                _ => unreachable!(),
+                            }
+                        };
+                        let first = test(0);
+                        if (1..=255).all(|i| test(i) == first) {
+                            Ok(Bool(first))
+                        } else {
+                            reject("argument residue comparison varies across its domain")
+                        }
+                    }
                     (_, [Count, Num(n)]) if n.fract() == 0. && (0.0..=2147483646.).contains(n) => {
                         let jump = predicate(*op, false)?;
                         Ok(Test(Condition::Argc(jump, *n as u32 + 1)))
@@ -506,18 +535,18 @@ enum Output<'a> {
     Guard(&'a str, Option<i32>, u32),
 }
 impl Tree {
-    fn emit(&self, saved: Saved, rows: &mut VecDeque<String>) {
+    fn emit(self, saved: Saved, rows: &mut VecDeque<String>) {
         match self {
             Tree::Scan(row, next) => {
                 next.emit((None, None), rows);
-                rows.push_back(row.clone());
+                rows.push_back(row);
             }
-            Tree::Row(row) => rows.push_back(row.clone()),
+            Tree::Row(row) => rows.push_back(row),
             Tree::Print(xs) => {
                 xs.prepare(saved, rows);
                 rows.push_back(xs.row(saved, Output::Print));
             }
-            Tree::Branch(test, yes, no) => {
+            Tree::Branch(ref test, yes, no) => {
                 let row = match test {
                     Condition::Argc(j, n) => {
                         yes.emit(saved, rows);
@@ -594,6 +623,7 @@ fn tree(
     // Earlier branches (e.g. argc) may bypass the scan altogether.
     let result = path.leaf(main);
     let prefix = if counted { None } else { path.scan.tally() };
+    drop(path);
     let counted = counted || prefix.is_some();
     let tree = match result {
         Ok(row) => row,
@@ -640,16 +670,22 @@ fn lower(
         return Err(error);
     }
     let mut main = result?;
-    let mut owned: Vec<_> = pe.funs.iter_mut().map(|f| f.fun.take()).collect();
+    let mut owned: Vec<_> = std::mem::take(&mut pe.funs)
+        .into_iter()
+        .map(|f| f.fun)
+        .collect();
     super::constants::run(&mut owned, &mut main);
     opt::run(&mut owned, &mut main, &mut pe.tys);
     super::choices::run(&mut main, &mut owned, &mut pe.tys, &mut pe.fork_at);
+    let expanded = pe.small_maps == SmallMaps::Expanded;
+    drop(pe);
     let plans = walk::Plans::new(stages);
     let result = tree(&plans, &owned, &main, &mut Vec::new(), &mut 127, false);
     // Preserve fully folded small lists (including non-integer results).
     // If expansion left individual parallel calls, keep the original map
     // instead. Both forms must pass the same closed-program checks.
-    if result.is_err() && pe.small_maps == SmallMaps::Expanded {
+    if result.is_err() && expanded {
+        drop((result, plans, owned, main));
         return lower(src, stages, true);
     }
     let mut rows = VecDeque::new();
@@ -663,7 +699,14 @@ pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, Str
     let output = llvm::run_stage(stages, llvm::ELF, rows).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
-    let hex: String = output.split_whitespace().collect();
+    // A normal assembler response is a single hex string. Preserve the
+    // external stage protocol for whitespace-separated chunks as well.
+    let compact;
+    let mut hex = output.trim();
+    if hex.contains(char::is_whitespace) {
+        compact = hex.split_whitespace().collect::<String>();
+        hex = &compact;
+    }
     if !hex.is_ascii() || hex.len() % 2 != 0 {
         return Err("invalid ELF stage output".into());
     }

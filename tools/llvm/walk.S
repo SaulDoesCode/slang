@@ -83,7 +83,9 @@ add eax, r8d
 movzx r8d, word ptr [rbx+rax*2+256]
 btr r8d, 15
 .ifdef WEIGHTS
+.ifndef UNCONDITIONAL
 jnc scan
+.endif
 movsxd rax, dword ptr [r13+r8*8]
 add r14, rax
 movsxd rax, dword ptr [r13+r8*8+4]

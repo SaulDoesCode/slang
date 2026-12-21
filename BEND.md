@@ -15,11 +15,23 @@ A top-level `law` checks a numeric contract when Slang parses the unit, before e
 
 Running this prints 127. Change 84 to 85 and parsing stops with `line 2: law 'gain stays in one byte': counterexample at x=85`. The last variable varies fastest. Slang removes successful declarations before specialization. They add no instructions to a standalone image. Quote `{law}` when using the word as text.
 
-Each range is a name and two signed 32-bit bounds. Up to 16 variables, 65,536 combinations and 256 expanded operations per predicate are allowed. The per-unit budget is eight million variable bindings and operations. Empty domains, missing inputs, non-finite results and unsupported effects fail the check.
+Each range is a name and two signed 32-bit bounds. Up to 16 variables, 65,536 combinations and 256 expanded operations per clause, including calls are allowed. The per-unit budget is eight million variable bindings and operations. Empty domains, missing inputs, non-finite results and unsupported effects fail the check.
 
-The checker runs the machine's numeric operations in isolation. Use finite numeric literals, variable reads, numeric assignments, arithmetic and one final numeric comparison (`==`, `<<`, `>>`, `<<=`, `>>=`). Direct calls expand the latest preceding literal script definition one level. Keep scripts straight-line and use named slots for inputs. Dynamic replacements, ambient state, recursion and I/O are outside the checker. Put declarations at file scope for build-time checking. Dynamically generated text can only be checked once parsed.
+The checker runs the machine's numeric operations in isolation. Use finite numeric literals, variable reads, numeric assignments, arithmetic and one final numeric comparison (`==`, `<<`, `>>`, `<<=`, `>>=`). Direct calls expand the latest preceding literal script definitions up to 16 calls deep. Cycles fail during expansion. Keep scripts straight-line and use named slots for inputs. Dynamic replacements, ambient state, recursion and I/O are outside the checker. Put declarations at file scope for build-time checking. Dynamically generated text can only be checked once parsed.
 
-A successful check covers the stated inputs and the literal body at that point. It gives no guarantee about later redefinitions or inputs outside the domain. General Bend proofs, caller preconditions and automatic reduction reassociation remain open. Use [std/check.s](core/std/check.s) for runtime tests.
+[Guarded laws](examples/guarded-law.s) restrict which assignments reach the predicate. Both clauses must be pure and end in a comparison.
+
+```text
+{x~ 3 *} triple$
+{triple. =~ 1 +} gain$
+{gain fits a byte} {x 0 255} {x~ 85 <<} requires {gain. =~ 256 <<} law
+```
+
+The checker evaluates the guard first and restores the declared inputs before testing the predicate. Each clause must define its own temporaries. A non-finite guard or a guard rejecting every assignment is an error. A false guard skips evaluation, so a nonzero precondition can protect a division.
+
+The standalone compiler independently checks comparisons on linear expressions of `argc~ 256 %` over all 256 residues. It folds a uniform result even through specialized calls. For the example, the maximum of `gain` is 766. The compiler can erase a branch testing that bound. A comparison against 256 varies and is rejected in this profile, even with the guarded law present.
+
+A successful check covers the stated inputs and the literal body at that point. It gives no guarantee about later redefinitions or inputs outside the domain. General Bend proofs, enforcement at arbitrary call sites and automatic reduction reassociation remain open. Use [std/check.s](core/std/check.s) for runtime tests.
 
 ## Original Bend design
 

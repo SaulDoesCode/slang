@@ -1013,3 +1013,53 @@ fn finite_laws_check_before_emission_and_erase() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn guarded_laws_isolate_inputs_and_only_fold_total_proofs() {
+    let dir = sandbox("guarded-laws");
+    let source = include_str!("../../examples/guarded-law.s");
+    let build = |text: &str| {
+        fs::write(dir.join("main.s"), text).unwrap();
+        run(&dir, &["standalone", "main.s", "-o", "image"])
+    };
+    assert!(build(source).status.success());
+    let image = fs::read(dir.join("image")).unwrap();
+    assert!(build("{bounded} >").status.success());
+    assert_eq!(image, fs::read(dir.join("image")).unwrap());
+    for src in [
+        "{safe} {x 0 2} {x~ 0 >>} requires {1 x~ / =~ 0 >>} law {ok} >",
+        "{reset} {x 1 2} {0 x# x~ 0 ==} requires {x~ 0 >>} law {ok} >",
+    ] {
+        let out = build(src);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    for (bad, msg) in [
+        (source.replace("x~ 85 <<", "x~ 86 <<"), "x=85"),
+        (source.replace("x~ 85 <<", "x~ 0 <<"), "excludes every case"),
+        (
+            "{b.} a$ {a.} b$ {cycle} {x 0 1} {a. 1 ==} law".into(),
+            "recursive law",
+        ),
+        (
+            "{guard} {x 0 1} {1 x~ / =~ 0 >>} requires {1 1 ==} law".into(),
+            "non-finite precondition",
+        ),
+        (
+            "{guard} {x 0 1} {x~ y# 1 1 ==} requires {y~ 0 >>=} law".into(),
+            "undefined variable",
+        ),
+        (
+            source.replace("766 <<= {bounded}", "256 << {bounded}"),
+            "varies across",
+        ),
+    ] {
+        let out = build(&bad);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && err.contains(msg), "{bad}: {err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

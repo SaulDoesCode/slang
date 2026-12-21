@@ -21,11 +21,15 @@ flatsearchnew
  {_fkeys _acfirst~ n~ add _fk \[l] _femitkey _acwhere~ _fmatch \l} when} _acfound$
 {_acneedle@ _fstart _fseek _fmatch \l-
  _fgood {_flo~ _acfirst# _fn~ _fhi# 12 _acbound \&&&
- _fvalues _acfirst~ _flo~ {~_acneedle~} _acoffsets \byte_find_rows
+ _acxor~ 1 eq
+ {_fvalues _acfirst~ _flo~ {~_acneedle~} _acoffsets \byte_xfind_rows}
+ {_fvalues _acfirst~ _flo~ {~_acneedle~} _acoffsets \byte_find_rows} if
  {_flo~ _acfirst~ sub _acfound \&&&} {{invalid-needle} _ffail} if} when
  _fgood {} {_fmatch \l-} if} '_acfind' ><
-{2 \( 0 _ftext@ _acfind \) _fmatch spill _fgood} 'flatfindb' ><
-{2 \( 1 _ftext@ asbytes swap asbytes swap _acfind \) _fmatch spill _fgood} 'flatfind' ><
+{2 \( 0 _ftext@ 0 _acxor@ _acfind \) _fmatch spill _fgood} 'flatfindb' ><
+{2 \( 1 _ftext@ 0 _acxor@ asbytes swap asbytes swap _acfind \) _fmatch spill _fgood} 'flatfind' ><
+{2 \( 0 _ftext@ 1 _acxor@ _acfind \) _fmatch spill _fgood} 'flatfindxorb' ><
+{2 \( 1 _ftext@ 1 _acxor@ asbytes swap asbytes swap _acfind \) _fmatch spill _fgood} 'flatfindxor' ><
 
 {_aclabels _acat~ _acset \[l]
  {~_acset~} {~_acbyte~} findbytes _acslot#

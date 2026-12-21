@@ -1,6 +1,6 @@
 # Data words
 
-These 46 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 47 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -107,6 +107,9 @@ Output is `room/hall 0 room/vault 5`. Each key appears once, paired with its fir
 | --- | --- |
 | `prefix needle flatfind` | UTF-8 input and keys. Offsets count bytes. A matching key with invalid UTF-8 fails the entire query. |
 | `hexPrefix hexNeedle flatfindb` | Binary input and hex keys. Invalid patterns set `flaterror` to `invalid-needle`. |
+| `prefix needle flatfindxor` | Search UTF-8 bytes with a constant XOR mask per occurrence. Prefix matching stays exact. |
+| `hexPrefix hexNeedle flatfindxorb` | Binary equivalent returning hex keys and byte offsets. |
+| `values first end hexNeedle offsets byte_xfind_rows` | Same range and output rules as `byte_find_rows`, allowing a constant XOR mask. |
 | `values first end hexNeedle offsets byte_find_rows` | Machine command. Search the half-open list range and replace the destination list with one offset per row, including −1 for misses. Invalid hex or range clears `ow` and preserves the destination. |
 
 An empty prefix selects every key. An empty needle matches every selected value at zero. A successful query with no matches leaves `ow` set and returns no pairs. Use `flatsearch` and `flathit` for overlapping matches or several patterns.
@@ -453,7 +456,9 @@ The Rust-backed machine uses this policy for linear `findbytes` and `findxor` se
 
 Starting at 524,288 candidate positions, the caller searches the first 32,768 starts and times that work. An early match returns immediately. For the remaining starts the scheduler estimates the cost of the longest chunk, including the extra bytes needed to cover boundary matches, plus the measured cost of starting and joining each additional thread. The first eligible query measures one empty thread launch per process. Dispatch requires a predicted time saving above 25%. The caller participates and only one search at a time can recruit helpers. Results are checked in source order and later chunks can stop after an earlier hit.
 
-For `flatfind` and `flatfindb`, Slang locates both bounds of the key prefix. The Rust-backed machine shares one KMP table across all selected values. At 512 KiB or more, it times whole rows covering at least 32 KiB, then uses the same dispatch policy to divide the remaining bytes at row boundaries. A sample consisting entirely of hits before byte 64 stays serial. One large value can also cap the worker count. The web machine executes the same query serially.
+A single unknown XOR byte must transform the entire candidate into the needle. For example, `cat` matches `CAT` with mask 32. Adjacent byte XORs cancel that mask, so workers share one transformed needle and restart matching at each value. An empty needle matches at zero, and a one-byte needle matches any nonempty value at zero. These queries preserve an active `flathit` cursor.
+
+For all four first-match words, Slang locates both bounds of the key prefix. The Rust-backed machine shares one KMP table across all selected values. At 512 KiB or more, it times whole rows covering at least 32 KiB, then uses the same dispatch policy to divide the remaining bytes at row boundaries. A sample consisting entirely of hits before byte 64 stays serial. One large value can also cap the worker count. The web machine executes the same query serially.
 
 Set `S3_SEARCH_THREADS=1` to force serial search. The default ceiling is eight participants including the caller, limited by available CPUs. Compare repeated misses locally with the following commands. The benchmark includes hex validation and excludes process startup.
 

@@ -127,6 +127,7 @@ struct Log {
 /// Statements, newest last, shared between copies of a path until one of them adds more.
 #[derive(Clone, Default)]
 struct Buf(Option<Rc<BufNode>>);
+#[derive(Clone)]
 struct BufNode {
     s: Stmt,
     prev: Buf,
@@ -171,12 +172,14 @@ impl Buf {
         let prev = std::mem::take(self);
         *self = Buf(Some(Rc::new(BufNode { s, prev })));
     }
-    fn to_vec(&self) -> Vec<Stmt> {
+    // Joining branches often gives us the only handle to a large statement
+    // tree. Move its payload, cloning only where another path owns the prefix.
+    fn into_vec(mut self) -> Vec<Stmt> {
         let mut v = Vec::new();
-        let mut cur = &self.0;
-        while let Some(n) = cur {
-            v.push(n.s.clone());
-            cur = &n.prev.0;
+        while let Some(node) = self.0 {
+            let BufNode { s, prev } = Rc::unwrap_or_clone(node);
+            v.push(s);
+            self = prev;
         }
         v.reverse();
         v
@@ -1093,48 +1096,46 @@ impl Pe {
     }
     /// The two paths of a choice joined into one, the choice written out as a branch.
     fn join(&mut self, base: Buf, c: u32, a: Result<St, St>, b: Result<St, St>) -> R<St> {
-        let dead_block = |s: &St| Block { stmts: s.code.to_vec(), end: s.end.clone().unwrap() };
+        let dead_block = |s: St| Block { stmts: s.code.into_vec(), end: s.end.unwrap() };
         // one path goes on and has code of its own: the choice ends the dead path, and the live
         // path's code follows it where its values stay in reach
-        let flat = |live: &St, dead: &St, live_on_t: bool| {
-            let mut m = live.clone();
-            m.code = base.clone();
+        let flat = |live: St, dead: St, live_on_t: bool| {
+            let mut m = live;
+            let tail = std::mem::replace(&mut m.code, base.clone());
             let none = Block { stmts: Vec::new(), end: End::Yield(Vec::new()) };
             let (t, e) = if live_on_t { (none, dead_block(dead)) } else { (dead_block(dead), none) };
             m.emit(Stmt::Branch { c: Ex::Var(c), t, e, outs: vec![] });
-            for x in live.code.to_vec() {
+            for x in tail.into_vec() {
                 m.emit(x);
             }
             m
         };
-        match (&a, &b) {
+        let (t, e, z) = match (a, b) {
             (Ok(x), Err(y)) if x.code.0.is_some() => return Ok(flat(x, y, true)),
             (Err(x), Ok(y)) if y.code.0.is_some() => return Ok(flat(y, x, false)),
-            _ => {}
-        }
-        let (t, e, z) = match (&a, &b) {
             (Ok(a), Ok(b)) => {
-                let z = match self.zip(&[a, b], None, Mode::Merge) {
+                let z = match self.zip(&[&a, &b], None, Mode::Merge) {
                     Ok(z) => z,
                     Err(m) => return self.no(&format!("the paths of a choice on input end differently: {}", m)),
                 };
-                let t = Block { stmts: a.code.to_vec(), end: End::Yield(z.vals[0].clone()) };
-                let e = Block { stmts: b.code.to_vec(), end: End::Yield(z.vals[1].clone()) };
+                let t = Block { stmts: a.code.into_vec(), end: End::Yield(z.vals[0].clone()) };
+                let e = Block { stmts: b.code.into_vec(), end: End::Yield(z.vals[1].clone()) };
                 (t, e, z)
             }
             (Ok(a), Err(b)) => {
-                let z = self.zip(&[a], None, Mode::Merge).map_err(Stop::Build)?;
-                let t = Block { stmts: a.code.to_vec(), end: End::Yield(z.vals[0].clone()) };
+                let z = self.zip(&[&a], None, Mode::Merge).map_err(Stop::Build)?;
+                let t = Block { stmts: a.code.into_vec(), end: End::Yield(z.vals[0].clone()) };
                 (t, dead_block(b), z)
             }
             (Err(a), Ok(b)) => {
-                let z = self.zip(&[b], None, Mode::Merge).map_err(Stop::Build)?;
-                let e = Block { stmts: b.code.to_vec(), end: End::Yield(z.vals[0].clone()) };
+                let z = self.zip(&[&b], None, Mode::Merge).map_err(Stop::Build)?;
+                let e = Block { stmts: b.code.into_vec(), end: End::Yield(z.vals[0].clone()) };
                 (dead_block(a), e, z)
             }
             (Err(a), Err(b)) => {
-                let (t, e) = (dead_block(a), dead_block(b));
-                let mut m = a.clone();
+                let mut m = a;
+                let t = Block { stmts: m.code.into_vec(), end: m.end.take().unwrap() };
+                let e = dead_block(b);
                 m.code = base;
                 m.emit(Stmt::Branch { c: Ex::Var(c), t, e, outs: vec![] });
                 m.end = Some(End::Never);
@@ -2446,7 +2447,7 @@ impl Pe {
                             };
                             let (stmts, end) = match ran {
                                 Ok(mut w) => {
-                                    let stmts = w.code.to_vec();
+                                    let stmts = w.code.into_vec();
                                     w.code = Buf::default();
                                     w.fs = fs;
                                     if let Some(o) = Rc::make_mut(&mut w.mem).remove(&(S_OUT, GL)) {
@@ -2461,7 +2462,7 @@ impl Pe {
                                     if let Some(End::Fail(Ex::Str(e))) = &d.end {
                                         wk.replies.push_back(Reply::Err(e.to_string()));
                                     }
-                                    (std::mem::take(&mut d.code).to_vec(), d.end.take())
+                                    (std::mem::take(&mut d.code).into_vec(), d.end.take())
                                 }
                                 Err(e) => return Err(e),
                             };
@@ -3670,7 +3671,7 @@ impl Pe {
                                 code.push(x.clone());
                             }
                         }
-                        for x in d.code.to_vec() {
+                        for x in d.code.into_vec() {
                             code.push(x);
                         }
                         d.code = code;
@@ -3679,7 +3680,7 @@ impl Pe {
                     Err(e) => return Err(e),
                 };
             }
-            lane_code.push((std::mem::take(&mut st.code).to_vec(), text.to_string()));
+            lane_code.push((std::mem::take(&mut st.code).into_vec(), text.to_string()));
             let log = st.log.take().unwrap_or_default();
             let w = self.close_log(&mut st, log);
             let args = std::mem::take(&mut st.args);
@@ -3791,7 +3792,7 @@ impl Pe {
             g,
             gb: b,
             exit: Ex0::Never,
-            fun: Some(Fun { name: format!("f{}", fid), params, outs: outs_t, body: Block { stmts: ex.code.to_vec(), end: End::Yield(vals.clone()) }, what }),
+            fun: Some(Fun { name: format!("f{}", fid), params, outs: outs_t, body: Block { stmts: ex.code.into_vec(), end: End::Yield(vals.clone()) }, what }),
             body: HB::Code(lane_code, UNBOUND),
             used: false,
             provisional: false,
@@ -4933,11 +4934,11 @@ impl Pe {
                         Ok(z) => z,
                         Err(m) => return self.no(&m),
                     };
-                    let blk = Block { stmts: s.code.to_vec(), end: End::Yield(z.vals[0].clone()) };
+                    let blk = Block { stmts: s.code.into_vec(), end: End::Yield(z.vals[0].clone()) };
                     let tys = z.outs.iter().map(|o| o.1).collect();
                     (blk, Ex0::Known(z.st, tys))
                 }
-                Err(Stop::Dead(s)) => (Block { stmts: s.code.to_vec(), end: s.end.clone().unwrap() }, Ex0::Never),
+                Err(Stop::Dead(s)) => (Block { stmts: s.code.into_vec(), end: s.end.clone().unwrap() }, Ex0::Never),
                 Err(Stop::Restart(h, g2)) if h == hid => return Ok(Some(*g2)),
                 Err(e) => return Err(e),
             };
@@ -5022,8 +5023,8 @@ impl Pe {
         Rc::make_mut(&mut st.lists).insert((S_ARGS, GL), AL::D(lv));
         Rc::make_mut(&mut st.nums).insert((S_ARGC, GL), A::D(D { v: nv, k: Kind::Num, m: 0 }));
         match self.frame_code(st, code, UNBOUND) {
-            Ok(s) => Ok(Block { stmts: s.code.to_vec(), end: End::Yield(Vec::new()) }),
-            Err(Stop::Dead(s)) => Ok(Block { stmts: s.code.to_vec(), end: s.end.clone().unwrap() }),
+            Ok(s) => Ok(Block { stmts: s.code.into_vec(), end: End::Yield(Vec::new()) }),
+            Err(Stop::Dead(s)) => Ok(Block { stmts: s.code.into_vec(), end: s.end.clone().unwrap() }),
             Err(Stop::Build(m)) => Err(m),
             Err(Stop::Restart(..)) => Err("internal: a restart reached the top".to_string()),
         }

@@ -8,12 +8,14 @@ use std::{hint::black_box, time::Instant};
 // Use --cfg weights with byte-score.s to compare both signed totals.
 std::arch::global_asm!(
     ".set BENCH,1",
+    ".if {unconditional}", ".set UNCONDITIONAL,1", ".endif",
     ".if {weights}", ".set WEIGHTS,1", ".endif",
     ".if {tally}", ".set TALLY,1", ".endif",
     ".if {offsets}", ".set OFFSETS,1", ".endif",
     ".if {three}", ".set THREE,1", ".endif",
     ".if {power}", ".set SHIFT,{shift}", ".endif",
     include_str!("walk.S"),
+    unconditional = const cfg!(all(weights, not(sparse_weights))) as usize,
     weights = const cfg!(weights) as usize,
     tally = const cfg!(tally) as usize,
     offsets = const cfg!(all(tally, not(ids))) as usize,
@@ -62,7 +64,7 @@ fn rust(table: &[u8], input: &[u8], pairs: usize) -> Totals {
 
         state = (cell & 32767) as usize;
         if cfg!(weights) {
-            if cell >= 32768 {
+            if !cfg!(sparse_weights) || cell >= 32768 {
                 let start = pairs + state * 8;
                 let pair = &table[start..start + 8];
                 result =
@@ -121,6 +123,21 @@ fn main() {
     assert!(elf[end..].windows(native.len()).any(|w| w == native));
     let measure =
         |case, input: &[u8], expected| measure(case, table, input, expected, width, pairs);
+    if cfg!(mixed) {
+        assert!(cfg!(weights) && width == 256);
+        let mut seed = 73u32;
+        let mut input = vec![0; 1 << 20];
+        let mut expected = Totals(0, 0);
+        for b in &mut input {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *b = (seed >> 24) as u8;
+            let id = *b as usize % states;
+            expected.0 += u64::from(id == states - 1);
+            expected.1 -= 3 * (id as i64 & 1);
+        }
+        measure("mixed", &input, expected);
+        return;
+    }
     if cfg!(wide) {
         let len = 1 << 20;
         for (case, byte) in [("sparse", 1), ("dense", 0)] {

@@ -2,10 +2,10 @@
 
 ## Next compiler session
 
-1. Profile peak memory in partial evaluation and rustc separately. Measure planner text serialization and repeated branch captures after outlining.
-2. Extend [independent value search](DATA.md#first-match-per-value) to masked needles and bounded batches of multi-pattern matches. Keep earliest offsets, duplicate IDs and streaming cursor order. Measure skewed value sizes and mixed early hits before changing dispatch thresholds.
-3. Compare packed row offsets plus weight indices against the current shift-based state IDs with [the wider benchmark](tools/llvm/bench_wide.py). Add mixed random transitions, separate planning from total compile time and check cache behavior. Extend scan failures beyond invariant argument-derived exit codes.
-4. Extend [finite laws](BEND.md#finite-laws) to guarded domains and nested pure calls. Verify call-site ranges and binding stability before using any law to justify optimizations.
+1. Measure peak memory from planner text serialization and shared branch prefixes after moving unique statements and lowering the outlining threshold. Track generation time alongside peak RSS.
+2. Extend [independent value search](DATA.md#first-match-per-value) from exact and XOR needles to bounded batches of multi-pattern matches. Keep earliest offsets, duplicate IDs and streaming cursor order. Measure skewed value sizes and mixed early hits before changing dispatch thresholds.
+3. Compare packed row offsets plus weight indices against the current shift-based state IDs with [the wider benchmark](tools/llvm/bench_wide.py). Sweep sparse transitions beyond the cache capacity of the weight table, separate planning from total compile time and check cache behavior. Extend scan failures beyond invariant argument-derived exit codes.
+4. Connect [guarded laws](BEND.md#finite-laws) to call sites. Prove binding stability and guard coverage before reusing a checked fact. Extend independent residue proofs to nonuniform branches.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.
 
 ## Longer-term language goals

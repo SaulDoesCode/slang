@@ -37,7 +37,7 @@ fn visit(
                         weight = None;
                         continue;
                     };
-                    if size < 96 || outs.len() > 96 {
+                    if size < 48 || outs.len() > 96 {
                         weight = weight.map(|w| w + size);
                         continue;
                     }

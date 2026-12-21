@@ -363,9 +363,10 @@
   {~signcode~~decimal~c6072048ffc7488b4424~addrtwo~} work@
   {} advance@ writecode. } duet$
 {The optional last field points at pairs of signed weights. Keep the
- two totals in r14 and rbp until the continuation needs them.} //
+ two totals in r14 and rbp until the continuation needs them. Inactive
+ states have verified zero pairs, so accumulate without a stop branch.} //
 { fields 10 tableoffset [l] tableoffset~ value# le.
-  {~prelude~4c8dab~hex~31ed~limitcheck~4539cc7335~transition~73d84b6344c5004901c64b6344c5044801c5ebc64883c420554156ff742410~continuation~} image@ } weights$
+  {~prelude~4c8dab~hex~31ed~limitcheck~4539cc7333~transition~4b6344c5004901c64b6344c5044801c5ebc84883c420554156ff742410~continuation~} image@ } weights$
 {Consume the stop bit with adc, avoiding a branch per match.
  Restore the stack and put argc on top of the count for the next block.} //
 { sizes -l // codes -l {~$~} continuation@

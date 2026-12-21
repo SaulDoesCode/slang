@@ -601,3 +601,12 @@ fn shared_routes_survive_divergence_rebuild_and_reset() {
     expected.push_str(&format!("\n end\n 01 0 {}", (text.len() - pats[7].len()) / 2));
     assert_eq!(run(&src), expected);
 }
+
+#[test]
+fn flatfindxor_keeps_prefix_order_and_the_active_cursor() {
+    let src = "std/flatsearch.s. flatdbshared
+        a cat flatput ab CAT flatput b cat flatput
+        cat flatpattern {} flatsearch flathit >
+        a cat flatfindxor > flathit >";
+    assert_eq!(run(src), "\n a 0 0\n a 0 ab 0\n b 0 0");
+}

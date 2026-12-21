@@ -658,15 +658,19 @@ fn search_bytes<Input: Iterator<Item = u8>>(
     // the entire substring. Stream the haystack through the same KMP.
 
     if masked {
-        for i in 1..needle.len() {
-            needle[i - 1] ^= needle[i];
-        }
-        needle.pop();
+        differences(&mut needle);
     }
     let links = prefix_links(&needle);
     adaptive_find(len - overlap, overlap, |start, end| {
         first_match(&needle, &links, masked, start, read(start, end + overlap))
     })
+}
+
+fn differences(needle: &mut Vec<u8>) {
+    for i in 1..needle.len() {
+        needle[i - 1] ^= needle[i];
+    }
+    needle.pop();
 }
 
 fn prefix_links(needle: &[u8]) -> Vec<u32> {
@@ -718,15 +722,22 @@ fn first_match(
 pub(crate) fn find_rows(
     rows: &[std::borrow::Cow<'_, str>],
     pattern: &str,
+    masked: bool,
 ) -> Result<Vec<f64>, String> {
-    let needle = decode_hex(octets(pattern)?);
+    let mut needle = decode_hex(octets(pattern)?);
+    // Eligibility depends on the original width. A one-byte XOR
+    // pattern matches at zero only when the row is nonempty.
+    let required = needle.len();
+    if masked {
+        differences(&mut needle);
+    }
     let cost = |s: &std::borrow::Cow<'_, str>| s.len() / 2;
     let total = rows
         .iter()
         .map(cost)
         .try_fold(0usize, usize::checked_add)
         .ok_or("row size overflow")?;
-    let links = if rows.iter().any(|s| cost(s) >= needle.len()) {
+    let links = if rows.iter().any(|s| cost(s) >= required) {
         prefix_links(&needle)
     } else {
         Vec::new()
@@ -736,12 +747,12 @@ pub(crate) fn find_rows(
             .iter()
             .map(|row| {
                 let row = octets(row)?;
-                Ok(if needle.is_empty() {
-                    0.0
-                } else if row.len() / 2 < needle.len() {
+                Ok(if row.len() / 2 < required {
                     -1.0
+                } else if needle.is_empty() {
+                    0.0
                 } else {
-                    first_match(&needle, &links, false, 0, hex_octets(row)) as f64
+                    first_match(&needle, &links, masked, 0, hex_octets(row)) as f64
                 })
             })
             .collect()
@@ -1452,15 +1463,35 @@ mod tests {
     }
 
     #[test]
+    fn masked_rows_share_the_needle_but_reset_at_each_boundary() {
+        let mut rows: Vec<std::borrow::Cow<'_, str>> = (0..64)
+            .map(|i| format!("{}fefdfc{}", "00".repeat(i * 137), "00".repeat(16384)).into())
+            .collect();
+        let expected: Vec<_> = (0..64).map(|i| (i * 137) as f64).collect();
+        assert_eq!(find_rows(&rows, "010203", true).unwrap(), expected);
+        rows[63].to_mut().push_str("zz");
+        assert!(find_rows(&rows, "010203", true).is_err());
+        let small = ["".into(), "fe".into(), "fdfc".into(), "fefdfc".into()];
+        for (pattern, offsets) in [
+            ("", [0., 0., 0., 0.]),
+            ("ab", [-1., 0., 0., 0.]),
+            ("010203", [-1., -1., -1., 0.]),
+            ("010204", [-1.; 4]),
+        ] {
+            assert_eq!(find_rows(&small, pattern, true).unwrap(), offsets);
+        }
+    }
+
+    #[test]
     fn independent_rows_keep_order_and_validate_every_suffix() {
         let mut rows: Vec<std::borrow::Cow<'_, str>> = (0..64)
             .map(|i| format!("{}ff01{}", "00".repeat(i * 37), "00".repeat(16000)).into())
             .collect();
         let expected: Vec<_> = (0..64).map(|i| (i * 37) as f64).collect();
-        assert_eq!(find_rows(&rows, "ff01").unwrap(), expected);
-        assert_eq!(find_rows(&rows, "0100ff").unwrap(), vec![-1.; 64]);
+        assert_eq!(find_rows(&rows, "ff01", false).unwrap(), expected);
+        assert_eq!(find_rows(&rows, "0100ff", false).unwrap(), vec![-1.; 64]);
         rows[63].to_mut().push_str("xy");
-        assert!(find_rows(&rows, "ff01").is_err());
+        assert!(find_rows(&rows, "ff01", false).is_err());
     }
 
     #[test]
@@ -1468,11 +1499,16 @@ mod tests {
     fn time_row_search() {
         let data = "00".repeat(16384);
         let rows = vec![std::borrow::Cow::Owned(data); 256];
-        for pattern in ["0000", "00ff"] {
+        for (pattern, masked) in [
+            ("0000", false),
+            ("00ff", false),
+            ("0000", true),
+            ("00ff", true),
+        ] {
             let mut samples = Vec::new();
             for i in 0..14 {
                 let start = Instant::now();
-                let hits = find_rows(&rows, pattern).unwrap();
+                let hits = find_rows(&rows, pattern, masked).unwrap();
                 let us = start.elapsed().as_micros();
                 assert_eq!(hits, vec![if pattern == "0000" { 0. } else { -1. }; 256]);
                 if i == 0 {
@@ -1482,7 +1518,10 @@ mod tests {
                 }
             }
             samples.sort_unstable();
-            println!("256 x 16 KiB {pattern} median {} us", samples[6]);
+            println!(
+                "256 x 16 KiB {pattern} masked={masked} median {} us",
+                samples[6]
+            );
         }
     }
 

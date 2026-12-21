@@ -466,7 +466,10 @@ impl Gen {
             Op::Native(Cmd::LLen) => { o.push_str("rt.list_len(); rt.args.clear();"); *st = Some(Vec::new()); }
             Op::Native(Cmd::LDel) => { o.push_str("rt.list_delete(); rt.args.clear();"); *st = Some(Vec::new()); }
             Op::Native(Cmd::LCopy) => { o.push_str("rt.copy_list(); rt.args.clear();"); *st = Some(Vec::new()); }
-            Op::Native(Cmd::ByteFindRows) => { o.push_str("rt.find_rows(); rt.args.clear();"); *st = Some(Vec::new()); }
+            Op::Native(c @ (Cmd::ByteFindRows | Cmd::ByteXfindRows)) => {
+                let _ = write!(o, "rt.find_rows(Cmd::{:?}); rt.args.clear();", c);
+                *st = Some(Vec::new());
+            }
             Op::Native(Cmd::ByteWalk) => { o.push_str("rt.walk_bytes(); rt.args.clear();"); *st = Some(Vec::new()); }
             Op::Cmd(c) | Op::Native(c) => {
                 let m = if matches!(op, Op::Cmd(_)) { "cmd_site" } else { "cmd" };

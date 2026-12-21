@@ -281,7 +281,7 @@ cmds! {
     "n" => SetN, "+" => Add, "-" => Sub, "*" => Mul, "/" => Div, "^" => Pow, "%" => Mod,
     "!!" => Not, "=" => Eq, "!=" => Ne, ";" => AndNe, "&" => AndEq,
     "==" => NumEq, "<<" => Lt, ">>" => Gt, "<<=" => Le, ">>=" => Ge,
-    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk, "byte_find_rows" => ByteFindRows,
+    "l" => LPush, "-l" => LPop, "[l]" => LGet, "l=" => LSet, "l-" => LDel, "lcopy" => LCopy, "byte_walk" => ByteWalk, "byte_find_rows" => ByteFindRows, "byte_xfind_rows" => ByteXfindRows,
     "#l" => LLen, "/l" => Split, "l/" => Join, "#s" => SLen,
     "f" => Open, "+f" => FWriteAt, "@f" => FReadAt, "f-" => FClose,
     "f_" => FWriteLn, "_f" => FReadLn, "?eof" => Eof,
@@ -609,15 +609,32 @@ fn laws(mut code: Code, it: &Interner) -> Result<Code, String> {
                 .count()
                 + 1
         };
-        let [prior @ .., Op::Push(name), Op::Push(domain), Op::Push(body)] = ops.as_slice() else {
-            return Err(format!(
-                "line {}: expected {{name}} {{ranges}} {{predicate}} law",
-                line()
-            ));
+        let (prior, name, domain, guard, body) = match ops.as_slice() {
+            [prior @ .., Op::Push(name), Op::Push(domain), Op::Push(guard), Op::Word(w, _, _), Op::Push(body)]
+                if &**w == "requires" =>
+            {
+                (prior, name, domain, Some(guard.text()), body)
+            }
+            [prior @ .., Op::Push(name), Op::Push(domain), Op::Push(body)] => {
+                (prior, name, domain, None, body)
+            }
+            _ => {
+                return Err(format!(
+                    "line {}: expected {{name}} {{ranges}} [{{guard}} requires] {{predicate}} law",
+                    line()
+                ))
+            }
         };
         let n = prior.len();
-        check_law(&domain.text(), &body.text(), prior, it, &mut budget)
-            .map_err(|e| format!("line {}: law '{}': {e}", line(), name.text()))?;
+        check_law(
+            &domain.text(),
+            guard.as_deref(),
+            &body.text(),
+            prior,
+            it,
+            &mut budget,
+        )
+        .map_err(|e| format!("line {}: law '{}': {e}", line(), name.text()))?;
         ops.truncate(n);
         spans.truncate(n);
     }
@@ -628,12 +645,12 @@ fn laws(mut code: Code, it: &Interner) -> Result<Code, String> {
 
 fn check_law(
     domain: &str,
+    guard: Option<&str>,
     body: &str,
     prior: &[Op],
     outer: &Interner,
     budget: &mut usize,
 ) -> Result<(), String> {
-    use Cmd::*;
     let mut rt = Rt::new(&EMPTY);
     let mut axes = Vec::new();
     let mut defined = FxSet::default();
@@ -665,10 +682,101 @@ fn check_law(
         cases *= size as usize;
         axes.push((key, lo, size as usize));
     }
-    let mut ops = Vec::new();
-    for op in parse_plain(body, &mut rt.it)?.ops {
+    let mut clauses = Vec::new();
+    for text in guard.into_iter().chain([body]) {
+        let mut ops = Vec::new();
+        expand_law(
+            text,
+            prior,
+            outer,
+            &mut rt.it,
+            &mut Vec::new(),
+            &mut 256,
+            &mut ops,
+        )?;
+        *budget = budget
+            .checked_sub(cases * (axes.len() + ops.len()))
+            .ok_or("law budget exceeded")?;
+        validate_clause(&ops, &rt.it, defined.clone())?;
+        clauses.push(ops);
+    }
+    let mut admitted = false;
+    'cases: for case in 0..cases {
+        for (i, ops) in clauses.iter().enumerate() {
+            // Each clause starts from the declared inputs. Definite assignment
+            // is checked independently, so guard temporaries cannot leak.
+            let mut index = case;
+            for &(key, lo, size) in axes.iter().rev() {
+                rt.nset(key, lo as f64 + (index % size) as f64);
+                index /= size;
+            }
+            let mut finite = true;
+            for op in ops {
+                rt.step(op, false);
+                if matches!(op, Op::Cmd(_) | Op::Native(_))
+                    && rt.nums[S_EQ.0 as usize].is_some_and(|n| !n.is_finite())
+                {
+                    finite = false;
+                    break;
+                }
+            }
+            let precondition = i + 1 < clauses.len();
+            if finite && precondition && !rt.ow {
+                continue 'cases;
+            }
+            if finite && rt.ow {
+                continue;
+            }
+            let mut index = case;
+            let mut values = Vec::new();
+            for &(key, lo, size) in axes.iter().rev() {
+                values.push(format!(
+                    "{}={}",
+                    rt.it.name(key),
+                    lo as i64 + (index % size) as i64
+                ));
+                index /= size;
+            }
+            values.reverse();
+            let why = if precondition {
+                "non-finite precondition"
+            } else if finite {
+                "counterexample"
+            } else {
+                "non-finite arithmetic"
+            };
+            return Err(format!("{why} at {}", values.join(", ")));
+        }
+        admitted = true;
+    }
+    if !admitted {
+        return Err("precondition excludes every case".into());
+    }
+    Ok(())
+}
+
+// Count calls as well as operations so even empty nested scripts are bounded.
+fn expand_law(
+    body: &str,
+    prior: &[Op],
+    outer: &Interner,
+    it: &mut Interner,
+    active: &mut Vec<Sym>,
+    remaining: &mut usize,
+    ops: &mut Vec<Op>,
+) -> Result<(), String> {
+    for op in parse_plain(body, it)?.ops {
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or("predicate exceeds 256 operations")?;
         if let Op::Call(k) = op {
-            let name = rt.it.name(k);
+            let name = it.name(k);
+            if active.contains(&k) {
+                return Err(format!("recursive law call to {name}"));
+            }
+            if active.len() >= 16 {
+                return Err("law call depth exceeds 16".into());
+            }
             let i = prior
                 .iter()
                 .rposition(|o| matches!(o, Op::Def(s) if outer.name(*s) == name));
@@ -677,28 +785,29 @@ fn check_law(
                     "expected a preceding literal definition for {name}"
                 ));
             };
-            ops.extend(parse_plain(&src.text(), &mut rt.it)?.ops);
+            active.push(k);
+            expand_law(&src.text(), prior, outer, it, active, remaining, ops)?;
+            active.pop();
         } else {
             ops.push(op);
         }
-        if ops.len() > 256 {
-            return Err("predicate exceeds 256 operations".into());
-        }
     }
-    *budget = budget
-        .checked_sub(cases * (axes.len() + ops.len()))
-        .ok_or("law budget exceeded")?;
+    Ok(())
+}
+
+fn validate_clause(ops: &[Op], it: &Interner, mut defined: FxSet<Sym>) -> Result<(), String> {
+    use Cmd::*;
     let mut depth = 0;
     let mut compared = false;
-    for op in &ops {
+    for op in ops {
         if compared {
             return Err("comparison must be last".into());
         }
         match op {
             Op::Word(_, _, Some(n)) if n.is_finite() => depth += 1,
             Op::Lookup(k) if defined.contains(k) => depth += 1,
-            Op::Lookup(k) => return Err(format!("undefined variable {}", rt.it.name(*k))),
-            Op::SetNum(k) if depth == 1 && !rt.it.is_local(*k) => {
+            Op::Lookup(k) => return Err(format!("undefined variable {}", it.name(*k))),
+            Op::SetNum(k) if depth == 1 && !it.is_local(*k) => {
                 defined.insert(*k);
                 depth = 0;
             }
@@ -719,42 +828,6 @@ fn check_law(
     }
     if !compared {
         return Err("expected a final numeric comparison".into());
-    }
-    for case in 0..cases {
-        let mut index = case;
-        for &(key, lo, size) in axes.iter().rev() {
-            rt.nset(key, lo as f64 + (index % size) as f64);
-            index /= size;
-        }
-        let mut finite = true;
-        for op in &ops {
-            rt.step(op, false);
-            if matches!(op, Op::Cmd(_) | Op::Native(_))
-                && rt.nums[S_EQ.0 as usize].is_some_and(|n| !n.is_finite())
-            {
-                finite = false;
-                break;
-            }
-        }
-        if !finite || !rt.ow {
-            let mut index = case;
-            let mut values = Vec::new();
-            for &(key, lo, size) in axes.iter().rev() {
-                values.push(format!(
-                    "{}={}",
-                    rt.it.name(key),
-                    lo as i64 + (index % size) as i64
-                ));
-                index /= size;
-            }
-            values.reverse();
-            let why = if finite {
-                "counterexample"
-            } else {
-                "non-finite arithmetic"
-            };
-            return Err(format!("{why} at {}", values.join(", ")));
-        }
     }
     Ok(())
 }
@@ -2989,8 +3062,8 @@ impl Rt {
         *grow(&mut self.lists, dst.0 as usize) = snapshot;
     }
 
-    pub fn find_rows(&mut self) {
-        self.need(5, Cmd::ByteFindRows);
+    pub fn find_rows(&mut self, cmd: Cmd) {
+        self.need(5, cmd);
         let src = self.arg_sym(0);
         let dst = self.arg_sym(4);
         self.guard_r(src);
@@ -3006,7 +3079,7 @@ impl Rt {
                 None if first == 0 && end == 0 => Vec::new(),
                 None => return None,
             };
-            crate::data::find_rows(&rows, &self.args[3].text()).ok()
+            crate::data::find_rows(&rows, &self.args[3].text(), cmd == Cmd::ByteXfindRows).ok()
         })();
         if let Some(offsets) = offsets {
             self.note(dst);
@@ -3356,7 +3429,7 @@ impl Rt {
             LSet => self.list_set(),
             LCopy => self.copy_list(),
             ByteWalk => self.walk_bytes(),
-            ByteFindRows => self.find_rows(),
+            ByteFindRows | ByteXfindRows => self.find_rows(c),
             LDel => self.list_delete(),
             LLen => self.list_len(),
             Split => {
