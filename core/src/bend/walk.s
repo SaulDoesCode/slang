@@ -91,5 +91,49 @@ alphabet <_ links <_
   width~ blank &&& row root l/
   {~root~} rows 0 l= count~ inherit &&&
   count~ emit &&& } plan$
+{Refine weighted states. First group by both signed deltas. Later
+ passes split each group by the ordered classes of its successors.
+ The caller has resolved failure edges and checked the stop bits.} //
+{ r_line <_ {~r_line~} targets /l
+  targets r_size #l r_size~ width~ == bad.! //
+  {~r_line~} graph l -1 emptyheads l n~ identity l } readrow$
+{ ids r_target~ group [l]
+  group~ signature l
+  hash~ 257 * =~ group~ + =~ count~ % =~ hash# } mix$
+{ targets n~ r_target [l] mix. } successor$
+{ prior r_state~ own [l] own~ hash# own~ signature l
+  graph r_state~ r_line [l] {~r_line~} targets /l
+  width~ successor &&&
+  signature key l/ signature l- } refinekey$
+{ lefts r_state~ a [l] rights r_state~ b [l]
+  {~a~:~b~} key@
+  a~ 257 * =~ b~ + =~ count~ % =~ count~ + =~ count~ % =~ hash# } weightkey$
+{ r_head~ r_siblings l groups~ r_heads hash~ l=
+  {~key~} keys l groups~ result l groups; } insertgroup$
+{ probe~ 0 << insertgroup.? <-? //
+  keys probe~ candidate [l]
+  {~key~} {~candidate~} = probe~ result l? <-? //
+  r_siblings probe~ older [l] older~ probe# lookupgroup.. } lookupgroup$
+{ n~ r_state#
+  initial~ 1 == weightkey.? refinekey.! //
+  r_heads hash~ r_head [l] r_head~ probe# lookupgroup. } classifyrow$
+{ emptyheads r_heads lcopy keys l- r_siblings l- result l-
+  0 groups# count~ classifyrow &&& result ids lcopy } partition$
+{If the refinement budget runs out, split by raw successors.
+ Keeping the previous class preserves both deltas and every split.} //
+{ ids prior lcopy identity ids lcopy partition. } exactrows$
+{ groups~ count~ == <-? //
+  groups~ previous# ids prior lcopy partition.
+  groups~ previous~ == <-? //
+  budget~ cells~ - =~ budget#
+  budget~ cells~ << exactrows.? <-? //
+  splitagain.. } splitagain$
+{ ids n~ r_id [l] r_id~ > } emitid$
+{ links~ width# leftline <_ rightline <_
+  {~leftline~} lefts /l {~rightline~} rights /l lefts count #l
+  count~ readrow &&& count~ width~ * =~ cells#
+  1048576 budget# 1 initial# partition. 0 initial# splitagain.
+  count~ emitid &&& } minimize$
+{~alphabet~} refine = minimize.? //
 {unit 1 weighted 1} {~alphabet~} 0 ?) 1 == specialize.? //
-{unit 1 weighted 1} {~alphabet~} 0 ?) 0 == plan.? //
+{unit 1 weighted 1 refine 1} {~alphabet~} 0 ?) 0 == plan.? //

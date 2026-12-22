@@ -530,27 +530,33 @@ impl<'a> Plans<'a> {
     }
 }
 
-// Only verified totals escape a weighted loop. States with the same
-// outgoing row and both incoming deltas equal are indistinguishable.
-// Assign IDs in first-occurrence order, keeping root zero. Hash collisions
-// still compare the entire key. Preserve the inline input after the rows.
+// Slang proposes a partition. Only totals escape this loop, so equality
+// of both deltas and every labeled successor class proves equivalence.
 fn compact_weights(
     bytes: &mut Vec<u8>,
     width: usize,
     offset: &mut usize,
     pairs: &[[i32; 2]],
+    stages: Option<&std::path::Path>,
 ) -> Option<Vec<u16>> {
+    use crate::bend::llvm::{run_stage, WALK};
     let row = width * 2;
-    let mut classes = std::collections::HashMap::new();
-    let mut ids = Vec::with_capacity(pairs.len());
-    for (data, pair) in bytes[256..*offset].chunks_exact(row).zip(pairs) {
-        let next = classes.len() as u16;
-        ids.push(*classes.entry((data, *pair)).or_insert(next));
+    let table = &bytes[256..*offset];
+    let mut input = std::collections::VecDeque::from(["refine".into(), width.to_string()]);
+    for slot in 0..2 {
+        input.push_back(pairs.iter().map(|p| p[slot].to_string()).collect::<Vec<_>>().join(" "));
     }
-    if classes.len() == pairs.len() {
-        return None;
+    for data in table.chunks_exact(row) {
+        let mut line = String::new();
+        for cell in data.chunks_exact(2) {
+            let target = u16::from_le_bytes([cell[0], cell[1]]) & 32767;
+            write!(line, "{target} ").ok()?;
+        }
+        input.push_back(line);
     }
-    drop(classes);
+    let output = run_stage(stages, WALK, input).ok()?;
+    let ids = verify_partition(table, row, pairs, &output)?;
+    // Pack first representatives in place, preserving inline input.
     let mut dest = 256;
     for (i, &id) in ids.iter().enumerate() {
         if dest != 256 + id as usize * row {
@@ -569,6 +575,36 @@ fn compact_weights(
     bytes.truncate(bytes.len() - (*offset - dest));
     *offset = dest;
     Some(ids)
+}
+
+fn verify_partition(
+    table: &[u8],
+    row: usize,
+    pairs: &[[i32; 2]],
+    output: &str,
+) -> Option<Vec<u16>> {
+    let ids: Vec<u16> = output.split_whitespace()
+        .map(str::parse).collect::<Result<_, _>>().ok()?;
+    if ids.len() != pairs.len() || table.len() != row * ids.len() {
+        return None;
+    }
+    let mapped = |cell: &[u8]| {
+        let word = u16::from_le_bytes([cell[0], cell[1]]);
+        ids[(word & 32767) as usize] | (word & 32768)
+    };
+    let mut reps: Vec<usize> = Vec::new();
+    for (i, &id) in ids.iter().enumerate() {
+        if id as usize == reps.len() {
+            reps.push(i);
+            continue;
+        }
+        let j = *reps.get(id as usize)?;
+        let targets = |k: usize| table[k * row..(k + 1) * row].chunks_exact(2).map(mapped);
+        if pairs[i] != pairs[j] || !targets(i).eq(targets(j)) {
+            return None;
+        }
+    }
+    (reps.len() < ids.len()).then_some(ids)
 }
 
 fn layout(
@@ -660,7 +696,7 @@ fn layout(
         if offset != 256 + n * width * 2 || width == 0 {
             return None;
         }
-        compact_weights(&mut bytes, width, &mut offset, &pairs)
+        compact_weights(&mut bytes, width, &mut offset, &pairs, stages)
     } else {
         None
     };
@@ -874,13 +910,37 @@ mod tests {
         let mut end = bytes.len();
         bytes.extend([0xfa, 0xce]);
         let pairs = [[0, 0], [1, 2], [1, 2], [1, 3], [0, 3], [0, 0]];
-        let ids = super::compact_weights(&mut bytes, 1, &mut end, &pairs).unwrap();
+        let ids = super::compact_weights(&mut bytes, 1, &mut end, &pairs, None).unwrap();
         assert_eq!(ids, [0, 1, 1, 2, 3, 4]);
         assert_eq!(end, 266);
         assert_eq!(
             &bytes[256..],
             &[1, 0, 2, 128, 2, 128, 2, 128, 0, 0, 0xfa, 0xce]
         );
+    }
+
+    #[test]
+    fn slang_refines_cycles_and_propagates_late_differences() {
+        // Two isomorphic cycles and a chain ending in a distinct weight.
+        let mut bytes = vec![0; 256];
+        for state in [0x8002u16, 0x8003, 0, 1, 5, 6, 0x8007, 0x8007] {
+            bytes.extend(state.to_le_bytes());
+        }
+        let mut end = bytes.len();
+        let pairs = [[0, 0], [0, 0], [1, -2], [1, -2], [0, 0], [0, 0], [0, 0], [1, 3]];
+        let ids = super::compact_weights(&mut bytes, 1, &mut end, &pairs, None).unwrap();
+        assert_eq!(ids, [0, 0, 1, 1, 2, 3, 4, 5]);
+        assert_eq!(&bytes[256..], &[1, 128, 0, 0, 3, 0, 4, 0, 5, 128, 5, 128]);
+    }
+
+    #[test]
+    fn reject_invalid_stage_partitions() {
+        let pairs = [[0, 0], [0, 0], [1, -2]];
+        let rows = [0, 0, 2, 128, 2, 128];
+        for proposal in ["0 0 1", "0 1 1", "0 2 2", "0 1", "1 1 1", "0 0 0 0"] {
+            assert!(super::verify_partition(&rows, 2, &pairs, proposal).is_none());
+        }
+        assert!(super::verify_partition(&[0, 0, 0, 128], 2, &pairs[..2], "0 0").is_none());
     }
 
     fn plan(used: &[bool; 256], parents: &[usize]) -> Option<([u8; 256], usize, Vec<u8>)> {
