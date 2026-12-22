@@ -2,7 +2,7 @@
 
 ## Next compiler session
 
-1. Generalize [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint guard intervals and multiple inputs. The standalone compiler now tracks the latest input definition across literal and argc remainder assignments. The [entry proof regression](cli/tests/standalone.rs) checks rebinding, uncovered inputs and script changes. Two covered programs matched the interpreter on Linux x86-64 with 0, 15, 16 and 17 arguments and produced the same bytes as `{fits} >`.
+1. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint input ranges and correlated remainders. The compiler now checks joint guard coverage across the latest remainder assignments to multiple inputs. The [entry proof regression](cli/tests/standalone.rs) matched native and interpreted results for all 20 argument counts from 0 through 19 with moduli 4 and 5. It also checks an excluded pair, rebinding and a missing lower endpoint.
 2. Profile the remaining Rust emission passes and generated helper sizes with [the memory benchmark](tools/llvm/bench_memory.py). Reduce rustc peak RSS while keeping bootstrap output identical.
 3. Measure [batched first matches](DATA.md#batched-first-matches) on skewed rows and repeated queries. Explore reusing prepared patterns across calls with explicit invalidation.
 4. Compare [weighted row compaction](tools/llvm/bench_compact.py) with partition refinement on fallback-heavy tables. Benchmark large tables with unique rows too. Extend scan failures beyond invariant argument-derived exit codes.

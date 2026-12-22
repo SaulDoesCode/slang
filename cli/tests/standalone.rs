@@ -1112,3 +1112,38 @@ fn guarded_entry_proofs_require_coverage_and_stable_bindings() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn entry_proofs_require_joint_coverage_of_latest_inputs() {
+    let dir = sandbox("law-product");
+    let source = "{x~ y~ *} area$
+{small area} {x -1 5 y 0 5} {x~ y~ + =~ 8 <<} requires {area. =~ 13 <<} law
+argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} >! //";
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        run(&dir, &["standalone", "main.s", "-o", "image"])
+    };
+    assert!(build("{fits} >").status.success());
+    let bytes = fs::read(dir.join("image")).unwrap();
+    let result = build(source);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    for n in 0..20 {
+        let args = vec!["x"; n];
+        let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+        let got = Command::new(dir.join("image")).args(args).output().unwrap();
+        assert!(expected.status.success() && got.status.success());
+        assert_eq!(got.stdout, expected.stdout, "{n} arguments");
+    }
+    // Both axes individually admit 4, but (4, 4) violates the guard.
+    for src in [
+        source.replace("4 %", "5 %"),
+        source.replace("other#", "other# argc~ 6 % =~ y#"),
+        source.replace("y 0 5", "y 1 5"),
+        source.replace("x# area.", "x# 9 y# area."),
+    ] {
+        assert!(!build(&src).status.success(), "{src}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

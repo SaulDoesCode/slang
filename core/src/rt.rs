@@ -591,13 +591,36 @@ pub(crate) fn parse_entry(src: &str, it: &mut Interner) -> Result<Code, String> 
     laws(parse_plain(src, it)?, it, true)
 }
 
-// A checked prefix of a single axis covers every possible argc remainder.
+// Guard results use the same mixed-radix order as exhaustive law checking.
+struct LawDomain {
+    axes: Vec<(Sym, i32, usize)>,
+    admitted: Vec<bool>,
+}
+
+impl LawDomain {
+    fn covers(&self, widths: &[usize]) -> bool {
+        // Check the whole Cartesian product, even when remainders share argc.
+        // Marginal coverage alone misses holes in a joint guard.
+        for (&(_, low, size), &width) in self.axes.iter().zip(widths) {
+            if width == 0 || width > size || low > 0 || low as i64 + (size as i64) < width as i64 {
+                return false;
+            }
+        }
+        self.admitted.iter().enumerate().all(|(mut index, &ok)| {
+            ok || self.axes.iter().zip(widths).rev().any(|(&(_, low, size), &width)| {
+                let value = low as i64 + (index % size) as i64;
+                index /= size;
+                value < 0 || value >= width as i64
+            })
+        })
+    }
+}
+
 // Keep the call itself so its writes remain observable. Liveness can erase
 // the arithmetic only when no subsequent operation reads its results.
 struct LawFact {
     at: usize,
-    variable: Sym,
-    covered: usize,
+    domain: LawDomain,
     script: Sym,
     limit: f64,
     comparison: Cmd,
@@ -606,18 +629,18 @@ struct LawFact {
 impl LawFact {
     fn apply(self, ops: &mut [Op], it: &Interner) {
         let mut at = self.at;
-        let mut covered = false;
+        let mut widths = vec![0; self.domain.axes.len()];
         // Bound work per fact. Only cross complete assignments that leave
         // the argument line empty and cannot change argc or any script.
         for _ in 0..64 {
-            let (key, width, in_range) = match &ops[at..] {
+            let (key, width, modulus) = match &ops[at..] {
                 [Op::Lookup(S_ARGC), Op::Word(_, _, Some(m)), Op::Cmd(Cmd::Mod),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if m.fract() == 0. && *m >= 1. =>
-                    (*k, 5, *m <= self.covered as f64),
+                    (*k, 5, *m as usize),
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
-                    (*k, 2, false),
+                    (*k, 2, 0),
                 [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)),
-                 Op::Cmd(test), ..] if covered && *script == self.script
+                 Op::Cmd(test), ..] if self.domain.covers(&widths) && *script == self.script
                     && *test == self.comparison && limit.to_bits() == self.limit.to_bits() =>
                 {
                     ops[at + 1] = ops[at + 2].clone();
@@ -629,8 +652,8 @@ impl LawFact {
             if (key.0 as usize) < RESERVED.len() || it.is_local(key) {
                 return;
             }
-            if key == self.variable {
-                covered = in_range;
+            if let Some(i) = self.domain.axes.iter().position(|axis| axis.0 == key) {
+                widths[i] = modulus;
             }
             at += width;
         }
@@ -677,7 +700,7 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
             }
         };
         let n = prior.len();
-        let covered = check_law(
+        let checked = check_law(
             &domain.text(),
             guard.as_deref(),
             &body.text(),
@@ -688,13 +711,12 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
         .map_err(|e| format!("line {}: law '{}': {e}", line(), name.text()))?;
         // Require a literal script environment at declaration time.
         // The forward scan stops at any later script definition.
-        if entry && covered > 0 && n % 2 == 0 && prior.chunks_exact(2).all(|pair|
+        if entry && n % 2 == 0 && prior.chunks_exact(2).all(|pair|
             matches!(pair, [Op::Push(_), Op::Def(k)] if !it.is_local(*k))) {
             let predicate = parse_plain(&body.text(), it)?;
             if let [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)), Op::Cmd(comparison)] = &predicate.ops[..] {
-                let variable = it.sym(domain.text().split_whitespace().next().unwrap());
-                if variable.0 as usize >= RESERVED.len() {
-                    facts.push(LawFact { at: n, variable, covered, script: *script, limit: *limit, comparison: *comparison });
+                if checked.axes.iter().all(|&(key, _, _)| key.0 as usize >= RESERVED.len() && !it.is_local(key)) {
+                    facts.push(LawFact { at: n, domain: checked, script: *script, limit: *limit, comparison: *comparison });
                 }
             }
         }
@@ -712,9 +734,9 @@ fn check_law(
     guard: Option<&str>,
     body: &str,
     prior: &[Op],
-    outer: &Interner,
+    outer: &mut Interner,
     budget: &mut usize,
-) -> Result<usize, String> {
+) -> Result<LawDomain, String> {
     let mut rt = Rt::new(&EMPTY);
     let mut axes = Vec::new();
     let mut defined = FxSet::default();
@@ -764,8 +786,7 @@ fn check_law(
         validate_clause(&ops, &rt.it, defined.clone())?;
         clauses.push(ops);
     }
-    let mut covered = 0;
-    let mut admitted = false;
+    let mut admitted = vec![false; cases];
     'cases: for case in 0..cases {
         for (i, ops) in clauses.iter().enumerate() {
             // Each clause starts from the declared inputs. Definite assignment
@@ -812,15 +833,16 @@ fn check_law(
             };
             return Err(format!("{why} at {}", values.join(", ")));
         }
-        admitted = true;
-        if axes.len() == 1 && axes[0].1 as i64 + case as i64 == covered as i64 {
-            covered += 1;
-        }
+        admitted[case] = true;
     }
-    if !admitted {
+    if !admitted.contains(&true) {
         return Err("precondition excludes every case".into());
     }
-    Ok(covered)
+    // Symbols in the checker belong to its private interner.
+    for (key, _, _) in &mut axes {
+        *key = outer.sym(rt.it.name(*key));
+    }
+    Ok(LawDomain { axes, admitted })
 }
 
 // Count calls as well as operations so even empty nested scripts are bounded.
