@@ -1529,6 +1529,7 @@ pub const G_LENT: u8 = 4;
 pub const G_LOST: u8 = 5;
 
 pub struct Rt {
+    batch_cache: crate::data::BatchCache,
     pub prog: &'static Program,
     pub it: Interner,
     pub args: Vec<Val>,
@@ -1617,6 +1618,7 @@ impl Rt {
         }
         let n = it.names.len();
         let mut rt = Rt {
+            batch_cache: Default::default(),
             prog,
             it,
             args: Vec::with_capacity(16),
@@ -3192,7 +3194,7 @@ impl Rt {
                     List::V(v) => v.iter().map(Val::text).collect(),
                     List::N(v) => v.iter().map(|&n| Cow::Owned(fmt_num(n))).collect(),
                 };
-                crate::data::find_many_rows(&rows, &words, cmd == Cmd::ByteXfindManyRows).ok()
+                self.batch_cache.search(&rows, &words, cmd == Cmd::ByteXfindManyRows).ok()
             } else {
                 crate::data::find_rows(&rows, &self.args[3].text(), cmd == Cmd::ByteXfindRows).ok()
             }

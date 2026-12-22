@@ -776,15 +776,19 @@ fn advance(nodes: &[SearchNode], mut state: usize, byte: u8) -> usize {
     }
 }
 
-pub(crate) fn find_many_rows(
-    rows: &[std::borrow::Cow<'_, str>],
-    patterns: &[std::borrow::Cow<'_, str>],
+// One entry per machine. Rows and offsets always belong to the current call.
+#[derive(Default)]
+pub(crate) struct BatchCache(Option<Box<PreparedBatch>>);
+
+struct PreparedBatch {
+    patterns: Vec<String>,
     masked: bool,
-) -> Result<Vec<f64>, String> {
-    let count = patterns.len();
-    if !(1..=64).contains(&count) || rows.len() > (1 << 20) / count {
-        return Err("batch size out of range".into());
-    }
+    nodes: Vec<SearchNode>,
+    root: [usize; 256],
+    widths: [usize; 64],
+}
+
+fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result<Box<PreparedBatch>, String> {
     let mut nodes = vec![SearchNode::default()];
     let mut widths = [0; 64];
     let mut total = 0;
@@ -829,57 +833,90 @@ pub(crate) fn find_many_rows(
             queue.push_back(child);
         }
     }
-    let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
-        let mut out = vec![-1.; batch.len() * count];
-        for (row, offsets) in batch.iter().zip(out.chunks_exact_mut(count)) {
-            let row = octets(row)?;
-            let mut pending = 0u64;
-            for (id, slot) in offsets.iter_mut().enumerate() {
-                if widths[id] > row.len() / 2 {
-                    continue;
-                }
-                if nodes[0].hits & (1 << id) != 0 {
-                    *slot = 0.;
-                } else {
-                    pending |= 1 << id;
-                }
-            }
-            let mut previous = 0;
-            let mut state = 0;
-            for (pos, byte) in hex_octets(row).enumerate() {
-                if pending == 0 {
-                    break;
-                }
-                let symbol = if masked {
-                    let delta = byte ^ previous;
-                    previous = byte;
-                    if pos == 0 {
+    Ok(Box::new(PreparedBatch {
+        patterns: patterns.iter().map(|p| p.to_string()).collect(),
+        masked, nodes, root, widths,
+    }))
+}
+
+#[cfg(test)]
+pub(crate) fn find_many_rows(
+    rows: &[std::borrow::Cow<'_, str>],
+    patterns: &[std::borrow::Cow<'_, str>],
+    masked: bool,
+) -> Result<Vec<f64>, String> {
+    BatchCache::default().search(rows, patterns, masked)
+}
+
+impl BatchCache {
+    pub(crate) fn search(
+        &mut self,
+        rows: &[std::borrow::Cow<'_, str>],
+        patterns: &[std::borrow::Cow<'_, str>],
+        masked: bool,
+    ) -> Result<Vec<f64>, String> {
+        let count = patterns.len();
+        if !(1..=64).contains(&count) || rows.len() > (1 << 20) / count {
+            return Err("batch size out of range".into());
+        }
+        // Compare contents, including duplicates and order. A list may be
+        // mutated in place or overwritten by an aliased destination.
+        if !self.0.as_ref().is_some_and(|p| p.masked == masked && p.patterns == patterns) {
+            self.0 = Some(prepare_batch(patterns, masked)?);
+        }
+        let PreparedBatch { nodes, root, widths, .. } = self.0.as_deref().unwrap();
+        let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
+            let mut out = vec![-1.; batch.len() * count];
+            for (row, offsets) in batch.iter().zip(out.chunks_exact_mut(count)) {
+                let row = octets(row)?;
+                let mut pending = 0u64;
+                for (id, slot) in offsets.iter_mut().enumerate() {
+                    if widths[id] > row.len() / 2 {
                         continue;
                     }
-                    delta
-                } else {
-                    byte
-                };
-                state = if state == 0 {
-                    root[symbol as usize]
-                } else {
-                    advance(&nodes, state, symbol)
-                };
-                if state == 0 {
-                    continue;
+                    if nodes[0].hits & (1 << id) != 0 {
+                        *slot = 0.;
+                    } else {
+                        pending |= 1 << id;
+                    }
                 }
-                let mut hits = nodes[state].hits & pending;
-                pending ^= hits;
-                while hits != 0 {
-                    let id = hits.trailing_zeros() as usize;
-                    offsets[id] = (pos + 1 - widths[id]) as f64;
-                    hits &= hits - 1;
+                let mut previous = 0;
+                let mut state = 0;
+                for (pos, byte) in hex_octets(row).enumerate() {
+                    if pending == 0 {
+                        break;
+                    }
+                    let symbol = if masked {
+                        let delta = byte ^ previous;
+                        previous = byte;
+                        if pos == 0 {
+                            continue;
+                        }
+                        delta
+                    } else {
+                        byte
+                    };
+                    state = if state == 0 {
+                        root[symbol as usize]
+                    } else {
+                        advance(nodes, state, symbol)
+                    };
+                    if state == 0 {
+                        continue;
+                    }
+                    let mut hits = nodes[state].hits & pending;
+                    pending ^= hits;
+                    while hits != 0 {
+                        let id = hits.trailing_zeros() as usize;
+                        offsets[id] = (pos + 1 - widths[id]) as f64;
+                        hits &= hits - 1;
+                    }
                 }
             }
-        }
-        Ok(out)
-    };
-    scan_rows(rows, nodes.len() > 1, scan)
+            Ok(out)
+        };
+        scan_rows(rows, nodes.len() > 1, scan)
+    }
 }
 
 fn scan_rows<'a>(
@@ -1612,6 +1649,56 @@ mod tests {
                 "8 patterns, 256 x 16 KiB, masked={masked}, median {} us",
                 times[6]
             );
+        }
+    }
+
+    #[test]
+    fn batch_cache_tracks_patterns_and_reads_current_rows() {
+        let mut cache = BatchCache::default();
+        let mut patterns = ["0102".into(), "00".into(), "0102".into()];
+        let mut rows = ["000102".into()];
+        assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [1., 0., 1.]);
+        let nodes = cache.0.as_ref().unwrap().nodes.as_ptr();
+        rows[0] = "fefd".into();
+        assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [-1.; 3]);
+        assert_eq!(cache.0.as_ref().unwrap().nodes.as_ptr(), nodes);
+        assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0.; 3]);
+        patterns.swap(0, 1);
+        rows[0] = "000102".into();
+        assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0., 1., 1.]);
+        patterns[1] = "bad".into();
+        assert!(cache.search(&rows, &patterns, true).is_err());
+        patterns[1] = "0001".into();
+        assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0., 0., 1.]);
+        rows[0] = "zz".into();
+        assert!(cache.search(&rows, &patterns, true).is_err());
+    }
+
+    #[test]
+    #[ignore = "run optimized with --nocapture for local timing"]
+    fn time_repeated_batch() {
+        let mut rows = vec!["00".repeat(16).into(); 64];
+        rows[0] = "00".repeat(4096).into();
+        let patterns: Vec<_> = (1..=64).map(|i| format!("{i:02x}ab").repeat(16).into()).collect();
+        for masked in [false, true] {
+            let mut cache = BatchCache::default();
+            let expected = vec![-1.; rows.len() * patterns.len()];
+            assert_eq!(cache.search(&rows, &patterns, masked).unwrap(), expected);
+            for reuse in [false, true] {
+                let mut samples = Vec::new();
+                for _ in 0..31 {
+                    let start = Instant::now();
+                    let hits = if reuse {
+                        cache.search(&rows, &patterns, masked)
+                    } else {
+                        find_many_rows(&rows, &patterns, masked)
+                    }.unwrap();
+                    samples.push(start.elapsed().as_nanos());
+                    assert_eq!(hits, expected);
+                }
+                samples.sort_unstable();
+                println!("masked={masked} reuse={reuse} median {} ns", samples[15]);
+            }
         }
     }
 

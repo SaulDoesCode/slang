@@ -2,6 +2,9 @@ std/flatsearch.s. flatdbshared
 61 00fefdfc flatputb 6161 010203 flatputb 62 0102 flatputb
 010203 0203 010203 {} pats \l
 61 pats flatfindmanyb >
+61 010203 flatputb
+61 pats flatfindmanyb >
+61 00fefdfc flatputb
 61 pats flatfindmanyxorb >
 {} missing flatfindmanyb flaterror >
 00 010203 {} bad rows \l
