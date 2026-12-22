@@ -170,9 +170,28 @@ target/bench-score target/score
 
 The example uses a numeric list with one signed 32-bit weight per state. Set non-stop weights to zero because a partial match can leave the cursor at a non-stop at end of input. The compiler verifies zero pairs for inactive states. It accumulates both weights on every transition to avoid unpredictable branches. This adds loads on sparse scans. The wide benchmark includes mixed transitions over all 256 byte values. Set `WALK_BASELINE=1` when comparing an older compiler that always used conditional loads. Both 64-bit totals must stay in the machine's exact integer range even if every remaining byte contributes the largest absolute weight. Live input uses the 16 MiB decoded limit for this check.
 
-For weighted loops with more than 256 states and over 32 KiB of classes, transitions and weights, the planner checks for equivalent states. It merges only byte-identical outgoing rows with equal deltas for both counters. The compiler remaps transition targets and the original initial state. Scans that expose state IDs retain the original layout.
+For weighted loops with more than 256 states and over 32 KiB of classes, transitions and weights, the planner checks for equivalent states. The [Slang walk stage](core/src/bend/walk.s) groups states by both signed counter deltas, then splits each group by its ordered successor groups until stable. This handles cycles and inherited fallback transitions. Hashes select buckets and full signatures determine equality. After a budget of 1,048,576 transition visits, one final pass can split by raw target IDs. That fallback preserves correctness but may keep extra states.
 
-Run `python3 tools/llvm/bench_compact.py` to compare a 993-state trie with its compact 34-row image. This checks both counters against an independent recurrence, compares the loop bytes with the assembly reference and tests several initial states against the interpreter. Set `WALK_BASELINE=1 S3=path/to/previous/s3` for the uncompressed compiler. Tables with unique rows or distinct weight pairs may see no savings.
+The seed checks first-occurrence numbering, both deltas, every mapped target and every stop bit before packing representatives. A rejected partition leaves the table intact. The compiler remaps the initial state too. Scans exposing state IDs retain their original layout.
+
+### Reproduce weighted minimization
+
+Run on Linux x86-64 from the repository root. The optional compiled stages still use rustc during bootstrap.
+
+```sh
+cargo build -p s3-cli
+target/debug/s3 stages --standalone -o target/refine-stages
+S3=target/debug/s3 WALK_STAGES=target/refine-stages python3 tools/llvm/bench_compact.py
+```
+
+The benchmark checks every original state and byte against each emitted table, compares embedded and compiled stage output, checks the assembly loop against a 1 MiB recurrence and tests four starting states against the interpreter. For the prior exact-row compiler use `WALK_ROWS=34 S3=path/to/previous/s3 python3 tools/llvm/bench_compact.py`. For the original uncompressed compiler use `WALK_BASELINE=1`.
+
+| 993 reachable states | Prior rows | Refined rows | Prior ELF | Refined ELF | Prior build | Refined build |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Inherited fallback rows | 34 | 6 | 3,397 B | 1,381 B | 448 ms | 838 ms |
+| Distinct transition rows | 993 | 993 | 72,445 B | 72,445 B | 542 ms | 669 ms |
+
+Build times are local medians of three debug-compiler invocations using embedded stages. The fallback scan measured 3.401 and 3.483 ns/byte respectively in this run. The demonstrated gain is image size. The distinct-row control uses 31 weight values. A separate attempted control with 993 different numeric weights failed loop recognition on both compilers.
 
 Print either total, print both in either order, or replace the final line with `hits~ score~ - =~ >` or `hits~ score~ >> {win} >? {loss} >! //`. These continuations reuse the saved totals. The benchmark checks both results, verifies the loop bytes against [walk.S](tools/llvm/walk.S) and times the scan alone against optimized Rust on the same tables.
 

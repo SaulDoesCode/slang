@@ -2,10 +2,10 @@
 
 ## Next compiler session
 
-1. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint input ranges and correlated remainders. The compiler now checks joint guard coverage across the latest remainder assignments to multiple inputs. The [entry proof regression](cli/tests/standalone.rs) matched native and interpreted results for all 20 argument counts from 0 through 19 with moduli 4 and 5. It also checks an excluded pair, rebinding and a missing lower endpoint.
-2. Profile the remaining Rust emission passes and generated helper sizes with [the memory benchmark](tools/llvm/bench_memory.py). Reduce rustc peak RSS while keeping bootstrap output identical.
+1. **Advance the native bootstrap.** Make the [Slang walk stage](core/src/bend/walk.s) a reproducible freestanding compiler component. Start with a closed input-to-output slice of its list and text operations. Compare its emitted table bytes with the existing stage, then expand to the full stage. Track whether rebuilding it requires rustc, a linked runtime or an interpreter. Keep one Slang implementation across stage runners and use the seed to validate results. The milestone is a stage that can rebuild through the native path with identical output.
+2. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint input ranges and correlated remainders. The compiler now checks joint guard coverage across the latest remainder assignments to multiple inputs. The [entry proof regression](cli/tests/standalone.rs) matched native and interpreted results for all 20 argument counts from 0 through 19 with moduli 4 and 5. It also checks an excluded pair, rebinding and a missing lower endpoint.
 3. Native [batched first matches](DATA.md#batched-first-matches) now reuse prepared patterns across calls and rescan staged values. Next measure alternating pattern sets and hit-heavy workloads before expanding the one-entry cache.
-4. Compare [weighted row compaction](tools/llvm/bench_compact.py) with partition refinement on fallback-heavy tables. Benchmark large tables with unique rows too. Extend scan failures beyond invariant argument-derived exit codes.
+4. [Weighted minimization](BACKENDS.md#reproduce-weighted-minimization) now runs in Slang. On the fallback trie it reduced 34 rows to 6 and the ELF from 3,397 to 1,381 bytes. Both stage runners agreed on both benchmark images. The distinct-row control kept all 993 states. Investigate the separate rejection of 993 distinct numeric weights. Extend scan failures beyond invariant argument-derived exit codes.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.
 
 ## Longer-term language goals
@@ -17,6 +17,8 @@
 5. **Persistent names and database queries.** Compile storage codecs and conditional library calls using finite prediction. See [data words](DATA.md) for the current implementation.
 
 ## Priorities carried forward
+
+Use the [Rust memory benchmark](tools/llvm/bench_memory.py) when seed resource limits block a native bootstrap milestone.
 
 1. Copy only changed paths for splits and pooled edits. Measure touched pages and preserve unaffected borrowers. Keep the three-block inline edit as a baseline.
 2. Infer line lengths across library calls in strict mode. Start with `examples/word-cubes.s`, then specialize scalar words from [the creative modules](CREATIVE.md). Unresolved standalone execution must still fail. For LLVM rewrites, evaluate [Alive2](https://users.cs.utah.edu/~regehr/alive2-pldi21.pdf) as optional development-time bounded translation validation. Retain differential runs for loops outside its bounds. Keep it out of bootstrap dependencies.
