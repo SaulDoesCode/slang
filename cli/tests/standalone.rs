@@ -1077,11 +1077,30 @@ fn guarded_entry_proofs_require_coverage_and_stable_bindings() {
     assert_eq!(run(&dir, &["run", "main.s"]).stdout, b"\n fits");
     assert!(build("{fits} >").status.success());
     assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    for assignment in [
+        "7 before# argc~ 16 % =~ x# 9 after# argc~ 17 % =~ other#",
+        "argc~ 17 % =~ x# 9 other# argc~ 16 % =~ x#",
+    ] {
+        let src = source.replace("argc~ 16 % =~ x#", assignment);
+        assert!(build(&src).status.success(), "{src}");
+        assert_eq!(bytes, fs::read(dir.join("image")).unwrap(), "{src}");
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        for n in [0, 15, 16, 17] {
+            let args = vec!["x"; n];
+            let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+            let got = Command::new(dir.join("image")).args(args).output().unwrap();
+            assert!(expected.status.success() && got.status.success());
+            assert_eq!(got.stdout, expected.stdout, "{src} with {n} arguments");
+        }
+    }
     assert!(build(&source.replace("x# curve.", "x# 30 x# curve.")).status.success());
     let rebound = fs::read(dir.join("image")).unwrap();
     assert!(build("{overflow} >").status.success());
     assert_eq!(rebound, fs::read(dir.join("image")).unwrap());
     for src in [
+        source.replace("x# curve.", "x# 9 other# argc~ 17 % =~ x# curve."),
+        source.replace("x# curve.", "x# 9 other# {x~ x~ * =~ 300 +} square$ curve."),
+        source.replace("x# curve.", "x# 9 other# {square. =~ 300 +} curve$ curve."),
         source.replace("16 %", "17 %"),
         source.replace("x~ 16 <<", "x~ 15 <<"),
         source.replace("argc~", "{x~ x~ * =~ 300 +} square$ argc~"),

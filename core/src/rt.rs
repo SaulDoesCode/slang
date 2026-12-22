@@ -604,17 +604,36 @@ struct LawFact {
 }
 
 impl LawFact {
-    fn apply(self, ops: &mut [Op]) {
-        let [Op::Lookup(S_ARGC), Op::Word(_, _, Some(modulus)), Op::Cmd(Cmd::Mod),
-             Op::Lookup(S_EQ), Op::SetNum(input), Op::Call(script), Op::Lookup(S_EQ),
-             Op::Word(_, _, Some(limit)), Op::Cmd(test), ..] = &ops[self.at..] else { return };
-        if *input != self.variable || *script != self.script || *test != self.comparison
-            || limit.to_bits() != self.limit.to_bits() || modulus.fract() != 0.
-            || *modulus < 1. || *modulus > self.covered as f64 {
-            return;
+    fn apply(self, ops: &mut [Op], it: &Interner) {
+        let mut at = self.at;
+        let mut covered = false;
+        // Bound work per fact. Only cross complete assignments that leave
+        // the argument line empty and cannot change argc or any script.
+        for _ in 0..64 {
+            let (key, width, in_range) = match &ops[at..] {
+                [Op::Lookup(S_ARGC), Op::Word(_, _, Some(m)), Op::Cmd(Cmd::Mod),
+                 Op::Lookup(S_EQ), Op::SetNum(k), ..] if m.fract() == 0. && *m >= 1. =>
+                    (*k, 5, *m <= self.covered as f64),
+                [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
+                    (*k, 2, false),
+                [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)),
+                 Op::Cmd(test), ..] if covered && *script == self.script
+                    && *test == self.comparison && limit.to_bits() == self.limit.to_bits() =>
+                {
+                    ops[at + 1] = ops[at + 2].clone();
+                    ops[at + 3] = Op::Native(Cmd::NumEq);
+                    return;
+                }
+                _ => return,
+            };
+            if (key.0 as usize) < RESERVED.len() || it.is_local(key) {
+                return;
+            }
+            if key == self.variable {
+                covered = in_range;
+            }
+            at += width;
         }
-        ops[self.at + 6] = ops[self.at + 7].clone();
-        ops[self.at + 8] = Op::Native(Cmd::NumEq);
     }
 }
 
@@ -667,8 +686,8 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
             &mut budget,
         )
         .map_err(|e| format!("line {}: law '{}': {e}", line(), name.text()))?;
-        // Reject intervening writes, macro definitions, conditional bindings
-        // and calls. Later redefinitions cannot match the adjacent site.
+        // Require a literal script environment at declaration time.
+        // The forward scan stops at any later script definition.
         if entry && covered > 0 && n % 2 == 0 && prior.chunks_exact(2).all(|pair|
             matches!(pair, [Op::Push(_), Op::Def(k)] if !it.is_local(*k))) {
             let predicate = parse_plain(&body.text(), it)?;
@@ -682,7 +701,7 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
         ops.truncate(n);
         spans.truncate(n);
     }
-    for fact in facts { fact.apply(&mut ops); }
+    for fact in facts { fact.apply(&mut ops, it); }
     code.ops = ops;
     code.spans = spans;
     Ok(code)
