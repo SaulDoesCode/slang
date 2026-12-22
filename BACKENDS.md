@@ -174,6 +174,19 @@ For weighted loops with more than 256 states and over 32 KiB of classes, transit
 
 The seed checks first-occurrence numbering, both deltas, every mapped target and every stop bit before packing representatives. A rejected partition leaves the table intact. The compiler remaps the initial state too. Scans exposing state IDs retain their original layout.
 
+### Native walk stride
+
+The standalone compiler can count whitespace-separated fields on one live input line and feed the result to checked arithmetic and branches. For example, `mask <_ {~mask~} stops /l stops count #l count~ >` prints the count. The [Linux x86-64 reader](tools/llvm/fields.S) uses a 4 KiB buffer, carries UTF-8 decoding across reads and recognizes Unicode whitespace. An input error or more than 4,294,967,295 fields exits with status 1. Invalid UTF-8 yields an empty count.
+
+[The stride check](tools/llvm/native_stride.py) extracts the actual `choose$` definition and mask handling from `walk.s`. It fixes unit mode and the byte-class width at build time. Each ELF reads a live stop mask and prints the first field of the stage response. A zero stride means the last row offset fits below the stop bit. The remainder of the stage still runs through the seed.
+
+```sh
+cargo build -p s3-cli
+python3 tools/llvm/native_stride.py
+```
+
+The check compares 20 masks across widths 3, 32, 127 and 256 with the full stage. It assembles the reference reader with GNU as and checks its bytes in each executable. The existing seed builds the images with an empty PATH. To compare against separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
+
 ### Reproduce weighted minimization
 
 Run on Linux x86-64 from the repository root. The optional compiled stages still use rustc during bootstrap.

@@ -70,6 +70,7 @@ struct Queries {
 #[derive(Clone)]
 enum Value {
     InputLine,
+    InputFields,
     Cursor(usize),
     Field(usize, u8),
     Digits(usize, u8),
@@ -154,7 +155,9 @@ impl Path<'_> {
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
-                    (P::VText, [InputLine]) => Ok(InputLine),
+                    (P::VText | P::VOf, [InputLine]) => Ok(InputLine),
+                    (P::SplitWs, [InputLine]) => Ok(InputFields),
+                    (P::LLen, [InputFields]) => self.scan.field_count(),
                     (P::PxC, [Cursor(id), Num(i)]) if *i == 0.0 || *i == 1.0 => {
                         Ok(Field(*id, *i as u8))
                     }

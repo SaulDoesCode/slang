@@ -431,12 +431,18 @@
   {~prelude~~initial~4539cc7323~transition~73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e6~repeatcode~31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } walk$
+{Fuse a line split and length. See tools/llvm/fields.S.} //
+{ sizes -l // codes -l {~$~} continuation@
+  {4881ec001000004531c04531c94531d24889e631c031ffba001000000f054883f8fc74ef4885c00f88490100000f844f0100004889c731c90fb6040effc14585d2756e83f80a0f843e0100003d800000000f829e0000003dc20000000f822501000041ba0100000041bc8000000089c383e31f3de00000000f82ea00000041ffc241bc0008000083e30f3df00000000f82d30000003df40000000f87e700000041ffc241bc0000010083e307e9b70000002d8000000083f83f0f87c8000000c1e30609c341ffca0f859b00000089d84439e00f82af0000003dffff10000f87a40000008d900028ffff81faff0700000f869200000083f820746b8d50f783fa0476633d8000000072433d8500000074553da0000000744e3d8016000074478d9000e0ffff83fa0a763c3d2820000074353d29200000742e3d2f20000074273d5f20000074203d0030000074194585c9751749ffc04c89c048c1e820751941b901000000eb034531c94839f90f82c7feffffe99dfeffffbf01000000b83c0000000f054585d274034531c04881c4001000004150ff742408~continuation~} image@
+  {~image~} chars #s chars~ 2 / =~ sizes l
+  {~image~} codes l } fieldcountcode$
 { row <_ {~row~} fields /l fields 0 op [l]
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
   {~op~} {branch} = branch.? //
   {~op~} {leaf} = leaf.? //
   {~op~} {duet} = duet.? //
+  {~op~} fields = fieldcountcode.? //
   {walk 1 livewalk 1} {~op~} 0 ?) 1 == walk.? //
   {loop 1 post 1 real 1 fpleft 1 fpright 1 arm 1 lhs 1 guard 1 binary64 1 stream64 1} {~op~} 0 ?) 1 == series.? //
   {~op~} {affine} = affine.? //

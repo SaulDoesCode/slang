@@ -158,6 +158,7 @@ pub(super) struct Scan {
     runs: usize,
     printed: usize,
     stdin: bool,
+    fields: std::cell::Cell<bool>,
     repeat: bool,
     tally: Option<OnFailure>,
     weights: Option<usize>,
@@ -166,10 +167,20 @@ pub(super) struct Scan {
 impl Scan {
     pub(super) fn read(&mut self) -> R<()> {
         if self.stdin || self.data.is_some() {
-            return reject("byte_walk requires one input line before scanning");
+            return reject("standalone scans support a single input line");
         }
         self.stdin = true;
         Ok(())
+    }
+
+    pub(super) fn field_count(&self) -> R<super::Value> {
+        if !self.stdin || self.data.is_some() {
+            return reject("expected a dedicated field count input");
+        }
+        // Reuse the first scan slot. The fields kernel checks for u32
+        // overflow before this bound feeds arithmetic proofs.
+        self.fields.set(true);
+        Ok(Reduced(Rc::new(super::Series::matches("matches", u32::MAX as u64))))
     }
 
     pub(super) fn repeat(
@@ -260,6 +271,9 @@ impl Scan {
     }
 
     fn start_scan(&mut self, data: &Rc<str>, args: &[super::Value]) -> R<usize> {
+        if self.fields.get() {
+            return reject("cannot mix field counts with byte_walk");
+        }
         match (self.data.as_ref(), args) {
             (None, [Num(p), Num(s)]) => {
                 let mut fields = data.split_whitespace();
@@ -298,6 +312,9 @@ impl Scan {
         Ok(())
     }
     pub(super) fn tally(&self) -> Option<String> {
+        if self.fields.get() {
+            return Some("fields".into());
+        }
         let mode = match self.tally.as_ref()? {
             OnFailure::Continue => "count",
             OnFailure::Capture(_) => return None,
@@ -330,8 +347,11 @@ impl Scan {
         if self.tally.is_some() {
             return Ok(self.totals.map(|(i, j)| format!("duet {i} {j}")));
         }
+        if self.fields.get() {
+            return Ok(None);
+        }
         if self.stdin && self.data.is_none() {
-            return reject("input is supported only for byte_walk");
+            return reject("expected byte_walk or a whitespace field count");
         }
         if !self.repeat && self.printed != self.runs {
             return reject("print the byte_walk offset and state together");

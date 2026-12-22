@@ -1147,3 +1147,45 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn field_counts_use_one_live_line_and_feed_native_arithmetic() {
+    let dir = sandbox("fields");
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        run(&dir, &["standalone", "main.s", "-o", "image"])
+    };
+    let count = "mask <_ {~mask~} stops /l stops count #l";
+    for suffix in ["count~ >", "count~ 1 - =~ 32 * =~ 32768 << {short} >? // {wide} >! //"] {
+        let result = build(&format!("{count} {suffix}"));
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        for input in [
+            "".to_owned(),
+            "\r\nignored words".to_owned(),
+            "a\tb\u{b}c\u{c}d\r e  f\nignored".to_owned(),
+            "a\u{85}b\u{a0}c\u{1680}d\u{2000}e\u{200a}f\u{2028}g\u{2029}h\u{202f}i\u{205f}j\u{3000}k".to_owned(),
+            format!("{}\u{2009}🌍\u{200b}x", "x".repeat(4095)),
+            format!("{}🌍 b", "x".repeat(4094)),
+            "0 ".repeat(1024),
+            "1 ".repeat(1025),
+            "1 0 ".repeat(16384),
+        ] {
+            fs::write(dir.join("stdin"), &input).unwrap();
+            let execute = |cmd: &mut Command| {
+                cmd.current_dir(&dir)
+                    .stdin(fs::File::open(dir.join("stdin")).unwrap())
+                    .output()
+                    .unwrap()
+            };
+            let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+            let actual = execute(&mut Command::new(dir.join("image")));
+            assert!(expected.status.success() && actual.status.success());
+            assert_eq!(actual.stdout, expected.stdout, "{suffix}, {} bytes", input.len());
+        }
+    }
+    for suffix in ["other <_ count~ >", "stops 0 x [l] {~x~} >"] {
+        assert!(!build(&format!("{count} {suffix}")).status.success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
