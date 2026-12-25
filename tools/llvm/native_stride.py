@@ -9,24 +9,23 @@ S3 = Path(os.getenv("S3", ROOT / "target/debug/s3")).resolve()
 WALK = ROOT / "core/src/bend/walk.s"
 
 
-WIDTHS = (3, 32, 127, 256)
+FULL_WIDTHS = (3, 32, 127, 256)
 
 
 def build():
-    # Select exact header spellings at runtime. Reuse the stage's
+    # Validate the decimal header at runtime. Reuse the stage's
     # calculation verbatim. Unknown protocol values exit before output.
     stage = WALK.read_text()
     choose = stage.index("{ 1 scale# links~")
     mask = stage.index("{~mask~} stops /l", choose)
     end = stage.index("stride~ >", mask) + len("stride~ >")
     source = OUT / "stride-live.s"
-    dispatch = "".join(
-        f"{{~width~}} {{{width}}} = {width} links#? //\n" for width in WIDTHS
-    )
     source.write_text(
         "alphabet <_ width <_ mask <_\n"
         + stage[choose:stage.index("{ mask <_", choose)]
-        + "0 links#\n" + dispatch
+        + "{~width~} 2 packed byte_le 2 <--! //\n"
+        + "{~packed~} decoded byte_uint {~decoded~} links#\n"
+        + "links~ 256 >> 2 <--? //\n"
         + "links~ 0 == 2 <--? //\n"
         + "{~alphabet~} unit = {~alphabet~} weighted =! 2 <--! //\n"
         + stage[mask:end] + "\n"
@@ -40,10 +39,31 @@ def build():
             env=env, check=True)
         assert image.read_bytes() == staged.read_bytes()
     assert (OUT / "fields.bin").read_bytes() in image.read_bytes()
-    for bad in [b"unit\n17\n0\n", b"unknown\n32\n1\n"]:
+    invalid = [b"unknown\n32\n1\n"]
+    for width in (b"", b"0", b"257", b"65537", b"-1", b"+", b"1.0", b"1e2",
+                  b" 2", b"2 ", b"2\r1", b"1\xff", b"9" * 8192):
+        invalid.append(b"unit\n" + width + b"\n0\n")
+    for bad in invalid:
         result = run([image], input=bad, capture_output=True, env=env)
-        assert result.returncode == 2 and not result.stdout
-    for width in WIDTHS:
+        assert result.returncode == 2 and not result.stdout, bad[:40]
+
+    # The cutoff is strict. Check the last compact row and first wide row
+    # even when the cutoff falls between multiples of the width.
+    for width in range(1, 257):
+        boundary = (32768 + width - 1) // width
+        for mode in ("unit", "weighted"):
+            data = f"{mode}\n{width}\n0 1\n".encode()
+            weights = b"0 0\n0 0\n" if mode == "weighted" else b""
+            full = check_output([S3, "run", WALK], input=data + weights)
+            assert check_output([image], input=data, env=env) == b"\n " + full.split()[0]
+        for n in (boundary, boundary + 1):
+            for mode in ("unit", "weighted"):
+                data = f"{mode}\n{width}\n".encode() + b"0 " * n + b"\n"
+                stride = 0 if mode == "unit" and n == boundary else width
+                actual = check_output([image], input=data, env=env)
+                assert actual == f"\n {stride}".encode(), (width, n, mode, actual)
+
+    for width in FULL_WIDTHS:
         boundary = (32768 + width - 1) // width
         for n in [1, boundary - 1, boundary, boundary + 1, 32768]:
             line = b"0 1 " * (n // 2) + b"0 " * (n % 2) + b"\n"
@@ -54,7 +74,7 @@ def build():
                 native = check_output([image], input=data, env=env)
                 expected = b"\n " + full.split()[0]
                 assert native == expected, (mode, width, n, native, expected)
-    print(f"{image.name}  {image.stat().st_size} bytes  40 cases matched walk.s")
+    print(f"{image.name}  {image.stat().st_size} bytes  1024 cutoff cases, {len(invalid)} rejected, 552 matched walk.s")
 
 
 if __name__ == "__main__":

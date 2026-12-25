@@ -6,7 +6,7 @@
 .intel_syntax noprefix
 .text
 mov rax,[rsp]
-sub rsp,128
+sub rsp,192
 mov [rsp],rax
 mov r14,rsp
 sub rsp,4096
@@ -14,6 +14,9 @@ mov rsi,rsp
 xor ecx,ecx
 xor edi,edi
 new_line:
+# 136..192 store a checked little-endian conversion per line.
+# 65536 is invalid, 65537 is empty or waiting for a digit after +.
+mov qword ptr [r14+136],65537
 xor r15d,r15d                 # bytes including trailing CR
 xor ebp,ebp                   # length excluding trailing CR
 mov qword ptr [r14+72],-1
@@ -45,7 +48,34 @@ long_key:
 inc r15
 cmp eax,13
 je decoded
+# byte_le accepts ASCII digits with one optional leading plus.
+# Trailing CRs are stripped. A CR followed by more text is internal.
+inc rbp
+cmp rbp,r15
+jne bad_decimal
+cmp eax,43
+jne digit
+cmp r15,1
+je decoded
+bad_decimal:
 mov rbp,r15
+mov dword ptr [r14+136],65536
+jmp decoded
+digit:
+cmp eax,48
+jb bad_decimal
+cmp eax,57
+ja bad_decimal
+mov edx,[r14+136]
+cmp edx,65537
+jne accumulate
+xor edx,edx
+accumulate:
+imul edx,edx,10
+lea edx,[rdx+rax-48]
+cmp edx,65535
+ja bad_decimal
+mov [r14+136],edx
 decoded:
 test r10d,r10d
 jnz continuation
@@ -140,6 +170,7 @@ newline:
 test r10d,r10d
 jz done
 invalid:
+mov dword ptr [r14+136],65536
 # Drain the rest of a malformed line before processing the next line.
 xor r8d,r8d
 xor ebp,ebp

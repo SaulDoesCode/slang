@@ -187,7 +187,18 @@ mode <_ left <_ right <_
 
 The [Linux x86-64 reader](tools/llvm/fields.S) retains unread bytes across newlines in a shared 4 KiB buffer. It carries UTF-8 decoding across reads and recognizes Unicode whitespace. Missing or invalid UTF-8 lines yield empty values. An input error or more than 4,294,967,295 fields per line exits with status 1. The reader stores summaries only. Arbitrary text retrieval and list indexing remain open.
 
-[The stride check](tools/llvm/native_stride.py) extracts the actual `choose$` definition and mask handling from `walk.s`. One executable reads three lines containing the mode, width and stop mask. It recognizes `unit` and `weighted` and the exact widths 3, 32, 127 and 256. The check uses literal comparisons for widths. Other headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. Replacement cells and weight pairs still require the full stage.
+[The stride check](tools/llvm/native_stride.py) extracts the actual `choose$` definition and mask handling from `walk.s`. One executable reads three lines containing the mode, width and stop mask. It recognizes `unit` and `weighted` and widths 1–256. The reader accumulates ASCII digits across buffer boundaries, allowing leading zeros and one optional leading plus. Slang checks the range after decoding the line.
+
+```s
+width <_
+{~width~} 2 packed byte_le 2 <--! //
+{~packed~} decoded byte_uint {~decoded~} links#
+links~ 256 >> 2 <--? //
+links~ 0 == 2 <--? //
+links~ >
+```
+
+The compiler supports the checked `byte_le` and `byte_uint` pair for one or two bytes. Conversion must succeed on every path reaching the decode. The reader retains the integer and a failure marker, so the executable skips the intermediate hex string. Invalid stride headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. Replacement cells and weight pairs still require the full stage.
 
 ```sh
 cargo build -p s3-cli
@@ -195,7 +206,7 @@ python3 tools/llvm/native_stride.py
 printf 'weighted\n32\n0 1 0\n' | target/native-stride/stride-live
 ```
 
-The check compares 40 cases with the full stage, tests two invalid headers and verifies the assembled reader bytes. It uses GNU as and objcopy for verification. The seed builds the image with an empty PATH. For comparison with separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
+The check compares the first output field with the full stage for all 256 widths in both modes and 40 larger regression cases. It also checks 1,024 cases around the stride cutoff, rejects 14 invalid headers and verifies the assembled reader bytes. It uses GNU as and objcopy for verification. The seed builds the image with an empty PATH. For comparison with separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
 
 ### Reproduce weighted minimization
 

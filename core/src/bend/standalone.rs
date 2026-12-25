@@ -72,6 +72,9 @@ struct Queries {
 enum Value {
     InputLine(u8),
     InputFields(u8),
+    LeReply(u8, u32),
+    LeBytes(u8, u32),
+    UintReply(Rc<Series>),
     Cursor(usize),
     Field(usize, u8),
     Digits(usize, u8),
@@ -138,6 +141,13 @@ impl Path<'_> {
         Ok(Test(Condition::Line(line, bytes)))
     }
 
+    // The reader records a value outside u16 for malformed or overflowing
+    // lines. Only the success path may use the narrower arithmetic bound.
+    fn decimal_ok(line: u8, limit: u32) -> Value {
+        let raw = Series::matches(series::SCAN_SLOTS[8 + line as usize], 65537);
+        Test(Condition::Fold(Rc::new(raw), "lt", Some(limit as i32)))
+    }
+
     fn expr(&self, ex: &Ex) -> R<Value> {
         match ex {
             Ex::Var(v) => self.vars.get(v).cloned().ok_or_else(|| {
@@ -176,6 +186,12 @@ impl Path<'_> {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
                     (P::VT | P::VText | P::VOf, [InputLine(i)]) => Ok(InputLine(*i)),
+                    (P::FxOk, [LeReply(i, limit)]) => Ok(Self::decimal_ok(*i, *limit)),
+                    (P::FxVal, [LeReply(i, limit)]) => Ok(LeBytes(*i, *limit)),
+                    (P::VOf | P::VText, [x @ LeBytes(..)]) => Ok(x.clone()),
+                    (P::FxOk, [UintReply(_)]) => Ok(Bool(true)),
+                    (P::FxVal, [UintReply(xs)]) => Ok(Formatted(xs.clone())),
+                    (P::VOf, [Formatted(xs)]) => Ok(Reduced(xs.clone())),
                     (P::SplitWs, [InputLine(i)]) => Ok(InputFields(*i)),
                     (P::LLen, [InputFields(i)]) => self.scan.field_count(*i),
                     (P::VT, [Text(s)]) => Ok(Text(s.clone())),
@@ -216,7 +232,7 @@ impl Path<'_> {
                     }
                     (P::Fmt, [System(c)]) => Ok(SystemText(*c)),
                     (P::Cat, [Text(start), SystemText(c)]) if start == "\n " => Ok(SystemLine(*c)),
-                    (P::Fmt, [Reduced(xs)]) => Ok(Formatted(xs.clone())),
+                    (P::Fmt | P::VText, [Reduced(xs)]) => Ok(Formatted(xs.clone())),
                     (P::Cat, [Text(start), Formatted(xs)]) if start == "\n " => {
                         Ok(Printed(xs.clone()))
                     }
@@ -469,6 +485,24 @@ impl Path<'_> {
                     for ((v, _), val) in outs.iter().zip(vals) {
                         self.vars.insert(*v, val);
                     }
+                }
+                Stmt::Fx("data", Ex::App(P::Pack, args), Ex::Str(word), id) => {
+                    let args = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
+                    let reply = match (word.as_ref(), args.as_slice()) {
+                        ("byte_le", [InputLine(i), Text(size)]) if matches!(size.as_str(), "1" | "2") => {
+                            self.scan.use_line(*i)?;
+                            LeReply(*i, if size == "1" { 256 } else { 65536 })
+                        }
+                        ("byte_uint", [LeBytes(i, limit)]) => {
+                            if !self.decide(&Self::decimal_ok(*i, *limit))? {
+                                return reject("check byte_le success before byte_uint");
+                            }
+                            let mode = series::SCAN_SLOTS[8 + *i as usize];
+                            UintReply(Rc::new(Series::matches(mode, u64::from(*limit - 1))))
+                        }
+                        _ => return reject("unsupported standalone data operation"),
+                    };
+                    self.vars.insert(*id, reply);
                 }
                 Stmt::Fx("byte_walk", Ex::App(P::Pack, args), Ex::Str(data), id) => {
                     let args = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;

@@ -8,8 +8,10 @@ use crate::bend::ir::{Block, End, Ex, Fun, Stmt, P};
 use std::fmt::Write;
 use std::rc::Rc;
 
-pub(super) const SCAN_SLOTS: [&str; 8] = [
+pub(super) const SCAN_SLOTS: [&str; 16] = [
     "matches", "second", "line3", "line4", "line5", "line6", "line7", "line8",
+    "decimal1", "decimal2", "decimal3", "decimal4",
+    "decimal5", "decimal6", "decimal7", "decimal8",
 ];
 const MAX_EXACT: u64 = 1 << 53;
 fn argc_limit() -> R<u64> {

@@ -1211,6 +1211,12 @@ fn live_lines_retain_keys_and_counts_across_buffer_boundaries() {
             assert_eq!(actual.stdout, expected.stdout, "{source}, {} bytes", input.len());
         }
     };
+    check(
+        "a <_ lb <_ lc <_ ld <_ lelem <_ lf <_ lg <_ h <_ \
+         {~a~} 1 pa byte_le 2 <--! // {~pa~} da byte_uint {~da~} x# \
+         {~h~} 2 ph byte_le 2 <--! // {~ph~} dh byte_uint {~dh~} y# y~ x~ >",
+        &["255\n\n\n\n\n\n\n65535", "+00\n\n\n\n\n\n\n+0003"],
+    );
     let lines = "mode <_ left <_ right <_ {~left~} aa /l aa a #l {~right~} bb /l bb b #l";
     let inputs = [
         "unit\nx y\nz\nextra\n", "unit\r\r\nx\ny z\r\n", "\n\nx y z", "unit\nx", "",
@@ -1228,5 +1234,41 @@ fn live_lines_retain_keys_and_counts_across_buffer_boundaries() {
           &["a b\n\n\n\n\n\n\nabcdefgh", "a b\n\n\n\n\n\n\nabcdefghX\n"]);
     check("x <_ {~x~} xs /l xs first #l x <_ {~x~} ys /l ys last #l first~ last~ >",
           &["one two\nthree", "\nend", "one two\n"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn checked_decimal_lines_match_the_machine() {
+    let dir = sandbox("decimal-lines");
+    for size in [1, 2] {
+        let source = format!(
+            "width <_ {{~width~}} {size} packed byte_le 2 <--! //\n\
+             {{~packed~}} decoded byte_uint {{~decoded~}} >"
+        );
+        fs::write(dir.join("main.s"), &source).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        for input in [
+            "", "\n", "+", "0", "255", "256", "65535", "65536", "655360", "4294967297",
+            "-1", " 1", "1 ", "1.0", "1e2", "１２", "++2", "1\r2", "+00015\r\r\n",
+            &format!("+{}255\r\n", "0".repeat(4094)),
+            &format!("{}1", "9".repeat(8192)),
+        ] {
+            fs::write(dir.join("input"), input).unwrap();
+            let execute = |cmd: &mut Command| {
+                cmd.current_dir(&dir)
+                    .stdin(fs::File::open(dir.join("input")).unwrap())
+                    .output()
+                    .unwrap()
+            };
+            let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+            let actual = execute(&mut Command::new(dir.join("image")));
+            assert_eq!(actual.status.code(), expected.status.code(), "{size}, {:.20}", input);
+            assert_eq!(actual.stdout, expected.stdout, "{size}, {:.20}", input);
+        }
+        fs::write(dir.join("main.s"), source.replace("2 <--! //", "")).unwrap();
+        assert!(!run(&dir, &["standalone", "main.s", "-o", "unsafe"]).status.success());
+    }
     fs::remove_dir_all(dir).unwrap();
 }
