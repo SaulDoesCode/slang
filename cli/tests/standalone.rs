@@ -1184,8 +1184,49 @@ fn field_counts_use_one_live_line_and_feed_native_arithmetic() {
             assert_eq!(actual.stdout, expected.stdout, "{suffix}, {} bytes", input.len());
         }
     }
-    for suffix in ["other <_ count~ >", "stops 0 x [l] {~x~} >"] {
+    for suffix in ["lb <_ lc <_ ld <_ lelem <_ lf <_ lg <_ h <_ i <_ count~ >", "stops 0 x [l] {~x~} >"] {
         assert!(!build(&format!("{count} {suffix}")).status.success());
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn live_lines_retain_keys_and_counts_across_buffer_boundaries() {
+    let dir = sandbox("live-lines");
+    let check = |source: &str, inputs: &[&str]| {
+        fs::write(dir.join("main.s"), source).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{source}: {}", String::from_utf8_lossy(&built.stderr));
+        for input in inputs {
+            fs::write(dir.join("input"), input).unwrap();
+            let execute = |cmd: &mut Command| {
+                cmd.current_dir(&dir)
+                    .stdin(fs::File::open(dir.join("input")).unwrap())
+                    .output().unwrap()
+            };
+            let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+            let actual = execute(&mut Command::new(dir.join("image")));
+            assert!(expected.status.success() && actual.status.success());
+            assert_eq!(actual.stdout, expected.stdout, "{source}, {} bytes", input.len());
+        }
+    };
+    let lines = "mode <_ left <_ right <_ {~left~} aa /l aa a #l {~right~} bb /l bb b #l";
+    let inputs = [
+        "unit\nx y\nz\nextra\n", "unit\r\r\nx\ny z\r\n", "\n\nx y z", "unit\nx", "",
+        "other\none two three\nfour five", "weighted\none\ntwo three",
+    ];
+    check(&format!("{lines} {{~mode~}} unit = a~ b~ >? // b~ a~ >! //"), &inputs);
+    check(&format!("{lines} b~ a~ - =~ >"), &inputs);
+    check(&format!("{lines} a~ b~ + =~ >"), &[
+        &format!("unit\n{}\u{2009}a\nb c", "x".repeat(4089)),
+        &format!("unit\n{}\nx y", "a".repeat(4090)),
+        &format!("unit\n{}\nx y", "a".repeat(4091)),
+    ]);
+    check("a <_ lb <_ lc <_ ld <_ lelem <_ lf <_ lg <_ h <_ {~a~} aa /l aa x #l \
+           {~h~} hh /l hh y #l {~h~} {abcdefgh} = y~ x~ >? // x~ y~ >! //",
+          &["a b\n\n\n\n\n\n\nabcdefgh", "a b\n\n\n\n\n\n\nabcdefghX\n"]);
+    check("x <_ {~x~} xs /l xs first #l x <_ {~x~} ys /l ys last #l first~ last~ >",
+          &["one two\nthree", "\nend", "one two\n"]);
     fs::remove_dir_all(dir).unwrap();
 }

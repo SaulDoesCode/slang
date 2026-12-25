@@ -176,16 +176,26 @@ The seed checks first-occurrence numbering, both deltas, every mapped target and
 
 ### Native walk stride
 
-The standalone compiler can count whitespace-separated fields on one live input line and feed the result to checked arithmetic and branches. For example, `mask <_ {~mask~} stops /l stops count #l count~ >` prints the count. The [Linux x86-64 reader](tools/llvm/fields.S) uses a 4 KiB buffer, carries UTF-8 decoding across reads and recognizes Unicode whitespace. An input error or more than 4,294,967,295 fields exits with status 1. Invalid UTF-8 yields an empty count.
+The standalone compiler accepts up to eight leading input lines. It keeps a field count per line and enough text for exact equality against literals of up to eight UTF-8 bytes. Longer lines cannot match a short literal, even if the prefix matches. Read the lines before branching on them. A program can compare counts, combine two counts with checked arithmetic, or print a pair in either order.
 
-[The stride check](tools/llvm/native_stride.py) extracts the actual `choose$` definition and mask handling from `walk.s`. It fixes unit mode and the byte-class width at build time. Each ELF reads a live stop mask and prints the first field of the stage response. A zero stride means the last row offset fits below the stop bit. The remainder of the stage still runs through the seed.
+```s
+mode <_ left <_ right <_
+{~left~} aa /l aa a #l
+{~right~} bb /l bb b #l
+{~mode~} unit = a~ b~ >? // b~ a~ >! //
+```
+
+The [Linux x86-64 reader](tools/llvm/fields.S) retains unread bytes across newlines in a shared 4 KiB buffer. It carries UTF-8 decoding across reads and recognizes Unicode whitespace. Missing or invalid UTF-8 lines yield empty values. An input error or more than 4,294,967,295 fields per line exits with status 1. The reader stores summaries only. Arbitrary text retrieval and list indexing remain open.
+
+[The stride check](tools/llvm/native_stride.py) extracts the actual `choose$` definition and mask handling from `walk.s`. One executable reads three lines containing the mode, width and stop mask. It recognizes `unit` and `weighted` and the exact widths 3, 32, 127 and 256. The check uses literal comparisons for widths. Other headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. Replacement cells and weight pairs still require the full stage.
 
 ```sh
 cargo build -p s3-cli
 python3 tools/llvm/native_stride.py
+printf 'weighted\n32\n0 1 0\n' | target/native-stride/stride-live
 ```
 
-The check compares 20 masks across widths 3, 32, 127 and 256 with the full stage. It assembles the reference reader with GNU as and checks its bytes in each executable. The existing seed builds the images with an empty PATH. To compare against separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
+The check compares 40 cases with the full stage, tests two invalid headers and verifies the assembled reader bytes. It uses GNU as and objcopy for verification. The seed builds the image with an empty PATH. For comparison with separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
 
 ### Reproduce weighted minimization
 

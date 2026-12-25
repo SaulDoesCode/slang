@@ -8,6 +8,9 @@ use crate::bend::ir::{Block, End, Ex, Fun, Stmt, P};
 use std::fmt::Write;
 use std::rc::Rc;
 
+pub(super) const SCAN_SLOTS: [&str; 8] = [
+    "matches", "second", "line3", "line4", "line5", "line6", "line7", "line8",
+];
 const MAX_EXACT: u64 = 1 << 53;
 fn argc_limit() -> R<u64> {
     prove("indices", 0, 1)
@@ -111,8 +114,7 @@ impl Series {
             return None;
         }
         match self.source {
-            Source::Matches("matches") => Some(0),
-            Source::Matches("second") => Some(1),
+            Source::Matches(mode) => SCAN_SLOTS.iter().position(|&s| s == mode).map(|i| i as u8),
             _ => None,
         }
     }
@@ -580,7 +582,7 @@ impl Series {
                 }
                 // Preserve compact memory operands for raw sums and differences.
                 let source = match (op, a, b) {
-                    _ if !lhs.after.is_empty() || !rhs.after.is_empty() || op == P::Mul => {
+                    _ if a > 1 || b > 1 || !lhs.after.is_empty() || !rhs.after.is_empty() || op == P::Mul => {
                         Source::ScanPair(lhs.clone(), kind, rhs.clone())
                     }
                     (P::Add, _, _) => Source::Matches("bothsum"),

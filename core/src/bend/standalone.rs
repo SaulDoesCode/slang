@@ -16,6 +16,7 @@ use std::rc::Rc;
 #[derive(Clone, PartialEq, Eq)]
 enum Condition {
     Float(Rc<Series>, &'static str, u64),
+    Line(u8, [u8; 8]),
     Argc(&'static str, u32),
     Pair(Rc<Series>, &'static str, Rc<Series>),
     Fold(Rc<Series>, &'static str, Option<i32>),
@@ -69,8 +70,8 @@ struct Queries {
 }
 #[derive(Clone)]
 enum Value {
-    InputLine,
-    InputFields,
+    InputLine(u8),
+    InputFields(u8),
     Cursor(usize),
     Field(usize, u8),
     Digits(usize, u8),
@@ -118,6 +119,25 @@ struct Path<'a> {
     system: Queries,
 }
 impl Path<'_> {
+    fn line_key(&self, line: u8, key: &str) -> R<Value> {
+        if key.len() > 8 {
+            return reject("input comparison literal exceeds eight bytes");
+        }
+        self.scan.use_line(line)?;
+        let mut bytes = [255; 8];
+        bytes[..key.len()].copy_from_slice(key.as_bytes());
+        // Once this line matched a literal, every other spelling is
+        // impossible. Avoid expanding a second decision tree for it.
+        for (test, taken) in self.known {
+            if let Condition::Line(slot, literal) = test {
+                if *taken && *slot == line {
+                    return Ok(Bool(*literal == bytes));
+                }
+            }
+        }
+        Ok(Test(Condition::Line(line, bytes)))
+    }
+
     fn expr(&self, ex: &Ex) -> R<Value> {
         match ex {
             Ex::Var(v) => self.vars.get(v).cloned().ok_or_else(|| {
@@ -155,9 +175,16 @@ impl Path<'_> {
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
-                    (P::VText | P::VOf, [InputLine]) => Ok(InputLine),
-                    (P::SplitWs, [InputLine]) => Ok(InputFields),
-                    (P::LLen, [InputFields]) => self.scan.field_count(),
+                    (P::VT | P::VText | P::VOf, [InputLine(i)]) => Ok(InputLine(*i)),
+                    (P::SplitWs, [InputLine(i)]) => Ok(InputFields(*i)),
+                    (P::LLen, [InputFields(i)]) => self.scan.field_count(*i),
+                    (P::VT, [Text(s)]) => Ok(Text(s.clone())),
+                    (P::SEq | P::VEq, [InputLine(i), Text(key)] | [Text(key), InputLine(i)]) => {
+                        self.line_key(*i, key)
+                    }
+                    (P::VEq, [InputLine(i), Num(n)] | [Num(n), InputLine(i)]) => {
+                        self.line_key(*i, &crate::rt::fmt_num(*n))
+                    }
                     (P::PxC, [Cursor(id), Num(i)]) if *i == 0.0 || *i == 1.0 => {
                         Ok(Field(*id, *i as u8))
                     }
@@ -359,8 +386,10 @@ impl Path<'_> {
         for s in &block.stmts {
             match s {
                 Stmt::ReadLine(v, _) => {
-                    self.scan.read()?;
-                    self.vars.insert(*v, InputLine);
+                    if !self.output.is_empty() || self.series.is_some() || !self.system.reads.is_empty() {
+                        return reject("read input before output or system queries");
+                    }
+                    self.vars.insert(*v, InputLine(self.scan.read()?));
                 }
                 Stmt::Args(_, n) => {
                     self.vars.insert(*n, Count);
@@ -551,6 +580,11 @@ impl Tree {
             }
             Tree::Branch(ref test, yes, no) => {
                 let row = match test {
+                    Condition::Line(i, key) => {
+                        yes.emit(saved, rows);
+                        no.emit(saved, rows);
+                        format!("linekey {i} {}", crate::data::hex(key))
+                    }
                     Condition::Argc(j, n) => {
                         yes.emit(saved, rows);
                         no.emit(saved, rows);
@@ -606,7 +640,7 @@ fn tree(
     main: &Block,
     known: &mut Vec<(Condition, bool)>,
     budget: &mut usize,
-    counted: bool,
+    counted: Option<u8>,
 ) -> Result<Tree, String> {
     if *budget == 0 || known.len() > 32 {
         return Err("standalone: decision budget exceeded".into());
@@ -625,9 +659,12 @@ fn tree(
     // Emit the read exactly once, before the first decision following it.
     // Earlier branches (e.g. argc) may bypass the scan altogether.
     let result = path.leaf(main);
-    let prefix = if counted { None } else { path.scan.tally() };
+    if counted.is_some_and(|lines| path.scan.lines != lines) {
+        return Err("standalone: read all lines before branching on input".into());
+    }
+    let prefix = if counted.is_some() { None } else { path.scan.tally() };
+    let counted = counted.or_else(|| prefix.as_ref().map(|_| path.scan.lines));
     drop(path);
-    let counted = counted || prefix.is_some();
     let tree = match result {
         Ok(row) => row,
         Err(Stop::Error(e)) => return Err(e),
@@ -683,7 +720,7 @@ fn lower(
     let expanded = pe.small_maps == SmallMaps::Expanded;
     drop(pe);
     let plans = walk::Plans::new(stages);
-    let result = tree(&plans, &owned, &main, &mut Vec::new(), &mut 127, false);
+    let result = tree(&plans, &owned, &main, &mut Vec::new(), &mut 127, None);
     // Preserve fully folded small lists (including non-integer results).
     // If expansion left individual parallel calls, keep the original map
     // instead. Both forms must pass the same closed-program checks.

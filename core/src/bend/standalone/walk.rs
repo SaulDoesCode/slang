@@ -157,7 +157,7 @@ pub(super) struct Scan {
     start: (usize, usize),
     runs: usize,
     printed: usize,
-    stdin: bool,
+    pub(super) lines: u8,
     fields: std::cell::Cell<bool>,
     repeat: bool,
     tally: Option<OnFailure>,
@@ -165,22 +165,26 @@ pub(super) struct Scan {
     totals: Option<(u8, u8)>,
 }
 impl Scan {
-    pub(super) fn read(&mut self) -> R<()> {
-        if self.stdin || self.data.is_some() {
-            return reject("standalone scans support a single input line");
+    pub(super) fn read(&mut self) -> R<u8> {
+        if self.lines == 8 || self.data.is_some() || self.totals.is_some() {
+            return reject("expected up to eight leading input lines");
         }
-        self.stdin = true;
+        self.lines += 1;
+        Ok(self.lines - 1)
+    }
+
+    pub(super) fn use_line(&self, line: u8) -> R<()> {
+        if line >= self.lines || self.data.is_some() {
+            return reject("expected an independent input line");
+        }
+        self.fields.set(true);
         Ok(())
     }
 
-    pub(super) fn field_count(&self) -> R<super::Value> {
-        if !self.stdin || self.data.is_some() {
-            return reject("expected a dedicated field count input");
-        }
-        // Reuse the first scan slot. The fields kernel checks for u32
-        // overflow before this bound feeds arithmetic proofs.
-        self.fields.set(true);
-        Ok(Reduced(Rc::new(super::Series::matches("matches", u32::MAX as u64))))
+    pub(super) fn field_count(&self, line: u8) -> R<super::Value> {
+        self.use_line(line)?;
+        let mode = super::series::SCAN_SLOTS[line as usize];
+        Ok(Reduced(Rc::new(super::Series::matches(mode, u32::MAX as u64))))
     }
 
     pub(super) fn repeat(
@@ -188,10 +192,10 @@ impl Scan {
         plan: &Progress,
         args: &[super::Value],
     ) -> R<Vec<super::Value>> {
-        if self.data.is_some() || self.stdin != plan.input.is_some() || args.len() != plan.arity {
+        if self.data.is_some() || self.lines != u8::from(plan.input.is_some()) || args.len() != plan.arity {
             return reject("expected one terminal byte_walk loop");
         }
-        if plan.input.is_some_and(|i| !matches!(args[i], InputLine)) {
+        if plan.input.is_some_and(|i| !matches!(args[i], InputLine(0))) {
             return reject("byte_walk loop requires one input line");
         }
         let mut state = args[plan.state].clone();
@@ -222,7 +226,7 @@ impl Scan {
             _ => plan.checked.clone(),
         });
         self.weights = plan.weights;
-        let length = if self.stdin {
+        let length = if self.lines != 0 {
             16 << 20
         } else {
             plan.data.split_whitespace().nth(1).and_then(index).unwrap()
@@ -245,7 +249,7 @@ impl Scan {
     }
 
     pub(super) fn print_totals(&mut self, i: u8, j: u8) -> R<()> {
-        if self.tally.is_none() || self.totals.replace((i, j)).is_some() {
+        if (self.tally.is_none() && !self.fields.get()) || self.totals.replace((i, j)).is_some() {
             return reject("expected one pair of scan totals");
         }
         Ok(())
@@ -257,10 +261,10 @@ impl Scan {
         }
         // On invalid hex or a short line, the machine leaves both destinations
         // untouched. Prove they already hold the starting cursor.
-        let pair = match (self.stdin, args) {
-            (false, [_, _]) => args,
-            (true, [Num(p), Num(s), InputLine, Num(x), Num(y)]) if p == x && s == y => &args[..2],
-            (true, [Field(a, 0), Field(b, 1), InputLine, Field(x, 0), Field(y, 1)])
+        let pair = match (self.lines, args) {
+            (0, [_, _]) => args,
+            (1, [Num(p), Num(s), InputLine(0), Num(x), Num(y)]) if p == x && s == y => &args[..2],
+            (1, [Field(a, 0), Field(b, 1), InputLine(0), Field(x, 0), Field(y, 1)])
                 if a == x && b == y =>
             {
                 &args[..2]
@@ -279,7 +283,7 @@ impl Scan {
                 let mut fields = data.split_whitespace();
                 let states = fields.next().and_then(index).unwrap_or(0);
                 let length = fields.next().and_then(index).unwrap_or(0);
-                let limit = if self.stdin {
+                let limit = if self.lines != 0 {
                     u32::MAX as usize
                 } else {
                     length
@@ -313,7 +317,7 @@ impl Scan {
     }
     pub(super) fn tally(&self) -> Option<String> {
         if self.fields.get() {
-            return Some("fields".into());
+            return Some(format!("fields {}", self.lines));
         }
         let mode = match self.tally.as_ref()? {
             OnFailure::Continue => "count",
@@ -344,13 +348,10 @@ impl Scan {
     }
 
     pub(super) fn finish(&self) -> R<Option<String>> {
-        if self.tally.is_some() {
+        if self.tally.is_some() || self.fields.get() {
             return Ok(self.totals.map(|(i, j)| format!("duet {i} {j}")));
         }
-        if self.fields.get() {
-            return Ok(None);
-        }
-        if self.stdin && self.data.is_none() {
+        if self.lines != 0 && self.data.is_none() {
             return reject("expected byte_walk or a whitespace field count");
         }
         if !self.repeat && self.printed != self.runs {
@@ -360,7 +361,7 @@ impl Scan {
     }
 
     fn row(&self) -> Option<String> {
-        let op = if self.stdin { "livewalk" } else { "walk" };
+        let op = if self.lines != 0 { "livewalk" } else { "walk" };
         let count = if self.repeat { 0 } else { self.runs };
         self.data
             .as_ref()

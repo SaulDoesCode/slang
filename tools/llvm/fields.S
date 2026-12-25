@@ -1,13 +1,26 @@
 # Linux x86-64 standalone line reduction. Count runs of non-whitespace
 # Unicode scalars, retaining the decoder across 4096-byte reads.
-# Push the count under argc for the existing reduction continuation.
+# r13d carries the number of requested lines (1..8). Save argc, eight
+# counts and eight short UTF-8 keys. FF pads keys, FE marks longer text.
+# Neither byte occurs in valid UTF-8. Keep unread bytes across LF.
 .intel_syntax noprefix
 .text
+mov rax,[rsp]
+sub rsp,128
+mov [rsp],rax
+mov r14,rsp
 sub rsp,4096
+mov rsi,rsp
+xor ecx,ecx
+xor edi,edi
+new_line:
+xor r15d,r15d                 # bytes including trailing CR
+xor ebp,ebp                   # length excluding trailing CR
+mov qword ptr [r14+72],-1
 xor r8d,r8d                  # fields
 xor r9d,r9d                  # inside field
 xor r10d,r10d                # remaining continuation bytes
-mov rsi,rsp
+jmp check_buffer
 read_chunk:
 xor eax,eax
 xor edi,edi
@@ -23,10 +36,19 @@ xor ecx,ecx
 next:
 movzx eax,byte ptr [rsi+rcx]
 inc ecx
+cmp eax,10
+je newline
+cmp r15,8
+jae long_key
+mov [r14+r15+72],al
+long_key:
+inc r15
+cmp eax,13
+je decoded
+mov rbp,r15
+decoded:
 test r10d,r10d
 jnz continuation
-cmp eax,10
-je done
 cmp eax,128
 jb classify
 cmp eax,194
@@ -103,6 +125,7 @@ jmp advance
 space:
 xor r9d,r9d
 advance:
+check_buffer:
 cmp rcx,rdi
 jb next
 jmp read_chunk
@@ -111,11 +134,52 @@ mov edi,1
 mov eax,60
 syscall
 eof:
+xor edi,edi
+xor ecx,ecx
+newline:
 test r10d,r10d
 jz done
 invalid:
+# Drain the rest of a malformed line before processing the next line.
 xor r8d,r8d
+xor ebp,ebp
+test rcx,rcx
+jz done
+cmp byte ptr [rsi+rcx-1],10
+je done
+drain:
+cmp rcx,rdi
+jb skip
+xor eax,eax
+xor edi,edi
+mov edx,4096
+syscall
+cmp rax,-4
+je drain
+test rax,rax
+js failed
+mov rdi,rax
+mov ecx,0
+jz done
+skip:
+inc ecx
+cmp byte ptr [rsi+rcx-1],10
+jne drain
 done:
+mov [r14+8],r8
+cmp rbp,8
+ja overflow
+je saved
+pad:
+mov byte ptr [r14+rbp+72],255
+inc ebp
+cmp ebp,8
+jb pad
+jmp saved
+overflow:
+mov byte ptr [r14+72],254
+saved:
+add r14,8
+dec r13d
+jnz new_line
 add rsp,4096
-push r8
-push qword ptr [rsp+8]

@@ -30,6 +30,9 @@
   {~test~~short~~hex~} test@ width~ 2 + =~ width# } near$
 { leftsize~ value# le.
   {~test~0f~jump~~hex~} test@ width~ 6 + =~ width# } far$
+{ fields 2 literal [l]
+  {0 48 1 50 2 58 3 60 4 68 5 70 6 78 7 80} {~predicate~} bad ?) address@
+  {48ba~literal~48399424~address~000000} test@ 18 width# {85} jump@ } keytest$
 { sizes -l $~ rightsize# codes -l {~$~} right@
   sizes -l $~ leftsize# codes -l {~$~} left@
   {Unsigned kernel argc. Jump on the inverse predicate.} //
@@ -37,6 +40,7 @@
   {eq 85 lt 83 gt 86 le 87 ge 82} {~predicate~} bad ?) jump@
   bound~ 128 << cmp8.? //
   bound~ 128 >>= cmp32.? //
+  {~op~} linekey = keytest.? //
   leftsize~ 128 << near.? //
   leftsize~ 128 >>= far.? //
   {~test~~left~~right~} codes l
@@ -188,7 +192,7 @@
 {Apply both checked suffixes to saved totals. Use r9 for the left
  numerator so a surrounding comparison can still use r10 and r11.} //
 { fields pos~ slot [l] pos;
-  {0 08 1 10} {~slot~} bad ?) where@
+  {0 08 1 10 2 18 3 20 4 28 5 30 6 38 7 40} {~slot~} bad ?) where@
   {~kernel~488b4424~where~} kernel@ postfold. } term$
 { {4c8b342449ffce} kernel@ term. {~kernel~4989c1} kernel@ term.
   fields pos~ arithmetic [l] pos;
@@ -206,6 +210,8 @@
   {Load the match count saved below argc. Keep the raw result in rbx
    for later arms using a different arithmetic suffix.} //
   {matches 488b442408 second 488b442410
+   line3 488b442418 line4 488b442420 line5 488b442428
+   line6 488b442430 line7 488b442438 line8 488b442440
    bothsum 488b4424084803442410 leftdiff 488b442408482b442410
    rightdiff 488b442410482b442408} {~mode~} none ?) fetch@
   {~fetch~} none = {4c8b342449ffce~fetch~4889c3} kernel@! <-! //
@@ -356,11 +362,11 @@
 {Print two signed results in source order. Reserve 64 bytes, then
  read the saved slots at rsp+72 and rsp+80.} //
 { fields 1 firstslot [l] fields 2 secondslot [l]
-  {0 48 1 50} {~firstslot~} bad ?) addrone@
-  {0 48 1 50} {~secondslot~} bad ?) addrtwo@
+  {0 48000000 1 50000000 2 58000000 3 60000000 4 68000000 5 70000000 6 78000000 7 80000000} {~firstslot~} bad ?) addrone@
+  {0 48000000 1 50000000 2 58000000 3 60000000 4 68000000 5 70000000 6 78000000 7 80000000} {~secondslot~} bad ?) addrtwo@
   digitscode.
-  {4883ec404889e766c7070a204883c702488b4424~addrone~} init@
-  {~signcode~~decimal~c6072048ffc7488b4424~addrtwo~} work@
+  {4883ec404889e766c7070a204883c702488b8424~addrone~} init@
+  {~signcode~~decimal~c6072048ffc7488b8424~addrtwo~} work@
   {} advance@ writecode. } duet$
 {The optional last field points at pairs of signed weights. Keep the
  two totals in r14 and rbp until the continuation needs them. Inactive
@@ -431,15 +437,17 @@
   {~prelude~~initial~4539cc7323~transition~73d8488d742420b90a0000004489c0e8430000004489e0e83b00000048ffcec6060a488d5424204829f2bf01000000b8010000000f054883f8fc74f34885c07e0f4801c64829c275e6~repeatcode~31ffb83c0000000f0531d2f7f180c23048ffce881685c075f048ffcec60620c3} image@
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } walk$
-{Fuse a line split and length. See tools/llvm/fields.S.} //
+{Read the requested lines into independent count and key slots.
+ See tools/llvm/fields.S for the streaming decoder.} //
 { sizes -l // codes -l {~$~} continuation@
-  {4881ec001000004531c04531c94531d24889e631c031ffba001000000f054883f8fc74ef4885c00f88490100000f844f0100004889c731c90fb6040effc14585d2756e83f80a0f843e0100003d800000000f829e0000003dc20000000f822501000041ba0100000041bc8000000089c383e31f3de00000000f82ea00000041ffc241bc0008000083e30f3df00000000f82d30000003df40000000f87e700000041ffc241bc0000010083e307e9b70000002d8000000083f83f0f87c8000000c1e30609c341ffca0f859b00000089d84439e00f82af0000003dffff10000f87a40000008d900028ffff81faff0700000f869200000083f820746b8d50f783fa0476633d8000000072433d8500000074553da0000000744e3d8016000074478d9000e0ffff83fa0a763c3d2820000074353d29200000742e3d2f20000074273d5f20000074203d0030000074194585c9751749ffc04c89c048c1e820751941b901000000eb034531c94839f90f82c7feffffe99dfeffffbf01000000b83c0000000f054585d274034531c04881c4001000004150ff742408~continuation~} image@
+  fields 1 linecount [l] {1 01 2 02 3 03 4 04 5 05 6 06 7 07 8 08} {~linecount~} bad ?) lineshex@
+  {41bd~lineshex~000000488b04244881ec80000000488904244989e64881ec001000004889e631c931ff4531ff31ed49c74648ffffffff4531c04531c94531d2e96b01000031c031ffba001000000f054883f8fc74ef4885c00f885f0100000f84650100004889c731c90fb6040effc183f80a0f84550100004983ff0873054388443e4849ffc783f80d74034c89fd4585d275653d800000000f829e0000003dc20000000f822901000041ba0100000041bc8000000089c383e31f3de00000000f82ea00000041ffc241bc0008000083e30f3df00000000f82d30000003df40000000f87eb00000041ffc241bc0000010083e307e9b70000002d8000000083f83f0f87cc000000c1e30609c341ffca0f859b00000089d84439e00f82b30000003dffff10000f87a80000008d900028ffff81faff0700000f869600000083f820746b8d50f783fa0476633d8000000072433d8500000074553da0000000744e3d8016000074478d9000e0ffff83fa0a763c3d2820000074353d29200000742e3d2f20000074273d5f20000074203d0030000074194585c9751749ffc04c89c048c1e820751941b901000000eb034531c94839f90f82b1feffffe987feffffbf01000000b83c0000000f0531ff31c94585d2743f4531c031ed4885c97435807c0eff0a742e4839f9722031c031ffba001000000f054883f8fc74ea4885c078bf4889c7b9000000007409ffc1807c0eff0a75d24d8946084883fd087711741441c6442e48ffffc583fd0872f3eb0541c64648fe4983c60841ffcd0f85ebfdffff4881c400100000~continuation~} image@
   {~image~} chars #s chars~ 2 / =~ sizes l
   {~image~} codes l } fieldcountcode$
 { row <_ {~row~} fields /l fields 0 op [l]
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
-  {~op~} {branch} = branch.? //
+  {branch 1 linekey 1} {~op~} 0 ?) 1 == branch.? //
   {~op~} {leaf} = leaf.? //
   {~op~} {duet} = duet.? //
   {~op~} fields = fieldcountcode.? //
