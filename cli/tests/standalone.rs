@@ -1136,6 +1136,24 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
         assert!(expected.status.success() && got.status.success());
         assert_eq!(got.stdout, expected.stdout, "{n} arguments");
     }
+    // Six and two share a factor. Odd/even mismatches are unreachable.
+    let correlated = source.replace("x -1 5 y 0 5", "x -1 5 y 0 1")
+        .replace("x~ y~ + =~ 8 <<", "x~ 2 % =~ y~ ==")
+        .replace("5 %", "2 %").replace("4 %", "6 %").replace("13 <<", "6 <<");
+    let built = build(&correlated);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    for n in 0..12 {
+        let args = vec!["x"; n];
+        let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+        let got = Command::new(dir.join("image")).args(args).output().unwrap();
+        assert!(expected.status.success() && got.status.success());
+        assert_eq!(got.stdout, expected.stdout);
+    }
+    // With five and two the first mismatch only appears on the sixth tuple.
+    assert!(!build(&correlated.replace("6 %", "5 %")).status.success());
+    assert!(!build(&correlated.replace("x# area.", "x# argc~ 5 % =~ x# area.")).status.success());
     // Both axes individually admit 4, but (4, 4) violates the guard.
     for src in [
         source.replace("4 %", "5 %"),

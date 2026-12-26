@@ -600,19 +600,26 @@ struct LawDomain {
 
 impl LawDomain {
     fn covers(&self, widths: &[usize]) -> bool {
-        // Check the whole Cartesian product, even when remainders share argc.
-        // Marginal coverage alone misses holes in a joint guard.
+        // Every input comes from the same unchanged argc. Its tuple repeats
+        // after the LCM, bounded by the checked domain product (65,536).
+        let mut period = 1;
         for (&(_, low, size), &width) in self.axes.iter().zip(widths) {
             if width == 0 || width > size || low > 0 || low as i64 + (size as i64) < width as i64 {
                 return false;
             }
+            let (mut a, mut b) = (period, width);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            period = period / a * width;
         }
-        self.admitted.iter().enumerate().all(|(mut index, &ok)| {
-            ok || self.axes.iter().zip(widths).rev().any(|(&(_, low, size), &width)| {
-                let value = low as i64 + (index % size) as i64;
-                index /= size;
-                value < 0 || value >= width as i64
-            })
+        (0..period).all(|argc| {
+            let mut index = 0;
+            for (&(_, low, size), &width) in self.axes.iter().zip(widths) {
+                let digit = ((argc % width) as i64 - low as i64) as usize;
+                index = index * size + digit;
+            }
+            self.admitted[index]
         })
     }
 }
