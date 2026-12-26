@@ -381,10 +381,10 @@ const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 
 const DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
 const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
-/// zlib around one deflate block of fixed codes, matches found through a hash of three bytes
+/// Emit one DEFLATE block of fixed codes, matches found through a hash of three bytes
 /// with chains 32 long in a window of 32768.
-fn zlib(d: &[u8]) -> Vec<u8> {
-    let mut b = Bits { o: vec![0x78, 0x01], acc: 0, n: 0 };
+pub(crate) fn deflate(d: &[u8], prefix: Vec<u8>) -> Vec<u8> {
+    let mut b = Bits { o: prefix, acc: 0, n: 0 };
     b.put(1, 1);
     b.put(1, 2);
     const WIN: usize = 32768;
@@ -446,13 +446,18 @@ fn zlib(d: &[u8]) -> Vec<u8> {
     if b.n > 0 {
         b.o.push(b.acc as u8);
     }
+    b.o
+}
+
+fn zlib(d: &[u8]) -> Vec<u8> {
+    let mut out = deflate(d, vec![0x78, 0x01]);
     let (mut s1, mut s2) = (1u32, 0u32);
     for &x in d {
         s1 = (s1 + x as u32) % 65521;
         s2 = (s2 + s1) % 65521;
     }
-    b.o.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
-    b.o
+    out.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+    out
 }
 
 /// A live view's end of the program: frames out, the viewer's input in. The program finds

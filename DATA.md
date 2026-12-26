@@ -1,6 +1,6 @@
 # Data words
 
-These 49 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and in-memory binary operations. The Bend target does not implement these commands.
+These 50 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and a subset of in-memory binary operations. The new compression word is available in the CLI runtime. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -438,6 +438,61 @@ The five table arguments name lists. State zero is the restart state. Labels, ba
 
 Invalid hex, invalid offsets, an out-of-range transition, or a fallback cycle on the current byte clears `ow` and leaves both destinations unchanged. The walker validates the full input and checks table entries as it uses them. It can leave unused rows unchecked. On the native machine a scan indexes the restart row on first use and shares the validation of eligible immutable buffers across calls.
 
+## Archives and books
+
+Load `std/archive.s.` or `std/all.s.` to combine the formats. Each module also loads independently. All builders use the hex byte strings from [std/bytes.s](#byte-strings), so an in-memory result can feed another format. The [book example](examples/book.s) creates a two-chapter EPUB and adds it to a gzipped tarball with a reading note.
+
+```
+std/archive.s.
+{urn:example:field-guide} {en} {Field Guide} {M. Reed} epubnew
+{At the shore} {Look for tracks above the tide line.} epubchapter
+epubbytes {book@} {epuberror > 1 <--} if
+tarnew {guide.epub} {~book~} taradd
+{field-guide.tar.gz} tgzsave {tarcount >} {tarerror > 1 <--} if
+```
+
+The writers create files exclusively. A builder keeps its first error until reset. Check `ow` after a write and read the corresponding error word for diagnostics. The formats are for creation. Reading an existing archive or inflating compressed input is outside these modules. Builders hold data in memory and the byte operations have a 16 MiB limit. Run `python3 tools/check_archives.py` after a release build to check the generated files with independent Python readers.
+
+### DEFLATE and gzip
+
+[std/gzip.s](core/std/gzip.s) wraps the same fixed-Huffman DEFLATE encoder used by PNG. The encoder uses a 32 KiB history window. The gzip header uses timestamp zero and carries no filename. Slang adds the CRC-32 and uncompressed byte count.
+
+| Call | Result |
+| --- | --- |
+| `hex deflatebytes` | Raw DEFLATE stream as hex |
+| `hex gzipbytes` | One gzip member as hex |
+| `text gziptext` | Compress UTF-8 text |
+| `source destination gzipfile` | Compress the entire file and create the destination |
+
+Each call returns a result and sets `ow` on success. File creation returns empty text. Failure returns a diagnostic and clears `ow`.
+
+### Tarballs
+
+[std/tar.s](core/std/tar.s) produces POSIX ustar regular files in insertion order. Names are relative UTF-8 paths up to 100 bytes and follow the ZIP path checks. Each entry uses mode 0644, numeric owner and group zero, and a fixed timestamp at the Unix epoch. It pads entries to 512 bytes and ends the archive with two zero blocks.
+
+| Call | Result |
+| --- | --- |
+| `tarnew` | Reset entries and errors |
+| `name hex taradd`, `name text tartext`, `name path tarfile` | Add a binary, text or local file entry |
+| `tarbytes`, `tgzbytes` | Render plain tar or gzip-compressed tar as hex |
+| `path tarsave`, `path tgzsave` | Create a tar or tar.gz file |
+| `tarcount`, `tarerror` | Inspect the builder |
+
+### EPUB books
+
+[std/epub.s](core/std/epub.s) writes reflowable EPUB 3 books. The first ZIP entry is the uncompressed mimetype. The book includes the container, package metadata, a navigation document, the spine and one XHTML file per chapter. Other entries use DEFLATE when smaller. Repeated rendering preserves a separate ZIP builder and produces identical bytes.
+
+| Call | Result |
+| --- | --- |
+| `identifier language title author epubnew` | Start a book with a unique identifier and language tag |
+| `heading text epubchapter` | Append a plain-text chapter. Line breaks start new paragraphs |
+| `css epubstyle` | Set the shared stylesheet. Pass trusted CSS |
+| `pngHex epubcover` | Attach a PNG cover. The module checks the signature only |
+| `epubbytes`, `path epubsave` | Render in memory or create an EPUB file |
+| `epubcount`, `epuberror` | Inspect the chapter count or error |
+
+Provide valid XML characters and a valid language tag. The module escapes markup in names, headings and prose. A book needs at least one chapter. The package uses a fixed modification date for reproducible output. The independent checks parse XML, resolve references, compare navigation with reading order and check ZIP headers and CRCs. They do not certify EPUB conformance.
+
 ## ZIP archives
 
 [std/zip.s](core/std/zip.s) writes an ordinary ZIP file from Slang. Use it to distribute a generated image with metadata, save a set of reports, or bundle a database export with its schema. The [asset example](examples/archive.s) creates a small PPM image and a UTF-8 title in one archive.
@@ -455,6 +510,7 @@ zipnew
 | Call | Result |
 | --- | --- |
 | `zipnew` | Clear the current builder, entries and error |
+| `zipcompress`, `zipstore` | Choose DEFLATE when smaller or store subsequent entries verbatim. Default is store |
 | `name text ziptext` | Add a UTF-8 text file |
 | `name hex zipadd` | Add raw bytes, including an empty file with `{}` |
 | `name path zipfile` | Read a local file now and store its contents under the archive name |
@@ -465,7 +521,7 @@ zipnew
 
 Additions and publication report success through `ow`. A failure blocks later additions and publication until `zipnew`. On failure `zipbytes` returns empty text and clears `ow`. Names must be relative UTF-8 file paths separated by forward slashes. The builder rejects empty components, dot and parent components, backslashes, colons, NUL bytes, duplicate names and file/directory conflicts. Comparisons are byte exact.
 
-The writer uses the ZIP store method, CRC-32, UTF-8 filenames and a fixed 1980-01-01 timestamp. The same ordered entries produce the same bytes. Limits are 16 MiB for the finished archive, 65,534 entries and 65,535 bytes per name. The builder keeps hex data in memory and scans prior names on insertion. It supports writing only, without compression or ZIP64. Run `python3 tools/check_zip.py` after a release build to verify the output with Python’s ZIP reader.
+The writer supports ZIP store and DEFLATE, CRC-32, UTF-8 filenames and a fixed 1980-01-01 timestamp. The same ordered entries produce the same bytes. Limits are 16 MiB for the finished archive, 65,534 entries and 65,535 bytes per name. The builder keeps hex data in memory and scans prior names on insertion. ZIP64 is unsupported. Run `python3 tools/check_zip.py` after a release build to verify the output with Python’s ZIP reader.
 
 ## Byte strings
 
@@ -474,6 +530,7 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | Word | Underlying command | Result |
 |---|---|---|
 | `asbytes`, `astext` | `to_hex`, `from_hex` | Convert between UTF-8 text and hex |
+| `deflatebytes` | `byte_deflate` | Raw DEFLATE output in hex |
 | `bytelen`, `crc32` | `byte_len`, `byte_crc` | Byte count or IEEE CRC-32 |
 | `hex offset count bytepart`, `hex size padbytes` | `byte_slice`, `byte_pad` | Exact slice or right zero padding |
 | `a b byteorder`, `a b commonbytes` | `byte_cmp`, `byte_common` | −1, 0 or 1, or shared prefix length |

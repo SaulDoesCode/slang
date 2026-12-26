@@ -16,6 +16,7 @@ std/core.s.
 {4 \( _bo \byte_batch {~_bo~} \)} 'batchbytes' ><
 {1 \( _bo \byte_hist {~_bo~} \)} 'bytehist' ><
 {1 \( _bo \byte_len {~_bo~} \)} 'bytelen' ><
+{1 \( _bo \byte_deflate {~_bo~} \)} 'deflatebytes' ><
 {1 \( _bo \byte_crc {~_bo~} \)} 'crc32' ><
 {1 \( _bo \byte_uint {~_bo~} \)} 'levalue' ><
 {1 \( 1 _bo \byte_le {~_bo~} \)} 'le8' ><

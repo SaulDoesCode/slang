@@ -910,3 +910,22 @@ fn zip_entries_are_checked_before_publication() {
         assert_eq!(run(&src), format!("\n {reason}\n \n {empty}"), "{entries}");
     }
 }
+
+#[test]
+fn archive_formats_share_checks_and_preserve_errors() {
+    assert_eq!(run("std/all.s. {} gzipbytes >"), "\n 1f8b08000000000000ff03000000000000000000");
+    assert_eq!(run("std/gzip.s. zz gzipbytes >!"), "\n invalid hex");
+    assert_eq!(run("std/tar.s. tarnew tarbytes bytelen >"), "\n 1024");
+    for (bad, reason) in [
+        ("{../x} ff taradd", "invalid-name"),
+        ("{dir} ff taradd {dir/a} ff taradd", "path-conflict"),
+        ("{a} {} taradd {a} 01 taradd", "duplicate-name"),
+        ("{odd} 123 taradd", "invalid-hex"),
+    ] {
+        assert_eq!(run(&format!("std/tar.s. tarnew {bad} tarerror > tgzbytes >!")), format!("\n {reason}\n "));
+    }
+    let new = "std/epub.s. {id} {en} {Book} {Author} epubnew";
+    assert_eq!(run(&format!("{new} epubbytes drop epuberror >")), "\n empty-book");
+    assert_eq!(run(&format!("{new} 00 epubcover epuberror >")), "\n expected-png");
+    assert_eq!(run(&format!("{new} {{}} {{body}} epubchapter epuberror >")), "\n missing-heading");
+}

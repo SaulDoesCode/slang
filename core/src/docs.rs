@@ -33,6 +33,7 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("bytes", "byte_hist", "hex dest byte_hist", "Ascending byte and count pairs, omitting zero counts."),
     ("bytes", "byte_len", "hex dest byte_len", "Length in bytes. ow marks success."),
     ("bytes", "byte_uint", "hex dest byte_uint", "Read one to four unsigned little-endian bytes. ow marks success."),
+    ("bytes", "byte_deflate", "hex dest byte_deflate", "Compress bytes as a raw DEFLATE stream."),
     ("bytes", "byte_crc", "hex dest byte_crc", "Compute IEEE CRC-32. ow marks success."),
     ("bytes", "byte_cmp", "a b dest byte_cmp", "Compare byte strings in unsigned lexical order. ow marks success."),
     ("bytes", "byte_view", "hex mode dest byte_view", "XOR each byte with mode modulo 256. Modes 256 through 511 also reverse byte order."),

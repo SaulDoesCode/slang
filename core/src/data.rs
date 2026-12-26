@@ -1019,6 +1019,13 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     }
     let s = octets(a[0])?;
     match word {
+        "byte_deflate" => {
+            let out = crate::pix::deflate(&decode_hex(s), Vec::new());
+            if out.len() > BYTE_LIMIT {
+                return Err("compressed output too large".into());
+            }
+            Ok(hex(&out))
+        }
         "byte_hist" => {
             let mut counts = [0u32; 256];
             for byte in hex_octets(s) {
