@@ -73,7 +73,37 @@ result packed l/ {~packed~} >
                 child.kill()
 
 
+def retained(root):
+    source = (ROOT / "examples/standalone-graph.s").read_text()
+    src = root / "retained.s"
+    rng = Random(752)
+    widths = (1, 2, 3, 4, 7, 16, 31, 64, 128, 255, 256)
+    for width in widths:
+        src.write_text(source.replace("3 width#", f"{width} width#")
+                       .replace("{0 0 0}", "{" + " ".join(["0"] * width) + "}"))
+        image = build(root, src)
+        for n in (1, 9, 37):
+            rows = [[rng.randrange(-2**31, 2**31) for _ in range(width)] for _ in range(n)]
+            states = [rng.randrange(-n, n) for _ in range(n)]
+            cols = [rng.randrange(-width, width) for _ in range(n)]
+            data = ("\n".join(" ".join(map(str, row)) for row in [states, cols, *rows]) + "\n").encode()
+            result = compare(image, src, data)
+            assert result.split() == [str(rows[i][j]).encode() for i, j in zip(states, cols)]
+        if width == 3:
+            print(f"{image.stat().st_size} bytes for the retained graph example")
+    # The 256-column form can hold exactly 2048 rows. Check every row's
+    # first value in reverse order and reject one extra row before input.
+    order = " ".join(map(str, reversed(range(2048))))
+    rows = "".join(f"{i}" + " 0" * 255 + "\n" for i in range(2048))
+    data = (order + "\n" + "0 " * 2048 + "\n" + rows).encode()
+    assert check_output([image], input=data).split() == order.encode().split()
+    over = run([image], input=b"0\n" + b"0 " * 2049 + b"\n", capture_output=True)
+    assert over.returncode == 2 and not over.stdout
+    print(f"{3 * len(widths)} retained graph cases, 524,288 cells, oversize rejected")
+
+
 def main(root):
+    retained(root)
     stream(root)
     src = ROOT / "examples/standalone-columns.s"
     image = build(root, src)

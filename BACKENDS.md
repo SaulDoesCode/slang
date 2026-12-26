@@ -169,7 +169,22 @@ cargo test -p s3-cli --test standalone streaming_rows
 
 A streaming program can have one to seven leading lines. One counted outer row loop owns the reader and consumes one line per iteration. The eighth slot holds the current row. The decoder saves its position and unread bytes between calls, so the final newline suffices even if the writer keeps the pipe open. At EOF further reads yield empty rows. The current row is copied after each read, before any nested edge loop. Memory for the reader stays fixed as the number of states grows.
 
-The compiler rejects a second read in the loop, a later top-level read or a plan that drops or duplicates the streaming operation. The [checker](tools/llvm/native_columns.py) runs the original `readrow$` from [walk.s](core/src/bend/walk.s) in the interpreter and compares the selected successors for all widths from 1 through 256. The native example projects one value from each row. Retaining the entire graph and enforcing the original width guard remain open.
+The compiler rejects a second read in the loop, a later top-level read or a plan that drops or duplicates the streaming operation. The [checker](tools/llvm/native_columns.py) runs the original `readrow$` from [walk.s](core/src/bend/walk.s) in the interpreter and compares the selected successors for all widths from 1 through 256. The native example projects one value from each row. For random access after input, use the retained form below.
+
+### Retained successor rows
+
+The [graph example](examples/standalone-graph.s) uses the `readrow$` body from [walk.s](core/src/bend/walk.s) unchanged. It fixes the row width at three, reads a list of state IDs and a list of columns, then reads one successor row per column request. Once all rows are available, it answers queries in the requested order. Negative indices count from the end. A missing state uses the example’s zero row and a missing column keeps −1.
+
+```sh
+target/release/s3 standalone --i32-input examples/standalone-graph.s -o target/graph
+printf '2 -2 0\n1 1 2\n1 2 3\n4 5 6\n7 8 9\n' | target/graph
+# 8 5 3
+cargo test -p s3-cli --test standalone retained_input_rows
+```
+
+The compiler checks that the loop starts with an empty list, measures and appends the same input line, and preserves its captures. A failed width comparison prints the program’s literal diagnostic and uses its exit code. The [Slang assembler](core/src/bend/elf.s) reuses the streaming decoder and checked list operations. It reserves an additional 2 MiB on the stack for one immutable table. A table exceeding 524,288 signed cells exits with status 2 before the first row read. The existing limit of 32,768 fields per leading line also bounds the number of rows.
+
+Widths from 1 to 256 must be known at compile time. A lookup requires a fallback row of the same width followed by a whitespace split. The compiler retains numeric cells only. Reading raw line text back and carrying additional live lists through the append loop remain unsupported. Rebuild older stage directories with `s3 stages --standalone`. The [column checker](tools/llvm/native_columns.py) compares 33 generated tables at 11 widths with the interpreter and independent indexed reads, then queries a full 2,048-by-256 table in reverse order.
 
 ### Measuring bootstrap memory
 

@@ -2,13 +2,15 @@
 
 ## Next compiler session
 
-1. **Compile the graph reader from Slang.** Extend [streaming input](BACKENDS.md#streaming-successor-rows) to check each row’s width and append successive rows to a bounded graph. Use [walk.s](core/src/bend/walk.s) directly to verify retained rows, width errors and subsequent indexed lookups. Then extend the shared reader to scanner tokens and source spans.
+1. **Generalize the native graph reader.** The [retained example](BACKENDS.md#retained-successor-rows) now compiles the original `readrow$` body with a constant width. Next read the width from the protocol, validate the runtime stride and cell bound, and keep the auxiliary lists live for refinement. Reuse the streaming decoder for scanner tokens and source spans.
 2. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint input ranges and correlated remainders. The compiler now checks joint guard coverage across the latest remainder assignments to multiple inputs. The [entry proof regression](cli/tests/standalone.rs) matched native and interpreted results for all 20 argument counts from 0 through 19 with moduli 4 and 5. It also checks an excluded pair, rebinding and a missing lower endpoint.
 3. Native [batched first matches](DATA.md#batched-first-matches) now reuse prepared patterns across calls and rescan staged values. Next measure alternating pattern sets and hit-heavy workloads before expanding the one-entry cache.
 4. [Weighted minimization](BACKENDS.md#reproduce-weighted-minimization) now runs in Slang. On the fallback trie it reduced 34 rows to 6 and the ELF from 3,397 to 1,381 bytes. Both stage runners agreed on both benchmark images. The distinct-row control kept all 993 states. Investigate the separate rejection of 993 distinct numeric weights. Extend scan failures beyond invariant argument-derived exit codes.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.
 
 ## Standalone bootstrap progress
+
+The 2,035-byte graph example matched the interpreter on out-of-order and repeated reads and on width failures. Seed and staged images agreed across 33 generated cases. A full 524,288-cell graph supported reverse queries. The compiler still uses the specialized helper for complete weighted refinement.
 
 The [successor example](examples/standalone-successors.s) compiles to a 1,676-byte freestanding ELF. It reads one row per state, using the first line to select a column in each row. Seed and staged builds matched. The checker compared all 256 widths with the original Slang graph reader and verified 32,768 successive rows. The nested fallback test consumes distinct edge lists for successive states. The [indexed update example](examples/standalone-columns.s) now occupies 1,669 bytes with the resumable reader.
 

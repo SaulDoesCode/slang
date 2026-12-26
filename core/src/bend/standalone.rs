@@ -333,7 +333,7 @@ impl Path<'_> {
                         Some(line) => self.scan.field_count(line),
                         None => Ok(Num(xs.len() as f64)),
                     },
-                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " => Ok(RowText(xs.clone())),
+                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " && !xs.matrix() => Ok(RowText(xs.clone())),
                     (P::VN | P::VNum | P::Fmt, [ReadCell(r)]) if r.numeric() => Ok(ReadCell(r.clone())),
                     (P::SplitWs, [ReadCell(r)]) => r.split(),
                     (P::VOf | P::VText | P::VT, [v @ (RowText(_) | ReadCell(_))]) => Ok(v.clone()),

@@ -381,7 +381,18 @@
   sourceid~ 8 * =~ 8 + =~ value# le. {~hex~} sourcecount@
   sourceid~ 131072 * =~ 208 + =~ value# le.
   {~setup~498b8e~sourcecount~498db6~hex~498dbf~basebytes~f3a5} setup@ } copycolumn$
+{Bound the number of retained rows before reading any of them.} //
+{ rowlengthcode. fields pos~ rowbound [l] pos; rowbound~ value# le.
+  {~setup~4181fd~hex~760cbf02000000b83c0000000f05} setup@ } capacity$
+{Check the current field count. On success point at the decoded
+ column in slot seven. The normal checked store copies it into the table.} //
+{ fields pos~ rowbound [l] pos; rowbound~ value# le. {~hex~} expectedwidth@
+  fields pos~ rcword [l] pos; fields pos~ length [l] pos;
+  fields pos~ payload [l] pos; exitcode. exitsize~ value# le.
+  {~setup~49817e40~expectedwidth~0f84~hex~~finish~498db6d0000e00} setup@ } checkrow$
 { fields pos~ kind [l] pos; rowbase.
+  {~kind~} capacity = capacity.? //
+  {~kind~} checkrow = checkrow.? //
   {Call the saved reader entry at frame offset 200.} //
   {~kind~} nextline = {~setup~41ff96c8000000} setup@? //
   {~kind~} copycolumn = copycolumn.? //
@@ -389,7 +400,7 @@
   {~kind~} end = endrow.? //
   {~kind~} point = pointrow.? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {nextline 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
+  {capacity 1 checkrow 1 nextline 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$
@@ -397,6 +408,7 @@
 { fields 1 length [l] fields 2 data [l] fields 3 changes [l] 4 pos#
   length~ 0 == {} data@? //
   length~ value# le. {4989e641bd~hex~} setup@
+  {~op~} rowmatrix = {~setup~4881ec00003100} setup@? //
   {~op~} rowcolumns = {~setup~4881ec00001100} setup@? //
   length~ 4 * =~ value# le.
   {~setup~4881ec~hex~4889e7e8~hex~~data~5e4489e9f3a54989e7} setup@
@@ -539,7 +551,7 @@
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
   {branch 1 linekey 1} {~op~} 0 ?) 1 == branch.? //
-  {rowplan 1 rowloops 1 rowcolumns 1} {~op~} 0 ?) 1 == rowplan.? //
+  {rowplan 1 rowloops 1 rowcolumns 1 rowmatrix 1} {~op~} 0 ?) 1 == rowplan.? //
   {~op~} {leaf} = leaf.? //
   {~op~} {duet} = duet.? //
   {fields 1 columns 1 maskfields 1 weightfields 1} {~op~} 0 ?) 1 == fieldcountcode.? //

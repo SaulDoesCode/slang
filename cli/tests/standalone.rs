@@ -1817,3 +1817,53 @@ fn streaming_rows_resume_at_the_next_unread_byte() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn retained_input_rows_preserve_order_width_and_failure() {
+    let dir = sandbox("retained");
+    let src = include_str!("../../examples/standalone-graph.s");
+    let walk = include_str!("../../core/src/bend/walk.s");
+    let reader = walk.split("{ r_line <_").nth(1).unwrap().split("} readrow$").next().unwrap();
+    assert!(src.contains(&format!("{{ r_line <_{reader}}} readrow$")));
+    let build = |text: &str| {
+        fs::write(dir.join("main.s"), text).unwrap();
+        run(&dir, &["standalone", "--i32-input", "main.s", "-o", "image"])
+    };
+    let built = build(src);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let compare = |input: &str| {
+        fs::write(dir.join("in"), input).unwrap();
+        let exec = |cmd: &mut Command| {
+            cmd.current_dir(&dir)
+                .stdin(fs::File::open(dir.join("in")).unwrap())
+                .output().unwrap()
+        };
+        let expected = exec(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+        let actual = exec(&mut Command::new(dir.join("image")));
+        assert_eq!(actual.status.code(), expected.status.code());
+        assert_eq!(actual.stdout, expected.stdout);
+        actual
+    };
+    assert_eq!(compare("2 -2 0\n1 1 2\n1 2 3\n4 5 6\n7 8 9\n").stdout, b"\n 8 5 3");
+    compare("\n\n");
+    compare("1 1 9 -1\n-1 3 0 2\n1 2 3\n4 5 6\n7 8 9\n10 11 12");
+    compare("0\n1 0\n1 2 3\n4 5 6\n");
+    for row in ["", "1", "1 2", "1 2 3 4"] {
+        let failure = compare(&format!("0 1\n0 1\n1 2 3\n{row}\n"));
+        assert_eq!(failure.status.code(), Some(2));
+        assert_eq!(failure.stdout, b"\n invalid fallback graph");
+    }
+    let other = src.replace("invalid fallback graph", "wrong width").replace("2 <--", "7 <--");
+    assert!(build(&other).status.success());
+    assert_eq!(compare("0\n0\n1 2").status.code(), Some(7));
+    for invalid in [
+        src.replace("3 width#", "257 width#"),
+        src.replace("width~ ==", "width~ <<"),
+        src.replace("{~r_line~} graph l", "{different} graph l"),
+        src.replace("{0 0 0} line@", "{0 0} line@"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
