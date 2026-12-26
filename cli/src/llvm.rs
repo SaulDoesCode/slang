@@ -34,6 +34,7 @@ fn compile_object(ir: &str, object: &str) {
 
 fn walk_helper(dir: &str, mode: &str) {
     let image = match mode {
+        "refine" => s3_core::bend::standalone::build_refine(),
         "plan" => s3_core::bend::standalone::build_plan(),
         "unit" | "weighted" => s3_core::bend::standalone::build_cells(mode == "weighted"),
         _ => unreachable!(),
@@ -49,7 +50,7 @@ pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
     if let [mode, flag, dir] = args {
-        if matches!(mode.as_str(), "--unit" | "--weighted" | "--plan") && flag == "-o" {
+        if matches!(mode.as_str(), "--unit" | "--weighted" | "--plan" | "--refine") && flag == "-o" {
             fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
             walk_helper(dir, &mode[2..]);
             return;
@@ -64,13 +65,18 @@ pub fn bootstrap(args: &[String]) {
     }
     fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
     // Only install native helpers on hosts that can execute the emitted ELF.
-    if minimal && cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    let native_walk = minimal && cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    if native_walk {
+        walk_helper(dir, "refine");
         walk_helper(dir, "plan");
         walk_helper(dir, "unit");
         walk_helper(dir, "weighted");
     }
     let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
     for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::WALK, s3_core::bend::llvm::ELF]) {
+        if native_walk && stage.name == "walk" {
+            continue;
+        }
         if minimal && !matches!(stage.name, "scan" | "walk" | "elf") {
             continue;
         }

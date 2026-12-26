@@ -8,6 +8,16 @@ fn index(s: &str) -> Option<usize> {
     s.parse::<u32>().ok().map(|i| i as usize)
 }
 
+// Seed builds and older stage directories use the complete walk.s.
+fn walk_stage(dir: Option<&std::path::Path>, name: &'static str) -> crate::bend::llvm::Stage {
+    use crate::bend::llvm::{Stage, WALK};
+    if dir.is_some_and(|dir| dir.join(name).is_file()) {
+        Stage { name, source: WALK.source }
+    } else {
+        WALK
+    }
+}
+
 // Slang assigns classes, resolves fallback rows and emits little-endian
 // cells. Validate all offsets before the native loop can index a row.
 fn plan(
@@ -18,7 +28,7 @@ fn plan(
     stages: Option<&std::path::Path>,
     error: &mut Option<String>,
 ) -> Option<([u8; 256], usize, Vec<u8>)> {
-    use crate::bend::llvm::{run_stage, Failure, WALK};
+    use crate::bend::llvm::{run_stage, Failure};
     let bits = |xs: &[bool]| {
         xs.iter()
             .map(|&b| if b { "1" } else { "0" })
@@ -32,13 +42,7 @@ fn plan(
         .join(" ");
     let mut input = std::collections::VecDeque::from([bits(used), links, bits(stops)]);
     input.extend(rows);
-    // Legacy stage directories and the seed compiler use walk.s. Keep
-    // refinement on that stage even when a native sparse planner exists.
-    let stage = if stages.is_some_and(|dir| dir.join("walk-plan").is_file()) {
-        crate::bend::llvm::Stage { name: "walk-plan", source: WALK.source }
-    } else {
-        WALK
-    };
+    let stage = walk_stage(stages, "walk-plan");
     let output = match run_stage(stages, stage, input) {
         Ok(text) => text,
         Err(Failure::Unsupported(_)) => return None,
@@ -567,7 +571,7 @@ fn compact_weights(
     pairs: &[[i32; 2]],
     stages: Option<&std::path::Path>,
 ) -> Option<Vec<u16>> {
-    use crate::bend::llvm::{run_stage, WALK};
+    use crate::bend::llvm::run_stage;
     let row = width * 2;
     let table = &bytes[256..*offset];
     let mut input = std::collections::VecDeque::from(["refine".into(), width.to_string()]);
@@ -582,7 +586,7 @@ fn compact_weights(
         }
         input.push_back(line);
     }
-    let output = run_stage(stages, WALK, input).ok()?;
+    let output = run_stage(stages, walk_stage(stages, "walk-refine"), input).ok()?;
     let ids = verify_partition(table, row, pairs, &output)?;
     // Pack first representatives in place, preserving inline input.
     let mut dest = 256;
@@ -689,13 +693,9 @@ fn layout(
             );
         }
     }
-    use crate::bend::llvm::{run_stage, WALK};
+    use crate::bend::llvm::run_stage;
     let name = if unit { "walk-unit" } else { "walk-weighted" };
-    let stage = if stages.is_some_and(|dir| dir.join(name).is_file()) {
-        crate::bend::llvm::Stage { name, source: WALK.source }
-    } else {
-        WALK
-    };
+    let stage = walk_stage(stages, name);
     let output = run_stage(stages, stage, input).ok()?;
     let mut fields = output.split_whitespace();
     let stride = index(fields.next()?)?;

@@ -31,10 +31,11 @@ const USAGE: &str = "usage:
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
   s3 stages -o directory                  build the six s compiler stages
+  s3 stages --refine -o directory         build freestanding weighted state refinement
   s3 stages --plan -o directory           build the freestanding sparse fallback planner
   s3 stages --weighted -o directory       build the freestanding walk-weighted stage
   s3 stages --unit -o directory           build the freestanding walk-unit stage
-  s3 stages --standalone -o directory     build scan, walk, elf and native walk helpers
+  s3 stages --standalone -o directory     build scan, elf and standalone walk stages
   s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep] [--strict] [--report]
                                           compile numeric forks with LLVM or emit their IR
     --report                              print the backend decision as JSON on stdout

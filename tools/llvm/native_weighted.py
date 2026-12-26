@@ -14,7 +14,10 @@ from walk_bytes import assemble
 def measure(directory, stage, data, expected):
     # Include process startup and pipe traffic, alternate the order,
     # and check all output outside the timed region.
-    programs = [Path(directory).resolve() / "walk", stage]
+    programs = [stage]
+    legacy = Path(directory).resolve() / "walk"
+    if legacy.is_file():
+        programs.insert(0, legacy)
     samples = {path: [] for path in programs}
     for _ in range(9):
         for path in programs:

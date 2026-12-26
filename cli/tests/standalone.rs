@@ -1631,3 +1631,55 @@ fn native_sparse_planner_checks_the_graph_before_emitting_rows() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_refinement_preserves_recursive_classes_and_signed_pairs() {
+    let dir = sandbox("walk-refine");
+    let build = Command::new(env!("CARGO_BIN_EXE_s3"))
+        .env("PATH", "")
+        .current_dir(&dir)
+        .args(["stages", "--refine", "-o", "."])
+        .output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    fs::write(dir.join("walk.s"), include_str!("../../core/src/bend/walk.s")).unwrap();
+    let execute = |cmd: &mut Command, input: &str| {
+        fs::write(dir.join("input"), input).unwrap();
+        cmd.current_dir(&dir)
+            .env("PATH", "")
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output().unwrap()
+    };
+    let stage = dir.join("walk-refine");
+    for (input, groups) in [
+        // Two disjoint cycles are equivalent despite different successor IDs.
+        ("refine\n1\n0 0 0 0\n0 0 0 0\n1 \n0 \n3 \n2 \n", vec![0, 0, 0, 0]),
+        // A late difference propagates back through the chain.
+        ("refine\n1\n0 0 0 1\n0 0 0 0\n1\n2\n3\n3", vec![0, 1, 2, 3]),
+        // The two successor columns are ordered. The last row matches row zero.
+        ("refine\n2\n0 0 1 0\n0 0 0 0\n0 2\n2 0\n2 2\n3 2\n", vec![0, 1, 2, 0]),
+        ("refine\n1\n-2147483648 -2147483648 -2147483648\n2147483647 -1 2147483647\n0\n1\n2\n",
+         vec![0, 1, 0]),
+    ] {
+        let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "walk.s"]), input);
+        let actual = execute(&mut Command::new(&stage), input);
+        assert!(expected.status.success() && actual.status.success(), "{input}");
+        assert_eq!(actual.stdout, expected.stdout, "{input}");
+        let ids: Vec<usize> = std::str::from_utf8(&actual.stdout).unwrap()
+            .split_whitespace().map(|x| x.parse().unwrap()).collect();
+        assert_eq!(ids, groups);
+    }
+    for input in [
+        "wrong\n1\n0\n0\n0", "refine\n0\n0\n0\n0", "refine\n257\n0\n0\n0",
+        "refine\n1\n2147483648\n0\n0", "refine\n1\n0\n-2147483649\n0",
+        "refine\n1\n0 1\n0\n0\n1", "refine\n1\n0\n0\n1",
+        "refine\n2\n0\n0\n0", "refine\n1\n0\n0\n0 0", "refine\n1\n0\n0\n-1",
+        &format!("refine\n256\n{}0\n", "0 ".repeat(2048)),
+        &format!("refine\n1\n{}0\n", "0 ".repeat(32768)),
+    ] {
+        let bad = execute(&mut Command::new(&stage), input);
+        assert_eq!(bad.status.code(), Some(2));
+        assert_eq!(bad.stdout, b"\n invalid fallback graph");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

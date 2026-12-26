@@ -63,7 +63,7 @@ def main():
           f"{n*16} maximum-layout cells checked")
     directory = os.getenv("WALK_STAGES")
     commands = [[S3, "run", WALK]]
-    if directory:
+    if directory and (Path(directory) / "walk").is_file():
         commands.append([Path(directory).resolve() / "walk"])
     commands.append([stage])
     reference = check_output([stage], input=dense)

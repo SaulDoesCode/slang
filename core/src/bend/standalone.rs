@@ -940,14 +940,29 @@ pub fn build_cells(weighted: bool) -> Result<Vec<u8>, String> {
     assemble(rows, None)
 }
 
-/// The Slang planner emits a single block into the ELF linker's lists.
-/// Zero more blocks follow on stdin. No external assembler is required.
+// Link a Slang emitter with the shared register setup, decimal I/O,
+// branch fixups and ELF writer. No external assembler is required.
+macro_rules! walk_image {
+    ($name:literal, $source:literal) => {{
+        let stage = llvm::Stage {
+            name: $name,
+            source: concat!(
+                include_str!("walk-start.s"), "\n",
+                include_str!($source), "\n",
+                include_str!("walk-finish.s"), "\n",
+                include_str!("elf.s")
+            ),
+        };
+        link(None, stage, VecDeque::from(["0".into()]))
+    }};
+}
+
 pub fn build_plan() -> Result<Vec<u8>, String> {
-    let planner = llvm::Stage {
-        name: "walk-plan",
-        source: concat!(include_str!("plan.s"), "\n", include_str!("elf.s")),
-    };
-    link(None, planner, VecDeque::from(["0".into()]))
+    walk_image!("walk-plan", "plan.s")
+}
+
+pub fn build_refine() -> Result<Vec<u8>, String> {
+    walk_image!("walk-refine", "refine.s")
 }
 
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {

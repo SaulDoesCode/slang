@@ -2,11 +2,15 @@
 
 ## Next compiler session
 
-1. **Native bootstrap.** [Sparse fallback planning](BACKENDS.md#native-sparse-planner), [unit](BACKENDS.md#native-unit-walk) and [weighted](BACKENDS.md#native-weighted-walk) layouts now have freestanding stages. The 1,291-byte planner matched 258 complete Slang responses and an independent 524,288-cell table. All five byte-scan examples compiled identically with the full `walk` executable absent. Next move weighted state refinement off that executable, preserving its partition order, work budget and exact-row fallback. Then remove the generated Rust `walk` stage from the standalone build. The [nested row loops](examples/standalone-row-loops.s) still need general variable-length numeric input for compiling [walk.s](core/src/bend/walk.s) directly.
+1. **Compile variable-length input directly from Slang.** Extend the [nested row loops](examples/standalone-row-loops.s) to read signed numeric columns and successor rows with runtime lengths. Use the input loops in [walk.s](core/src/bend/walk.s) to test the shared compiler path against the freestanding helpers. Then target the scanner’s token and source-span operations to remove the next hosted stage.
 2. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint input ranges and correlated remainders. The compiler now checks joint guard coverage across the latest remainder assignments to multiple inputs. The [entry proof regression](cli/tests/standalone.rs) matched native and interpreted results for all 20 argument counts from 0 through 19 with moduli 4 and 5. It also checks an excluded pair, rebinding and a missing lower endpoint.
 3. Native [batched first matches](DATA.md#batched-first-matches) now reuse prepared patterns across calls and rescan staged values. Next measure alternating pattern sets and hit-heavy workloads before expanding the one-entry cache.
 4. [Weighted minimization](BACKENDS.md#reproduce-weighted-minimization) now runs in Slang. On the fallback trie it reduced 34 rows to 6 and the ELF from 3,397 to 1,381 bytes. Both stage runners agreed on both benchmark images. The distinct-row control kept all 993 states. Investigate the separate rejection of 993 distinct numeric weights. Extend scan failures beyond invariant argument-derived exit codes.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.
+## Standalone bootstrap progress
+
+Linux x86-64 standalone builds now skip the generated Rust `walk` executable. [Sparse planning](BACKENDS.md#native-sparse-planner), [unit](BACKENDS.md#native-unit-walk) and [weighted](BACKENDS.md#native-weighted-walk) layouts and [recursive refinement](BACKENDS.md#native-weighted-refinement) all run as freestanding helpers. The 1,324-byte refiner matched Slang across all 256 widths and on budget exhaustion. The staged compiler reduced the repeated trie from 993 rows to six and preserved all 993 when given an invalid partition. The Rust seed and hosted scanner and ELF assembler remain.
+
 
 ## Longer-term language goals
 

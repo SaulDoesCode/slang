@@ -61,7 +61,9 @@ def compare_staged(stage, directory, name, expected):
     seed = build(OUT / (name + "-seed"))
     with TemporaryDirectory(dir=OUT) as tmp:
         stages = Path(tmp)
-        for tool in ("scan", "walk", "elf"):
+        for tool in ("scan", "elf", "walk", "walk-plan", "walk-refine", "walk-unit", "walk-weighted"):
+            if tool == stage.name or not (Path(directory) / tool).is_file():
+                continue
             (stages / tool).symlink_to(Path(directory).resolve() / tool)
         # Require a real call through the compiler, even if both paths
         # happen to produce identical images without the new stage.

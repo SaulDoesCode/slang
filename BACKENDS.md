@@ -76,7 +76,7 @@ The compiler follows each condition through the remaining statements, reuses kno
 
 [elf.s](core/src/bend/elf.s) encodes x86-64 instructions, resolves forward branches and emits a final ELF image directly. There are no relocatable objects, external linker, dynamic loader, Rust runtime or rebuild hooks in that path. The image contains one read/execute segment and uses Linux write and exit syscalls, plus clock_gettime or getpid for system queries. Scalar printing uses one write to blocking stdout. The list and byte scan writers retry interrupted or short writes. The fixed-address image has no section or symbol table.
 
-The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner, byte planner and assembler, run `s3 stages --standalone -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The standalone bootstrap builds the scanner, byte planner and ELF assembler with one code generation unit and optimization disabled. The [bootstrap pass](core/src/bend/outline.rs) moves large branch bodies into separate functions after specialization. For native Rust emission this pass considers programs with at least 4,096 allocated IR variables and no fork or map sites. It passes their free variables as parameters and leaves the surrounding loop in place. Use `s3 stages -o target/stages` for all six optimized stages. Both bootstraps still use rustc. The native emitter shares identical typed list initializers across generated functions. The standalone compiler shares literal source arrays across alternatives and copies them on mutation. Full compiler self-hosting remains open.
+The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner, byte planner and assembler, run `s3 stages --standalone -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. On Linux x86-64 the standalone bootstrap builds the scanner and ELF assembler with one code generation unit and optimization disabled. Four freestanding helpers handle byte planning and refinement. Other hosts retain the compiled `walk` stage. The [bootstrap pass](core/src/bend/outline.rs) moves large branch bodies into separate functions after specialization. For native Rust emission this pass considers programs with at least 4,096 allocated IR variables and no fork or map sites. It passes their free variables as parameters and leaves the surrounding loop in place. Use `s3 stages -o target/stages` for all six optimized stages. Both bootstraps still use rustc. The native emitter shares identical typed list initializers across generated functions. The standalone compiler shares literal source arrays across alternatives and copies them on mutation. Full compiler self-hosting remains open.
 
 ### Conditional updates and indexed rows
 
@@ -303,11 +303,11 @@ The response contains `0`, `0000`, `2080` and `4080` on successive lines. The ze
 
 The compiler specializes the Slang `choose$` definition from [walk.s](core/src/bend/walk.s) with the [unit input checks](core/src/bend/unit.s). It links the two successful stride outputs to a [bounded writer](tools/llvm/unit_cells.S) through [elf.s](core/src/bend/elf.s). The reader retains one byte per mask entry in this mode. Widths are 1–256, masks contain 1–32,768 fields, and every field must be exactly `0` or `1`. Bad headers and masks exit with status 2 before writing output. The writer handles short writes and interrupted system calls.
 
-With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Weighted state refinement still uses `walk`. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing scan, walk and elf stages. The checker uses GNU as and objcopy to verify the embedded instructions.
+With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing stage directory. The checker uses GNU as and objcopy to verify the embedded instructions.
 
 ### Native weighted walk
 
-On Linux x86-64, `s3 stages --standalone -o DIR` installs all three native helpers alongside the scan, walk and elf stages. To add just the weighted helper to an existing directory, use the following commands. Building this helper from the seed requires no external tools.
+On Linux x86-64, `s3 stages --standalone -o DIR` installs four native helpers alongside the scan and elf stages. To add just the weighted helper to an existing directory, use the following commands. Building this helper from the seed requires no external tools.
 
 ```sh
 target/release/s3 stages --weighted -o target/stages
@@ -325,6 +325,19 @@ WALK_STAGES=target/stages python3 tools/llvm/native_unit.py
 ```
 
 The byte check compares both variants with GNU as and objcopy. Run it with `--write` after editing the assembly sources. The weighted check compares complete responses with the interpreter and an independent binary encoding. It also times nine alternating runs of each executable on the same 32,768-state request, including startup and pipe traffic, and checks that the staged compiler invoked the helper for both scoring and rating.
+
+### Native weighted refinement
+
+On Linux x86-64, `s3 stages --refine -o DIR` builds the 1,324-byte `walk-refine` ELF from [refine.s](core/src/bend/refine.s). It shares [branch fixups and memory setup](core/src/bend/walk-start.s) and [decimal I/O and linking](core/src/bend/walk-finish.s) with the sparse planner. This is a specialized Slang emitter. The seed interprets [walk.s](core/src/bend/walk.s) and older stage directories can still use the hosted `walk` executable.
+
+The compiler sends `refine`, the width, two signed 32-bit weight columns and a row of successor IDs for each state. The helper checks widths from 1 through 256, up to 32,768 states and up to 524,288 cells. It assigns IDs in first-seen order, comparing both weights initially and then each prior class and its ordered successor classes. Hash matches require a full key comparison. Each changing pass costs one visit per cell. When the remaining 1,048,576-cell budget cannot cover another pass, the last split uses raw successors and the prior class. The compiler independently checks both weights and every mapped transition before packing rows.
+
+```sh
+target/release/s3 stages --standalone -o target/refine-stages
+WALK_STAGES=target/refine-stages python3 tools/llvm/native_refine.py
+```
+
+The [checker](tools/llvm/native_refine.py) compares all widths with Slang, exercises two chains that exhaust the budget after 64 splits and checks a maximum-size graph. A staged build must invoke the helper and match the seed image. A deliberately invalid merge must preserve the original 993 rows. Set `LEGACY_WALK` to a full build’s `walk` executable to include it in the timing comparison. On this host, 512 states in eight-state chains with 16 columns took 1.032 ms natively, 45.455 ms with the hosted helper and 52.174 ms through the interpreter. These are medians of nine rotating trials after warmup including startup and pipes. They measure refinement during compilation.
 
 ### Reproduce weighted minimization
 
