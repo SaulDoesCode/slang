@@ -422,8 +422,12 @@
   {~kind~} begin = beginrow.? //
   {~kind~} end = endrow.? //
   {~kind~} point = pointrow.? //
+  {Save the true pointer. Pop it and both signed cells after computing
+   the false pointer in rsi. Select the true pointer on equality.} //
+  {~kind~} hold = {~setup~56} setup@? //
+  {~kind~} pickeq = {~setup~5a585939c8480f44f2} setup@? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
+  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 hold 1 pickeq 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$

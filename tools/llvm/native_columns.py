@@ -143,16 +143,29 @@ def heads(root, name="heads"):
         for state, (row, col) in enumerate(zip(rows, cols)):
             siblings.append(expected[row[col]])
             expected[row[col]] = state
-        if name == "chains":
+        inputs = [[width], cols, *rows]
+        if name == "probe":
+            keys = [rng.choice([-2147483648, -7, 0, 1, 2147483647]) for _ in rows]
+            inputs.insert(1, keys)
+            # Independent oracle. Scan each bucket in reverse insertion order.
+            buckets = [row[col] for row, col in zip(rows, cols)]
+            expected = []
+            for bucket, key in zip(buckets, keys):
+                newest = [i for i in reversed(range(n)) if buckets[i] == bucket][:2]
+                expected.append(next((i for i in newest if keys[i] == key), -1))
+        elif name == "chains":
             expected = siblings
         elif name == "links":
             expected = [siblings[expected[row[col]]] for row, col in zip(rows, cols)]
-        data = ("\n".join(" ".join(map(str, r)) for r in [[width], cols, *rows]) + "\n").encode()
+        data = ("\n".join(" ".join(map(str, r)) for r in inputs) + "\n").encode()
         assert list(map(int, compare(image, src, data).split())) == expected
     # Exercise the last cell in every list and overwrite the same head repeatedly.
     n = 32768
     data = b"1\n" + b"0 " * n + b"\n" + b"32767\n" * n
-    if name == "links":
+    if name == "probe":
+        data = b"1\n" + b"4 5 " * (n // 2) + b"\n" + data[2:]
+        expected = [n - 2, n - 1] * (n // 2)
+    elif name == "links":
         expected = [n - 2] * n
     elif name == "chains":
         expected = range(-1, n - 1)
@@ -166,6 +179,7 @@ def main(root):
     heads(root)
     heads(root, "chains")
     heads(root, "links")
+    heads(root, "probe")
     runtime_width(root)
     retained(root)
     stream(root)

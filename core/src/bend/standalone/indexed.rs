@@ -116,6 +116,24 @@ enum Source {
     Literal(Vec<i32>),
     Item(Rc<Read>),
     Joined(Rc<Row>),
+    Select(Rc<Choice>),
+}
+
+pub(super) struct Choice {
+    lhs: Rc<Read>,
+    rhs: Rc<Read>,
+    yes: Source,
+    no: Source,
+}
+
+impl Source {
+    fn numeric(value: Value) -> R<Self> {
+        match value {
+            ReadCell(r) if r.numeric() => Ok(Self::Item(r)),
+            Chosen(choice) => Ok(Self::Select(choice)),
+            _ => Ok(Self::Literal(vec![number(&value)?])),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -269,6 +287,7 @@ impl Row {
     pub(super) fn update(&mut self, i: Address, value: &Value) -> R<()> {
         if self.matrix() || self.projected() { return reject("retained rows are immutable"); }
         let src = match value {
+            Chosen(choice) if self.layout == Layout::Number => Source::Select(choice.clone()),
             ReadCell(r) if r.row.layout == self.layout => Source::Item(r.clone()),
             RowText(row)
                 if row.layout == Layout::Packed(1) && self.layout == Layout::Packed(row.len()) =>
@@ -557,19 +576,37 @@ impl Plan {
             }
             Write::Set(addr, src) => {
                 let (slot, delta) = self.address(addr, depth)?;
-                match src {
-                    Source::Item(r) => self.read(r, depth + 1)?,
-                    Source::Joined(xs) => {
-                        let source = self.row(xs, depth + 1)?;
-                        self.point(source);
-                    }
-                    Source::Literal(words) => {
-                        let source = self.alloc(words)?;
-                        self.point(source);
-                    }
-                }
+                self.source(src, depth + 1)?;
                 self.ops
                     .push(format!("store {base} {len} {slot} {delta} {width}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn source(&mut self, src: &Source, depth: usize) -> R<()> {
+        if depth > 128 || self.ops.len() > 1024 {
+            return reject("too many dependent row selections");
+        }
+        match src {
+            Source::Item(r) => self.read(r, depth)?,
+            Source::Joined(xs) => {
+                let source = self.row(xs, depth)?;
+                self.point(source);
+            }
+            Source::Literal(words) => {
+                let source = self.alloc(words)?;
+                self.point(source);
+            }
+            Source::Select(choice) => {
+                self.read(&choice.lhs, depth)?;
+                self.ops.push("save 0".into());
+                self.read(&choice.rhs, depth)?;
+                self.ops.push("save 0".into());
+                self.source(&choice.yes, depth + 1)?;
+                self.ops.push("hold 0".into());
+                self.source(&choice.no, depth + 1)?;
+                self.ops.push("pickeq 0".into());
             }
         }
         Ok(())
@@ -863,7 +900,23 @@ impl Path<'_> {
                 child.vars.insert(*v, InputLine(7));
                 continue;
             }
-            if let Branch { c, t, e: _, outs } = stmt {
+            if let Branch { c, t, e, outs } = stmt {
+                // Only choose between already computed scalar values. Never
+                // speculate statements or let a branch hide an effect.
+                if let ([(out, _)], End::Yield(yes), End::Yield(no)) =
+                    (outs.as_slice(), &t.end, &e.end)
+                {
+                    if !t.stmts.is_empty() || !e.stmts.is_empty() { return Err(fail()); }
+                    let ([a], [b]) = (yes.as_slice(), no.as_slice()) else { return Err(fail()) };
+                    let CellEq(lhs, rhs) = child.expr(c)? else { return Err(fail()) };
+                    let choice = Choice {
+                        lhs, rhs,
+                        yes: Source::numeric(child.expr(a)?)?,
+                        no: Source::numeric(child.expr(b)?)?,
+                    };
+                    child.vars.insert(*out, Chosen(Rc::new(choice)));
+                    continue;
+                }
                 if !outs.is_empty()
                     || !t.stmts.is_empty()
                     || !series::yields(t, outs)

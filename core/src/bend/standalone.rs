@@ -102,6 +102,8 @@ enum Value {
     HasIndex(Rc<indexed::Row>, indexed::Address),
     Lookup(Rc<indexed::Row>, indexed::Address),
     ReadCell(Rc<indexed::Read>),
+    CellEq(Rc<indexed::Read>, Rc<indexed::Read>),
+    Chosen(Rc<indexed::Choice>),
     RowText(Rc<indexed::Row>),
     RowLine(String),
     Num(f64),
@@ -292,7 +294,7 @@ impl Path<'_> {
                     (P::VX, []) => Ok(Unset),
                     (P::IsX, [Unset]) => Ok(Bool(true)),
                     (P::Sub, [LoopIndex(20, n), Num(1.)]) if *n > -2 => Ok(LoopIndex(20, n - 1)),
-                    (P::IsX, [InputLine(_) | Num(_) | Text(_) | RowText(_) | ReadCell(_)]) => Ok(Bool(false)),
+                    (P::IsX, [InputLine(_) | Num(_) | Text(_) | RowText(_) | ReadCell(_) | Chosen(_)]) => Ok(Bool(false)),
                     (P::VText, [Text(s)]) => Ok(Text(s.clone())),
                     (P::VOf, [Text(s)]) => Ok(Value::from_cell(&Val::of(s.clone()))),
                     (P::VNum, [InputLine(line)]) if self.plans.columns => {
@@ -389,6 +391,8 @@ impl Path<'_> {
                         Series::arithmetic(xs, *op, rhs)
                     }
                     (P::Div, [Num(x), Num(y)]) => Ok(Num(x / y)),
+                    (P::NEq, [ReadCell(a), ReadCell(b)]) if a.numeric() && b.numeric() =>
+                        Ok(CellEq(a.clone(), b.clone())),
                     (P::NEq, [Num(x), Num(y)]) => Ok(Bool(x == y)),
                     (P::Lt, [Num(x), Num(y)]) => Ok(Bool(x < y)),
                     (P::Gt, [Num(x), Num(y)]) => Ok(Bool(x > y)),

@@ -2009,5 +2009,13 @@ fn retained_input_rows_seed_independent_lists_and_scatter() {
     compare(repeated, 0, "\n 1 1 -1 1");
     compare("1\n0 0 0 0\n0\n0\n0\n0\n", 0, "\n 2 2 2 2");
     compare("1\n0 0 0\n1\n2\n0\n", 0, "\n -1 -1 -1");
+    let probe = include_str!("../../examples/standalone-probe.s");
+    let built = build(probe);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare("2\n7 8 9 8\n0 1 0 1\n1 3\n0 1\n3 2\n0 1\n", 0, "\n -1 3 2 3");
+    compare("1\n-7 0 -7 0\n0 0 0 0\n1\n1\n1\n1\n", 0, "\n 2 3 2 3");
+    let effect = probe.replace("{~latest~} found@? //", "announce.? //")
+        .replace("columns answers lcopy", "{ {selected} > } announce$ columns answers lcopy");
+    assert!(!build(&effect).status.success());
     fs::remove_dir_all(dir).unwrap();
 }
