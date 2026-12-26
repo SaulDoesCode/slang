@@ -789,9 +789,9 @@ fn advance(nodes: &[SearchNode], root: &[usize; 256], mut state: usize, byte: u8
     root[byte as usize]
 }
 
-// Two most recent valid pattern sets per machine. Rows and offsets always belong to the current call.
+// Keep a third recent pattern set only when all three fit in 2 MiB. Rows and offsets always belong to the current call.
 #[derive(Default)]
-pub(crate) struct BatchCache(Option<Box<PreparedBatch>>, Option<Box<PreparedBatch>>);
+pub(crate) struct BatchCache([Option<Box<PreparedBatch>>; 3]);
 
 struct PreparedBatch {
     patterns: Vec<String>,
@@ -799,6 +799,15 @@ struct PreparedBatch {
     nodes: Vec<SearchNode>,
     root: [usize; 256],
     widths: [usize; 64],
+}
+
+impl PreparedBatch {
+    fn retained_bytes(&self) -> usize {
+        use std::mem::{size_of, size_of_val};
+        size_of_val(self) + self.nodes.capacity() * size_of::<SearchNode>()
+            + self.patterns.capacity() * size_of::<String>()
+            + self.patterns.iter().map(String::capacity).sum::<usize>()
+    }
 }
 
 fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result<Box<PreparedBatch>, String> {
@@ -883,15 +892,19 @@ impl BatchCache {
         // Compare contents, including duplicates and order. A list may be
         // mutated in place or overwritten by an aliased destination.
         let matches = |p: &PreparedBatch| p.masked == masked && p.patterns == patterns;
-        if !self.0.as_deref().is_some_and(matches) {
-            if self.1.as_deref().is_some_and(matches) {
-                std::mem::swap(&mut self.0, &mut self.1);
-            } else {
-                let prepared = prepare_batch(patterns, masked)?;
-                self.1 = self.0.replace(prepared);
+        if let Some(i) = self.0.iter().position(|slot| slot.as_deref().is_some_and(matches)) {
+            self.0[..=i].rotate_right(1);
+        } else {
+            let prepared = prepare_batch(patterns, masked)?;
+            self.0.rotate_right(1);
+            self.0[0] = Some(prepared);
+            if self.0[2].is_some()
+                && self.0.iter().flatten().map(|p| p.retained_bytes()).sum::<usize>() > 2 << 20
+            {
+                self.0[2] = None;
             }
         }
-        let PreparedBatch { nodes, root, widths, .. } = self.0.as_deref().unwrap();
+        let PreparedBatch { nodes, root, widths, .. } = self.0[0].as_deref().unwrap();
         let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
             let mut out = vec![-1.; batch.len() * count];
             for (row, offsets) in batch.iter().zip(out.chunks_exact_mut(count)) {
@@ -1688,20 +1701,20 @@ mod tests {
         let mut patterns = ["0102".into(), "00".into(), "0102".into()];
         let mut rows = ["000102".into()];
         assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [1., 0., 1.]);
-        let nodes = cache.0.as_ref().unwrap().nodes.as_ptr();
+        let nodes = cache.0[0].as_ref().unwrap().nodes.as_ptr();
         rows[0] = "fefd".into();
         assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [-1.; 3]);
-        assert_eq!(cache.0.as_ref().unwrap().nodes.as_ptr(), nodes);
+        assert_eq!(cache.0[0].as_ref().unwrap().nodes.as_ptr(), nodes);
         assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0.; 3]);
-        let masked = cache.0.as_ref().unwrap().nodes.as_ptr();
+        let masked = cache.0[0].as_ref().unwrap().nodes.as_ptr();
         assert!(cache.search(&rows, &["bad".into()], false).is_err());
         assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [-1.; 3]);
-        assert_eq!(cache.0.as_ref().unwrap().nodes.as_ptr(), nodes);
-        assert_eq!(cache.1.as_ref().unwrap().nodes.as_ptr(), masked);
+        assert_eq!(cache.0[0].as_ref().unwrap().nodes.as_ptr(), nodes);
+        assert_eq!(cache.0[1].as_ref().unwrap().nodes.as_ptr(), masked);
         patterns.swap(0, 1);
         rows[0] = "000102".into();
         assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0., 1., 1.]);
-        assert_eq!(cache.1.as_ref().unwrap().nodes.as_ptr(), nodes);
+        assert_eq!(cache.0[1].as_ref().unwrap().nodes.as_ptr(), nodes);
         patterns[1] = "bad".into();
         assert!(cache.search(&rows, &patterns, true).is_err());
         patterns[1] = "0001".into();
@@ -1758,7 +1771,6 @@ mod tests {
     #[test]
     #[ignore = "measure failure links and retained heap with --release --nocapture"]
     fn time_batch_links() {
-        use std::mem::{size_of, size_of_val};
         for suffix in [false, true] {
             let mut seed = 71u32;
             let patterns: Vec<_> = (0..64).map(|_| {
@@ -1771,9 +1783,7 @@ mod tests {
                 hex(&word).into()
             }).collect();
             let mut batch = prepare_batch(&patterns, false).unwrap();
-            let heap = size_of_val(&*batch) + batch.nodes.capacity() * size_of::<SearchNode>()
-                + batch.patterns.capacity() * size_of::<String>()
-                + batch.patterns.iter().map(String::capacity).sum::<usize>();
+            let heap = batch.retained_bytes();
             let mut samples = Vec::new();
             for _ in 0..31 {
                 for node in &mut batch.nodes { node.fail = 0; }
@@ -1786,6 +1796,21 @@ mod tests {
             println!("suffix={suffix} nodes={} retained={heap} bytes links={} ns",
                 batch.nodes.len(), samples[15]);
         }
+    }
+
+    #[test]
+    fn batch_rotation_promotes_exact_keys_and_limits_large_sets() {
+        let mut cache = BatchCache::default();
+        for key in ["11", "22", "33", "11", "44"] {
+            cache.search(&[], &[key.into()], false).unwrap();
+        }
+        let order = cache.0.iter().flatten().map(|p| p.patterns[0].as_str()).collect::<Vec<_>>();
+        assert_eq!(order, ["44", "11", "33"]);
+        for key in ["aa", "bb", "cc"] {
+            cache.search(&[], &[key.repeat(65536).into()], false).unwrap();
+        }
+        assert!(cache.0[2].is_none());
+        assert!(cache.0[1].as_ref().unwrap().patterns[0].starts_with("bb"));
     }
 
     #[test]
