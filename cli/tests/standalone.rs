@@ -1184,6 +1184,12 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     ] {
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
+    let annotated = include_str!("../../examples/law-strips.s");
+    assert!(build(annotated).status.success());
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    assert!(!build(&annotated.replace("The second strip", "~x~")).status.success());
+    assert!(!build(&annotated.replace("The second strip starts where the first ended.} //",
+        "x~ y~ +} area$")).status.success());
     // Both axes individually admit 4, but (4, 4) violates the guard.
     for src in [
         source.replace("4 %", "5 %"),

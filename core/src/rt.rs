@@ -653,6 +653,10 @@ impl LawFact {
         // the argument line empty and cannot change argc or any script.
         for _ in 0..64 {
             let (key, width, modulus) = match &ops[at..] {
+                [Op::Push(_), Op::Cmd(Cmd::Comment), ..] => {
+                    at += 2;
+                    continue;
+                }
                 [Op::Lookup(S_ARGC), Op::Word(_, _, Some(m)), Op::Cmd(Cmd::Mod),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if m.fract() == 0. && *m >= 1. =>
                     (*k, 5, *m as usize),
@@ -731,21 +735,30 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
         // Require a literal script environment at declaration time.
         // The forward scan stops at any later script definition.
         if entry && n % 2 == 0 && prior.chunks_exact(2).all(|pair|
-            matches!(pair, [Op::Push(_), Op::Def(k)] if !it.is_local(*k))) {
+            matches!(pair, [Op::Push(_), Op::Def(k)] if !it.is_local(*k))
+                || matches!(pair, [Op::Push(_), Op::Cmd(Cmd::Comment)])) {
+            // Literal comments leave the same script environment and empty
+            // argument line. Keep interpolations and other effects as barriers.
+            let mut site = n;
+            while site >= 2 && matches!(&prior[site - 2..site],
+                [Op::Push(_), Op::Cmd(Cmd::Comment)])
+            {
+                site -= 2;
+            }
             let predicate = parse_plain(&body.text(), it)?;
             if let [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)), Op::Cmd(comparison)] = &predicate.ops[..] {
                 if checked.axes.iter().all(|&(key, _, _)| key.0 as usize >= RESERVED.len() && !it.is_local(key)) {
                     // Only pool proofs from the same literal environment,
                     // predicate and ordered inputs. Each guard stays local.
                     if let Some(fact) = facts.iter_mut().find(|f| {
-                        f.at == n && f.script == *script && f.comparison == *comparison
+                        f.at == site && f.script == *script && f.comparison == *comparison
                             && f.limit.to_bits() == limit.to_bits()
                             && f.domains[0].axes.iter().map(|a| a.0)
                                 .eq(checked.axes.iter().map(|a| a.0))
                     }) {
                         fact.domains.push(checked);
                     } else {
-                        facts.push(LawFact { at: n, domains: vec![checked], script: *script,
+                        facts.push(LawFact { at: site, domains: vec![checked], script: *script,
                             limit: *limit, comparison: *comparison });
                     }
                 }
