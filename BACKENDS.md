@@ -201,6 +201,12 @@ The checked reader may append the loop index or a signed 32-bit integer literal 
 
 Rebuild older stages for the new `seed` operation. Run `target/debug/s3 stages --standalone -o target/column-stages` and then `S3=target/debug/s3 WALK_STAGES=target/column-stages python3 tools/llvm/native_columns.py` to compare both builds and exercise all widths.
 
+### Graph chains
+
+[The chain example](examples/standalone-chains.s) uses the same input as the heads example. The first store saves the previous head at the current state. The second store replaces the selected head. On the example above the sibling links are `-1 0 -1 1`, so the chain for successor 1 runs from 3 to 1 to 0. Both writable lists start from the same empty seed and use independent storage.
+
+The compiler accepts a write-only sibling destination and a private head list. It rejects reads of the changed sibling within the loop. The current output is the sibling list. Key comparison and following links to reuse an existing group remain separate work. The column checker verifies both executables across all 256 widths and a single chain of 32,768 states.
+
 ### Runtime graph widths
 
 The [runtime example](examples/standalone-width.s) accepts the width as a single canonical integer on the first line, then the state indices, column indices and rows. The width is an unchanged loop capture. A width outside 1 through 256 or more than 524,288 total cells returns status 2 before reading the table. A row with the wrong number of cells uses the program’s own failure path.

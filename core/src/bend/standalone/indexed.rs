@@ -124,6 +124,8 @@ enum Write {
     Seed(Rc<Row>, Option<i32>),
     Set(Address, Source),
     Fill(Address, i32),
+    // Save a value from the current head row, then replace its head.
+    Chain(Address, Rc<Row>, Rc<Row>, Box<Write>, Box<Write>),
     Repeat(Address, Rc<Row>, Box<Write>, bool),
 }
 
@@ -501,6 +503,15 @@ impl Plan {
     ) -> R<()> {
         match write {
             Write::Load(_) | Write::Seed(..) => return reject("unexpected table load"),
+            Write::Chain(count, heads, current, save, replace) => {
+                let other = self.row(heads, depth + 1)?;
+                self.rows.insert(Rc::as_ptr(current), other);
+                let (slot, delta) = self.address(count, depth)?;
+                self.ops.push(format!("begin 0 {slot} {delta}"));
+                self.write(save, base, len, width, depth + 1)?;
+                self.write(replace, other, &heads.extent(0), 1, depth + 1)?;
+                self.ops.push("end 0".into());
+            }
             Write::Repeat(count, current, body, reads_line) => {
                 let (slot, delta) = self.address(count, depth)?;
                 self.ops.push(format!("begin 0 {slot} {delta}"));
@@ -751,6 +762,10 @@ impl Path<'_> {
             scan: Default::default(),
             system: Default::default(),
         };
+        // A second carried destination may save the old head. Keep it
+        // write-only so a deferred read cannot cross its overwrite.
+        let mut sibling = None;
+        let mut saved = None;
         let mut cursor = None;
         let mut aliases = HashMap::new();
         for (((p, _), arg), initial) in fun.params.iter().zip(args).zip(actual) {
@@ -762,6 +777,18 @@ impl Path<'_> {
                 LoopIndex(19, 0)
             } else if p == list {
                 Indexed(current.clone())
+            } else if body.iter().any(|s| matches!(s,
+                Let(out, _, Ex::App(P::LSet, _)) if out == v))
+            {
+                let Indexed(row) = initial else { return Err(fail()) };
+                if sibling.is_some() || matches!(bound, Ex::Var(b) if b == p)
+                    || !matches!(row.writes.as_slice(), [Write::Seed(..)])
+                    || !matches!(result.writes.as_slice(), [Write::Seed(..)])
+                {
+                    return Err(fail());
+                }
+                sibling = Some((*p, *v, row.clone()));
+                continue;
             } else if body
                 .iter()
                 .any(|s| matches!(s,Let(x,_,Ex::App(P::Sub,_)) if x==v))
@@ -852,6 +879,17 @@ impl Path<'_> {
             let Let(v, _, expr) = stmt else {
                 return Err(fail());
             };
+            if let Some((dst, out, row)) = &sibling {
+                if out == v {
+                    let Ex::App(P::LSet, args) = expr else { return Err(fail()) };
+                    let [Ex::Var(target), at, item] = args.as_slice() else { return Err(fail()) };
+                    if target != dst { return Err(fail()); }
+                    let mut copy = (**row).clone();
+                    copy.update(Address::new(&child.expr(at)?)?, &child.expr(item)?)?;
+                    saved = copy.writes.pop();
+                    continue;
+                }
+            }
             // A temporary mutation must start from a freshly split row.
             // Literal storage is initialized only once outside the loop.
             if let Ex::App(P::LSet, args) = expr {
@@ -864,7 +902,10 @@ impl Path<'_> {
             child.vars.insert(*v, val);
         }
         let origin = |v: &u32| aliases.get(v).copied().unwrap_or(*v);
-        let invariant = |p: &u32| p != i && p != list && !cursor.is_some_and(|(k, _)| k == *p);
+        let second = sibling.as_ref().map(|(k, _, _)| *k);
+        let invariant = |p: &u32| p != i && p != list
+            && second != Some(*p)
+            && !cursor.is_some_and(|(k, _)| k == *p);
         for ((p, _), arg) in fun.params.iter().zip(args) {
             if invariant(p) && !matches!(arg,Ex::Var(v) if origin(v)==*p) {
                 return Err(fail());
@@ -878,15 +919,26 @@ impl Path<'_> {
         let mut body = (*current).clone();
         body.update(Address::new(&child.expr(index)?)?, &child.expr(value)?)?;
         let write = body.writes.pop().ok_or_else(fail)?;
-        Rc::make_mut(&mut result).push(Write::Repeat(
-            Address::new(&count)?,
-            current,
-            Box::new(write),
-            reads_line,
-        ))?;
+        let count = Address::new(&count)?;
+        let output = if let Some((p, _, mut row)) = sibling {
+            if reads_line || cursor.is_some() { return Err(fail()); }
+            // Both lists can originate from the very same empty-head seed.
+            // Give the private head table a distinct snapshot in the plan.
+            let heads = Rc::new((*result).clone());
+            Rc::make_mut(&mut row).push(Write::Chain(
+                count, heads, current, Box::new(saved.ok_or_else(fail)?), Box::new(write),
+            ))?;
+            result = row;
+            p
+        } else {
+            Rc::make_mut(&mut result).push(Write::Repeat(
+                count, current, Box::new(write), reads_line,
+            ))?;
+            *list
+        };
         base.iter()
             .map(|x| match x {
-                Ex::Var(v) if v == list => Ok((Indexed(result.clone()), None)),
+                Ex::Var(v) if *v == output => Ok((Indexed(result.clone()), None)),
                 Ex::Var(v) if invariant(v) => {
                     let k = param(v)?;
                     Ok((actual[k].clone(), Some(k)))
