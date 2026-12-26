@@ -1749,3 +1749,71 @@ fn signed_input_rows_preserve_runtime_lengths_and_loop_order() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn streaming_rows_resume_at_the_next_unread_byte() {
+    let dir = sandbox("streaming-rows");
+    let source = include_str!("../../examples/standalone-successors.s");
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        run(&dir, &["standalone", "--i32-input", "main.s", "-o", "image"])
+    };
+    let execute = |cmd: &mut Command, data: &[u8]| {
+        fs::write(dir.join("input"), data).unwrap();
+        cmd.current_dir(&dir)
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output().unwrap()
+    };
+    let native = |data: &[u8]| execute(&mut Command::new(dir.join("image")), data);
+    let compare = |data: &str| {
+        let expected = execute(
+            Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]),
+            data.as_bytes(),
+        );
+        let actual = native(data.as_bytes());
+        assert!(expected.status.success() && actual.status.success());
+        assert_eq!(actual.stdout, expected.stdout);
+        actual.stdout
+    };
+    let built = build(source);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert!(!run(&dir, &["standalone", "main.s", "-o", "plain"]).status.success());
+    assert_eq!(compare("\nignored\n"), b"\n ");
+    assert_eq!(compare("0 1 -1 2\n4 3\n6 5\n7\n0\nignored"), b"\n 4 5 7 -1");
+    assert_eq!(compare("1 -1 0 0\r\n8 7\r\n\n-9"), b"\n 7 -1 -9 -1");
+    for pad in 4080..4097 {
+        compare(&format!("0 1 0\n{}-2147483648\n1\u{2003}2147483647\n9", " ".repeat(pad)));
+    }
+    let large = format!("-1 0\n{}-17\n123\n", "0 ".repeat(32767));
+    assert_eq!(native(large.as_bytes()).stdout, b"\n -17 123");
+    for data in [
+        b"0 0\n1\n2147483648".as_slice(),
+        b"0 0\n1\n-",
+        b"0 0\n1\n\xff",
+        format!("0 0\n1\n{}", "0 ".repeat(32769)).as_bytes(),
+    ] {
+        let result = native(data);
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
+
+    // Every state gets its own edge list. The inherited cells must
+    // survive both the refill and the inner loop's reverse cursor.
+    let nested = include_str!("../../examples/standalone-row-loops.s")
+        .replace("3 0 1 1 2 0 0 fields l", "")
+        .replace("{ n~ state#", "{ line <_ {~line~} fields /l n~ state#");
+    let built = build(&nested);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert_eq!(compare("1 2 3\n1\n1 0 0\n1 1 1\n1 2 2\n"), b"\n 0680 0700 0880");
+    compare("1 2 3\n1 2\n2 0 0 0 1\n2 1 1 1 0\n2 2 2 2 0\n");
+
+    for invalid in [
+        source.replace("line <_", "other <_ line <_"),
+        source.replace("visit &&&", "visit &&& later <_"),
+        source.replace("choices <_", "a <_ b <_ c <_ d <_ e <_ f <_ g <_ choices <_"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

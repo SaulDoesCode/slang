@@ -291,7 +291,7 @@ impl Path<'_> {
                     (P::VX, []) => Ok(Unset),
                     (P::IsX, [Unset]) => Ok(Bool(true)),
                     (P::Sub, [LoopIndex(20, n), Num(1.)]) if *n > -2 => Ok(LoopIndex(20, n - 1)),
-                    (P::IsX, [Num(_) | Text(_) | RowText(_) | ReadCell(_)]) => Ok(Bool(false)),
+                    (P::IsX, [InputLine(_) | Num(_) | Text(_) | RowText(_) | ReadCell(_)]) => Ok(Bool(false)),
                     (P::VText, [Text(s)]) => Ok(Text(s.clone())),
                     (P::VOf, [Text(s)]) => Ok(Value::from_cell(&Val::of(s.clone()))),
                     (P::VNum, [Text(s)]) => Ok(Num(crate::rt::parse_num(s))),
@@ -681,6 +681,13 @@ impl Path<'_> {
     }
     fn leaf(&mut self, block: &Block) -> R<Tree> {
         let result = self.block(block)?;
+        // Row plans are lazy. A discarded or duplicated snapshot must
+        // never erase or replay an observable input operation.
+        if self.scan.streaming.get()
+            && !matches!(&self.printed, Some(Tree::Row(row)) if row.split_whitespace().filter(|op| *op == "nextline").count() == 1)
+        {
+            return reject("streamed row must reach output exactly once");
+        }
         if let Some(row) = self.scan.finish()? {
             if matches!(&result,Ok(v) if v.is_empty())
                 && self.output.is_empty()

@@ -169,6 +169,7 @@ pub(super) struct Scan {
     runs: usize,
     printed: usize,
     pub(super) lines: u8,
+    pub(super) streaming: std::cell::Cell<bool>,
     fields: std::cell::Cell<bool>,
     repeat: bool,
     tally: Option<OnFailure>,
@@ -177,6 +178,9 @@ pub(super) struct Scan {
 }
 impl Scan {
     pub(super) fn read(&mut self) -> R<u8> {
+        if self.streaming.get() {
+            return reject("cannot read ahead of a streaming loop");
+        }
         if self.lines == 8 || self.data.is_some() || self.totals.is_some() {
             return reject("expected up to eight leading input lines");
         }

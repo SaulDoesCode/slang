@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 from random import Random
-from subprocess import check_output, run
+from subprocess import PIPE, Popen, check_output, run
 from tempfile import TemporaryDirectory
 
 from native_unit import EMPTY, ROOT, S3
@@ -27,7 +27,54 @@ def compare(image, src, data):
     return native
 
 
+def stream(root):
+    src = ROOT / "examples/standalone-successors.s"
+    image = build(root, src)
+    # Use the original graph reader as a second Slang oracle. It stores
+    # all rows before projection, while the executable reuses one slot.
+    walk = (ROOT / "core/src/bend/walk.s").read_text()
+    reader = walk[walk.index("{ r_line <_"):walk.index("} readrow$") + len("} readrow$")]
+    oracle = root / "graph.s"
+    oracle.write_text("""{ 2 <-- } bad$
+widthline <_ widthline~ width#
+choices <_ {~choices~} columns /l columns count #l
+columns result lcopy
+""" + reader + """
+count~ readrow &&&
+{ graph n~ text [l] {~text~} row /l
+  columns n~ col [l] row {~col~} item [l]
+  {~item~} result n~ l= } project$
+count~ project &&&
+result packed l/ {~packed~} >
+""")
+    rng = Random(71)
+    for width in range(1, 257):
+        n = 13
+        cols = [rng.randrange(width) for _ in range(n)]
+        rows = [[rng.randrange(n) for _ in range(width)] for _ in range(n)]
+        data = ("\n".join(" ".join(map(str, row)) for row in [cols, *rows]) + "\n").encode()
+        result = compare(image, src, data)
+        assert result == check_output([S3, "run", oracle], input=f"{width}\n".encode() + data)
+        assert result.split() == [str(row[c]).encode() for row, c in zip(rows, cols)]
+    print(f"{image.stat().st_size} bytes, streamed rows match walk.s across all 256 widths")
+    data = b"0 " * 32768 + b"\n" + b"-8\n" * 32768
+    assert check_output([image], input=data) == b"\n" + b" -8" * 32768
+    print("32,768 successive rows verified")
+    # Leave the writer open. A reader that waits for EOF will time out.
+    with Popen([image], stdin=PIPE, stdout=PIPE, env=EMPTY) as child:
+        try:
+            for part in (b"1 0 -1\n2 ", b"4\n-", b"7\n6 1", b"9\n"):
+                child.stdin.write(part)
+                child.stdin.flush()
+            assert child.wait(timeout=5) == 0
+            assert child.stdout.read() == b"\n 4 -7 19"
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 def main(root):
+    stream(root)
     src = ROOT / "examples/standalone-columns.s"
     image = build(root, src)
     rng = Random(3208)

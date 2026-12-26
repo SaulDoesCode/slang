@@ -152,9 +152,24 @@ WALK_STAGES=target/column-stages python3 tools/llvm/native_columns.py
 
 The [shared reader](tools/llvm/fields.S) accepts Unicode whitespace, empty lines and an unterminated final line. A leading plus, leading zeros, negative zero, malformed UTF-8, nonnumeric fields, integer overflow or a 32,769th field on one line exits with status 2 before row output. The program can read up to eight leading lines. Their lengths are independent. Rebuild older stage directories before using `--stages DIR --i32-input`.
 
-The [row compiler](core/src/bend/standalone/indexed.rs) keeps the original frame immutable. It copies live cells into up to eight independent snapshots before entering loops. The [Slang assembler](core/src/bend/elf.s) loads their lengths from the frame for reads, writes, fills and joined output. The input frame and workspace reserve about 2.1 MiB of stack together. The existing limits on literal storage still apply separately. Appending to an input row and reading a new line on each iteration remain unsupported.
+The [row compiler](core/src/bend/standalone/indexed.rs) keeps leading rows immutable. It copies their live cells into independent snapshots before entering loops. Up to eight snapshots can be live together. The [Slang assembler](core/src/bend/elf.s) loads their lengths from the frame for reads, writes, fills and joined output. The input frame and workspace reserve about 2.1 MiB of stack together. The existing limits on literal storage still apply separately. Appending to an input row remains unsupported.
 
 The [checker](tools/llvm/native_columns.py) compares 256 deterministic updates against both Slang and an independent calculation, exercises all eight slots and compares seed and staged bytes. The [CLI regression](cli/tests/standalone.rs) also supplies parent IDs and reverse edge pairs to the nested fallback example, tests the 32,768-field boundary and checks invalid inputs.
+
+### Streaming successor rows
+
+The [successor example](examples/standalone-successors.s) uses one index per state on the first line. Each iteration reads a new row, selects a successor and stores it in the output list. Missing columns retain the example’s default of −1. Rebuild compiled stages after updating the reader.
+
+```sh
+target/release/s3 standalone --i32-input examples/standalone-successors.s -o target/successors
+printf '0 1 -1 2\n4 3\n6 5\n7\n0\n' | target/successors
+# 4 5 7 -1
+cargo test -p s3-cli --test standalone streaming_rows
+```
+
+A streaming program can have one to seven leading lines. One counted outer row loop owns the reader and consumes one line per iteration. The eighth slot holds the current row. The decoder saves its position and unread bytes between calls, so the final newline suffices even if the writer keeps the pipe open. At EOF further reads yield empty rows. The current row is copied after each read, before any nested edge loop. Memory for the reader stays fixed as the number of states grows.
+
+The compiler rejects a second read in the loop, a later top-level read or a plan that drops or duplicates the streaming operation. The [checker](tools/llvm/native_columns.py) runs the original `readrow$` from [walk.s](core/src/bend/walk.s) in the interpreter and compares the selected successors for all widths from 1 through 256. The native example projects one value from each row. Retaining the entire graph and enforcing the original width guard remain open.
 
 ### Measuring bootstrap memory
 

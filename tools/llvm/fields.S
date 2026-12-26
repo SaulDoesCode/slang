@@ -10,7 +10,8 @@ mov rax,[rsp]
 # two interleaved i32 columns immediately after it.
 .ifdef COLUMNS
 # Eight independent 32768-word rows above the saved input frame.
-sub rsp,1048576
+# Keep cursor, limit and 4096 unread bytes above the row workspace.
+sub rsp,1048576+16+4096
 .else
 .ifdef WEIGHTED
 sub rsp,262144
@@ -23,8 +24,15 @@ frame:
 sub rsp,208
 mov [rsp],rax
 mov r14,rsp
+.ifdef COLUMNS
+.equ BUFFER,208+1048576+16
+lea rsi,[r14+BUFFER]
+lea rdx,[rip+resume]
+mov [r14+200],rdx
+.else
 sub rsp,4096
 mov rsi,rsp
+.endif
 xor ecx,ecx
 xor edi,edi
 new_line:
@@ -216,10 +224,10 @@ positive:
 # r14 advances eight bytes per line. Scale that offset to 128 KiB.
 mov rdx,r14
 sub rdx,rsi
-sub rdx,4096
+add rdx,BUFFER
 shl rdx,14
-lea rdx,[rdx+r8*4+4096+208-4]
-add rdx,rsp
+lea rdx,[rdx+r8*4+208-4-BUFFER]
+add rdx,rsi
 # Preserve canonical Slang numeric cells. Reject -0 and leading zeros.
 cmp r9d,3
 jne column
@@ -349,4 +357,30 @@ saved:
 add r14,8
 dec r13w
 jnz new_line
+.ifdef COLUMNS
+mov [rsi-16],rcx
+mov [rsi-8],rdi
+test r13d,131072
+jz initial_done
+pop r15
+pop r14
+pop r12
+pop r8
+ret
+# Resume with the same UTF-8 decoder and refill path. Slot seven is
+# scratch for one row. Preserve the arena and both loop registers.
+resume:
+push r8
+push r12
+push r14
+push r15
+lea rsi,[r14+BUFFER]
+mov rcx,[rsi-16]
+mov rdi,[rsi-8]
+add r14,56
+mov r13d,131073
+jmp new_line
+initial_done:
+.else
 add rsp,4096
+.endif

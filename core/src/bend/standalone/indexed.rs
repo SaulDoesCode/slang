@@ -101,7 +101,7 @@ enum Source {
 enum Write {
     Set(Address, Source),
     Fill(Address, i32),
-    Repeat(Address, Rc<Row>, Box<Write>),
+    Repeat(Address, Rc<Row>, Box<Write>, bool),
 }
 
 #[derive(Clone)]
@@ -301,6 +301,8 @@ struct Plan {
     rows: HashMap<*const Row, usize>,
     words: Vec<i32>,
     copies: Vec<String>,
+    after_read: Option<usize>,
+    slots: usize,
     ops: Vec<String>,
 }
 
@@ -356,11 +358,19 @@ impl Plan {
         // Hoist copies out of nested loops. Reserve the first 16K words
         // for literals, then one disjoint 32K-word slice per snapshot.
         let base = if let Some(line) = row.input {
-            if self.copies.len() >= 8 {
+            if self.slots >= 8 {
                 return reject("too many live input row snapshots");
             }
-            let base = 16384 + 32768 * self.copies.len();
-            self.copies.push(format!("copycolumn {base} {line}"));
+            let base = 16384 + 32768 * self.slots;
+            self.slots += 1;
+            let copy = format!("copycolumn {base} {line}");
+            if let Some(pos) = self.after_read.filter(|_| line == 7) {
+                // A nested edge loop may reference this row many times.
+                // Copy once after the outer read, before the inner loop.
+                self.ops.insert(pos, copy);
+            } else {
+                self.copies.push(copy);
+            }
             base
         } else {
             self.alloc(&row.data)?
@@ -390,13 +400,19 @@ impl Plan {
         depth: usize,
     ) -> R<()> {
         match write {
-            Write::Repeat(count, current, body) => {
+            Write::Repeat(count, current, body, reads_line) => {
                 let (slot, delta) = self.address(count, depth)?;
                 self.ops.push(format!("begin 0 {slot} {delta}"));
+                let prior = self.after_read;
+                if *reads_line {
+                    self.ops.push("nextline 0".into());
+                    self.after_read = Some(self.ops.len());
+                }
                 // The carried parameter aliases the writable table, not
                 // the immutable input snapshot captured before the loop.
                 self.rows.insert(Rc::as_ptr(current), base);
                 self.write(body, base, len, width, depth + 1)?;
+                self.after_read = prior;
                 self.ops.push("end 0".into());
             }
             Write::Fill(addr, n) => {
@@ -436,7 +452,7 @@ impl Plan {
         } else {
             "packed"
         };
-        let opcode = if !self.copies.is_empty() {
+        let opcode = if self.slots != 0 {
             self.copies.append(&mut self.ops);
             self.ops = self.copies;
             "rowcolumns"
@@ -596,7 +612,24 @@ impl Path<'_> {
             };
             child.vars.insert(*p, val);
         }
+        let mut reads_line = false;
         for stmt in body {
+            if let Stmt::ReadLine(v, _) = stmt {
+                // Only one outer loop owns the input cursor. An inner
+                // loop may consume the current row but cannot refill it.
+                if !self.plans.columns
+                    || self.funs.is_empty()
+                    || !(1..8).contains(&self.scan.lines)
+                    || self.scan.streaming.replace(true)
+                {
+                    return reject("expected one streaming loop after one to seven --i32-input lines");
+                }
+                self.scan.use_line(0)?;
+                reads_line = true;
+                child.scan.lines = 8;
+                child.vars.insert(*v, InputLine(7));
+                continue;
+            }
             if let Branch { c, t, e: _, outs } = stmt {
                 if !outs.is_empty()
                     || !t.stmts.is_empty()
@@ -666,6 +699,7 @@ impl Path<'_> {
             Address::new(&count)?,
             current,
             Box::new(write),
+            reads_line,
         ))?;
         base.iter()
             .map(|x| match x {
