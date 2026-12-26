@@ -130,7 +130,28 @@ def runtime_width(root):
     print(f"{image.stat().st_size} bytes, one image matched all 256 runtime widths and the cell limit")
 
 
+def heads(root):
+    src = ROOT / "examples/standalone-heads.s"
+    image = build(root, src)
+    rng = Random(610)
+    for width in range(1, 257):
+        n = 13
+        cols = [rng.randrange(-width, width) for _ in range(n)]
+        rows = [[rng.randrange(n) for _ in range(width)] for _ in range(n)]
+        expected = [-1] * n
+        for state, (row, col) in enumerate(zip(rows, cols)):
+            expected[row[col]] = state
+        data = ("\n".join(" ".join(map(str, r)) for r in [[width], cols, *rows]) + "\n").encode()
+        assert list(map(int, compare(image, src, data).split())) == expected
+    # Exercise the last cell in every list and overwrite the same head repeatedly.
+    n = 32768
+    data = b"1\n" + b"0 " * n + b"\n" + b"32767\n" * n
+    assert check_output([image], input=data) == b"\n" + b" -1" * (n - 1) + b" 32767"
+    print(f"{image.stat().st_size} bytes, graph heads matched across 256 widths and 32,768 states")
+
+
 def main(root):
+    heads(root)
     runtime_width(root)
     retained(root)
     stream(root)

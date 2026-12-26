@@ -186,6 +186,21 @@ The compiler checks that the loop starts with an empty list, measures and append
 
 For the constant-width form, widths range from 1 to 256. A lookup requires a fallback row of the same width followed by a whitespace split. The compiler retains numeric cells only. Reading raw line text back and carrying additional live lists through the append loop remain unsupported. Rebuild older stage directories with `s3 stages --standalone`. The [column checker](tools/llvm/native_columns.py) compares 33 generated tables at 11 widths with the interpreter and independent indexed reads, then queries a full 2,048-by-256 table in reverse order.
 
+### Graph heads
+
+[The heads example](examples/standalone-heads.s) uses the reader from [walk.s](core/src/bend/walk.s). Each state selects one successor. Its index replaces the previous head at that successor, leaving unseen heads at -1. For the input below, states 0, 1 and 3 all select successor 1. State 3 wins.
+
+```sh
+target/debug/s3 standalone --i32-input examples/standalone-heads.s -o target/heads
+printf '2\n0 1 0 1\n1 3\n0 1\n3 2\n0 1\n' | target/heads
+# -1 3 -1 2
+cargo test -p s3-cli --test standalone retained_input_rows
+```
+
+The checked reader may append the loop index or a signed 32-bit integer literal to independent, initially empty lists after the row append. Each live snapshot uses one of eight 32,768-word slices. The Slang assembler writes each seed inside the same read loop. Copies share the input read and have separate storage for subsequent updates. The successor table stays immutable. A later loop can update one destination list.
+
+Rebuild older stages for the new `seed` operation. Run `target/debug/s3 stages --standalone -o target/column-stages` and then `S3=target/debug/s3 WALK_STAGES=target/column-stages python3 tools/llvm/native_columns.py` to compare both builds and exercise all widths.
+
 ### Runtime graph widths
 
 The [runtime example](examples/standalone-width.s) accepts the width as a single canonical integer on the first line, then the state indices, column indices and rows. The width is an unchanged loop capture. A width outside 1 through 256 or more than 524,288 total cells returns status 2 before reading the table. A row with the wrong number of cells uses the program’s own failure path.

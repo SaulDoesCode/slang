@@ -121,6 +121,7 @@ enum Source {
 #[derive(Clone)]
 enum Write {
     Load(String),
+    Seed(Rc<Row>, Option<i32>),
     Set(Address, Source),
     Fill(Address, i32),
     Repeat(Address, Rc<Row>, Box<Write>, bool),
@@ -340,7 +341,7 @@ struct Plan {
     copies: Vec<String>,
     after_read: Option<usize>,
     slots: usize,
-    matrix: bool,
+    matrix_end: Option<usize>,
     ops: Vec<String>,
 }
 
@@ -410,8 +411,7 @@ impl Plan {
         // Hoist copies out of nested loops. Reserve the first 16K words
         // for literals, then one disjoint 32K-word slice per snapshot.
         if let [Write::Load(failure)] = row.writes.as_slice() {
-            if self.matrix { return reject("only one retained input table"); }
-            self.matrix = true;
+            if self.matrix_end.is_some() { return reject("only one retained input table"); }
             let base = 16384 + 8 * 32768;
             let slot = row.input.unwrap();
             if let Layout::RuntimeMatrix(line) = row.layout {
@@ -422,6 +422,7 @@ impl Plan {
                     format!("retain {base} {line} {failure}"),
                     "end 0".into(),
                 ]);
+                self.matrix_end = Some(self.copies.len() - 1);
                 self.rows.insert(Rc::as_ptr(row), base);
                 return Ok(base);
             }
@@ -437,22 +438,38 @@ impl Plan {
                 format!("store {base} c{slot} 19 0 {width}"),
                 "end 0".into(),
             ]);
+            self.matrix_end = Some(self.copies.len() - 1);
             self.rows.insert(Rc::as_ptr(row), base);
             return Ok(base);
         }
+        let mut writes = row.writes.as_slice();
         let base = if let Some(line) = row.input {
             if self.slots >= 8 {
                 return reject("too many live input row snapshots");
             }
             let base = 16384 + 32768 * self.slots;
             self.slots += 1;
-            let copy = format!("copycolumn {base} {line}");
-            if let Some(pos) = self.after_read.filter(|_| line == 7) {
-                // A nested edge loop may reference this row many times.
-                // Copy once after the outer read, before the inner loop.
-                self.ops.insert(pos, copy);
+            if let [Write::Seed(table, value), rest @ ..] = writes {
+                // A copy gets independent storage but shares the checked reader.
+                // Insert before its back edge even when only the seed is printed.
+                self.row(table, depth + 1)?;
+                let end = self.matrix_end.as_mut().unwrap();
+                let source = match value {
+                    Some(n) => format!("17 {n}"),
+                    None => "19 0".into(),
+                };
+                self.copies.insert(*end, format!("seed {base} {source}"));
+                *end += 1;
+                writes = rest;
             } else {
-                self.copies.push(copy);
+                let copy = format!("copycolumn {base} {line}");
+                if let Some(pos) = self.after_read.filter(|_| line == 7) {
+                    // A nested edge loop may reference this row many times.
+                    // Copy once after the outer read, before the inner loop.
+                    self.ops.insert(pos, copy);
+                } else {
+                    self.copies.push(copy);
+                }
             }
             base
         } else {
@@ -465,7 +482,7 @@ impl Plan {
             self.read(parent, depth + 1)?;
             self.ops.push(format!("store {base} 1 17 0 {len}"));
         }
-        for write in &row.writes {
+        for write in writes {
             self.write(write, base, &row.extent(len), width, depth)?;
             if self.ops.len() > 1024 {
                 return reject("too many row operations");
@@ -483,7 +500,7 @@ impl Plan {
         depth: usize,
     ) -> R<()> {
         match write {
-            Write::Load(_) => return reject("unexpected table load"),
+            Write::Load(_) | Write::Seed(..) => return reject("unexpected table load"),
             Write::Repeat(count, current, body, reads_line) => {
                 let (slot, delta) = self.address(count, depth)?;
                 self.ops.push(format!("begin 0 {slot} {delta}"));
@@ -536,10 +553,10 @@ impl Plan {
         } else {
             "packed"
         };
-        let opcode = if self.matrix || self.slots != 0 {
+        let opcode = if self.matrix_end.is_some() || self.slots != 0 {
             self.copies.append(&mut self.ops);
             self.ops = self.copies;
-            if self.matrix { "rowmatrix" } else { "rowcolumns" }
+            if self.matrix_end.is_some() { "rowmatrix" } else { "rowcolumns" }
         } else if self.ops.iter().any(|op| op.starts_with("begin ")) {
             "rowloops"
         } else {
@@ -631,39 +648,82 @@ impl Path<'_> {
             Reduced(xs) if xs.match_slot().is_some_and(|s| s < 8) => (),
             _ => return Err(fail()),
         }
-        let mut result = Row::new(&actual[param(list)?])?;
         if *operation == P::LPush {
             let Reduced(size) = count else { return Err(fail()) };
             let slot = size.match_slot().ok_or_else(fail)?;
-            if result.input.is_some() || result.len() != 0 || !result.writes.is_empty()
-                || !self.plans.columns || self.funs.is_empty() || self.scan.lines > 7
+            if !self.plans.columns || self.funs.is_empty() || self.scan.lines > 7
                 || slot >= self.scan.lines || self.scan.streaming.replace(true)
             {
                 return Err(fail());
             }
-            for ((p, _), arg) in fun.params.iter().zip(args) {
-                let expected = if p == i { next } else if p == list { updated } else { p };
-                if !matches!(arg, Ex::Var(v) if v == expected) { return Err(fail()); }
+            // The reader can carry several independent append-only lists.
+            // Match by parameter and tail argument, never by source names.
+            let steps = &t.stmts[1..t.stmts.len() - 1];
+            let (counter, steps) = match steps {
+                [Let(alias, _, Ex::Var(v)), rest @ ..] if v == i => (*alias, rest),
+                _ => (*i, steps),
+            };
+            let first = steps.iter()
+                .position(|s| matches!(s, Let(_, _, Ex::App(P::LPush, _))))
+                .ok_or_else(fail)?;
+            let (reader, pushes) = steps.split_at(first);
+            let [Let(_, _, Ex::App(P::LPush, table_store)), ..] = pushes else { return Err(fail()) };
+            let [Ex::Var(table_param), _] = table_store.as_slice() else { return Err(fail()) };
+            let (width, failure) = retained(reader, table_store, *table_param).ok_or_else(fail)?;
+            let mut updates = HashMap::new();
+            for stmt in pushes {
+                let Let(out, _, Ex::App(P::LPush, pair)) = stmt else { return Err(fail()) };
+                let [Ex::Var(dst), item] = pair.as_slice() else { return Err(fail()) };
+                let k = param(dst)?;
+                let initial = Row::new(&actual[k])?;
+                if dst == i || matches!(bound, Ex::Var(v) if v == dst)
+                    || initial.input.is_some() || initial.len() != 0 || !initial.writes.is_empty()
+                    || !matches!(&args[k], Ex::Var(v) if v == out)
+                    || updates.insert(*dst, item).is_some()
+                {
+                    return Err(fail());
+                }
             }
-            let (width, failure) = retained(body, store, *list).ok_or_else(fail)?;
+            for ((p, _), arg) in fun.params.iter().zip(args) {
+                let expected = if p == i { next } else { p };
+                if !updates.contains_key(p) && !matches!(arg, Ex::Var(v) if v == expected) {
+                    return Err(fail());
+                }
+            }
             let layout = match width {
                 Ex::Num(n) if (1.0..=256.0).contains(&n) && n.fract() == 0.0 =>
                     Layout::Matrix(n as usize),
-                Ex::Var(v) if v != *i && v != *list => match &actual[param(&v)?] {
+                Ex::Var(v) if v != *i && !updates.contains_key(&v) => match &actual[param(&v)?] {
                     InputInteger(line) if *line < self.scan.lines => Layout::RuntimeMatrix(*line),
                     _ => return Err(fail()),
                 },
                 _ => return Err(fail()),
             };
-            let table = Indexed(Rc::new(Row {
+            let table = Rc::new(Row {
                 layout,
                 input: Some(slot),
                 data: Rc::new(vec![]),
                 inherited: None,
                 writes: vec![Write::Load(failure)],
-            }));
+            });
+            let mut outputs = HashMap::new();
+            for (dst, item) in updates {
+                if dst == *table_param {
+                    outputs.insert(dst, Indexed(table.clone()));
+                    continue;
+                }
+                let Ex::App(P::VN, value) = item else { return Err(fail()) };
+                let seed = match value.as_slice() {
+                    [Ex::Var(v)] if *v == counter || v == i => None,
+                    [Ex::Num(n)] => Some(series::integer(*n)?),
+                    _ => return Err(fail()),
+                };
+                let mut row = Row::column(slot);
+                Rc::make_mut(&mut row).push(Write::Seed(table.clone(), seed))?;
+                outputs.insert(dst, Indexed(row));
+            }
             return base.iter().map(|x| match x {
-                Ex::Var(v) if v == list => Ok((table.clone(), None)),
+                Ex::Var(v) if outputs.contains_key(v) => Ok((outputs[v].clone(), None)),
                 Ex::Var(v) if v != i => {
                     let k = param(v)?;
                     Ok((actual[k].clone(), Some(k)))
@@ -671,6 +731,7 @@ impl Path<'_> {
                 _ => Err(fail()),
             }).collect();
         }
+        let mut result = Row::new(&actual[param(list)?])?;
         let [Ex::Var(dst), index, value] = store.as_slice() else { return Err(fail()) };
         if result.matrix() || result.projected() { return Err(fail()); }
         let current = Rc::new(Row {
@@ -727,7 +788,7 @@ impl Path<'_> {
                         | InputLine(_)
                         | InputFields(_)
                         | LoopIndex(..)
-                ) || matches!(initial, Indexed(row) if row.input.is_none() || (!row.matrix() && !row.writes.is_empty())) {
+                ) || matches!(initial, Indexed(row) if row.input.is_none() || (!row.matrix() && !matches!(row.writes.as_slice(), [] | [Write::Seed(..)]))) {
                     continue;
                 }
                 initial.clone()

@@ -1898,3 +1898,52 @@ fn runtime_width_uses_checked_stride_and_empty_row_fallback() {
     assert!(!build(&src.replace("width~ ==", "width~ 2 * =~ ==")).status.success());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn retained_input_rows_seed_independent_lists_and_scatter() {
+    let dir = sandbox("retained-heads");
+    let src = include_str!("../../examples/standalone-heads.s");
+    let build = |text: &str| {
+        fs::write(dir.join("main.s"), text).unwrap();
+        run(&dir, &["standalone", "--i32-input", "main.s", "-o", "image"])
+    };
+    let compare = |data: &str, code: i32, expected: &str| {
+        fs::write(dir.join("in"), data).unwrap();
+        let mut machine = Command::new(env!("CARGO_BIN_EXE_s3"));
+        machine.args(["run", "main.s"]);
+        for cmd in [&mut machine, &mut Command::new(dir.join("image"))] {
+            let out = cmd.current_dir(&dir)
+                .stdin(fs::File::open(dir.join("in")).unwrap()).output().unwrap();
+            assert_eq!(out.status.code(), Some(code), "{data} {out:?}");
+            assert_eq!(out.stdout, expected.as_bytes(), "{data}");
+        }
+    };
+    let repeated = "2\n0 1 0 1\n1 3\n0 1\n3 2\n0 1\n";
+    let built = build(src);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare(repeated, 0, "\n -1 3 -1 2");
+    compare("1\n0\n0\n", 0, "\n 0");
+    compare("2\n0 1\n0 1\n1\n", 2, "\n invalid fallback graph");
+
+    let fixed = src.replace("widthline <_ {~widthline~} width#", "2 width#")
+        .replace("{} line@", "{0 0} line@")
+        .replace("-1 emptyheads", "-17 emptyheads");
+    let built = build(&fixed);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare(&repeated[2..], 0, "\n -17 3 -17 2");
+
+    // Read the original after mutating its copy. Each must keep its own storage.
+    let snapshot = src.replace("heads packed", "0 old@ emptyheads 1 old [l] {~old~} heads 0 l=\nheads packed");
+    let built = build(&snapshot);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare(repeated, 0, "\n -1 3 -1 2");
+    for invalid in [
+        src.replace("count~ readrow", "9 emptyheads l\ncount~ readrow"),
+        src.replace("n~ identity", "n~ 1 + =~ identity"),
+        src.replace("-1 emptyheads", "width~ emptyheads"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

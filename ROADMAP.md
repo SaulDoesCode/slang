@@ -2,7 +2,7 @@
 
 ## Next compiler session
 
-1. **Keep multiple graph lists live through one loop.** [Runtime graph widths](BACKENDS.md#runtime-graph-widths) now feed the checked stride. Next retain the identity and empty-head lists alongside the table in `readrow$`, then support the updates used by partition refinement. Reuse the decoder for scanner tokens and source spans.
+1. **Build partition chains in native Slang.** The [graph reader](BACKENDS.md#graph-heads) now retains the table, empty heads and identity indices together. Next preserve the previous head in a sibling list before replacing it in the same iteration. Check collisions, repeated keys and untouched buckets against `walk.s`. Reuse the decoder for scanner tokens and source spans.
 2. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to disjoint input ranges and correlated remainders. The compiler now checks joint guard coverage across the latest remainder assignments to multiple inputs. The [entry proof regression](cli/tests/standalone.rs) matched native and interpreted results for all 20 argument counts from 0 through 19 with moduli 4 and 5. It also checks an excluded pair, rebinding and a missing lower endpoint.
 3. Native [batched first matches](DATA.md#batched-first-matches) now reuse prepared patterns across calls and rescan staged values. Next measure alternating pattern sets and hit-heavy workloads before expanding the one-entry cache.
 4. [Weighted minimization](BACKENDS.md#reproduce-weighted-minimization) now runs in Slang. On the fallback trie it reduced 34 rows to 6 and the ELF from 3,397 to 1,381 bytes. Both stage runners agreed on both benchmark images. The distinct-row control kept all 993 states. Investigate the separate rejection of 993 distinct numeric weights. Extend scan failures beyond invariant argument-derived exit codes.
@@ -11,6 +11,8 @@
 See [language and library plans](#slang-language-and-library-plans) and [creative exports and Studio](#creative-exports-and-online-studio) for work beyond this queue.
 
 ## Standalone bootstrap progress
+
+The 1,919-byte [graph heads example](examples/standalone-heads.s) matched interpreted Slang and independent indexing across widths 1 through 256. Seed and staged builds were byte-identical. A separate native check wrote the last head 32,768 times and verified all untouched entries. Full partition classification still needs sibling chains and key comparisons.
 
 The 1,939-byte [runtime-width graph](examples/standalone-width.s) matched interpreted Slang across widths 1 through 256. The seed and staged compilers emitted identical bytes. Both index bounds and the full 524,288-cell table were exercised.
 

@@ -381,6 +381,8 @@
   sourceid~ 8 * =~ 8 + =~ value# le. {~hex~} sourcecount@
   sourceid~ 131072 * =~ 208 + =~ value# le.
   {~setup~498b8e~sourcecount~498db6~hex~498dbf~basebytes~f3a5} setup@ } copycolumn$
+{Store eax at base plus four times the checked reader index in r12.} //
+{ rowindex. {~setup~438984a7~basebytes~} setup@ } seedrow$
 {Bound the number of retained rows before reading any of them.} //
 { rowlengthcode. fields pos~ rowbound [l] pos; rowbound~ value# le.
   {~setup~4181fd~hex~760cbf02000000b83c0000000f05} setup@ } capacity$
@@ -414,12 +416,13 @@
   {~kind~} checkrow = checkrow.? //
   {Call the saved reader entry at frame offset 200.} //
   {~kind~} nextline = {~setup~41ff96c8000000} setup@? //
+  {~kind~} seed = seedrow.? //
   {~kind~} copycolumn = copycolumn.? //
   {~kind~} begin = beginrow.? //
   {~kind~} end = endrow.? //
   {~kind~} point = pointrow.? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
+  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$
