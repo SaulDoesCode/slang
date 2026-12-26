@@ -334,6 +334,31 @@
   {Count, space between items, flush every 128. At most 20 bytes per item including a space.} //
   {49ffc44d39ec7416c6072048ffc741f6c47f7505e813000000e9~back~} advance@
   writecode. } stream$
+{Indexed numeric lists. Keep the input frame in r14 and the writable
+ copy in r15. Normalize a negative position once, then compare unsigned.} //
+{ fields pos~ slot [l] pos; fields pos~ delta [l] pos;
+  delta~ 4294967296 % =~ value# le.
+  {0 08 1 10 2 18 3 20 4 28 5 30 6 38 7 40 8 88 9 90 10 98 11 a0 12 a8 13 b0 14 b8 15 c0 16 00} {~slot~} bad ?) where@
+  {498b86~where~0000004805~hex~} loadindex@
+  slot~ 17 == {48c7c0~hex~} loadindex@? //
+  {~setup~~loadindex~} setup@
+  fields pos~ cellvalue [l] pos; cellvalue~ 4294967296 % =~ value# le. } address$
+{ {~setup~4885c079034c01e84c39e8} setup@ } normalizeindex$
+{ normalizeindex. {~setup~730841c70487~hex~} setup@ } setcell$
+{A loop writing cells 0 through count-1 has no effects past the end.
+ Clamp to the row length and fill that prefix with rep stosd.} //
+{ fields pos~ kind [l] pos; address.
+  {~kind~} set = setcell.? //
+  {~kind~} fill = {~setup~4c39e8490f47c54889c14c89ffb8~hex~f3ab} setup@? // } overwrite$
+{ address. normalizeindex. {~setup~48c7c1~hex~730449630c874889c8} kernel@ scalarinit. printcode. } readcell$
+{ fields 1 length [l] fields 2 data [l] fields 3 changes [l] 4 pos#
+  length~ 0 == {} data@? //
+  length~ value# le. {4989e641bd~hex~} setup@
+  length~ 4 * =~ value# le.
+  {~setup~4881ec~hex~4889e7e8~hex~~data~5e4489e9f3a54989e7} setup@
+  changes~ overwrite &&& fields pos~ action [l] pos;
+  {~action~} get = readcell.? //
+  {4b6304a7} work@ {~action~} all = stream.? // } indexed$
 {A finite lane-local script choice. Both arms are checked pure integer
  arithmetic. Save the item in rdx, the selector in rcx, and the true
  result in r8. Select in rax without a dispatch or a data-dependent jump.} //
@@ -467,6 +492,7 @@
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
   {branch 1 linekey 1} {~op~} 0 ?) 1 == branch.? //
+  {~op~} {indexed} = indexed.? //
   {~op~} {leaf} = leaf.? //
   {~op~} {duet} = duet.? //
   {fields 1 maskfields 1 weightfields 1} {~op~} 0 ?) 1 == fieldcountcode.? //

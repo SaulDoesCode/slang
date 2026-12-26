@@ -1388,3 +1388,53 @@ fn conditional_list_stores_preserve_values_and_visible_discards() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn live_list_indices_and_counted_writes_match_the_machine() {
+    let dir = sandbox("live-list");
+    let head = "input <_ {~input~} 2 packed byte_le 2 <--! //
+        {~packed~} decoded byte_uint {~decoded~} raw# raw~ 5 - =~ idx#
+        -2147483648 -20 30 2147483647 xs l";
+    let read = format!("{head} xs idx~ item [l] {{~item~}} >");
+    let write = format!("{head} -99 xs idx~ l= 77 xs -1 l= xs result l/ {{~result~}} >");
+    let saved = format!("{head} -99 xs idx~ l= xs copy lcopy 66 xs idx~ l=
+        {{-5}} item@ copy idx~ item [l] {{~item~}} >");
+    let decimal = &["", "0", "1", "3", "4", "5", "6", "7", "8", "9", "65535", "65536", "-1", "bad"];
+    let words = &["", "a", "a b", "a b c", "a b c d", "a b c d e f"];
+    for (source, inputs) in [
+        (read.as_str(), decimal.as_slice()),
+        (write.as_str(), decimal.as_slice()),
+        (saved.as_str(), decimal.as_slice()),
+        (include_str!("../../examples/standalone-fill.s"), words.as_slice()),
+        ("10 20 30 xs l { 75 xs n~ l= } mark$ argc~ mark &&&
+          xs argc~ item [l] {~item~} >", words.as_slice()),
+    ] {
+        fs::write(dir.join("main.s"), source).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{source}: {}", String::from_utf8_lossy(&built.stderr));
+        for input in inputs {
+            fs::write(dir.join("input"), input).unwrap();
+            let execute = |cmd: &mut Command| {
+                cmd.current_dir(&dir)
+                    .args(input.split_whitespace())
+                    .stdin(fs::File::open(dir.join("input")).unwrap())
+                    .output().unwrap()
+            };
+            let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+            let actual = execute(&mut Command::new(dir.join("image")));
+            assert_eq!(actual.status.code(), expected.status.code(), "{source}, {input}");
+            assert_eq!(actual.stdout, expected.stdout, "{source}, {input}");
+        }
+    }
+    for source in [
+        "{0000} {0100} xs l xs argc~ item [l] {~item~} >",
+        "10 20 xs l { 75 xs n~ l= n~ > } mark$ argc~ mark &&& xs result l/ {~result~} >",
+        "10 20 xs l { 75 xs n~ 1 + =~ l= } mark$ argc~ mark &&& xs result l/ {~result~} >",
+    ] {
+        fs::write(dir.join("main.s"), source).unwrap();
+        assert!(!run(&dir, &["standalone", "main.s", "-o", "unsupported"]).status.success(), "{source}");
+        assert!(!dir.join("unsupported").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -1,6 +1,7 @@
 //! Closed scalar and numeric map residue -> finite control tree -> Linux x86-64 ELF.
 //! Only compiler values cross the assembler boundary. No source enters the image.
 mod fold;
+mod indexed;
 mod series;
 pub(super) mod walk;
 use super::{
@@ -95,6 +96,11 @@ enum Value {
     LaneTest(Rc<Series>, &'static str, i32),
     Joined(Rc<Series>),
     Printed(Rc<Series>),
+    Indexed(Rc<indexed::Row>),
+    HasIndex(Rc<indexed::Row>, indexed::Address),
+    Lookup(Rc<indexed::Row>, indexed::Address),
+    RowText(String),
+    RowLine(String),
     Num(f64),
     Text(String),
     Bool(bool),
@@ -160,7 +166,7 @@ struct Path<'a> {
     plans: &'a walk::Plans<'a>,
     known: &'a [(Condition, bool)],
     funs: &'a [Option<Fun>],
-    series: Option<Rc<Series>>,
+    printed: Option<Tree>,
     vars: HashMap<u32, Value>,
     output: String,
     scan: walk::Scan,
@@ -207,8 +213,12 @@ impl Path<'_> {
             Ex::App(P::ValidCount, args) => {
                 if let [Ex::App(P::Fmt, inner)] = args.as_slice() {
                     if let [n] = inner.as_slice() {
-                        if matches!(self.expr(n)?, Count | Length(_)) {
-                            return Ok(Bool(true));
+                        match self.expr(n)? {
+                            Count | Length(_) => return Ok(Bool(true)),
+                            Reduced(xs) if xs.match_slot().is_some_and(|s| s < 8) => {
+                                return Ok(Bool(true));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -283,14 +293,31 @@ impl Path<'_> {
                         }
                         Ok(Cells(Rc::new(cells)))
                     }
-                    (P::LHas, [xs, Num(i)]) => Ok(Bool(xs.item(*i)?.is_some())),
-                    (P::LGet, [xs, Num(i)]) => Ok(xs.item(*i)?.unwrap_or_else(|| Text("404".into()))),
-                    (P::LSet, [xs, Num(i), value]) => {
+                    (P::LHas, [xs, Num(i)]) if !matches!(xs, Indexed(_)) => Ok(Bool(xs.item(*i)?.is_some())),
+                    (P::LGet, [xs, Num(i)]) if !matches!(xs, Indexed(_)) => Ok(xs.item(*i)?.unwrap_or_else(|| Text("404".into()))),
+                    (P::LSet, [xs, Num(i), value]) if !matches!(xs, Indexed(_)) => {
                         let mut cells = xs.clone().cells()?;
                         let Some(k) = index(*i, cells.len()) else { return Ok(xs.clone()) };
                         Rc::make_mut(&mut cells)[k] = value.clone().cell()?;
                         Ok(Cells(cells))
                     }
+                    (P::LHas | P::LGet, [xs, i]) => {
+                        let row = indexed::Row::new(xs)?;
+                        let addr = indexed::Address::new(i)?;
+                        Ok(if *op == P::LHas { HasIndex(row, addr) } else { Lookup(row, addr) })
+                    }
+                    (P::LSet, [xs, i, value]) => {
+                        let mut row = indexed::Row::new(xs)?;
+                        Rc::make_mut(&mut row).update(indexed::Address::new(i)?, value)?;
+                        Ok(Indexed(row))
+                    }
+                    (P::If, [HasIndex(a, i), Lookup(b, j), old]) if a == b && i == j => {
+                        Ok(RowText(a.encode(Some((*i, old)))?))
+                    }
+                    (P::LLen, [Indexed(xs)]) => Ok(Num(xs.len() as f64)),
+                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " => Ok(RowText(xs.encode(None)?)),
+                    (P::VOf | P::VText | P::VT, [RowText(row)]) => Ok(RowText(row.clone())),
+                    (P::Cat, [Text(start), RowText(row)]) if start == "\n " => Ok(RowLine(row.clone())),
                     (P::LLen, [Cells(xs)]) => Ok(Num(xs.len() as f64)),
                     (P::Join, [Cells(xs), Text(sep)]) => {
                         let mut text = String::new();
@@ -462,7 +489,7 @@ impl Path<'_> {
             plans: self.plans,
             known: self.known,
             funs: &[],
-            series: None,
+            printed: None,
             vars: self.vars.clone(),
             output: String::new(),
             scan: Default::default(),
@@ -496,7 +523,7 @@ impl Path<'_> {
         for s in &block.stmts {
             match s {
                 Stmt::ReadLine(v, _) => {
-                    if !self.output.is_empty() || self.series.is_some() || !self.system.reads.is_empty() {
+                    if !self.output.is_empty() || self.printed.is_some() || !self.system.reads.is_empty() {
                         return reject("read input before output or system queries");
                     }
                     self.vars.insert(*v, InputLine(self.scan.read()?));
@@ -537,15 +564,19 @@ impl Path<'_> {
                             self.scan.print(id)?;
                             continue;
                         }
-                        SystemLine(c) if self.output.is_empty() && self.series.is_none() => {
+                        SystemLine(c) if self.output.is_empty() && self.printed.is_none() => {
                             if self.system.printed.replace(c).is_some() {
                                 return reject("expected one printed system expression");
                             }
                             continue;
                         }
-                        Text(text) if self.series.is_none() => text,
-                        Printed(xs) if self.series.is_none() && self.output.is_empty() => {
-                            self.series = Some(xs);
+                        Text(text) if self.printed.is_none() => text,
+                        Printed(xs) if self.printed.is_none() && self.output.is_empty() => {
+                            self.printed = Some(Tree::Print(xs));
+                            continue;
+                        }
+                        RowLine(row) if self.printed.is_none() && self.output.is_empty() => {
+                            self.printed = Some(Tree::Row(row));
                             continue;
                         }
                         _ => {
@@ -632,7 +663,7 @@ impl Path<'_> {
         if let Some(row) = self.scan.finish()? {
             if matches!(&result,Ok(v) if v.is_empty())
                 && self.output.is_empty()
-                && self.series.is_none()
+                && self.printed.is_none()
                 && self.system.reads.is_empty()
             {
                 return Ok(Tree::Row(row));
@@ -641,7 +672,7 @@ impl Path<'_> {
         }
         if !self.system.reads.is_empty() {
             if let (Some(terms), Ok(v)) = (self.system.printed, &result) {
-                if v.is_empty() && self.output.is_empty() && self.series.is_none() {
+                if v.is_empty() && self.output.is_empty() && self.printed.is_none() {
                     let reads = &self.system.reads;
                     if reads.len() == 1 && terms[0] == 1 {
                         return Ok(Tree::Row(format!("loop 0 range 0 {}", reads[0])));
@@ -657,12 +688,12 @@ impl Path<'_> {
         }
         let rc = match result {
             Ok(v) if v.is_empty() => {
-                if let Some(series) = &self.series {
-                    return Ok(Tree::Print(series.clone()));
+                if let Some(output) = self.printed.take() {
+                    return Ok(output);
                 }
                 0
             }
-            Err(_) if self.series.is_some() => return reject("explicit exit after list output"),
+            Err(_) if self.printed.is_some() => return reject("explicit exit after list output"),
             Err(Num(n)) => n as i32 as u8,
             Err(Linear(a, b)) if self.output.is_empty() => {
                 return Ok(Tree::Row(format!("affine {} {}", a as u8, (b - a) as u8)))
@@ -778,7 +809,7 @@ fn tree(
         plans,
         known,
         funs,
-        series: None,
+        printed: None,
         vars: HashMap::new(),
         output: String::new(),
         scan: Default::default(),

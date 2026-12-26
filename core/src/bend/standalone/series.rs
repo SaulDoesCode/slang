@@ -111,6 +111,17 @@ impl Series {
         self.scan_slot()
     }
 
+    pub(super) fn index_slot(&self) -> R<(u8, i32)> {
+        if let (Some(slot), None) = (self.scan_slot(), self.divisor) {
+            match self.after.as_slice() {
+                [] => return Ok((slot, 0)),
+                [(P::Add, Some(offset))] => return Ok((slot, *offset)),
+                _ => {}
+            }
+        }
+        reject("expected a scanned integer with a constant offset")
+    }
+
     fn scan_slot(&self) -> Option<u8> {
         if self.is_float() {
             return None;
@@ -927,7 +938,7 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
     let [Ex::Var(i), bound] = cmp.as_slice() else {
         return None;
     };
-    let [Let(next, _, Ex::App(P::Add, add)), Let(copy, _, Ex::Var(old)), Let(push, _, Ex::App(P::LPush, append)), Call {
+    let [Let(next, _, Ex::App(P::Add, add)), Let(copy, _, Ex::Var(old)), Let(push, _, Ex::App(op, append)), Call {
         f: again,
         args,
         outs: tail,
@@ -943,13 +954,17 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
     {
         return None;
     }
-    let [Ex::Var(list), Ex::App(P::VN, item)] = append.as_slice() else {
-        return None;
+    // The same tail loop either appends n or overwrites cell n.
+    let (list, fill) = match (op, append.as_slice()) {
+        (P::LPush, [Ex::Var(list), Ex::App(P::VN, item)])
+            if matches!(item.as_slice(), [Ex::Var(v)] if v == copy) => (list, None),
+        (P::LSet, [Ex::Var(list), Ex::Var(v), Ex::App(P::VN, item)]) if v == copy => {
+            let [Ex::Num(n)] = item.as_slice() else { return None };
+            (list, Some(integer(*n).ok()?))
+        }
+        _ => return None,
     };
-    if !matches!(item.as_slice(),[Ex::Var(v)] if v==copy)
-        || f.params.len() != args.len()
-        || actual.len() != args.len()
-    {
+    if f.params.len() != args.len() || actual.len() != args.len() {
         return None;
     }
     let param = |v: &u32| f.params.iter().position(|(p, _)| p == v);
@@ -964,6 +979,23 @@ fn indices(f: &Fun, id: usize, actual: &[Value]) -> Option<Vec<Value>> {
         if !matches!(arg,Ex::Var(v) if v==expected) {
             return None;
         }
+    }
+    if let Some(value) = fill {
+        let Ex::Var(v) = bound else { return None };
+        if v == i || v == list || !matches!(actual[param(i)?], Value::Num(0.)) {
+            return None;
+        }
+        let mut row = super::indexed::Row::new(&actual[param(list)?]).ok()?;
+        Rc::make_mut(&mut row).fill(&actual[param(v)?], value).ok()?;
+        let End::Yield(base) = &e.end else { return None };
+        if base.len() != outs.len() {
+            return None;
+        }
+        return base.iter().map(|x| match x {
+            Ex::Var(v) if v == list => Some(Value::Indexed(row.clone())),
+            Ex::Var(v) if v != i => Some(actual[param(v)?].clone()),
+            _ => None,
+        }).collect();
     }
     let Value::Array(initial) = &actual[param(list)?] else {
         return None;
@@ -1065,7 +1097,7 @@ impl Path<'_> {
             output: String::new(),
             scan: Default::default(),
             system: Default::default(),
-            series: None,
+            printed: None,
         };
         for ((id, _), arg) in fun.params.iter().zip(args) {
             child.vars.insert(*id, self.expr(arg)?);
@@ -1078,7 +1110,7 @@ impl Path<'_> {
         };
         if !child.system.reads.is_empty()
             || !child.output.is_empty()
-            || child.series.is_some()
+            || child.printed.is_some()
             || result.len() != 1
         {
             return reject("expected a pure numeric lane");

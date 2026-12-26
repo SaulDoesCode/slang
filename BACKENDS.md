@@ -86,6 +86,19 @@ The [compiler regression](core/src/bend/pe.rs) uses eight conditional list store
 
 The [row inheritance example](examples/standalone-inherit.s) selects a packed parent row, splits it, changes a cell and installs the joined row. The compiler resolves the index separately on each branch and emits the corresponding result. This applies to materialized lists with known contents and indices, including negative indices. A missed read preserves the destination and a missed write preserves the list. Copies retain their original contents. The compiler still rejects unresolved list accesses.
 
+The [live row example](examples/standalone-fill.s) counts words, fills one cell per word, then writes a marker at the next index. The Slang ELF stage copies the literal data to writable stack space. It normalizes negative indices once and checks each access with an unsigned comparison. A read outside the row retains the previous integer destination or prints `404` for a fresh name. A write outside the row has no effect.
+
+Standalone supports up to 4,096 signed 32-bit cells and 128 ordered updates with constant integer replacements. The index can come from `argc~`, a field count or a checked decimal input. Scanned indices can include a constant offset. The result can be a single printed item or a space-joined row. Packed text rows still need a known index.
+
+For a loop like `{ -7 xs n~ l= } mark$` with an argument or field count, the compiler checks the whole loop including the recursive arguments and returned list. The assembler fills the smaller of the count and row length with one `rep stosd`. A shifted index or extra output fails this check.
+
+```sh
+target/release/s3 standalone examples/standalone-fill.s -o /tmp/row-fill
+printf 'a b\n' | /tmp/row-fill
+# -7 -7 99 40
+cargo test -p s3-cli --test standalone live_list_indices
+```
+
 ```sh
 cargo build --release -p s3-cli
 dir=$(mktemp -d)
