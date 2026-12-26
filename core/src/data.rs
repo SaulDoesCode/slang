@@ -1684,27 +1684,42 @@ mod tests {
     #[test]
     #[ignore = "run optimized with --nocapture for local timing"]
     fn time_repeated_batch() {
-        let mut rows = vec!["00".repeat(16).into(); 64];
-        rows[0] = "00".repeat(4096).into();
-        let patterns: Vec<_> = (1..=64).map(|i| format!("{i:02x}ab").repeat(16).into()).collect();
+        let patterns: Vec<std::borrow::Cow<'_, str>> = (1..=64)
+            .map(|i| format!("{i:02x}ab").repeat(16).into()).collect();
+        let mut reversed = patterns.clone();
+        reversed.reverse();
         for masked in [false, true] {
-            let mut cache = BatchCache::default();
-            let expected = vec![-1.; rows.len() * patterns.len()];
-            assert_eq!(cache.search(&rows, &patterns, masked).unwrap(), expected);
-            for reuse in [false, true] {
-                let mut samples = Vec::new();
-                for _ in 0..31 {
-                    let start = Instant::now();
-                    let hits = if reuse {
-                        cache.search(&rows, &patterns, masked)
-                    } else {
-                        find_many_rows(&rows, &patterns, masked)
-                    }.unwrap();
-                    samples.push(start.elapsed().as_nanos());
-                    assert_eq!(hits, expected);
+            for dense in [false, true] {
+                let mut rows = vec!["00".repeat(16).into(); 64];
+                rows[0] = "00".repeat(4096).into();
+                if dense {
+                    rows = vec![patterns.join("").into(); 8];
                 }
-                samples.sort_unstable();
-                println!("masked={masked} reuse={reuse} median {} ns", samples[15]);
+                let sets = [&patterns, &reversed];
+                let expected = sets.map(|set| {
+                    let offsets = find_many_rows(&rows, set, masked).unwrap();
+                    assert!(offsets.iter().all(|x| (*x >= 0.) == dense));
+                    offsets
+                });
+                for mode in ["cold", "repeat", "alternate"] {
+                    let mut cache = BatchCache::default();
+                    let mut samples = Vec::new();
+                    for i in 0..33 {
+                        let j = if mode == "alternate" { i % 2 } else { 0 };
+                        let start = Instant::now();
+                        let hits = if mode == "cold" {
+                            find_many_rows(&rows, sets[j], masked)
+                        } else {
+                            cache.search(&rows, sets[j], masked)
+                        }.unwrap();
+                        if i >= 2 {
+                            samples.push(start.elapsed().as_nanos());
+                        }
+                        assert_eq!(hits, expected[j]);
+                    }
+                    samples.sort_unstable();
+                    println!("masked={masked} dense={dense} {mode} median {} ns", samples[15]);
+                }
             }
         }
     }
