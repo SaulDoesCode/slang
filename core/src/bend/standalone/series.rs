@@ -254,21 +254,33 @@ impl Series {
         })))
     }
 
-    pub(super) fn push(&mut self, x: f64) -> R<()> {
-        let Source::Values(xs) = &mut self.source else {
-            return reject("append to generated range");
+    // A merged index can become constant again after a native branch.
+    // Only index materialized literals, never the source of a pending map.
+    pub(super) fn literals(&self) -> R<&[i32]> {
+        let Source::Values(xs) = &self.source else {
+            return reject("expected literal list");
         };
         if !self.floating.is_empty()
             || self.lane_fp.is_some()
             || !self.choices.is_empty()
             || self.divisor.is_some()
             || !self.ops.is_empty()
-            || xs.len() >= 4096
+            || self.fold.is_some()
+            || !self.after.is_empty()
+            || self.pair.is_some()
         {
-            return reject("unsupported list append or literal list too large");
+            return reject("expected unmodified literal list");
+        }
+        Ok(xs)
+    }
+
+    pub(super) fn push(&mut self, x: f64) -> R<()> {
+        if self.literals()?.len() >= 4096 {
+            return reject("literal list too large");
         }
         let x = integer(x)?;
         self.bound = self.bound.max(x.unsigned_abs() as u64);
+        let Source::Values(xs) = &mut self.source else { unreachable!() };
         Rc::make_mut(xs).push(x);
         Ok(())
     }

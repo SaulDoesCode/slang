@@ -78,6 +78,27 @@ The compiler follows each condition through the remaining statements, reuses kno
 
 The compiler itself still uses Rust for partial evaluation, path analysis, stage orchestration and writing the decoded bytes. By default it runs the Slang assembler in process. To use the compiled Slang scanner, byte planner and assembler, run `s3 stages --standalone -o target/stages` then `s3 standalone --stages target/stages examples/standalone.s -o target/choice`. Both modes produce the same 153-byte example here. The standalone bootstrap builds the scanner, byte planner and ELF assembler with one code generation unit and optimization disabled. The [bootstrap pass](core/src/bend/outline.rs) moves large branch bodies into separate functions after specialization. For native Rust emission this pass considers programs with at least 4,096 allocated IR variables and no fork or map sites. It passes their free variables as parameters and leaves the surrounding loop in place. Use `s3 stages -o target/stages` for all six optimized stages. Both bootstraps still use rustc. The native emitter shares identical typed list initializers across generated functions. The standalone compiler shares literal source arrays across alternatives and copies them on mutation. Full compiler self-hosting remains open.
 
+### Conditional updates and indexed rows
+
+A conditional store can leave an operand on the skipped path. When the next instruction is the built-in `//`, both paths discard their current line. The partial evaluator can join compatible bindings there and compile the remaining instructions once. It preserves the condition flag, outer frames and effects. A visible replacement for `//` can observe the operands, so it prevents this shortcut.
+
+The [compiler regression](core/src/bend/pe.rs) uses eight conditional list stores. The previous compiler emitted 256 copies of the final write in its intermediate representation. The updated compiler emits one. This also keeps the byte-encoding loops in the Slang assembler from being specialized repeatedly for the same continuation.
+
+The [row inheritance example](examples/standalone-inherit.s) selects a packed parent row, splits it, changes a cell and installs the joined row. The compiler resolves the index separately on each branch and emits the corresponding result. This applies to materialized lists with known contents and indices, including negative indices. A missed read preserves the destination and a missed write preserves the list. Copies retain their original contents. The compiler still rejects unresolved list accesses.
+
+```sh
+cargo build --release -p s3-cli
+dir=$(mktemp -d)
+time target/release/s3 stages --standalone -o "$dir"
+target/release/s3 standalone examples/standalone-inherit.s -o "$dir/seed"
+target/release/s3 standalone --stages "$dir" examples/standalone-inherit.s -o "$dir/staged"
+cmp "$dir/seed" "$dir/staged"
+"$dir/staged"
+"$dir/staged" parent
+```
+
+The two outputs are `0200 0480` and `0480 0100`. The timed command starts from an existing release seed and builds all five stages on Linux x86-64.
+
 ### Measuring bootstrap memory
 
 Run `python3 tools/llvm/bench_memory.py` on Linux after a release build. Set `S3` to a second compiler executable and repeat on the same checkout. The benchmark measures peak resident memory separately for strict Slang generation of the ELF assembler and for rustc compiling the result with one codegen unit. Compare each process independently.
@@ -185,7 +206,7 @@ mode <_ left <_ right <_
 {~mode~} unit = a~ b~ >? // b~ a~ >! //
 ```
 
-The [Linux x86-64 reader](tools/llvm/fields.S) retains unread bytes across newlines in a shared 4 KiB buffer. It carries UTF-8 decoding across reads and recognizes Unicode whitespace. Missing or invalid UTF-8 lines yield empty values. An input error or more than 4,294,967,295 fields per line exits with status 1. The reader stores summaries only. Arbitrary text retrieval and list indexing remain open.
+The [Linux x86-64 reader](tools/llvm/fields.S) retains unread bytes across newlines in a shared 4 KiB buffer. It carries UTF-8 decoding across reads and recognizes Unicode whitespace. Missing or invalid UTF-8 lines yield empty values. An input error or more than 4,294,967,295 fields per line exits with status 1. The reader stores summaries only. Arbitrary text retrieval and indexing into live input fields remain open.
 
 [The stride check](tools/llvm/native_stride.py) extracts the actual `choose$` definition and mask handling from `walk.s`. One executable reads three lines containing the mode, width and stop mask. It recognizes `unit` and `weighted` and widths 1–256. The reader accumulates ASCII digits across buffer boundaries, allowing leading zeros and one optional leading plus. Slang checks the range after decoding the line.
 

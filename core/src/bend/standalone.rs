@@ -8,7 +8,7 @@ use super::{
     llvm, opt,
     pe::{Pe, SmallMaps},
 };
-use crate::rt::fmt_num;
+use crate::rt::{fmt_num, Val};
 use series::Series;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -90,6 +90,7 @@ enum Value {
     Reduced(Rc<Series>),
     Formatted(Rc<Series>),
     Array(Rc<Series>),
+    Cells(Rc<Vec<Val>>),
     Item(Rc<Series>),
     LaneTest(Rc<Series>, &'static str, i32),
     Joined(Rc<Series>),
@@ -109,6 +110,50 @@ enum Stop {
 type R<T> = Result<T, Stop>;
 fn reject<T>(msg: &str) -> R<T> {
     Err(Stop::Error(format!("standalone: {msg}")))
+}
+
+// Once a branch fixes the index, apply the same negative indexing and
+// out-of-range rules as the machine. Keep pending maps out of this path.
+fn index(i: f64, len: usize) -> Option<usize> {
+    let i = i as i64;
+    let i = if i < 0 { i + len as i64 } else { i };
+    usize::try_from(i).ok().filter(|&k| k < len)
+}
+
+impl Value {
+    fn from_cell(cell: &Val) -> Self {
+        match cell {
+            Val::N(n) => Num(*n),
+            v => Text(v.text().into_owned()),
+        }
+    }
+
+    fn cell(self) -> R<Val> {
+        match self {
+            Num(n) => Ok(Val::N(n)),
+            Text(s) => Ok(Val::R(s.into())),
+            _ => reject("expected a resolved list item"),
+        }
+    }
+
+    fn cells(self) -> R<Rc<Vec<Val>>> {
+        match self {
+            Cells(xs) => Ok(xs),
+            Array(xs) => Ok(Rc::new(xs.literals()?.iter().map(|&n| Val::N(n.into())).collect())),
+            _ => reject("expected a materialized list"),
+        }
+    }
+
+    fn item(&self, i: f64) -> R<Option<Value>> {
+        match self {
+            Array(xs) => {
+                let values = xs.literals()?;
+                Ok(index(i, values.len()).map(|k| Num(values[k].into())))
+            }
+            Cells(xs) => Ok(index(i, xs.len()).map(|k| Self::from_cell(&xs[k]))),
+            _ => reject("expected a materialized list"),
+        }
+    }
 }
 
 struct Path<'a> {
@@ -173,14 +218,18 @@ impl Path<'_> {
                 let [xs, x] = args.as_slice() else {
                     return reject("malformed list");
                 };
-                let Array(mut data) = self.expr(xs)? else {
-                    return reject("expected numeric list");
-                };
-                let Num(n) = self.expr(x)? else {
-                    return reject("expected constant numeric list");
-                };
-                Rc::make_mut(&mut data).push(n)?;
-                Ok(Array(data))
+                let mut list = self.expr(xs)?;
+                let item = self.expr(x)?;
+                if let (Array(data), Num(n)) = (&mut list, &item) {
+                    Rc::make_mut(data).push(*n)?;
+                    return Ok(list);
+                }
+                let mut cells = list.cells()?;
+                if cells.len() >= 4096 {
+                    return reject("literal list too large");
+                }
+                Rc::make_mut(&mut cells).push(item.cell()?);
+                Ok(Cells(cells))
             }
             Ex::App(op, args) => {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
@@ -219,6 +268,39 @@ impl Path<'_> {
                         }
                     }
                     (P::VX, []) => Ok(Unset),
+                    (P::IsX, [Unset]) => Ok(Bool(true)),
+                    (P::IsX, [Num(_) | Text(_)]) => Ok(Bool(false)),
+                    (P::VText, [Text(s)]) => Ok(Text(s.clone())),
+                    (P::VOf, [Text(s)]) => Ok(Value::from_cell(&Val::of(s.clone()))),
+                    (P::VNum, [Text(s)]) => Ok(Num(crate::rt::parse_num(s))),
+                    (P::SplitWs, [Text(s)]) => {
+                        let mut cells = Vec::new();
+                        for word in s.split_whitespace() {
+                            if cells.len() >= 4096 {
+                                return reject("literal list too large");
+                            }
+                            cells.push(Val::of(word.into()));
+                        }
+                        Ok(Cells(Rc::new(cells)))
+                    }
+                    (P::LHas, [xs, Num(i)]) => Ok(Bool(xs.item(*i)?.is_some())),
+                    (P::LGet, [xs, Num(i)]) => Ok(xs.item(*i)?.unwrap_or_else(|| Text("404".into()))),
+                    (P::LSet, [xs, Num(i), value]) => {
+                        let mut cells = xs.clone().cells()?;
+                        let Some(k) = index(*i, cells.len()) else { return Ok(xs.clone()) };
+                        Rc::make_mut(&mut cells)[k] = value.clone().cell()?;
+                        Ok(Cells(cells))
+                    }
+                    (P::LLen, [Cells(xs)]) => Ok(Num(xs.len() as f64)),
+                    (P::Join, [Cells(xs), Text(sep)]) => {
+                        let mut text = String::new();
+                        for (i, v) in xs.iter().enumerate() {
+                            if i > 0 { text.push_str(sep); }
+                            text.push_str(&v.text());
+                            if text.len() > 4096 { return reject("joined text too large"); }
+                        }
+                        Ok(Text(text))
+                    }
                     (P::LLen, [Array(xs)]) => Ok(Length(xs.clone())),
                     (P::Add | P::Sub, [System(a), System(b)]) => {
                         let mut terms = *a;
@@ -287,9 +369,21 @@ impl Path<'_> {
                     (P::If, [LaneTest(xs, j, n), a, b]) => Series::choose(xs, j, *n, a, b),
                     (P::Add | P::Sub | P::Mul | P::Div, [Item(xs), rhs])
                     | (P::Add | P::Mul, [rhs, Item(xs)]) => Series::arithmetic(xs, *op, rhs),
-                    (P::Fmt, [Num(n)]) => Ok(Text(fmt_num(*n))),
-                    (P::Cat, [Text(a), Text(b)]) if a.len() + b.len() <= 4096 => {
-                        Ok(Text(format!("{a}{b}")))
+                    (P::Fmt | P::VText, [Num(n)]) => Ok(Text(fmt_num(*n))),
+                    // After a branch join, several print operands may
+                    // become constant only on this particular path.
+                    (P::Cat, parts) => {
+                        let mut text = String::new();
+                        for part in parts {
+                            let Text(s) = part else {
+                                return reject("expected constant text in concatenation");
+                            };
+                            if text.len() + s.len() > 4096 {
+                                return reject("output exceeds 4096 bytes");
+                            }
+                            text.push_str(s);
+                        }
+                        Ok(Text(text))
                     }
                     (P::Not, [x]) => Ok(Bool(!self.decide(x)?)),
                     (P::If, [c, a, b]) => Ok(if self.decide(c)? { a } else { b }.clone()),

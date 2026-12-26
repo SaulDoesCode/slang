@@ -1310,12 +1310,32 @@ impl Pe {
         }
         self.at = Some((code.clone(), pc));
         let r_on = self.step(on, inner, tail, bound);
-        let (on, fl) = match r_on {
+        let (mut on, fl) = match r_on {
             Ok((s, fl)) => (Ok(s), fl),
             Err(Stop::Dead(s)) => (Err(*s), Fl::End),
             Err(e) => return Err(e),
         };
         let order = |a: Result<St, St>, b: Result<St, St>| if t { (a, b) } else { (b, a) };
+        // A conditional store often consumes its operands on one path
+        // only. An immediate built-in // discards both lines, so they
+        // can join before specializing the rest of the frame twice.
+        // Leave the discard in place and preserve ow and outer frames.
+        if let (Ok(a), Fl::End) = (&mut on, &fl) {
+            let clears = match code.ops.get(pc) {
+                Some(Op::Native(Cmd::Comment)) => true,
+                Some(Op::Cmd(Cmd::Comment)) => {
+                    self.visible(a, "//", bound).is_none()
+                        && self.visible(&off, "//", bound).is_none()
+                }
+                _ => false,
+            };
+            if clears {
+                a.args.clear();
+                a.low = None;
+                off.args.clear();
+                off.low = None;
+            }
+        }
         if let (Ok(a), Fl::End) = (&on, &fl) {
             // the paths join right after only when their lines have one shape: else a value
             // one path put on the line is still to be used by that path
@@ -5165,5 +5185,32 @@ impl Pe {
         };
         let k = x as i64;
         Ok(if x.fract() == 0.0 && k >= 0 && (k as usize) < st.workers.len() && st.workers[k as usize].is_some() { Some(k as usize) } else { None })
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    #[test]
+    fn conditional_updates_share_the_rest_of_the_frame() {
+        // Count IR, not seconds. Without the early join these eight
+        // independent updates generate 256 copies of the final write.
+        let mut src = String::from("0 1 2 3 4 5 6 7 xs l\n");
+        for i in 0..8 {
+            writeln!(src, "argc~ {i} == 90 xs {i} l=? //").unwrap();
+        }
+        src.push_str("xs result l/ {~result~} >");
+        let block = Pe::new(Vec::new(), &src).run_main(&src).unwrap();
+        let mut branches = 0;
+        for stmt in &block.stmts {
+            if let Stmt::Branch { t, e, .. } = stmt {
+                branches += 1;
+                assert!(!t.stmts.iter().chain(&e.stmts).any(|s|
+                    matches!(s, Stmt::Branch { .. } | Stmt::Write(_))));
+            }
+        }
+        assert_eq!(branches, 8);
+        assert!(matches!(block.stmts.last(), Some(Stmt::Write(_))));
     }
 }

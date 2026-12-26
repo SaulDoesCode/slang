@@ -1337,3 +1337,54 @@ fn weighted_stage_validates_both_columns_before_writing() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn conditional_list_stores_preserve_values_and_visible_discards() {
+    let dir = sandbox("list-joins");
+    let stores = r"10 20 xs l
+        xs original lcopy
+        argc~ 0 == 70 xs 0 l=? //
+        argc~ 0 == 90 xs -1 l=! //
+        xs 0 a [l] xs 1 b [l] original 0 saved [l]
+        {~a~} {~b~} {~saved~} >
+        argc~ 0 == 12 x#? //
+        {yes} >? // {no} >! //
+        {~x~} >
+        {>} '//' ><
+        argc~ 0 == {visible} flag@? //";
+    let indices = r"10 20 30 xs l
+        xs original lcopy
+        0 idx# argc~ 0 == -1 idx#? //
+        argc~ 2 == 3 idx#? //
+        argc~ 3 == -4 idx#? //
+        argc~ 4 == 1 idx#? //
+        90 xs idx~ l=
+        {absent} changed@ {absent} saved@
+        xs idx~ changed [l]
+        original idx~ saved [l]
+        xs 0 a [l] xs 1 b [l] xs 2 c [l]
+        {~changed~} {~saved~} {~a~} {~b~} {~c~} >";
+    let rows = r"{0000 0100} {0200 0380} rows l
+        rows backup lcopy
+        0 idx# argc~ 0 == -1 idx#? //
+        {0480 0500} rows idx~ l=
+        rows idx~ changed [l]
+        backup idx~ saved [l]
+        rows packed l/
+        {~changed~} {~saved~} {~packed~} >";
+    let inherit = include_str!("../../examples/standalone-inherit.s");
+    for source in [stores, indices, rows, inherit] {
+        fs::write(dir.join("main.s"), source).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        for n in 0..=4 {
+            let args = vec!["extra"; n];
+            let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+            let actual = Command::new(dir.join("image")).args(&args).output().unwrap();
+            assert!(expected.status.success() && actual.status.success());
+            assert_eq!(actual.stdout, expected.stdout, "{source}, argc={n}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
