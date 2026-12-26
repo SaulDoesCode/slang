@@ -205,7 +205,17 @@ Rebuild older stages for the new `seed` operation. Run `target/debug/s3 stages -
 
 [The chain example](examples/standalone-chains.s) uses the same input as the heads example. The first store saves the previous head at the current state. The second store replaces the selected head. On the example above the sibling links are `-1 0 -1 1`, so the chain for successor 1 runs from 3 to 1 to 0. Both writable lists start from the same empty seed and use independent storage.
 
-The compiler accepts a write-only sibling destination and a private head list. It rejects reads of the changed sibling within the loop. The current output is the sibling list. Key comparison and following links to reuse an existing group remain separate work. The column checker verifies both executables across all 256 widths and a single chain of 32,768 states.
+[The links example](examples/standalone-links.s) retains both outputs and reads them in a later loop. The 2,467-byte image builds both lists once, then follows the latest head to its predecessor. The sibling destination stays write-only during construction. Both outputs are immutable afterward.
+
+[The key probe](examples/standalone-probe.s) inserts an integer key line between the width and column lines. It checks the two newest candidates for each bucket and returns the newest equal key’s state or -1. A match deeper in the chain is outside this probe. The Slang assembler selects between numeric values only when both arms are free of statements. This preserves side effects by rejecting unsupported branches.
+
+```sh
+target/debug/s3 standalone --i32-input examples/standalone-probe.s -o target/probe
+printf '2\n7 8 9 8\n0 1 0 1\n1 3\n0 1\n3 2\n0 1\n' | target/probe
+# -1 3 2 3
+```
+
+The 3,268-byte probe matched the interpreter and independent indexing across widths 1 through 256. A separate 32,768-state case checked alternating keys in a single bucket. Rebuild external stages with `s3 stages --standalone` for seeded lists, key selection and computed diagnostic exits. These operations require an `elf2` acknowledgment before the compiler accepts the image. Set `PREVIOUS_STAGES` to a pre-acknowledgment stage directory alongside `WALK_STAGES` in the column checker to exercise stale-stage rejection and output preservation.
 
 ### Runtime graph widths
 
@@ -284,7 +294,7 @@ To count several accepting states, use a numeric column with positive entries fo
  scan..} record$
 ```
 
-The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. A failure guard immediately after `\byte_walk` can exit with a constant status from 0 through 255. It may first print one literal message (up to 4,096 bytes including output formatting). Malformed hex and a starting offset beyond the decoded line take this same branch. For a computed status without a message, use `argc~ <--! //` or calculate an invariant before reading input. For example, put `argc~ 256 % =~ 3 * =~ 17 + =~ status#` before `input <_` and `status~ <--! //` after the walk. The failure path uses the low exit byte. Only range-checked integer scaling and offsets of the argument count modulo 256 are supported here. Changing counters and per-hit I/O remain unsupported.
+The verifier requires zero initial totals, a strict progress test and a tail call carrying the updated cursor. Each update must be independent. A state equality or positive mask entry can select an integer increment. A predicate selecting a reachable non-stop fails compilation because an unfinished suffix can reach it. A failure guard immediately after `\byte_walk` can exit with a constant status from 0 through 255. It may first print one literal message (up to 4,096 bytes including output formatting). Malformed hex and a starting offset beyond the decoded line take this same branch. For a computed status with or without a literal message, use `argc~ <--! //` or calculate an invariant before reading input. For example, put `argc~ 256 % =~ 3 * =~ 17 + =~ status#` before `input <_` and `status~ <--! //` after the walk. The failure path uses the low exit byte. Only range-checked integer scaling and offsets of the argument count modulo 256 are supported here. A handler can also return the pre-scan cursor, as in `prev~ <--`. Input validation precedes the first transition and the advancing cursor stays in bounds thereafter. Changing accumulators and per-hit I/O remain unsupported.
 
 For one unit counter the compiler marks selected transitions with the top bit of each cell. For tables whose last row starts below 32,768 cells it stores the row offset in the remaining bits, removing a multiply or address calculation from each iteration. Larger tables retain state IDs. The Slang assembler emits `btr` and `adc` to add the bit directly to the count. At most one hit can occur per consumed byte. This bound feeds the same arithmetic checks as list reductions.
 

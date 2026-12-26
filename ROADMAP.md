@@ -2,10 +2,10 @@
 
 ## Next compiler session
 
-1. **Follow partition chains in native Slang.** [Graph chains](BACKENDS.md#graph-chains) now save the previous head before replacement in a single loop. The 2,141-byte standalone example matched the interpreter across all 256 widths and an independent 32,768-state chain. Next retain both outputs, follow sibling links and compare keys to distinguish collisions from repeated groups in `walk.s`.
-2. Extend [call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) to unions of disjoint ranges. Correlated argument remainders now use a full joint period. The [entry regression](cli/tests/standalone.rs) covers moduli 6 and 2, a late mismatch with 5 and 2, rebinding and missing endpoints.
-3. [Batched first matches](DATA.md#batched-first-matches) now retain two prepared pattern sets. Alternating exact searches on the miss workload took 10.6 µs versus 120.7 µs with fresh preparation. Next profile three or more rotating sets, retained memory and failure-link costs before increasing capacity.
-4. [Weighted minimization](BACKENDS.md#reproduce-weighted-minimization) now accepts all 993 different numeric weights. The fallback graph reduced to six rows and both distinct controls retained 993. Extend scan failures beyond invariant argument-derived exit codes.
+1. **Traverse complete partition chains in Slang.** [Graph chains](BACKENDS.md#graph-chains) now retain both outputs. The [key probe](examples/standalone-probe.s) checks two candidates and selects the newest equal integer key. Next follow links until a match or the sentinel, proving termination from decreasing indices. Test a match past two collisions, then integrate group reuse into `walk.s`.
+2. [Call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) now combine disjoint ranges with matching script environments and ordered axes. Next support equivalent input orders by remapping names while preserving each guard’s original axis order. Exercise holes, redefinitions and different bounds.
+3. [FlatsDB first matches](DATA.md#batched-first-matches) now use packed sibling links and admit a third cached set within a 2 MiB threshold. The 16,375-node fixture dropped from 1,737,144 to 430,136 retained bytes. Next profile dense XOR scans and mixed-size rotations around the threshold.
+4. Native scan handlers can print a literal and return a computed status or the pre-scan cursor. Extended programs reject stale assemblers. Next distinguish malformed input from an out-of-range cursor using the source program’s own branches.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.
 
 See [language and library plans](#slang-language-and-library-plans) and [creative exports and Studio](#creative-exports-and-online-studio) for work beyond this queue.

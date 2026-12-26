@@ -129,20 +129,20 @@ This prints `61 0 1 61 1 2 61 2 1`. Use `flatfindmanyb` for exact matches. Both 
 
 The machine words `values first end patterns offsets byte_find_many_rows` and `byte_xfind_many_rows` produce one flat list of offsets in row order, with one column per pattern. A miss is -1. Empty needles match at zero. The limits are 64 KiB of decoded pattern bytes in total and 1,048,576 output slots. Invalid input clears `ow` and preserves the destination, even if it aliases an input. The FlatsDB wrappers report `invalid-batch`.
 
-Each native machine keeps up to two prepared Aho–Corasick tries shared across workers. The ordered hex strings and exact or XOR mode form the key. A hit promotes that entry. A third valid key evicts the least recently used entry. Invalid patterns leave both entries intact. Each call reads current rows and starts with fresh hit bits and offsets, so edits are visible immediately. XOR mode searches adjacent byte differences. Worker scheduling follows the single-pattern policy. The browser uses serial searches with identical output. Compare `S3_SEARCH_THREADS=1` and `8` with `cargo test --release -p s3-core --lib time_batch_search -- --ignored --nocapture`.
+Each native machine keeps the two most recent prepared Aho–Corasick tries shared across workers. It keeps a third when all three together use at most 2 MiB of estimated heap storage. This threshold applies only to the extra entry. The ordered hex strings and exact or XOR mode form the key. A hit promotes that entry. Eviction removes the least recently used entry. Invalid patterns leave the cache intact. Each call reads current rows and starts with fresh hit bits and offsets, so edits are visible immediately. XOR mode searches adjacent byte differences. Worker scheduling follows the single-pattern policy. The browser uses serial searches with identical output. Compare `S3_SEARCH_THREADS=1` and `8` with `cargo test --release -p s3-core --lib time_batch_search -- --ignored --nocapture`.
 
-Run `S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib time_repeated_batch -- --ignored --nocapture` to measure 31 searches after two warmups. Alternate 64 distinct 32-byte patterns with their reverse ordering. The miss workload uses 63 short rows and one 4 KiB row. The dense workload uses eight 2 KiB rows containing all patterns. Every result is checked against the corresponding fresh search.
+Run `S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib batch -- --include-ignored --nocapture --test-threads=1`. Rotate 64 distinct 32-byte patterns through original, reversed and shifted order. The miss workload uses 63 short rows and one 4 KiB row. The dense workload uses eight 2 KiB rows containing all patterns. Every result is checked against a fresh search.
 
-Median microseconds per machine search on one development machine. The first column is a separate baseline run. The remaining columns share a run, so use those for direct timing comparisons.
+Median microseconds per machine search over 31 calls after two warmups on one host. These timings exclude database access. The dense XOR workload spent most of its time scanning even with preparation cached.
 
-| Workload | One entry alternating | Fresh build | Same key | Two entries alternating |
-| --- | ---: | ---: | ---: | ---: |
-| Exact misses | 195.7 | 120.7 | 10.6 | 10.6 |
-| XOR misses | 164.1 | 123.5 | 11.7 | 11.3 |
-| Exact dense | 386.9 | 197.4 | 100.3 | 108.3 |
-| XOR dense | 334.2 | 214.2 | 120.3 | 128.8 |
+| Workload | Fresh preparation | Three rotating keys |
+| --- | ---: | ---: |
+| Exact misses | 34.1 | 10.9 |
+| XOR misses | 35.5 | 11.6 |
+| Exact dense | 105.0 | 58.4 |
+| XOR dense | 108.5 | 102.5 |
 
-The second entry can double retained trie storage. Each set still has the 64 KiB decoded pattern limit.
+Each node stores its incoming byte, first child and next sibling. A direct root table resolves fallback transitions. With 64 patterns of 256 bytes and 16,375 nodes, estimated retained storage per set fell from 1,737,144 to 430,136 bytes. The estimate includes vector capacities and string buffers, excludes allocator overhead and temporary queues, and measures a single trie. Median failure-link construction took 164.6 µs for random patterns and 91.0 µs for a shared 240-byte suffix. This measures the prepared batch implementation separately from the streaming pattern words and route cache.
 
 ## Multi-pattern search
 
