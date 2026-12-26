@@ -130,8 +130,7 @@ def runtime_width(root):
     print(f"{image.stat().st_size} bytes, one image matched all 256 runtime widths and the cell limit")
 
 
-def heads(root, chains=False):
-    name = "chains" if chains else "heads"
+def heads(root, name="heads"):
     src = ROOT / f"examples/standalone-{name}.s"
     image = build(root, src)
     rng = Random(610)
@@ -144,21 +143,29 @@ def heads(root, chains=False):
         for state, (row, col) in enumerate(zip(rows, cols)):
             siblings.append(expected[row[col]])
             expected[row[col]] = state
-        if chains:
+        if name == "chains":
             expected = siblings
+        elif name == "links":
+            expected = [siblings[expected[row[col]]] for row, col in zip(rows, cols)]
         data = ("\n".join(" ".join(map(str, r)) for r in [[width], cols, *rows]) + "\n").encode()
         assert list(map(int, compare(image, src, data).split())) == expected
     # Exercise the last cell in every list and overwrite the same head repeatedly.
     n = 32768
     data = b"1\n" + b"0 " * n + b"\n" + b"32767\n" * n
-    expected = range(-1, n - 1) if chains else [-1] * (n - 1) + [n - 1]
+    if name == "links":
+        expected = [n - 2] * n
+    elif name == "chains":
+        expected = range(-1, n - 1)
+    else:
+        expected = [-1] * (n - 1) + [n - 1]
     assert list(map(int, check_output([image], input=data).split())) == list(expected)
     print(f"{image.stat().st_size} bytes, graph {name} matched across 256 widths and 32,768 states")
 
 
 def main(root):
     heads(root)
-    heads(root, chains=True)
+    heads(root, "chains")
+    heads(root, "links")
     runtime_width(root)
     retained(root)
     stream(root)

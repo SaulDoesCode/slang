@@ -125,8 +125,19 @@ enum Write {
     Set(Address, Source),
     Fill(Address, i32),
     // Save a value from the current head row, then replace its head.
-    Chain(Address, Rc<Row>, Rc<Row>, Box<Write>, Box<Write>),
+    Chain(Rc<Chain>, bool),
     Repeat(Address, Rc<Row>, Box<Write>, bool),
+}
+
+// Both projections share one execution. Keep the initial snapshots
+// separate even when the program copied the same seed twice.
+struct Chain {
+    count: Address,
+    heads: Rc<Row>,
+    siblings: Rc<Row>,
+    current: Rc<Row>,
+    save: Write,
+    replace: Write,
 }
 
 #[derive(Clone)]
@@ -410,6 +421,26 @@ impl Plan {
         if depth > 128 || self.rows.len() >= 256 {
             return reject("too many dependent rows");
         }
+        if let [Write::Chain(chain, head)] = row.writes.as_slice() {
+            // The carried head parameter doubles as the completion marker.
+            // Hoist construction before any loop reading either projection.
+            if !self.rows.contains_key(&Rc::as_ptr(&chain.current)) {
+                let heads = self.row(&chain.heads, depth + 1)?;
+                let siblings = self.row(&chain.siblings, depth + 1)?;
+                self.rows.insert(Rc::as_ptr(&chain.current), heads);
+                let start = self.ops.len();
+                let (slot, delta) = self.address(&chain.count, depth)?;
+                self.ops.push(format!("begin 0 {slot} {delta}"));
+                self.write(&chain.save, siblings, &chain.siblings.extent(0), 1, depth + 1)?;
+                self.write(&chain.replace, heads, &chain.heads.extent(0), 1, depth + 1)?;
+                self.ops.push("end 0".into());
+                self.copies.extend(self.ops.drain(start..));
+            }
+            let source = if *head { &chain.heads } else { &chain.siblings };
+            let base = self.rows[&Rc::as_ptr(source)];
+            self.rows.insert(Rc::as_ptr(row), base);
+            return Ok(base);
+        }
         // Hoist copies out of nested loops. Reserve the first 16K words
         // for literals, then one disjoint 32K-word slice per snapshot.
         if let [Write::Load(failure)] = row.writes.as_slice() {
@@ -503,15 +534,7 @@ impl Plan {
     ) -> R<()> {
         match write {
             Write::Load(_) | Write::Seed(..) => return reject("unexpected table load"),
-            Write::Chain(count, heads, current, save, replace) => {
-                let other = self.row(heads, depth + 1)?;
-                self.rows.insert(Rc::as_ptr(current), other);
-                let (slot, delta) = self.address(count, depth)?;
-                self.ops.push(format!("begin 0 {slot} {delta}"));
-                self.write(save, base, len, width, depth + 1)?;
-                self.write(replace, other, &heads.extent(0), 1, depth + 1)?;
-                self.ops.push("end 0".into());
-            }
+            Write::Chain(..) => return reject("chain outputs are immutable"),
             Write::Repeat(count, current, body, reads_line) => {
                 let (slot, delta) = self.address(count, depth)?;
                 self.ops.push(format!("begin 0 {slot} {delta}"));
@@ -815,7 +838,7 @@ impl Path<'_> {
                         | InputLine(_)
                         | InputFields(_)
                         | LoopIndex(..)
-                ) || matches!(initial, Indexed(row) if row.input.is_none() || (!row.matrix() && !matches!(row.writes.as_slice(), [] | [Write::Seed(..)]))) {
+                ) || matches!(initial, Indexed(row) if row.input.is_none() || (!row.matrix() && !matches!(row.writes.as_slice(), [] | [Write::Seed(..)] | [Write::Chain(..)]))) {
                     continue;
                 }
                 initial.clone()
@@ -920,25 +943,32 @@ impl Path<'_> {
         body.update(Address::new(&child.expr(index)?)?, &child.expr(value)?)?;
         let write = body.writes.pop().ok_or_else(fail)?;
         let count = Address::new(&count)?;
-        let output = if let Some((p, _, mut row)) = sibling {
+        let mut other = None;
+        if let Some((_, _, row)) = sibling {
             if reads_line || cursor.is_some() { return Err(fail()); }
-            // Both lists can originate from the very same empty-head seed.
-            // Give the private head table a distinct snapshot in the plan.
-            let heads = Rc::new((*result).clone());
-            Rc::make_mut(&mut row).push(Write::Chain(
-                count, heads, current, Box::new(saved.ok_or_else(fail)?), Box::new(write),
-            ))?;
-            result = row;
-            p
+            let chain = Rc::new(Chain {
+                count,
+                heads: Rc::new((*result).clone()),
+                siblings: Rc::new((*row).clone()),
+                current,
+                save: saved.ok_or_else(fail)?,
+                replace: write,
+            });
+            let projection = |source: &Row, head| Rc::new(Row {
+                writes: vec![Write::Chain(chain.clone(), head)],
+                ..source.clone()
+            });
+            result = projection(&chain.heads, true);
+            other = Some(projection(&chain.siblings, false));
         } else {
             Rc::make_mut(&mut result).push(Write::Repeat(
                 count, current, Box::new(write), reads_line,
             ))?;
-            *list
-        };
+        }
         base.iter()
             .map(|x| match x {
-                Ex::Var(v) if *v == output => Ok((Indexed(result.clone()), None)),
+                Ex::Var(v) if v == list => Ok((Indexed(result.clone()), None)),
+                Ex::Var(v) if second == Some(*v) => Ok((Indexed(other.clone().ok_or_else(fail)?), None)),
                 Ex::Var(v) if invariant(v) => {
                     let k = param(v)?;
                     Ok((actual[k].clone(), Some(k)))

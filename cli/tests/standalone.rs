@@ -1999,5 +1999,11 @@ fn retained_input_rows_seed_independent_lists_and_scatter() {
     // Reading the destination after the save needs a distinct version.
     let dependent = chains.replace("{~state~} heads", "siblings n~ state [l] {~state~} heads");
     assert!(!build(&dependent).status.success());
+    let links = include_str!("../../examples/standalone-links.s");
+    let built = build(links);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare(repeated, 0, "\n 1 1 -1 1");
+    compare("1\n0 0 0 0\n0\n0\n0\n0\n", 0, "\n 2 2 2 2");
+    compare("1\n0 0 0\n1\n2\n0\n", 0, "\n -1 -1 -1");
     fs::remove_dir_all(dir).unwrap();
 }
