@@ -137,6 +137,25 @@ cmp "$dir/seed" "$dir/staged"
 
 The two outputs are `0200 0480` and `0480 0100`. The timed command starts from an existing release seed and builds all six standalone stages on Linux x86-64.
 
+### Variable-length signed input
+
+Use `--i32-input` when every field on the input lines is a canonical signed 32-bit decimal integer. This explicit input contract lets the compiler store a split field in one word without changing the spelling of text cells. The [example](examples/standalone-columns.s) reads destination indices, values and an initial row. Its loop runs once per index. A missing value keeps the initialized zero, a negative index counts from the end and an out-of-range write leaves the row alone.
+
+```sh
+target/release/s3 standalone --i32-input examples/standalone-columns.s -o target/columns
+printf '1 3 -1 0\n-4 7 11 -20\n1 2 3 4 5\n' | target/columns
+# -20 -4 3 7 11
+cargo test -p s3-cli --test standalone signed_input_rows
+target/release/s3 stages --standalone -o target/column-stages
+WALK_STAGES=target/column-stages python3 tools/llvm/native_columns.py
+```
+
+The [shared reader](tools/llvm/fields.S) accepts Unicode whitespace, empty lines and an unterminated final line. A leading plus, leading zeros, negative zero, malformed UTF-8, nonnumeric fields, integer overflow or a 32,769th field on one line exits with status 2 before row output. The program can read up to eight leading lines. Their lengths are independent. Rebuild older stage directories before using `--stages DIR --i32-input`.
+
+The [row compiler](core/src/bend/standalone/indexed.rs) keeps the original frame immutable. It copies live cells into up to eight independent snapshots before entering loops. The [Slang assembler](core/src/bend/elf.s) loads their lengths from the frame for reads, writes, fills and joined output. The input frame and workspace reserve about 2.1 MiB of stack together. The existing limits on literal storage still apply separately. Appending to an input row and reading a new line on each iteration remain unsupported.
+
+The [checker](tools/llvm/native_columns.py) compares 256 deterministic updates against both Slang and an independent calculation, exercises all eight slots and compares seed and staged bytes. The [CLI regression](cli/tests/standalone.rs) also supplies parent IDs and reverse edge pairs to the nested fallback example, tests the 32,768-field boundary and checks invalid inputs.
+
 ### Measuring bootstrap memory
 
 Run `python3 tools/llvm/bench_memory.py` on Linux after a release build. Set `S3` to a second compiler executable and repeat on the same checkout. The benchmark measures peak resident memory separately for strict Slang generation of the ELF assembler and for rustc compiling the result with one codegen unit. Compare each process independently.

@@ -1683,3 +1683,69 @@ fn native_refinement_preserves_recursive_classes_and_signed_pairs() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn signed_input_rows_preserve_runtime_lengths_and_loop_order() {
+    let dir = sandbox("columns");
+    let source = include_str!("../../examples/standalone-columns.s");
+    fs::write(dir.join("main.s"), source).unwrap();
+    assert!(!run(&dir, &["standalone", "main.s", "-o", "image"]).status.success());
+    let build = |src: &str| {
+        fs::write(dir.join("main.s"), src).unwrap();
+        let built = run(&dir, &["standalone", "--i32-input", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{src}: {}", String::from_utf8_lossy(&built.stderr));
+    };
+    let execute = |cmd: &mut Command, data: &[u8]| {
+        fs::write(dir.join("input"), data).unwrap();
+        cmd.current_dir(&dir)
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output().unwrap()
+    };
+    let compare = |data: &str| {
+        let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]), data.as_bytes());
+        let actual = execute(&mut Command::new(dir.join("image")), data.as_bytes());
+        assert!(expected.status.success() && actual.status.success());
+        assert_eq!(actual.stdout, expected.stdout);
+    };
+    build(source);
+    for data in [
+        "\n\n\n",
+        "0 1 -1\n5 6 7\n",
+        "1 3 -1 0\n-4 7 11 -20\n1 2 3 4 5",
+        "0 1 2 0 2 3\n-1 2 3\n4 5 6 7\n",
+        "-3 -1 3 -4 1\r\n-2147483648\t2147483647 8 9 0\n1 2 3\n",
+        &format!("{}0\u{2003}1\n-7 -9\n4 5", " ".repeat(4094)),
+        &format!("0\n{}-2147483648\n3", " ".repeat(4091)),
+    ] {
+        compare(data);
+    }
+    for invalid in [
+        "01", "-0", "+1", "-", "1.5", "x", "2147483648", "-2147483649", "1 2x",
+        &"0 ".repeat(32769),
+    ] {
+        let result = execute(&mut Command::new(dir.join("image")), format!("0\n{invalid}\n0").as_bytes());
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
+    let max = format!("-1\n7\n{}", "0 ".repeat(32768));
+    let result = execute(&mut Command::new(dir.join("image")), max.as_bytes());
+    assert!(result.status.success());
+    assert_eq!(result.stdout, format!("\n {}7", "0 ".repeat(32767)).as_bytes());
+
+    // The outer loop reads parent IDs. Its inner loop reads the edge pairs
+    // in reverse, so the first override for each label wins.
+    let nested = include_str!("../../examples/standalone-row-loops.s")
+        .replace("edges <_", "edges <_ links <_ pairs <_")
+        .replace("0 0 1 parents l", "{~links~} parents /l")
+        .replace("3 0 1 1 2 0 0 fields l", "{~pairs~} fields /l");
+    build(&nested);
+    for data in [
+        "0 0 0\n0 0 0\n0 0 1\n3 0 1 1 2 0 0\n",
+        "0 0 0\n0 0\n-1 0 1\n2 2 0 1 1\n",
+        "0 0 0\n\n0 0 1\n\n",
+    ] {
+        compare(data);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

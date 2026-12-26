@@ -8,8 +8,13 @@
 mov rax,[rsp]
 # Bit 16 requests a bounded mask. The weighted variant reserves
 # two interleaved i32 columns immediately after it.
+.ifdef COLUMNS
+# Eight independent 32768-word rows above the saved input frame.
+sub rsp,1048576
+.else
 .ifdef WEIGHTED
 sub rsp,262144
+.endif
 .endif
 test r13d,65536
 jz frame
@@ -153,6 +158,9 @@ je space
 cmp eax,0x3000
 je space
 word_start:
+.ifdef COLUMNS
+jmp weight
+.else
 .ifdef WEIGHTED
 cmp r13d,65539
 je mask_bit
@@ -161,6 +169,7 @@ jmp weight
 .else
 cmp r13d,65537
 jne ordinary
+.endif
 .endif
 mask_bit:
 test r9d,r9d
@@ -179,12 +188,18 @@ jmp ordinary
 weight:
 test r9d,r9d
 jnz weight_digit
+.ifdef COLUMNS
+cmp r8,32768
+.else
 cmp r8,[rsp+4096+24]
+.endif
 jae bad_mask
 inc r8
 mov r9d,2
+.ifndef COLUMNS
 cmp eax,43
 je advance
+.endif
 cmp eax,45
 jne weight_digit
 inc r9d
@@ -197,10 +212,25 @@ test r9d,1
 jz positive
 neg eax
 positive:
+.ifdef COLUMNS
+# r14 advances eight bytes per line. Scale that offset to 128 KiB.
+mov rdx,r14
+sub rdx,rsi
+sub rdx,4096
+shl rdx,14
+lea rdx,[rdx+r8*4+4096+208-4]
+add rdx,rsp
+# Preserve canonical Slang numeric cells. Reject -0 and leading zeros.
+cmp r9d,3
+jne column
+test eax,eax
+jz bad_mask
+.else
 lea rdx,[rsp+r8*8+4096+208+32768-8]
 cmp r13w,2
 je column
 add rdx,4
+.endif
 column:
 cmp r9d,4
 jae accumulate_weight
@@ -208,6 +238,10 @@ add r9d,2
 mov [rdx],eax
 jmp advance
 accumulate_weight:
+.ifdef COLUMNS
+cmp dword ptr [rdx],0
+je bad_mask
+.endif
 imul ebx,[rdx],10
 jo bad_mask
 add eax,ebx
@@ -285,15 +319,19 @@ cmp byte ptr [rsi+rcx-1],10
 jne drain
 done:
 .ifdef WEIGHTED
+.ifndef COLUMNS
 cmp r13d,65538
 ja store
+.endif
 cmp r9d,2
 je bad_mask
 cmp r9d,3
 je bad_mask
+.ifndef COLUMNS
 cmp r8,[rsp+4096+24]
 jne bad_mask
 store:
+.endif
 .endif
 mov [r14+8],r8
 cmp rbp,8

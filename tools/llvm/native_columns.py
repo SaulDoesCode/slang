@@ -1,0 +1,57 @@
+"""Compare runtime input rows against the interpreter and independent stores."""
+import os
+from pathlib import Path
+from random import Random
+from subprocess import check_output, run
+from tempfile import TemporaryDirectory
+
+from native_unit import EMPTY, ROOT, S3
+from walk_bytes import assemble
+
+
+def build(root, src):
+    image = root / "native"
+    run([S3, "standalone", "--i32-input", src, "-o", image], env=EMPTY, check=True)
+    assert assemble("fields", True, True) in image.read_bytes()
+    if stages := os.getenv("WALK_STAGES"):
+        staged = root / "staged"
+        run([S3, "standalone", "--stages", stages, "--i32-input", src, "-o", staged],
+            env=EMPTY, check=True)
+        assert image.read_bytes() == staged.read_bytes()
+    return image
+
+
+def compare(image, src, data):
+    native = check_output([image], input=data, env=EMPTY)
+    assert native == check_output([S3, "run", src], input=data), data[:120]
+    return native
+
+
+def main(root):
+    src = ROOT / "examples/standalone-columns.s"
+    image = build(root, src)
+    rng = Random(3208)
+    for case in range(256):
+        row = list(range(case % 32))
+        indices = [rng.randrange(-35, 36) for _ in range(rng.randrange(64))]
+        values = [rng.randrange(-2**31, 2**31) for _ in range(rng.randrange(64))]
+        data = "\n".join(" ".join(map(str, xs)) for xs in (indices, values, row)).encode()
+        for k, i in enumerate(indices):
+            if -len(row) <= i < len(row):
+                row[i] = values[k] if k < len(values) else 0
+        assert compare(image, src, data) == ("\n " + " ".join(map(str, row))).encode()
+    print(f"{image.stat().st_size} bytes, 256 indexed update cases")
+
+    # Exercise every frame slot with count and payload at different offsets.
+    src = root / "slot.s"
+    lines = "".join(f"line{i} <_ " for i in range(8))
+    data = "\n".join(" ".join(str(i * 10 + j) for j in range(i + 1)) for i in range(8))
+    for i in range(8):
+        src.write_text(lines + f"{{~line{i}~}} row /l row packed l/ {{~packed~}} >")
+        compare(build(root, src), src, data.encode())
+    print("All eight input slots matched Slang")
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        main(Path(directory))

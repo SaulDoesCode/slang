@@ -27,7 +27,7 @@ const USAGE: &str = "usage:
   s3 build file.s|world.json [-o bin] [-e file]... [-n native.rs] [--keep] [--no-fold]
                                           emit and compile with rustc -O
   s3 query [--dry] store.s3db space file.s [args...]
-  s3 standalone [--stages dir] file.s -o bin  scalars, integer maps and folds in ELF for Linux x86-64
+  s3 standalone [--stages dir] [--i32-input] file.s -o bin  scalars, integer maps and folds in ELF for Linux x86-64
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
   s3 stages -o directory                  build the six s compiler stages
@@ -332,11 +332,19 @@ fn main() {
                 [opt, dir, rest @ ..] if opt == "--stages" => (Some(std::path::PathBuf::from(dir)), rest),
                 rest => (None, rest),
             };
+            let (columns, args) = match args {
+                [opt, rest @ ..] if opt == "--i32-input" => (true, rest),
+                rest => (false, rest),
+            };
             let [file, flag, out] = args else { die(USAGE) };
             if flag != "-o" { die(USAGE) }
             let src = read(file);
             let image = std::thread::Builder::new().stack_size(s3_core::rt::MAIN_STACK)
-                .spawn(move || s3_core::bend::standalone::build(&src, stages.as_deref()))
+                .spawn(move || {
+                    use s3_core::bend::standalone::{build, build_columns};
+                    let compile = if columns { build_columns } else { build };
+                    compile(&src, stages.as_deref())
+                })
                 .unwrap_or_else(|e| die(&e.to_string())).join()
                 .unwrap_or_else(|_| die("standalone compiler failed")).unwrap_or_else(|e| die(&e));
             if Path::new(file).canonicalize().ok() == Path::new(out).canonicalize().ok() {

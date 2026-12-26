@@ -256,7 +256,13 @@ impl Path<'_> {
                     (P::FxOk, [UintReply(_)]) => Ok(Bool(true)),
                     (P::FxVal, [UintReply(xs)]) => Ok(Formatted(xs.clone())),
                     (P::VOf, [Formatted(xs)]) => Ok(Reduced(xs.clone())),
-                    (P::SplitWs, [InputLine(i)]) => Ok(InputFields(*i)),
+                    (P::SplitWs, [InputLine(i)]) => {
+                        if self.plans.columns {
+                            self.scan.use_line(*i)?;
+                            return Ok(Indexed(indexed::Row::column(*i)));
+                        }
+                        Ok(InputFields(*i))
+                    }
                     (P::LLen, [InputFields(i)]) => self.scan.field_count(*i),
                     (P::VT, [Text(s)]) => Ok(Text(s.clone())),
                     (P::SEq | P::VEq, [InputLine(i), Text(key)] | [Text(key), InputLine(i)]) => {
@@ -299,6 +305,9 @@ impl Path<'_> {
                         }
                         Ok(Cells(Rc::new(cells)))
                     }
+                    (P::LHas | P::LGet, [InputFields(_), _]) => {
+                        reject("indexed input needs standalone --i32-input")
+                    }
                     (P::LHas, [xs, Num(i)]) if !matches!(xs, Indexed(_)) => Ok(Bool(xs.item(*i)?.is_some())),
                     (P::LGet, [xs, Num(i)]) if !matches!(xs, Indexed(_)) => Ok(xs.item(*i)?.unwrap_or_else(|| Text("404".into()))),
                     (P::LSet, [xs, Num(i), value]) if !matches!(xs, Indexed(_)) && !matches!(value, ReadCell(_) | RowText(_)) => {
@@ -320,7 +329,10 @@ impl Path<'_> {
                     (P::If, [HasIndex(a, i), Lookup(b, j), old]) if i == j && indexed::Row::same(a, b) => {
                         a.read(i.clone(), old)
                     }
-                    (P::LLen, [Indexed(xs)]) => Ok(Num(xs.len() as f64)),
+                    (P::LLen, [Indexed(xs)]) => match xs.input {
+                        Some(line) => self.scan.field_count(line),
+                        None => Ok(Num(xs.len() as f64)),
+                    },
                     (P::Join, [Indexed(xs), Text(sep)]) if sep == " " => Ok(RowText(xs.clone())),
                     (P::VN | P::VNum | P::Fmt, [ReadCell(r)]) if r.numeric() => Ok(ReadCell(r.clone())),
                     (P::SplitWs, [ReadCell(r)]) => r.split(),
@@ -859,6 +871,7 @@ fn lower(
     src: &str,
     stages: Option<&std::path::Path>,
     keep_maps: bool,
+    columns: bool,
 ) -> Result<VecDeque<String>, String> {
     let lib = crate::LIB
         .iter()
@@ -887,22 +900,39 @@ fn lower(
     super::choices::run(&mut main, &mut owned, &mut pe.tys, &mut pe.fork_at);
     let expanded = pe.small_maps == SmallMaps::Expanded;
     drop(pe);
-    let plans = walk::Plans::new(stages);
+    let mut plans = walk::Plans::new(stages);
+    plans.columns = columns;
     let result = tree(&plans, &owned, &main, &mut Vec::new(), &mut 127, None);
     // Preserve fully folded small lists (including non-integer results).
     // If expansion left individual parallel calls, keep the original map
     // instead. Both forms must pass the same closed-program checks.
     if result.is_err() && expanded {
         drop((result, plans, owned, main));
-        return lower(src, stages, true);
+        return lower(src, stages, true, columns);
     }
     let mut rows = VecDeque::new();
     result?.emit((None, None), &mut rows);
+    if columns {
+        let mut found = false;
+        for row in &mut rows {
+            if let Some(n) = row.strip_prefix("fields ") {
+                *row = format!("columns {n}");
+                found = true;
+            }
+        }
+        if !found || rows.iter().any(|s| s.starts_with("livewalk ")) {
+            return Err("standalone: expected split input lines for --i32-input".into());
+        }
+    }
     Ok(rows)
 }
 
 pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
-    assemble(lower(src, stages, false)?, stages)
+    assemble(lower(src, stages, false, false)?, stages)
+}
+
+pub fn build_columns(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
+    assemble(lower(src, stages, false, true)?, stages)
 }
 
 // Specialize the existing Slang selector for the walk protocols. Only the
@@ -918,7 +948,7 @@ pub fn build_cells(weighted: bool) -> Result<Vec<u8>, String> {
     let (prefix, _) = walk.split_once("} choose$").ok_or("missing walk selector")?;
     let (_, body) = prefix.rsplit_once("\n{ ").ok_or("missing selector body")?;
     let src = format!("{mode} protocol@ {{ {body}}} choose$\n{}", include_str!("unit.s"));
-    let mut rows = lower(&src, None, false)?;
+    let mut rows = lower(&src, None, false, false)?;
     let mut seen = [0; 3];
     for row in &mut rows {
         let (slot, replacement) = match row.as_str() {

@@ -540,6 +540,7 @@ struct Layout {
 // still checked for each call by Scan::repeat.
 #[derive(Default)]
 pub(super) struct Plans<'a> {
+    pub(super) columns: bool,
     stages: Option<&'a std::path::Path>,
     cache: std::cell::RefCell<std::collections::HashMap<usize, Option<Rc<Progress>>>>,
 }

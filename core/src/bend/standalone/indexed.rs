@@ -106,6 +106,7 @@ enum Write {
 
 #[derive(Clone)]
 pub(super) struct Row {
+    pub(super) input: Option<u8>,
     layout: Layout,
     data: Rc<Vec<i32>>,
     inherited: Option<Read>,
@@ -113,6 +114,17 @@ pub(super) struct Row {
 }
 
 impl Row {
+    // The input frame stays immutable. Each writable snapshot gets its own copy.
+    pub(super) fn column(line: u8) -> Rc<Self> {
+        Rc::new(Self {
+            input: Some(line),
+            layout: Layout::Number,
+            data: Rc::new(vec![]),
+            inherited: None,
+            writes: vec![],
+        })
+    }
+
     pub(super) fn new(xs: &Value) -> R<Rc<Self>> {
         let (layout, data) = match xs {
             Indexed(row) => return Ok(row.clone()),
@@ -135,6 +147,7 @@ impl Row {
             _ => return reject("expected materialized row"),
         };
         Ok(Rc::new(Self {
+            input: None,
             layout,
             data: Rc::new(data),
             inherited: None,
@@ -146,7 +159,8 @@ impl Row {
     // same snapshot, even if they happen to share their original data.
     pub(super) fn same(a: &Rc<Self>, b: &Rc<Self>) -> bool {
         Rc::ptr_eq(a, b)
-            || (a.layout == b.layout
+            || (a.input == b.input
+                && a.layout == b.layout
                 && a.data == b.data
                 && a.inherited.is_none()
                 && b.inherited.is_none()
@@ -164,7 +178,7 @@ impl Row {
         let mut row = Self::new(xs)?;
         let r = Rc::make_mut(&mut row);
         let len = r.len();
-        if r.inherited.is_some()
+        if r.input.is_some() || r.inherited.is_some()
             || r.writes.iter().any(|w| {
                 !matches!(
                     w,
@@ -177,7 +191,7 @@ impl Row {
         if len == 0 {
             r.layout = match value {
                 ReadCell(read) => read.row.layout,
-                RowText(src) => Layout::Packed(src.len()),
+                RowText(src) if src.input.is_none() => Layout::Packed(src.len()),
                 _ => return reject("expected runtime item"),
             };
         }
@@ -240,11 +254,18 @@ impl Row {
         Ok(())
     }
 
+    fn extent(&self, literal: usize) -> String {
+        match self.input {
+            Some(line) => format!("c{line}"),
+            None => literal.to_string(),
+        }
+    }
+
     pub(super) fn encode(self: &Rc<Self>) -> R<String> {
         let mut plan = Plan::default();
         let offset = plan.row(self, 0)?;
         plan.point(offset);
-        Ok(plan.finish(self.layout, self.data.len()))
+        Ok(plan.finish(self.layout, self.extent(self.data.len())))
     }
 }
 
@@ -258,6 +279,7 @@ impl Read {
             return reject("expected packed row");
         };
         Ok(Indexed(Rc::new(Row {
+            input: None,
             layout: Layout::Packed(1),
             data: Rc::new(vec![0; width]),
             inherited: Some(self.clone()),
@@ -268,7 +290,7 @@ impl Read {
     pub(super) fn encode(&self) -> R<String> {
         let mut plan = Plan::default();
         plan.read(self, 0)?;
-        Ok(plan.finish(self.row.layout, self.row.layout.width()))
+        Ok(plan.finish(self.row.layout, self.row.layout.width().to_string()))
     }
 }
 
@@ -278,6 +300,7 @@ impl Read {
 struct Plan {
     rows: HashMap<*const Row, usize>,
     words: Vec<i32>,
+    copies: Vec<String>,
     ops: Vec<String>,
 }
 
@@ -317,7 +340,7 @@ impl Plan {
         let (slot, delta) = self.address(&r.index, depth)?;
         self.ops.push(format!(
             "select {offset} {} {slot} {delta} {} {fallback}",
-            r.row.len(),
+            r.row.extent(r.row.len()),
             r.row.layout.width()
         ));
         Ok(())
@@ -330,7 +353,18 @@ impl Plan {
         if depth > 128 || self.rows.len() >= 256 {
             return reject("too many dependent rows");
         }
-        let base = self.alloc(&row.data)?;
+        // Hoist copies out of nested loops. Reserve the first 16K words
+        // for literals, then one disjoint 32K-word slice per snapshot.
+        let base = if let Some(line) = row.input {
+            if self.copies.len() >= 8 {
+                return reject("too many live input row snapshots");
+            }
+            let base = 16384 + 32768 * self.copies.len();
+            self.copies.push(format!("copycolumn {base} {line}"));
+            base
+        } else {
+            self.alloc(&row.data)?
+        };
         self.rows.insert(Rc::as_ptr(row), base);
         let len = row.len();
         let width = row.layout.width();
@@ -339,7 +373,7 @@ impl Plan {
             self.ops.push(format!("store {base} 1 17 0 {len}"));
         }
         for write in &row.writes {
-            self.write(write, base, len, width, depth)?;
+            self.write(write, base, &row.extent(len), width, depth)?;
             if self.ops.len() > 1024 {
                 return reject("too many row operations");
             }
@@ -351,7 +385,7 @@ impl Plan {
         &mut self,
         write: &Write,
         base: usize,
-        len: usize,
+        len: &str,
         width: usize,
         depth: usize,
     ) -> R<()> {
@@ -390,7 +424,7 @@ impl Plan {
         Ok(())
     }
 
-    fn finish(self, layout: Layout, count: usize) -> String {
+    fn finish(mut self, layout: Layout, count: String) -> String {
         let bytes: Vec<_> = self.words.iter().flat_map(|x| x.to_le_bytes()).collect();
         let data = if bytes.is_empty() {
             "-".into()
@@ -402,7 +436,11 @@ impl Plan {
         } else {
             "packed"
         };
-        let opcode = if self.ops.iter().any(|op| op.starts_with("begin ")) {
+        let opcode = if !self.copies.is_empty() {
+            self.copies.append(&mut self.ops);
+            self.ops = self.copies;
+            "rowcolumns"
+        } else if self.ops.iter().any(|op| op.starts_with("begin ")) {
             "rowloops"
         } else {
             "rowplan"
@@ -498,6 +536,7 @@ impl Path<'_> {
         }
         let mut result = Row::new(&actual[param(list)?])?;
         let current = Rc::new(Row {
+            input: result.input,
             layout: result.layout,
             data: result.data.clone(),
             inherited: None,
@@ -545,13 +584,12 @@ impl Path<'_> {
                 // untouched but may not be consumed as inner-loop locals.
                 if matches!(
                     initial,
-                    Indexed(_)
-                        | RowText(_)
+                    RowText(_)
                         | ReadCell(_)
                         | InputLine(_)
                         | InputFields(_)
                         | LoopIndex(..)
-                ) {
+                ) || matches!(initial, Indexed(row) if row.input.is_none() || !row.writes.is_empty()) {
                     continue;
                 }
                 initial.clone()
