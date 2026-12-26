@@ -771,30 +771,37 @@ pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, Str
     assemble(lower(src, stages, false)?, stages)
 }
 
-// Specialize the existing Slang selector for the unit protocol. Only the
+// Specialize the existing Slang selector for the walk protocols. Only the
 // two proven terminal forms can feed the packed-cell writer. Reject any
 // change in output shape instead of silently printing a partial response.
 pub fn build_unit() -> Result<Vec<u8>, String> {
+    build_cells(false)
+}
+
+pub fn build_cells(weighted: bool) -> Result<Vec<u8>, String> {
+    let mode = if weighted { "weighted" } else { "unit" };
     let walk = llvm::WALK.source;
     let (prefix, _) = walk.split_once("} choose$").ok_or("missing walk selector")?;
     let (_, body) = prefix.rsplit_once("\n{ ").ok_or("missing selector body")?;
-    let src = format!("{{ {body}}} choose$\n{}", include_str!("unit.s"));
+    let src = format!("{mode} protocol@ {{ {body}}} choose$\n{}", include_str!("unit.s"));
     let mut rows = lower(&src, None, false)?;
     let mut seen = [0; 3];
     for row in &mut rows {
         let (slot, replacement) = match row.as_str() {
+            "fields 3" if weighted => (0, "weightfields 5"),
             "fields 3" => (0, "maskfields 3"),
             "leaf 0 3 0a2030" => (1, "unitcells compact"),
+            "loop 0 range 0 decimal2" if weighted => (2, "unitcells weighted"),
             "loop 0 range 0 decimal2" => (2, "unitcells wide"),
             "leaf 2 0 " => continue,
             s if s.starts_with("guard ") || s.starts_with("linekey ") => continue,
-            _ => return Err(format!("unexpected unit selector row {row}")),
+            _ => return Err(format!("unexpected {mode} selector row {row}")),
         };
         seen[slot] += 1;
         *row = replacement.into();
     }
-    if seen != [1, 1, 1] {
-        return Err("incomplete unit selector".into());
+    if seen != [1, i32::from(!weighted), 1] {
+        return Err("incomplete walk selector".into());
     }
     assemble(rows, None)
 }

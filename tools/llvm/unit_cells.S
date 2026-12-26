@@ -8,6 +8,10 @@ cmovz r12d,[rsp+144]
 mov r8,[rsp+24]
 lea r9,[rsp+208]
 # Each line has six bytes. Leave room for the stride and decimal scratch.
+.ifdef WEIGHTED
+# 18 bytes per pair at the maximum state count.
+sub rsp,589824
+.endif
 sub rsp,196624
 mov rdi,rsp
 mov word ptr [rdi],0x200a
@@ -50,6 +54,28 @@ add r11d,r12d
 inc ecx
 cmp rcx,r8
 jb cell
+.ifdef WEIGHTED
+lea rsi,[r9+32768]
+pair:
+mov word ptr [rdi],0x200a
+add rdi,2
+mov ecx,8
+octet:
+movzx eax,byte ptr [rsi]
+inc rsi
+mov edx,eax
+shr eax,4
+and edx,15
+mov al,[r10+rax]
+mov dl,[r10+rdx]
+mov [rdi],al
+mov [rdi+1],dl
+add rdi,2
+dec ecx
+jnz octet
+dec r8
+jnz pair
+.endif
 mov rdx,rdi
 mov rsi,rsp
 sub rdx,rsi

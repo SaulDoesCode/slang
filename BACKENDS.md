@@ -198,7 +198,7 @@ links~ 0 == 2 <--? //
 links~ >
 ```
 
-The compiler supports the checked `byte_le` and `byte_uint` pair for one or two bytes. Conversion must succeed on every path reaching the decode. The reader retains the integer and a failure marker, so the executable skips the intermediate hex string. Invalid stride headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. The separate unit stage below also writes the replacement cells. Weighted pairs still use the full stage.
+The compiler supports the checked `byte_le` and `byte_uint` pair for one or two bytes. Conversion must succeed on every path reaching the decode. The reader retains the integer and a failure marker, so the executable skips the intermediate hex string. Invalid stride headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. The native unit and weighted stages below also write the replacement cells.
 
 ```sh
 cargo build -p s3-cli
@@ -223,7 +223,28 @@ The response contains `0`, `0000`, `2080` and `4080` on successive lines. The ze
 
 The compiler specializes the Slang `choose$` definition from [walk.s](core/src/bend/walk.s) with the [unit input checks](core/src/bend/unit.s). It links the two successful stride outputs to a [bounded writer](tools/llvm/unit_cells.S) through [elf.s](core/src/bend/elf.s). The reader retains one byte per mask entry in this mode. Widths are 1–256, masks contain 1–32,768 fields, and every field must be exactly `0` or `1`. Bad headers and masks exit with status 2 before writing output. The writer handles short writes and interrupted system calls.
 
-With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Other planning and weighted operations still use `walk`. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing scan, walk and elf stages. The checker uses GNU as and objcopy to verify the embedded instructions.
+With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Fallback planning and weighted state refinement still use `walk`. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing scan, walk and elf stages. The checker uses GNU as and objcopy to verify the embedded instructions.
+
+### Native weighted walk
+
+On Linux x86-64, `s3 stages --standalone -o DIR` installs both native helpers alongside the scan, walk and elf stages. To add just the weighted helper to an existing directory, use the following commands. Building this helper from the seed requires no external tools.
+
+```sh
+target/release/s3 stages --weighted -o target/stages
+printf 'weighted\n32\n0 1\n0 -3\n0 2\n' | target/stages/walk-weighted
+```
+
+The first three lines give the mode, width and binary mask. The last two lines are signed decimal columns with one value per state. The example returns stride `32`, cells `0000` and `0180`, then pairs `0000000000000000` and `fdffffff02000000`. Each pair stores the first signed 32-bit value followed by the second, both little-endian. The reader accepts optional signs and leading zeros. It checks overflow while accumulating each digit, including the asymmetric lower bound of −2,147,483,648. Invalid numbers or column lengths exit with status 2 before output.
+
+The Slang selector in [walk.s](core/src/bend/walk.s) chooses the stride. The [reader](tools/llvm/fields.S) interleaves both columns into a bounded array, and the [writer](tools/llvm/unit_cells.S) emits the validated pairs after the cells. The Slang linker selects the weighted forms only for this stage. The compiler checks every returned value against the original weights. Directories without the helper continue to use `walk`.
+
+```sh
+python3 tools/llvm/walk_bytes.py
+WALK_STAGES=target/stages python3 tools/llvm/native_weighted.py
+WALK_STAGES=target/stages python3 tools/llvm/native_unit.py
+```
+
+The byte check compares both variants with GNU as and objcopy. Run it with `--write` after editing the assembly sources. The weighted check compares complete responses with the interpreter and an independent binary encoding. It also times nine alternating runs of each executable on the same 32,768-state request, including startup and pipe traffic, and checks that the staged compiler invoked the helper for both scoring and rating.
 
 ### Reproduce weighted minimization
 

@@ -1305,3 +1305,35 @@ fn native_unit_stage_emits_checked_little_endian_cells() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn weighted_stage_validates_both_columns_before_writing() {
+    let dir = sandbox("walk-weighted");
+    let built = Command::new(env!("CARGO_BIN_EXE_s3"))
+        .current_dir(&dir)
+        .env("PATH", "")
+        .args(["stages", "--weighted", "-o", "."])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let execute = |input: &str| {
+        fs::write(dir.join("input"), input).unwrap();
+        Command::new(dir.join("walk-weighted"))
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output()
+            .unwrap()
+    };
+    let pair = execute("weighted\n32\n0 1\n0 -2147483648\n0 2147483647");
+    assert!(pair.status.success());
+    assert_eq!(pair.stdout, b"\n 32\n 0000\n 0180\n 0000000000000000\n 00000080ffffff7f");
+    let split = execute(&format!("weighted\n1\n1\n{}-3\u{2009}\r\n+2", " ".repeat(4082)));
+    assert!(split.status.success());
+    assert_eq!(split.stdout, b"\n 1\n 0080\n fdffffff02000000");
+    for columns in ["1\n", "1 2\n3", "-2147483649\n0", "0\n2147483648", "+\n0", "1\n-"] {
+        let bad = execute(&format!("weighted\n2\n1\n{columns}\n"));
+        assert_eq!(bad.status.code(), Some(2), "{columns}");
+        assert!(bad.stdout.is_empty());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

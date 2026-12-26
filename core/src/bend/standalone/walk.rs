@@ -683,8 +683,9 @@ fn layout(
         }
     }
     use crate::bend::llvm::{run_stage, WALK};
-    let stage = if unit && stages.is_some_and(|dir| dir.join("walk-unit").is_file()) {
-        crate::bend::llvm::Stage { name: "walk-unit", source: WALK.source }
+    let name = if unit { "walk-unit" } else { "walk-weighted" };
+    let stage = if stages.is_some_and(|dir| dir.join(name).is_file()) {
+        crate::bend::llvm::Stage { name, source: WALK.source }
     } else {
         WALK
     };

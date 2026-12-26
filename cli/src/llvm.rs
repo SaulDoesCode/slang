@@ -32,16 +32,23 @@ fn compile_object(ir: &str, object: &str) {
     }
 }
 
+fn walk_cells(dir: &str, mode: &str) {
+    let image = s3_core::bend::standalone::build_cells(mode == "weighted")
+        .unwrap_or_else(|e| die(&e));
+    let out = format!("{dir}/walk-{mode}");
+    super::publish_image(&out, &image);
+    eprintln!("s3 stages: built {out}");
+}
+
 /// Bootstrap directly from the s sources embedded in this compiler. Executables
 /// are independent of the checkout and never auto-rebuild against another s3.
 pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
     if let [mode, flag, dir] = args {
-        if mode == "--unit" && flag == "-o" {
-            let image = s3_core::bend::standalone::build_unit().unwrap_or_else(|e| die(&e));
+        if matches!(mode.as_str(), "--unit" | "--weighted") && flag == "-o" {
             fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
-            super::publish_image(&format!("{dir}/walk-unit"), &image);
+            walk_cells(dir, &mode[2..]);
             return;
         }
     }
@@ -53,6 +60,11 @@ pub fn bootstrap(args: &[String]) {
         die("expected s3 stages [--standalone] -o directory");
     }
     fs::create_dir_all(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
+    // Only install native helpers on hosts that can execute the emitted ELF.
+    if minimal && cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        walk_cells(dir, "unit");
+        walk_cells(dir, "weighted");
+    }
     let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
     for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::WALK, s3_core::bend::llvm::ELF]) {
         if minimal && !matches!(stage.name, "scan" | "walk" | "elf") {

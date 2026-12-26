@@ -1,8 +1,10 @@
 """Check the complete freestanding unit response and staged compilation."""
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from subprocess import check_output, run
+from tempfile import TemporaryDirectory
+
+from walk_bytes import assemble
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "target/native-unit"
@@ -17,11 +19,7 @@ def main():
     stage = OUT / "walk-unit"
     binary = stage.read_bytes()
     for name in ("fields", "unit_cells"):
-        obj = OUT / (name + ".o")
-        raw = OUT / (name + ".bin")
-        run(["as", "--64", ROOT / f"tools/llvm/{name}.S", "-o", obj], check=True)
-        run(["objcopy", "-O", "binary", "-j", ".text", obj, raw], check=True)
-        assert raw.read_bytes() in binary
+        assert assemble(name, False) in binary
 
     cases = cells = 0
     for width in range(1, 257):
@@ -51,25 +49,31 @@ def main():
     print(f"{len(binary)} bytes, {cells} cells, {cases+1} full comparisons, {len(bad)} rejected")
 
     if directory := os.getenv("WALK_STAGES"):
-        source = ROOT / "examples/byte-count.s"
-        def build(image, *args):
-            run([S3, "standalone", *args, source, "-o", image], check=True, env=EMPTY)
-            return image.read_bytes()
-        seed = build(OUT / "seed")
-        with TemporaryDirectory(dir=OUT) as tmp:
-            stages = Path(tmp)
-            for name in ("scan", "walk", "elf"):
-                (stages / name).symlink_to(Path(directory).resolve() / name)
-            # Require a real call through the compiler, even if both paths
-            # happen to produce identical images without the new stage.
-            (stages / "native").symlink_to(stage)
-            probe = stages / "walk-unit"
-            probe.write_text('#!/bin/sh\ncd "${0%/*}" || exit 1\n: >called\nexec ./native\n')
-            probe.chmod(0o755)
-            assert seed == build(OUT / "staged", "--stages", stages)
-            assert (stages / "called").exists()
-        assert check_output([OUT / "staged"], input=b"6162616261\n", env=EMPTY) == b"\n 2"
-        print("byte-count.s seed and staged images identical, two overlapping hits")
+        compare_staged(stage, directory, "byte-count", b"\n 2")
+
+
+def compare_staged(stage, directory, name, expected):
+    source = ROOT / f"examples/{name}.s"
+
+    def build(image, *args):
+        run([S3, "standalone", *args, source, "-o", image], check=True, env=EMPTY)
+        return image.read_bytes()
+    seed = build(OUT / (name + "-seed"))
+    with TemporaryDirectory(dir=OUT) as tmp:
+        stages = Path(tmp)
+        for tool in ("scan", "walk", "elf"):
+            (stages / tool).symlink_to(Path(directory).resolve() / tool)
+        # Require a real call through the compiler, even if both paths
+        # happen to produce identical images without the new stage.
+        (stages / "native").symlink_to(stage)
+        probe = stages / stage.name
+        probe.write_text('#!/bin/sh\ncd "${0%/*}" || exit 1\n: >called\nexec ./native\n')
+        probe.chmod(0o755)
+        assert seed == build(OUT / (name + "-staged"), "--stages", stages)
+        assert (stages / "called").exists()
+    image = OUT / (name + "-staged")
+    assert check_output([image], input=b"6162616261\n", env=EMPTY) == expected
+    print(f"{name}.s seed and staged images identical, output {expected.split()}")
 
 
 if __name__ == "__main__":

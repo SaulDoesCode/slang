@@ -6,7 +6,11 @@
 .intel_syntax noprefix
 .text
 mov rax,[rsp]
-# Bit 16 requests a bounded binary mask on the last line.
+# Bit 16 requests a bounded mask. The weighted variant reserves
+# two interleaved i32 columns immediately after it.
+.ifdef WEIGHTED
+sub rsp,262144
+.endif
 test r13d,65536
 jz frame
 sub rsp,32768
@@ -149,8 +153,16 @@ je space
 cmp eax,0x3000
 je space
 word_start:
+.ifdef WEIGHTED
+cmp r13d,65539
+je mask_bit
+ja ordinary
+jmp weight
+.else
 cmp r13d,65537
 jne ordinary
+.endif
+mask_bit:
 test r9d,r9d
 jnz bad_mask
 cmp r8,32768
@@ -160,6 +172,49 @@ cmp eax,1
 ja bad_mask
 mov [rsp+r8+4096+208],al
 jmp ordinary
+.ifdef WEIGHTED
+# r9d: 2/3 after a sign, 4/5 after digits. Odd means negative.
+# Accumulate in the destination itself. Check signed overflow at both
+# steps, so -2147483648 works without accepting positive 2147483648.
+weight:
+test r9d,r9d
+jnz weight_digit
+cmp r8,[rsp+4096+24]
+jae bad_mask
+inc r8
+mov r9d,2
+cmp eax,43
+je advance
+cmp eax,45
+jne weight_digit
+inc r9d
+jmp advance
+weight_digit:
+sub eax,48
+cmp eax,9
+ja bad_mask
+test r9d,1
+jz positive
+neg eax
+positive:
+lea rdx,[rsp+r8*8+4096+208+32768-8]
+cmp r13w,2
+je column
+add rdx,4
+column:
+cmp r9d,4
+jae accumulate_weight
+add r9d,2
+mov [rdx],eax
+jmp advance
+accumulate_weight:
+imul ebx,[rdx],10
+jo bad_mask
+add eax,ebx
+jo bad_mask
+mov [rdx],eax
+jmp advance
+.endif
 bad_mask:
 mov edi,2
 mov eax,60
@@ -174,6 +229,12 @@ jnz failed
 mov r9d,1
 jmp advance
 space:
+.ifdef WEIGHTED
+cmp r9d,2
+je bad_mask
+cmp r9d,3
+je bad_mask
+.endif
 xor r9d,r9d
 advance:
 check_buffer:
@@ -191,6 +252,9 @@ newline:
 test r10d,r10d
 jz done
 invalid:
+.ifdef WEIGHTED
+jmp bad_mask
+.endif
 cmp r13d,65537
 je bad_mask
 mov dword ptr [r14+136],65536
@@ -220,6 +284,17 @@ inc ecx
 cmp byte ptr [rsi+rcx-1],10
 jne drain
 done:
+.ifdef WEIGHTED
+cmp r13d,65538
+ja store
+cmp r9d,2
+je bad_mask
+cmp r9d,3
+je bad_mask
+cmp r8,[rsp+4096+24]
+jne bad_mask
+store:
+.endif
 mov [r14+8],r8
 cmp rbp,8
 ja overflow
