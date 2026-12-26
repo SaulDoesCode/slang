@@ -683,7 +683,12 @@ fn layout(
         }
     }
     use crate::bend::llvm::{run_stage, WALK};
-    let output = run_stage(stages, WALK, input).ok()?;
+    let stage = if unit && stages.is_some_and(|dir| dir.join("walk-unit").is_file()) {
+        crate::bend::llvm::Stage { name: "walk-unit", source: WALK.source }
+    } else {
+        WALK
+    };
+    let output = run_stage(stages, stage, input).ok()?;
     let mut fields = output.split_whitespace();
     let stride = index(fields.next()?)?;
     let scale = match stride {

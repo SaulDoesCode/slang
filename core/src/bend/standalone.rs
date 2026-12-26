@@ -768,7 +768,38 @@ fn lower(
 }
 
 pub fn build(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
-    let mut rows = lower(src, stages, false)?;
+    assemble(lower(src, stages, false)?, stages)
+}
+
+// Specialize the existing Slang selector for the unit protocol. Only the
+// two proven terminal forms can feed the packed-cell writer. Reject any
+// change in output shape instead of silently printing a partial response.
+pub fn build_unit() -> Result<Vec<u8>, String> {
+    let walk = llvm::WALK.source;
+    let (prefix, _) = walk.split_once("} choose$").ok_or("missing walk selector")?;
+    let (_, body) = prefix.rsplit_once("\n{ ").ok_or("missing selector body")?;
+    let src = format!("{{ {body}}} choose$\n{}", include_str!("unit.s"));
+    let mut rows = lower(&src, None, false)?;
+    let mut seen = [0; 3];
+    for row in &mut rows {
+        let (slot, replacement) = match row.as_str() {
+            "fields 3" => (0, "maskfields 3"),
+            "leaf 0 3 0a2030" => (1, "unitcells compact"),
+            "loop 0 range 0 decimal2" => (2, "unitcells wide"),
+            "leaf 2 0 " => continue,
+            s if s.starts_with("guard ") || s.starts_with("linekey ") => continue,
+            _ => return Err(format!("unexpected unit selector row {row}")),
+        };
+        seen[slot] += 1;
+        *row = replacement.into();
+    }
+    if seen != [1, 1, 1] {
+        return Err("incomplete unit selector".into());
+    }
+    assemble(rows, None)
+}
+
+fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     rows.push_front(rows.len().to_string());
     let output = llvm::run_stage(stages, llvm::ELF, rows).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,

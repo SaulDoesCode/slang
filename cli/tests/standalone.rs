@@ -1272,3 +1272,36 @@ fn checked_decimal_lines_match_the_machine() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_unit_stage_emits_checked_little_endian_cells() {
+    let dir = sandbox("walk-unit");
+    let built = Command::new(env!("CARGO_BIN_EXE_s3"))
+        .current_dir(&dir)
+        .env("PATH", "")
+        .args(["stages", "--unit", "-o", "."])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let execute = |input: &str| {
+        fs::write(dir.join("input"), input).unwrap();
+        Command::new(dir.join("walk-unit"))
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output()
+            .unwrap()
+    };
+    let compact = execute("unit\n32\n0 1 1");
+    assert!(compact.status.success());
+    assert_eq!(compact.stdout, b"\n 0\n 0000\n 2080\n 4080");
+    let wide = execute(&format!("unit\n256\n{}1", "0 ".repeat(128)));
+    assert!(wide.status.success());
+    assert!(wide.stdout.starts_with(b"\n 256\n 0000\n 0100"));
+    assert!(wide.stdout.ends_with(b"\n 8080"));
+    for input in ["unit\n2\n", "unit\n1\n0 10", "unit\n257\n1", "weighted\n2\n0"] {
+        let bad = execute(input);
+        assert_eq!(bad.status.code(), Some(2));
+        assert!(bad.stdout.is_empty());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

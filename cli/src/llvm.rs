@@ -37,6 +37,14 @@ fn compile_object(ir: &str, object: &str) {
 pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
+    if let [mode, flag, dir] = args {
+        if mode == "--unit" && flag == "-o" {
+            let image = s3_core::bend::standalone::build_unit().unwrap_or_else(|e| die(&e));
+            fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
+            super::publish_image(&format!("{dir}/walk-unit"), &image);
+            return;
+        }
+    }
     let minimal = args.first().is_some_and(|flag| flag == "--standalone");
     let [flag, dir] = &args[usize::from(minimal)..] else {
         die("expected s3 stages [--standalone] -o directory")

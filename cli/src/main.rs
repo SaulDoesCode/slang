@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
   s3 stages -o directory                  build the six s compiler stages
+  s3 stages --unit -o directory           build the freestanding walk-unit stage
   s3 stages --standalone -o directory     build scan, walk and elf
   s3 llvm [--stages directory] file.s [-o bin|kernels.ll] [--keep] [--strict] [--report]
                                           compile numeric forks with LLVM or emit their IR
@@ -338,22 +339,7 @@ fn main() {
             if Path::new(file).canonicalize().ok() == Path::new(out).canonicalize().ok() {
                 die("output must differ from input")
             }
-            let tmp = format!("{out}.{}.tmp", std::process::id());
-            let mut f = std::fs::File::create_new(&tmp).unwrap_or_else(|e| die(&e.to_string()));
-            let publish = || -> std::io::Result<()> {
-                use std::io::Write;
-                f.write_all(&image)?;
-                #[cfg(unix)] {
-                    use std::os::unix::fs::PermissionsExt;
-                    f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
-                }
-                drop(f);
-                std::fs::rename(&tmp, out)
-            };
-            if let Err(e) = publish() {
-                let _ = std::fs::remove_file(tmp);
-                die(&e.to_string())
-            }
+            publish_image(out, &image);
         }
         Some("native") => {
             let o = parse_opts(&a[1..], "native");
@@ -432,5 +418,24 @@ fn main() {
             }
             s_main(&INTERP, Entry::File(a[0].clone()), a[1..].to_vec())
         }
+    }
+}
+
+fn publish_image(out: &str, image: &[u8]) {
+    let tmp = format!("{out}.{}.tmp", std::process::id());
+    let mut f = std::fs::File::create_new(&tmp).unwrap_or_else(|e| die(&e.to_string()));
+    let publish = || -> std::io::Result<()> {
+        use std::io::Write;
+        f.write_all(image)?;
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        }
+        drop(f);
+        std::fs::rename(&tmp, out)
+    };
+    if let Err(e) = publish() {
+        let _ = std::fs::remove_file(tmp);
+        die(&e.to_string())
     }
 }

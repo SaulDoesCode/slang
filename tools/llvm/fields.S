@@ -6,7 +6,12 @@
 .intel_syntax noprefix
 .text
 mov rax,[rsp]
-sub rsp,192
+# Bit 16 requests a bounded binary mask on the last line.
+test r13d,65536
+jz frame
+sub rsp,32768
+frame:
+sub rsp,208
 mov [rsp],rax
 mov r14,rsp
 sub rsp,4096
@@ -144,6 +149,22 @@ je space
 cmp eax,0x3000
 je space
 word_start:
+cmp r13d,65537
+jne ordinary
+test r9d,r9d
+jnz bad_mask
+cmp r8,32768
+jae bad_mask
+sub eax,48
+cmp eax,1
+ja bad_mask
+mov [rsp+r8+4096+208],al
+jmp ordinary
+bad_mask:
+mov edi,2
+mov eax,60
+syscall
+ordinary:
 test r9d,r9d
 jnz advance
 inc r8
@@ -170,6 +191,8 @@ newline:
 test r10d,r10d
 jz done
 invalid:
+cmp r13d,65537
+je bad_mask
 mov dword ptr [r14+136],65536
 # Drain the rest of a malformed line before processing the next line.
 xor r8d,r8d
@@ -211,6 +234,6 @@ overflow:
 mov byte ptr [r14+72],254
 saved:
 add r14,8
-dec r13d
+dec r13w
 jnz new_line
 add rsp,4096

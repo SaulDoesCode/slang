@@ -198,7 +198,7 @@ links~ 0 == 2 <--? //
 links~ >
 ```
 
-The compiler supports the checked `byte_le` and `byte_uint` pair for one or two bytes. Conversion must succeed on every path reaching the decode. The reader retains the integer and a failure marker, so the executable skips the intermediate hex string. Invalid stride headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. Replacement cells and weight pairs still require the full stage.
+The compiler supports the checked `byte_le` and `byte_uint` pair for one or two bytes. Conversion must succeed on every path reaching the decode. The reader retains the integer and a failure marker, so the executable skips the intermediate hex string. Invalid stride headers exit with status 2. The executable prints the first field of the stage response. Zero denotes a compact offset stride. The separate unit stage below also writes the replacement cells. Weighted pairs still use the full stage.
 
 ```sh
 cargo build -p s3-cli
@@ -207,6 +207,23 @@ printf 'weighted\n32\n0 1 0\n' | target/native-stride/stride-live
 ```
 
 The check compares the first output field with the full stage for all 256 widths in both modes and 40 larger regression cases. It also checks 1,024 cases around the stride cutoff, rejects 14 invalid headers and verifies the assembled reader bytes. It uses GNU as and objcopy for verification. The seed builds the image with an empty PATH. For comparison with separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
+
+### Native unit walk
+
+On Linux x86-64, the seed can build the unit specialization without invoking rustc, an assembler or a linker. The new file is a 1,603-byte freestanding ELF. Pass the directory containing the other stages to install it alongside them.
+
+```sh
+cargo build --release -p s3-cli
+target/release/s3 stages --unit -o target/unit-stage
+printf 'unit\n32\n0 1 1\n' | target/unit-stage/walk-unit
+python3 tools/llvm/native_unit.py
+```
+
+The response contains `0`, `0000`, `2080` and `4080` on successive lines. The zero stride selects offsets of 0, 32 and 64. The last two have their high stop bit set. Decode a cell with `untag15` from [std/bytes.s](core/std/bytes.s).
+
+The compiler specializes the Slang `choose$` definition from [walk.s](core/src/bend/walk.s) with the [unit input checks](core/src/bend/unit.s). It links the two successful stride outputs to a [bounded writer](tools/llvm/unit_cells.S) through [elf.s](core/src/bend/elf.s). The reader retains one byte per mask entry in this mode. Widths are 1–256, masks contain 1–32,768 fields, and every field must be exactly `0` or `1`. Bad headers and masks exit with status 2 before writing output. The writer handles short writes and interrupted system calls.
+
+With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Other planning and weighted operations still use `walk`. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing scan, walk and elf stages. The checker uses GNU as and objcopy to verify the embedded instructions.
 
 ### Reproduce weighted minimization
 
