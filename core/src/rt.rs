@@ -599,28 +599,16 @@ struct LawDomain {
 }
 
 impl LawDomain {
-    fn covers(&self, widths: &[usize]) -> bool {
-        // Every input comes from the same unchanged argc. Its tuple repeats
-        // after the LCM, bounded by the checked domain product (65,536).
-        let mut period = 1;
+    fn admits(&self, argc: usize, widths: &[usize]) -> bool {
+        let mut index = 0;
         for (&(_, low, size), &width) in self.axes.iter().zip(widths) {
-            if width == 0 || width > size || low > 0 || low as i64 + (size as i64) < width as i64 {
+            let digit = (argc % width) as i64 - low as i64;
+            if !(0..size as i64).contains(&digit) {
                 return false;
             }
-            let (mut a, mut b) = (period, width);
-            while b != 0 {
-                (a, b) = (b, a % b);
-            }
-            period = period / a * width;
+            index = index * size + digit as usize;
         }
-        (0..period).all(|argc| {
-            let mut index = 0;
-            for (&(_, low, size), &width) in self.axes.iter().zip(widths) {
-                let digit = ((argc % width) as i64 - low as i64) as usize;
-                index = index * size + digit;
-            }
-            self.admitted[index]
-        })
+        self.admitted[index]
     }
 }
 
@@ -628,16 +616,39 @@ impl LawDomain {
 // the arithmetic only when no subsequent operation reads its results.
 struct LawFact {
     at: usize,
-    domain: LawDomain,
+    domains: Vec<LawDomain>,
     script: Sym,
     limit: f64,
     comparison: Cmd,
 }
 
 impl LawFact {
+    fn covers(&self, widths: &[usize]) -> bool {
+        // All axes use the same unchanged argc. A different checked region
+        // may cover each tuple, but no tuple may borrow individual axes.
+        let mut period = 1;
+        for &width in widths {
+            if !(1..=65536).contains(&width) {
+                return false;
+            }
+            let (mut a, mut b) = (period, width);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            period = (period / a).saturating_mul(width);
+            if period > 65536 {
+                return false;
+            }
+        }
+        if self.domains.len() > 8_000_000 / period / widths.len() {
+            return false;
+        }
+        (0..period).all(|argc| self.domains.iter().any(|d| d.admits(argc, widths)))
+    }
+
     fn apply(self, ops: &mut [Op], it: &Interner) {
         let mut at = self.at;
-        let mut widths = vec![0; self.domain.axes.len()];
+        let mut widths = vec![0; self.domains[0].axes.len()];
         // Bound work per fact. Only cross complete assignments that leave
         // the argument line empty and cannot change argc or any script.
         for _ in 0..64 {
@@ -648,7 +659,7 @@ impl LawFact {
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
                     (*k, 2, 0),
                 [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)),
-                 Op::Cmd(test), ..] if self.domain.covers(&widths) && *script == self.script
+                 Op::Cmd(test), ..] if self.covers(&widths) && *script == self.script
                     && *test == self.comparison && limit.to_bits() == self.limit.to_bits() =>
                 {
                     ops[at + 1] = ops[at + 2].clone();
@@ -660,7 +671,7 @@ impl LawFact {
             if (key.0 as usize) < RESERVED.len() || it.is_local(key) {
                 return;
             }
-            if let Some(i) = self.domain.axes.iter().position(|axis| axis.0 == key) {
+            if let Some(i) = self.domains[0].axes.iter().position(|axis| axis.0 == key) {
                 widths[i] = modulus;
             }
             at += width;
@@ -675,7 +686,7 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
     }
     let mut ops = Vec::new();
     let mut spans = Vec::new();
-    let mut facts = Vec::new();
+    let mut facts: Vec<LawFact> = Vec::new();
     let mut budget = 8_000_000;
     for (op, at) in code.ops.into_iter().zip(code.spans) {
         if !marker(&op) {
@@ -724,7 +735,19 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
             let predicate = parse_plain(&body.text(), it)?;
             if let [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)), Op::Cmd(comparison)] = &predicate.ops[..] {
                 if checked.axes.iter().all(|&(key, _, _)| key.0 as usize >= RESERVED.len() && !it.is_local(key)) {
-                    facts.push(LawFact { at: n, domain: checked, script: *script, limit: *limit, comparison: *comparison });
+                    // Only pool proofs from the same literal environment,
+                    // predicate and ordered inputs. Each guard stays local.
+                    if let Some(fact) = facts.iter_mut().find(|f| {
+                        f.at == n && f.script == *script && f.comparison == *comparison
+                            && f.limit.to_bits() == limit.to_bits()
+                            && f.domains[0].axes.iter().map(|a| a.0)
+                                .eq(checked.axes.iter().map(|a| a.0))
+                    }) {
+                        fact.domains.push(checked);
+                    } else {
+                        facts.push(LawFact { at: n, domains: vec![checked], script: *script,
+                            limit: *limit, comparison: *comparison });
+                    }
                 }
             }
         }

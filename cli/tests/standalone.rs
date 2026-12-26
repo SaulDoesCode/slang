@@ -1165,6 +1165,21 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     // With five and two the first mismatch only appears on the sixth tuple.
     assert!(!build(&correlated.replace("6 %", "5 %")).status.success());
     assert!(!build(&correlated.replace("x# area.", "x# argc~ 5 % =~ x# area.")).status.success());
+    // Separate proofs cover the lower and upper strips of the same plane.
+    let strips = source.replace(
+        "{small area} {x -1 5 y 0 5} {x~ y~ + =~ 8 <<} requires",
+        "{low} {x 0 1 y 0 4} {area. =~ 13 <<} law\n{high} {x 2 3 y 0 4}",
+    );
+    assert!(build(&strips).status.success());
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    for invalid in [
+        strips.replace("x 2 3", "x 3 3"),
+        strips.replace("x 2 3 y 0 4", "x 2 3 y 0 3"),
+        strips.replacen("13 <<", "14 <<", 1),
+        strips.replace("x# area.", "x# argc~ 5 % =~ x# area."),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     // Both axes individually admit 4, but (4, 4) violates the guard.
     for src in [
         source.replace("4 %", "5 %"),
