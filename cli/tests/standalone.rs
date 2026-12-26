@@ -1190,6 +1190,21 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     assert!(!build(&annotated.replace("The second strip", "~x~")).status.success());
     assert!(!build(&annotated.replace("The second strip starts where the first ended.} //",
         "x~ y~ +} area$")).status.success());
+    // Reversed axes have unequal widths and a nonzero lower bound.
+    // A guard hole on y=4 must not disappear by assigning it x's width.
+    for invalid in [
+        annotated.replace("y 0 4 x 2 3", "y 0 3 x 2 3"),
+        annotated.replace("y 0 4 x 2 3}", "y 0 4 x 2 3} {y~ 4 <<} requires"),
+        annotated.replace("y 0 4 x 2 3", "y 0 4 x 3 3"),
+        annotated.replacen("13 <<", "14 <<", 1),
+        annotated.replace("argc~ 4 % =~ x#", "argc~ 4 % =~ x# argc~ 5 % =~ x#"),
+        annotated.replace("argc~ 4 % =~ x#", "argc~ 4 % =~ x# 9 y#"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
+    let guarded = annotated.replace("y 0 4 x 2 3}", "y -1 5 x 2 3} {y~ 5 <<} requires");
+    assert!(build(&guarded).status.success());
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
     // Both axes individually admit 4, but (4, 4) violates the guard.
     for src in [
         source.replace("4 %", "5 %"),

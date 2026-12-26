@@ -643,7 +643,17 @@ impl LawFact {
         if self.domains.len() > 8_000_000 / period / widths.len() {
             return false;
         }
-        (0..period).all(|argc| self.domains.iter().any(|d| d.admits(argc, widths)))
+        // The admission bitmap is indexed in declaration order. Permute
+        // the latest assignments once, leaving each guard's strides intact.
+        let inputs = &self.domains[0].axes;
+        let orders: Vec<Vec<usize>> = self.domains.iter().map(|domain| {
+            domain.axes.iter().map(|axis| {
+                let i = inputs.iter().position(|a| a.0 == axis.0).unwrap();
+                widths[i]
+            }).collect()
+        }).collect();
+        (0..period).all(|argc| self.domains.iter().zip(&orders)
+            .any(|(domain, order)| domain.admits(argc, order)))
     }
 
     fn apply(self, ops: &mut [Op], it: &Interner) {
@@ -749,12 +759,12 @@ fn laws(mut code: Code, it: &mut Interner, entry: bool) -> Result<Code, String> 
             if let [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)), Op::Cmd(comparison)] = &predicate.ops[..] {
                 if checked.axes.iter().all(|&(key, _, _)| key.0 as usize >= RESERVED.len() && !it.is_local(key)) {
                     // Only pool proofs from the same literal environment,
-                    // predicate and ordered inputs. Each guard stays local.
+                    // predicate and input set. The checker rejects repeated names.
                     if let Some(fact) = facts.iter_mut().find(|f| {
                         f.at == site && f.script == *script && f.comparison == *comparison
                             && f.limit.to_bits() == limit.to_bits()
-                            && f.domains[0].axes.iter().map(|a| a.0)
-                                .eq(checked.axes.iter().map(|a| a.0))
+                            && f.domains[0].axes.len() == checked.axes.len()
+                            && checked.axes.iter().all(|a| f.domains[0].axes.iter().any(|b| a.0 == b.0))
                     }) {
                         fact.domains.push(checked);
                     } else {
