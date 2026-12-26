@@ -816,6 +816,14 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
         }
         nodes[at].hits |= 1 << id;
     }
+    let root = link_batch(&mut nodes);
+    Ok(Box::new(PreparedBatch {
+        patterns: patterns.iter().map(|p| p.to_string()).collect(),
+        masked, nodes, root, widths,
+    }))
+}
+
+fn link_batch(nodes: &mut [SearchNode]) -> [usize; 256] {
     let mut root = [0; 256];
     let mut queue = std::collections::VecDeque::new();
     for &(b, child) in &nodes[0].edges {
@@ -825,7 +833,7 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
     while let Some(parent) = queue.pop_front() {
         for i in 0..nodes[parent].edges.len() {
             let (byte, child) = nodes[parent].edges[i];
-            let suffix = advance(&nodes, nodes[parent].fail, byte);
+            let suffix = advance(nodes, nodes[parent].fail, byte);
             nodes[child].fail = suffix;
             if suffix != 0 {
                 nodes[child].hits |= nodes[suffix].hits;
@@ -833,10 +841,7 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
             queue.push_back(child);
         }
     }
-    Ok(Box::new(PreparedBatch {
-        patterns: patterns.iter().map(|p| p.to_string()).collect(),
-        masked, nodes, root, widths,
-    }))
+    root
 }
 
 #[cfg(test)]
@@ -1707,17 +1712,19 @@ mod tests {
                 if dense {
                     rows = vec![patterns.join("").into(); 8];
                 }
-                let sets = [&patterns, &reversed];
+                let mut rotated = patterns.clone();
+                rotated.rotate_left(17);
+                let sets = [&patterns, &reversed, &rotated];
                 let expected = sets.map(|set| {
                     let offsets = find_many_rows(&rows, set, masked).unwrap();
                     assert!(offsets.iter().all(|x| (*x >= 0.) == dense));
                     offsets
                 });
-                for mode in ["cold", "repeat", "alternate"] {
+                for mode in ["cold", "repeat", "alternate", "rotate3"] {
                     let mut cache = BatchCache::default();
                     let mut samples = Vec::new();
                     for i in 0..33 {
-                        let j = if mode == "alternate" { i % 2 } else { 0 };
+                        let j = match mode { "alternate" => i % 2, "rotate3" => i % 3, _ => 0 };
                         let start = Instant::now();
                         let hits = if mode == "cold" {
                             find_many_rows(&rows, sets[j], masked)
@@ -1733,6 +1740,40 @@ mod tests {
                     println!("masked={masked} dense={dense} {mode} median {} ns", samples[15]);
                 }
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "measure failure links and retained heap with --release --nocapture"]
+    fn time_batch_links() {
+        use std::mem::{size_of, size_of_val};
+        for suffix in [false, true] {
+            let mut seed = 71u32;
+            let patterns: Vec<_> = (0..64).map(|_| {
+                let mut word = [0u8; 256];
+                for b in &mut word {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    *b = (seed >> 24) as u8;
+                }
+                if suffix { word[16..].fill(97); }
+                hex(&word).into()
+            }).collect();
+            let mut batch = prepare_batch(&patterns, false).unwrap();
+            let heap = size_of_val(&*batch) + batch.nodes.capacity() * size_of::<SearchNode>()
+                + batch.nodes.iter().map(|n| n.edges.capacity() * size_of::<(u8, usize)>()).sum::<usize>()
+                + batch.patterns.capacity() * size_of::<String>()
+                + batch.patterns.iter().map(String::capacity).sum::<usize>();
+            let mut samples = Vec::new();
+            for _ in 0..31 {
+                for node in &mut batch.nodes { node.fail = 0; }
+                let start = Instant::now();
+                let root = link_batch(&mut batch.nodes);
+                samples.push(start.elapsed().as_nanos());
+                assert_eq!(root, batch.root);
+            }
+            samples.sort_unstable();
+            println!("suffix={suffix} nodes={} retained={heap} bytes links={} ns",
+                batch.nodes.len(), samples[15]);
         }
     }
 
