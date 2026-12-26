@@ -129,9 +129,20 @@ This prints `61 0 1 61 1 2 61 2 1`. Use `flatfindmanyb` for exact matches. Both 
 
 The machine words `values first end patterns offsets byte_find_many_rows` and `byte_xfind_many_rows` produce one flat list of offsets in row order, with one column per pattern. A miss is -1. Empty needles match at zero. The limits are 64 KiB of decoded pattern bytes in total and 1,048,576 output slots. Invalid input clears `ow` and preserves the destination, even if it aliases an input. The FlatsDB wrappers report `invalid-batch`.
 
-Each native machine keeps one prepared Aho–Corasick trie shared across workers. It reuses the trie when the ordered hex strings and exact or XOR mode match. A different valid pattern list or mode replaces the entry. Each call reads current rows and starts with fresh hit bits and offsets, so edits are visible immediately. XOR mode searches adjacent byte differences. Worker scheduling follows the single-pattern policy. The browser uses serial searches with identical output. Compare `S3_SEARCH_THREADS=1` and `8` with `cargo test --release -p s3-core --lib time_batch_search -- --ignored --nocapture`.
+Each native machine keeps up to two prepared Aho–Corasick tries shared across workers. The ordered hex strings and exact or XOR mode form the key. A hit promotes that entry. A third valid key evicts the least recently used entry. Invalid patterns leave both entries intact. Each call reads current rows and starts with fresh hit bits and offsets, so edits are visible immediately. XOR mode searches adjacent byte differences. Worker scheduling follows the single-pattern policy. The browser uses serial searches with identical output. Compare `S3_SEARCH_THREADS=1` and `8` with `cargo test --release -p s3-core --lib time_batch_search -- --ignored --nocapture`.
 
-Run `S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib time_repeated_batch -- --ignored --nocapture` to compare rebuilding and reuse. With 64 needles of 32 bytes each, 63 short rows of 16 bytes and one 4 KiB row, the median of 31 all-miss scans on the development machine fell from 156.8 to 13.5 µs for exact search and from 126.2 to 15.3 µs for XOR. These timings cover the machine search routine. Larger scans spend more time reading rows.
+Run `S3_SEARCH_THREADS=1 cargo test --release -p s3-core --lib time_repeated_batch -- --ignored --nocapture` to measure 31 searches after two warmups. Alternate 64 distinct 32-byte patterns with their reverse ordering. The miss workload uses 63 short rows and one 4 KiB row. The dense workload uses eight 2 KiB rows containing all patterns. Every result is checked against the corresponding fresh search.
+
+Median microseconds per machine search on one development machine. The first column is a separate baseline run. The remaining columns share a run, so use those for direct timing comparisons.
+
+| Workload | One entry alternating | Fresh build | Same key | Two entries alternating |
+| --- | ---: | ---: | ---: | ---: |
+| Exact misses | 195.7 | 120.7 | 10.6 | 10.6 |
+| XOR misses | 164.1 | 123.5 | 11.7 | 11.3 |
+| Exact dense | 386.9 | 197.4 | 100.3 | 108.3 |
+| XOR dense | 334.2 | 214.2 | 120.3 | 128.8 |
+
+The second entry can double retained trie storage. Each set still has the 64 KiB decoded pattern limit.
 
 ## Multi-pattern search
 

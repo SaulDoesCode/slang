@@ -776,9 +776,9 @@ fn advance(nodes: &[SearchNode], mut state: usize, byte: u8) -> usize {
     }
 }
 
-// One entry per machine. Rows and offsets always belong to the current call.
+// Two most recent valid pattern sets per machine. Rows and offsets always belong to the current call.
 #[derive(Default)]
-pub(crate) struct BatchCache(Option<Box<PreparedBatch>>);
+pub(crate) struct BatchCache(Option<Box<PreparedBatch>>, Option<Box<PreparedBatch>>);
 
 struct PreparedBatch {
     patterns: Vec<String>,
@@ -861,8 +861,14 @@ impl BatchCache {
         }
         // Compare contents, including duplicates and order. A list may be
         // mutated in place or overwritten by an aliased destination.
-        if !self.0.as_ref().is_some_and(|p| p.masked == masked && p.patterns == patterns) {
-            self.0 = Some(prepare_batch(patterns, masked)?);
+        let matches = |p: &PreparedBatch| p.masked == masked && p.patterns == patterns;
+        if !self.0.as_deref().is_some_and(matches) {
+            if self.1.as_deref().is_some_and(matches) {
+                std::mem::swap(&mut self.0, &mut self.1);
+            } else {
+                let prepared = prepare_batch(patterns, masked)?;
+                self.1 = self.0.replace(prepared);
+            }
         }
         let PreparedBatch { nodes, root, widths, .. } = self.0.as_deref().unwrap();
         let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
@@ -1670,9 +1676,15 @@ mod tests {
         assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [-1.; 3]);
         assert_eq!(cache.0.as_ref().unwrap().nodes.as_ptr(), nodes);
         assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0.; 3]);
+        let masked = cache.0.as_ref().unwrap().nodes.as_ptr();
+        assert!(cache.search(&rows, &["bad".into()], false).is_err());
+        assert_eq!(cache.search(&rows, &patterns, false).unwrap(), [-1.; 3]);
+        assert_eq!(cache.0.as_ref().unwrap().nodes.as_ptr(), nodes);
+        assert_eq!(cache.1.as_ref().unwrap().nodes.as_ptr(), masked);
         patterns.swap(0, 1);
         rows[0] = "000102".into();
         assert_eq!(cache.search(&rows, &patterns, true).unwrap(), [0., 1., 1.]);
+        assert_eq!(cache.1.as_ref().unwrap().nodes.as_ptr(), nodes);
         patterns[1] = "bad".into();
         assert!(cache.search(&rows, &patterns, true).is_err());
         patterns[1] = "0001".into();
