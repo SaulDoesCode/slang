@@ -1867,3 +1867,34 @@ fn retained_input_rows_preserve_order_width_and_failure() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn runtime_width_uses_checked_stride_and_empty_row_fallback() {
+    let dir = sandbox("runtime-width");
+    let src = include_str!("../../examples/standalone-width.s");
+    let build = |text: &str| {
+        fs::write(dir.join("main.s"), text).unwrap();
+        run(&dir, &["standalone", "--i32-input", "main.s", "-o", "image"])
+    };
+    let built = build(src);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for (data, code, answer) in [
+        ("1\n-1 -2\n0 -1\n-8\n9", 0, "\n 9 -8"),
+        ("3\n2 -2 0\n1 1 2\n1 2 3\n4 5 6\n7 8 9", 0, "\n 8 5 3"),
+        ("2\n3 -4 0\n0 -1 2\n1 2\n3 4\n5 6", 0, "\n -1 -1 -1"),
+        ("2\n0\n1\n1", 2, "\n invalid fallback graph"),
+        ("257\n0\n0\n", 2, ""),
+        ("0\n0\n0\n", 2, ""),
+        ("-1\n0\n0\n", 2, ""),
+    ] {
+        fs::write(dir.join("in"), data).unwrap();
+        let out = Command::new(dir.join("image"))
+            .stdin(fs::File::open(dir.join("in")).unwrap()).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{data}");
+        assert_eq!(out.stdout, answer.as_bytes(), "{data}");
+    }
+    assert!(!build(&src.replace("{} line@", "{1 2} line@")).status.success());
+    assert!(!build(&src.replace("width~ ==", "width~ 2 * =~ ==")).status.success());
+    fs::remove_dir_all(dir).unwrap();
+}

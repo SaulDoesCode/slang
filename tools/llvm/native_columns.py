@@ -102,7 +102,36 @@ def retained(root):
     print(f"{3 * len(widths)} retained graph cases, 524,288 cells, oversize rejected")
 
 
+def runtime_width(root):
+    src = ROOT / "examples/standalone-width.s"
+    image = build(root, src)
+    rng = Random(307)
+    for width in range(1, 257):
+        n = 11
+        rows = [[rng.randrange(-2**31, 2**31) for _ in range(width)] for _ in range(n)]
+        states = [rng.randrange(-n, n) for _ in range(n)]
+        cols = [rng.randrange(-width, width) for _ in range(n)]
+        states[:3] = [n, -n-1, -n]
+        cols[3:6] = [width, -width-1, -width]
+        data = ("\n".join(" ".join(map(str, r)) for r in [[width], states, cols, *rows]) + "\n").encode()
+        result = compare(image, src, data)
+        assert result.split() == [
+            str(rows[i][j] if -n <= i < n and -width <= j < width else -1).encode()
+            for i, j in zip(states, cols)
+        ]
+    data = b"256\n" + b"-1 " * 2048 + b"\n" + b"-1 " * 2048 + b"\n"
+    rows = (b"0 " * 255 + b"7\n") * 2048
+    assert check_output([image], input=data + rows) == b"\n" + b" 7" * 2048
+    for bad in [b"0", b"257", b"-1", b"65536", b"1 2", b""]:
+        result = run([image], input=bad + b"\n0\n0\n", capture_output=True)
+        assert result.returncode == 2 and not result.stdout
+    over = run([image], input=b"256\n0\n" + b"0 " * 2049 + b"\n", capture_output=True)
+    assert over.returncode == 2 and not over.stdout
+    print(f"{image.stat().st_size} bytes, one image matched all 256 runtime widths and the cell limit")
+
+
 def main(root):
+    runtime_width(root)
     retained(root)
     stream(root)
     src = ROOT / "examples/standalone-columns.s"

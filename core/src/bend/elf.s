@@ -390,7 +390,26 @@
   fields pos~ rcword [l] pos; fields pos~ length [l] pos;
   fields pos~ payload [l] pos; exitcode. exitsize~ value# le.
   {~setup~49817e40~expectedwidth~0f84~hex~~finish~498db6d0000e00} setup@ } checkrow$
+{Use the decimal slot for the leading width line. Reject zero,
+ overflow and widths over 256 before multiplying by the row count.} //
+{ fields pos~ widthslot [l] pos; widthslot~ 8 * =~ 136 + =~ value# le.
+  {~setup~418b8e~hex~} setup@ } loadwidth$
+{ rowlengthcode. loadwidth.
+  {~setup~8d41ff3dff000000770c410fafcd81f900000800760cbf02000000b83c0000000f05} setup@ } bounds$
+{Check the decoded row before copying ecx words at row index r12.} //
+{ loadwidth. fields pos~ rcword [l] pos; fields pos~ length [l] pos;
+  fields pos~ payload [l] pos; exitcode. exitsize~ value# le.
+  {~setup~41394e400f84~hex~~finish~4489e00fafc1498dbc87~basebytes~498db6d0000e00f3a5} setup@ } retain$
+{Normalize the saved row and column independently. The fallback
+ pointer survives either miss. Only multiply after both bounds checks.} //
+{ rowlengthcode. rowindex. {~setup~5a} setup@ loadwidth.
+  {~basebytes~} tablebase@ rowbase. pointrow.
+  {~setup~4885d279034c01ea4c39ea731a4885c079034801c84839c8730d0fafd101d0498db487~tablebase~} setup@ } cell$
 { fields pos~ kind [l] pos; rowbase.
+  {~kind~} bounds = bounds.? //
+  {~kind~} retain = retain.? //
+  {~kind~} rowid = rowindex.? // {~kind~} rowid = {~setup~50} setup@? //
+  {~kind~} cell = cell.? //
   {~kind~} capacity = capacity.? //
   {~kind~} checkrow = checkrow.? //
   {Call the saved reader entry at frame offset 200.} //
@@ -400,7 +419,7 @@
   {~kind~} end = endrow.? //
   {~kind~} point = pointrow.? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {capacity 1 checkrow 1 nextline 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
+  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 copycolumn 1 point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$

@@ -184,7 +184,20 @@ cargo test -p s3-cli --test standalone retained_input_rows
 
 The compiler checks that the loop starts with an empty list, measures and appends the same input line, and preserves its captures. A failed width comparison prints the program’s literal diagnostic and uses its exit code. The [Slang assembler](core/src/bend/elf.s) reuses the streaming decoder and checked list operations. It reserves an additional 2 MiB on the stack for one immutable table. A table exceeding 524,288 signed cells exits with status 2 before the first row read. The existing limit of 32,768 fields per leading line also bounds the number of rows.
 
-Widths from 1 to 256 must be known at compile time. A lookup requires a fallback row of the same width followed by a whitespace split. The compiler retains numeric cells only. Reading raw line text back and carrying additional live lists through the append loop remain unsupported. Rebuild older stage directories with `s3 stages --standalone`. The [column checker](tools/llvm/native_columns.py) compares 33 generated tables at 11 widths with the interpreter and independent indexed reads, then queries a full 2,048-by-256 table in reverse order.
+For the constant-width form, widths range from 1 to 256. A lookup requires a fallback row of the same width followed by a whitespace split. The compiler retains numeric cells only. Reading raw line text back and carrying additional live lists through the append loop remain unsupported. Rebuild older stage directories with `s3 stages --standalone`. The [column checker](tools/llvm/native_columns.py) compares 33 generated tables at 11 widths with the interpreter and independent indexed reads, then queries a full 2,048-by-256 table in reverse order.
+
+### Runtime graph widths
+
+The [runtime example](examples/standalone-width.s) accepts the width as a single canonical integer on the first line, then the state indices, column indices and rows. The width is an unchanged loop capture. A width outside 1 through 256 or more than 524,288 total cells returns status 2 before reading the table. A row with the wrong number of cells uses the program’s own failure path.
+
+```sh
+target/release/s3 standalone --i32-input examples/standalone-width.s -o target/width
+printf '3\n2 -2 0\n1 1 2\n1 2 3\n4 5 6\n7 8 9\n' | target/width
+# 8 5 3
+cargo test -p s3-cli --test standalone runtime_width
+```
+
+A missing row must default to empty text. The compiler combines the subsequent split and cell lookup, so either a missing row or a missing column keeps the scalar fallback. Both indices are normalized and checked before calculating the offset. The runtime form supports indexed reads from an immutable matrix. Rebuild the stages before running `WALK_STAGES=target/column-stages python3 tools/llvm/native_columns.py`. The checker compares one executable against Slang and independent indexing for all 256 widths.
 
 ### Measuring bootstrap memory
 

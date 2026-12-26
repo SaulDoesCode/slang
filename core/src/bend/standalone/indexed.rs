@@ -52,16 +52,24 @@ enum Layout {
     Number,
     Packed(usize),
     Matrix(usize),
+    RuntimeMatrix(u8),
 }
 impl Layout {
     fn width(self) -> usize {
         match self {
             Self::Number => 1,
+            Self::RuntimeMatrix(_) => unreachable!("stride comes from the input frame"),
             Self::Packed(n) | Self::Matrix(n) => n,
         }
     }
 
     fn literal(self, v: &Value) -> R<Vec<i32>> {
+        if let Self::RuntimeMatrix(_) = self {
+            return match v {
+                Text(s) if s.is_empty() => Ok(Vec::new()),
+                _ => reject("runtime-width lookups need an empty fallback row"),
+            };
+        }
         if let Self::Matrix(width) = self {
             if width == 1 && matches!(v, Num(_)) {
                 return Ok(vec![number(v)?]);
@@ -183,10 +191,15 @@ impl Row {
     }
 
     pub(super) fn matrix(&self) -> bool {
-        matches!(self.layout, Layout::Matrix(_))
+        matches!(self.layout, Layout::Matrix(_) | Layout::RuntimeMatrix(_))
+    }
+
+    pub(super) fn projected(&self) -> bool {
+        self.inherited.as_ref().is_some_and(|r| matches!(r.row.layout, Layout::RuntimeMatrix(_)))
     }
 
     pub(super) fn len(&self) -> usize {
+        if self.input.is_some() { return 0; }
         self.data.len() / self.layout.width()
     }
 
@@ -208,7 +221,7 @@ impl Row {
         }
         if len == 0 {
             r.layout = match value {
-                ReadCell(read) => read.row.layout,
+                ReadCell(read) if !read.row.matrix() => read.row.layout,
                 RowText(src) if src.input.is_none() => Layout::Packed(src.len()),
                 _ => return reject("expected runtime item"),
             };
@@ -240,7 +253,7 @@ impl Row {
     }
 
     pub(super) fn update(&mut self, i: Address, value: &Value) -> R<()> {
-        if self.matrix() { return reject("retained rows are immutable"); }
+        if self.matrix() || self.projected() { return reject("retained rows are immutable"); }
         let src = match value {
             ReadCell(r) if r.row.layout == self.layout => Source::Item(r.clone()),
             RowText(row)
@@ -254,7 +267,7 @@ impl Row {
     }
 
     pub(super) fn fill(&mut self, count: &Value, value: i32) -> R<()> {
-        if self.layout != Layout::Number {
+        if self.layout != Layout::Number || self.projected() {
             return reject("expected numeric fill");
         }
         match count {
@@ -281,7 +294,7 @@ impl Row {
     }
 
     pub(super) fn encode(self: &Rc<Self>) -> R<String> {
-        if self.matrix() { return reject("split a retained row before printing"); }
+        if self.matrix() || self.projected() { return reject("split a retained row before printing"); }
         let mut plan = Plan::default();
         let offset = plan.row(self, 0)?;
         plan.point(offset);
@@ -298,6 +311,7 @@ impl Read {
         let (layout, width) = match self.row.layout {
             Layout::Packed(w) => (Layout::Packed(1), w),
             Layout::Matrix(w) => (Layout::Number, w),
+            Layout::RuntimeMatrix(_) => (Layout::Number, 0),
             _ => return reject("expected packed row"),
         };
         Ok(Indexed(Rc::new(Row {
@@ -361,6 +375,20 @@ impl Plan {
         if depth > 128 {
             return reject("too many dependent indices");
         }
+        // Fuse a split and lookup. An absent row is empty, so either
+        // index missing must leave the same scalar fallback in place.
+        if let Some(parent) = &r.row.inherited {
+            if let Layout::RuntimeMatrix(line) = parent.row.layout {
+                let base = self.row(&parent.row, depth + 1)?;
+                let fallback = self.alloc(&r.fallback)?;
+                let (i, a) = self.address(&parent.index, depth)?;
+                self.ops.push(format!("rowid 0 {i} {a}"));
+                let (j, b) = self.address(&r.index, depth)?;
+                let count = parent.row.extent(0);
+                self.ops.push(format!("cell {base} {count} {j} {b} {line} {fallback}"));
+                return Ok(());
+            }
+        }
         let offset = self.row(&r.row, depth)?;
         let fallback = self.alloc(&r.fallback)?;
         let (slot, delta) = self.address(&r.index, depth)?;
@@ -386,6 +414,17 @@ impl Plan {
             self.matrix = true;
             let base = 16384 + 8 * 32768;
             let slot = row.input.unwrap();
+            if let Layout::RuntimeMatrix(line) = row.layout {
+                self.copies.extend([
+                    format!("bounds 0 c{slot} {line}"),
+                    format!("begin 0 {slot} 0"),
+                    "nextline 0".into(),
+                    format!("retain {base} {line} {failure}"),
+                    "end 0".into(),
+                ]);
+                self.rows.insert(Rc::as_ptr(row), base);
+                return Ok(base);
+            }
             let width = row.layout.width();
             let limit = 524288 / width;
             // Load the entire table before any lookup, even if the
@@ -607,8 +646,17 @@ impl Path<'_> {
                 if !matches!(arg, Ex::Var(v) if v == expected) { return Err(fail()); }
             }
             let (width, failure) = retained(body, store, *list).ok_or_else(fail)?;
+            let layout = match width {
+                Ex::Num(n) if (1.0..=256.0).contains(&n) && n.fract() == 0.0 =>
+                    Layout::Matrix(n as usize),
+                Ex::Var(v) if v != *i && v != *list => match &actual[param(&v)?] {
+                    InputInteger(line) if *line < self.scan.lines => Layout::RuntimeMatrix(*line),
+                    _ => return Err(fail()),
+                },
+                _ => return Err(fail()),
+            };
             let table = Indexed(Rc::new(Row {
-                layout: Layout::Matrix(width),
+                layout,
                 input: Some(slot),
                 data: Rc::new(vec![]),
                 inherited: None,
@@ -624,6 +672,7 @@ impl Path<'_> {
             }).collect();
         }
         let [Ex::Var(dst), index, value] = store.as_slice() else { return Err(fail()) };
+        if result.matrix() || result.projected() { return Err(fail()); }
         let current = Rc::new(Row {
             input: result.input,
             layout: result.layout,
@@ -789,7 +838,7 @@ impl Path<'_> {
 
 // Recognize a split, checked width and append of the same input line.
 // The only permitted early exit prints a literal and returns a fixed code.
-fn retained(body: &[Stmt], store: &[Ex], list: u32) -> Option<(usize, String)> {
+fn retained(body: &[Stmt], store: &[Ex], list: u32) -> Option<(Ex, String)> {
     use Ex::{App, Num, Str, Var};
     use Stmt::{Branch, Let, ReadLine, Write};
     let [ReadLine(line, _), Let(a, _, first), Let(xs, _, App(P::SplitWs, split)),
@@ -799,7 +848,7 @@ fn retained(body: &[Stmt], store: &[Ex], list: u32) -> Option<(usize, String)> {
         [App(P::IsX, check), App(P::VT, fallback), Var(source)]
         if source == line && matches!(check.as_slice(), [Var(x)] if x == line)
         && matches!(fallback.as_slice(), [Str(s)] if s.as_ref() == "404")));
-    let [Var(size), Num(width)] = cmp.as_slice() else { return None };
+    let [Var(size), width] = cmp.as_slice() else { return None };
     let ([Write(Str(message))], End::Exit(Num(code))) = (e.stmts.as_slice(), &e.end) else { return None };
     if !from_line(first) || !from_line(second)
         || !matches!(split.as_slice(), [App(P::VText, v)] if matches!(v.as_slice(), [Var(x)] if x == a))
@@ -807,9 +856,8 @@ fn retained(body: &[Stmt], store: &[Ex], list: u32) -> Option<(usize, String)> {
         || size != n || flag != test || !outs.is_empty() || !t.stmts.is_empty()
         || !series::yields(t, outs)
         || !matches!(store, [Var(dst), Var(item)] if *dst == list && item == b)
-        || !(1.0..=256.0).contains(width) || width.fract() != 0.0
         || !(0.0..=255.0).contains(code) || code.fract() != 0.0
         || message.is_empty() || message.len() > 4096
     { return None; }
-    Some((*width as usize, format!("{code} {} {}", message.len(), crate::data::hex(message.as_bytes()))))
+    Some((width.clone(), format!("{code} {} {}", message.len(), crate::data::hex(message.as_bytes()))))
 }

@@ -72,6 +72,7 @@ struct Queries {
 #[derive(Clone)]
 enum Value {
     InputLine(u8),
+    InputInteger(u8),
     InputFields(u8),
     LeReply(u8, u32),
     LeBytes(u8, u32),
@@ -294,6 +295,10 @@ impl Path<'_> {
                     (P::IsX, [InputLine(_) | Num(_) | Text(_) | RowText(_) | ReadCell(_)]) => Ok(Bool(false)),
                     (P::VText, [Text(s)]) => Ok(Text(s.clone())),
                     (P::VOf, [Text(s)]) => Ok(Value::from_cell(&Val::of(s.clone()))),
+                    (P::VNum, [InputLine(line)]) if self.plans.columns => {
+                        self.scan.use_line(*line)?;
+                        Ok(InputInteger(*line))
+                    }
                     (P::VNum, [Text(s)]) => Ok(Num(crate::rt::parse_num(s))),
                     (P::SplitWs, [Text(s)]) => {
                         let mut cells = Vec::new();
@@ -329,11 +334,11 @@ impl Path<'_> {
                     (P::If, [HasIndex(a, i), Lookup(b, j), old]) if i == j && indexed::Row::same(a, b) => {
                         a.read(i.clone(), old)
                     }
-                    (P::LLen, [Indexed(xs)]) => match xs.input {
+                    (P::LLen, [Indexed(xs)]) if !xs.projected() => match xs.input {
                         Some(line) => self.scan.field_count(line),
                         None => Ok(Num(xs.len() as f64)),
                     },
-                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " && !xs.matrix() => Ok(RowText(xs.clone())),
+                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " && !xs.matrix() && !xs.projected() => Ok(RowText(xs.clone())),
                     (P::VN | P::VNum | P::Fmt, [ReadCell(r)]) if r.numeric() => Ok(ReadCell(r.clone())),
                     (P::SplitWs, [ReadCell(r)]) => r.split(),
                     (P::VOf | P::VText | P::VT, [v @ (RowText(_) | ReadCell(_))]) => Ok(v.clone()),
