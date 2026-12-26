@@ -759,21 +759,34 @@ pub(crate) fn find_rows(
 // of every suffix hit. A row can retire each bit only once.
 #[derive(Default)]
 struct SearchNode {
-    edges: Vec<(u8, usize)>,
-    fail: usize,
+    // Every non-root node has exactly one incoming edge. Store it here,
+    // linking siblings by index. Zero is never a child and ends the chain.
+    first: u32,
+    sibling: u32,
+    fail: u32,
+    byte: u8,
     hits: u64,
 }
 
-fn advance(nodes: &[SearchNode], mut state: usize, byte: u8) -> usize {
-    loop {
-        if let Some(&(_, next)) = nodes[state].edges.iter().find(|e| e.0 == byte) {
+fn child_for(nodes: &[SearchNode], parent: usize, byte: u8) -> Option<usize> {
+    let mut child = nodes[parent].first as usize;
+    while child != 0 {
+        if nodes[child].byte == byte {
+            return Some(child);
+        }
+        child = nodes[child].sibling as usize;
+    }
+    None
+}
+
+fn advance(nodes: &[SearchNode], root: &[usize; 256], mut state: usize, byte: u8) -> usize {
+    while state != 0 {
+        if let Some(next) = child_for(nodes, state, byte) {
             return next;
         }
-        if state == 0 {
-            return 0;
-        }
-        state = nodes[state].fail;
+        state = nodes[state].fail as usize;
     }
+    root[byte as usize]
 }
 
 // Two most recent valid pattern sets per machine. Rows and offsets always belong to the current call.
@@ -804,15 +817,15 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
         }
         let mut at = 0;
         for b in word {
-            at = match nodes[at].edges.iter().find(|e| e.0 == b) {
-                Some(&(_, next)) => next,
-                None => {
-                    let next = nodes.len();
-                    nodes.push(SearchNode::default());
-                    nodes[at].edges.push((b, next));
-                    next
-                }
-            };
+            at = child_for(&nodes, at, b).unwrap_or_else(|| {
+                // The 64 KiB pattern limit bounds the largest index at 65,536.
+                let next = nodes.len();
+                nodes.push(SearchNode {
+                    byte: b, sibling: nodes[at].first, ..SearchNode::default()
+                });
+                nodes[at].first = next as u32;
+                next
+            });
         }
         nodes[at].hits |= 1 << id;
     }
@@ -826,19 +839,22 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
 fn link_batch(nodes: &mut [SearchNode]) -> [usize; 256] {
     let mut root = [0; 256];
     let mut queue = std::collections::VecDeque::new();
-    for &(b, child) in &nodes[0].edges {
-        root[b as usize] = child;
+    let mut child = nodes[0].first as usize;
+    while child != 0 {
+        root[nodes[child].byte as usize] = child;
         queue.push_back(child);
+        child = nodes[child].sibling as usize;
     }
     while let Some(parent) = queue.pop_front() {
-        for i in 0..nodes[parent].edges.len() {
-            let (byte, child) = nodes[parent].edges[i];
-            let suffix = advance(nodes, nodes[parent].fail, byte);
-            nodes[child].fail = suffix;
+        let mut child = nodes[parent].first as usize;
+        while child != 0 {
+            let suffix = advance(nodes, &root, nodes[parent].fail as usize, nodes[child].byte);
+            nodes[child].fail = suffix as u32;
             if suffix != 0 {
                 nodes[child].hits |= nodes[suffix].hits;
             }
             queue.push_back(child);
+            child = nodes[child].sibling as usize;
         }
     }
     root
@@ -907,11 +923,7 @@ impl BatchCache {
                     } else {
                         byte
                     };
-                    state = if state == 0 {
-                        root[symbol as usize]
-                    } else {
-                        advance(nodes, state, symbol)
-                    };
+                    state = advance(nodes, root, state, symbol);
                     if state == 0 {
                         continue;
                     }
@@ -1760,7 +1772,6 @@ mod tests {
             }).collect();
             let mut batch = prepare_batch(&patterns, false).unwrap();
             let heap = size_of_val(&*batch) + batch.nodes.capacity() * size_of::<SearchNode>()
-                + batch.nodes.iter().map(|n| n.edges.capacity() * size_of::<(u8, usize)>()).sum::<usize>()
                 + batch.patterns.capacity() * size_of::<String>()
                 + batch.patterns.iter().map(String::capacity).sum::<usize>();
             let mut samples = Vec::new();
@@ -1775,6 +1786,14 @@ mod tests {
             println!("suffix={suffix} nodes={} retained={heap} bytes links={} ns",
                 batch.nodes.len(), samples[15]);
         }
+    }
+
+    #[test]
+    fn batch_last_edge_and_suffix_outputs() {
+        let long = "ab".repeat(65536);
+        assert_eq!(find_many_rows(&[long.as_str().into()], &[long.as_str().into()], false).unwrap(), [0.]);
+        let pats = ["010203".into(), "0203".into(), "03".into(), "0203".into(), "04".into()];
+        assert_eq!(find_many_rows(&["01020304".into()], &pats, false).unwrap(), [0., 1., 2., 1., 3.]);
     }
 
     #[test]
