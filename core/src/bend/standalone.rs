@@ -82,6 +82,7 @@ enum Value {
     CursorLine(usize),
     Totals(u8, u8),
     Count,
+    LoopIndex(u8, i32),
     System(Contributions),
     SystemText(Contributions),
     SystemLine(Contributions),
@@ -283,7 +284,8 @@ impl Path<'_> {
                     }
                     (P::VX, []) => Ok(Unset),
                     (P::IsX, [Unset]) => Ok(Bool(true)),
-                    (P::IsX, [Num(_) | Text(_)]) => Ok(Bool(false)),
+                    (P::Sub, [LoopIndex(20, n), Num(1.)]) if *n > -2 => Ok(LoopIndex(20, n - 1)),
+                    (P::IsX, [Num(_) | Text(_) | RowText(_) | ReadCell(_)]) => Ok(Bool(false)),
                     (P::VText, [Text(s)]) => Ok(Text(s.clone())),
                     (P::VOf, [Text(s)]) => Ok(Value::from_cell(&Val::of(s.clone()))),
                     (P::VNum, [Text(s)]) => Ok(Num(crate::rt::parse_num(s))),

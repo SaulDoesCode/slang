@@ -122,6 +122,12 @@ impl Series {
         reject("expected a scanned integer with a constant offset")
     }
 
+    pub(super) fn twice_count(&self, count: &Value) -> bool {
+        matches!(count, Value::Reduced(n) if n.match_slot().is_some()
+            && self.scan_slot() == n.match_slot() && self.divisor.is_none()
+            && self.after.as_slice() == [(P::Mul, Some(2))])
+    }
+
     fn scan_slot(&self) -> Option<u8> {
         if self.is_float() {
             return None;
@@ -1075,6 +1081,7 @@ impl Path<'_> {
                     .collect();
                 return Ok(result);
             }
+            return self.row_loop(fun, f, &actual);
         }
         reject("unrecognized loop or residual call")
     }

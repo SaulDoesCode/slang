@@ -340,14 +340,18 @@
 { fields pos~ baseword [l] pos; baseword~ 4 * =~ value# le. {~hex~} basebytes@ } rowbase$
 { fields pos~ rowlength [l] pos; rowlength~ value# le.
   {~setup~41bd~hex~} setup@ } rowlengthcode$
-{ rowlengthcode.
-  fields pos~ slot [l] pos; fields pos~ delta [l] pos;
+{ fields pos~ slot [l] pos; fields pos~ delta [l] pos;
   delta~ 4294967296 % =~ value# le.
   {0 08 1 10 2 18 3 20 4 28 5 30 6 38 7 40 8 88 9 90 10 98 11 a0 12 a8 13 b0 14 b8 15 c0 16 00} {~slot~} bad ?) where@
   {498b86~where~0000004805~hex~} loadindex@
   slot~ 17 == {48c7c0~hex~} loadindex@? //
   slot~ 18 == {58} loadindex@? //
-  {~setup~~loadindex~} setup@
+  {r12 counts forward. The reverse pair cursor starts at twice the
+   remaining iteration count in r8 and visits target before label.} //
+  slot~ 19 == {4c89e0} loadindex@? //
+  slot~ 20 == {4b8d04004805~hex~} loadindex@? //
+  {~setup~~loadindex~} setup@ } rowindex$
+{ rowlengthcode. rowindex.
   fields pos~ stride [l] pos; stride~ 4294967296 % =~ value# le. {~hex~} stepbytes@ } address$
 { {~setup~4885c079034c01e84c39e8} setup@ } normalizeindex$
 { {~setup~498db7~basebytes~} setup@ } pointrow$
@@ -359,10 +363,20 @@
   {~setup~73164869c0~stepbytes~498dbc87~basebytes~b9~stepbytes~f3a5} setup@ } storerow$
 {Clamp a counted fill to the row length before rep stosd.} //
 { {~setup~4c39e8490f47c54889c1498dbf~basebytes~b8~stepbytes~f3ab} setup@ } fillrow$
+{Save the enclosing counter and remaining count around a nested row loop.} //
+{ rowindex. {~setup~415041544989c04531e44d85c00f84} rowprefixes l {} setup@ } beginrow$
+{Include the increment, decrement and long back edge in both displacements.} //
+{ {~setup~49ffc449ffc80f85} bodycode@
+  {~bodycode~} chars #s chars~ 2 / =~ 4 + =~ span#
+  span~ value# le. {~hex~} skip@
+  4294967296 span~ - =~ value# le.
+  rowprefixes -l {~$~~skip~~bodycode~~hex~415c4158} setup@ } endrow$
 { fields pos~ kind [l] pos; rowbase.
+  {~kind~} begin = beginrow.? //
+  {~kind~} end = endrow.? //
   {~kind~} point = pointrow.? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {point 1 save 1} {~kind~} 0 ?) 0 == address.? //
+  {point 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$
@@ -509,7 +523,7 @@
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
   {branch 1 linekey 1} {~op~} 0 ?) 1 == branch.? //
-  {~op~} {rowplan} = rowplan.? //
+  {rowplan 1 rowloops 1} {~op~} 0 ?) 1 == rowplan.? //
   {~op~} {leaf} = leaf.? //
   {~op~} {duet} = duet.? //
   {fields 1 maskfields 1 weightfields 1} {~op~} 0 ?) 1 == fieldcountcode.? //

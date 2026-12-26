@@ -33,6 +33,7 @@ impl Address {
     pub(super) fn new(v: &Value) -> R<Self> {
         match v {
             ReadCell(r) if r.numeric() => Ok(Self::Indirect(r.clone())),
+            LoopIndex(slot, delta) => Ok(Self::Direct(*slot, *delta)),
             Count => Ok(Self::Direct(16, -1)),
             Num(n) => Ok(Self::Direct(17, series::integer(*n)?)),
             Reduced(xs) => {
@@ -100,6 +101,7 @@ enum Source {
 enum Write {
     Set(Address, Source),
     Fill(Address, i32),
+    Repeat(Address, Rc<Row>, Box<Write>),
 }
 
 #[derive(Clone)]
@@ -337,34 +339,55 @@ impl Plan {
             self.ops.push(format!("store {base} 1 17 0 {len}"));
         }
         for write in &row.writes {
-            match write {
-                Write::Fill(addr, n) => {
-                    let (slot, delta) = self.address(addr, depth)?;
-                    self.ops
-                        .push(format!("fill {base} {len} {slot} {delta} {n}"));
-                }
-                Write::Set(addr, src) => {
-                    let (slot, delta) = self.address(addr, depth)?;
-                    match src {
-                        Source::Item(r) => self.read(r, depth + 1)?,
-                        Source::Joined(xs) => {
-                            let source = self.row(xs, depth + 1)?;
-                            self.point(source);
-                        }
-                        Source::Literal(words) => {
-                            let source = self.alloc(words)?;
-                            self.point(source);
-                        }
-                    }
-                    self.ops
-                        .push(format!("store {base} {len} {slot} {delta} {width}"));
-                }
-            }
+            self.write(write, base, len, width, depth)?;
             if self.ops.len() > 1024 {
                 return reject("too many row operations");
             }
         }
         Ok(base)
+    }
+
+    fn write(
+        &mut self,
+        write: &Write,
+        base: usize,
+        len: usize,
+        width: usize,
+        depth: usize,
+    ) -> R<()> {
+        match write {
+            Write::Repeat(count, current, body) => {
+                let (slot, delta) = self.address(count, depth)?;
+                self.ops.push(format!("begin 0 {slot} {delta}"));
+                // The carried parameter aliases the writable table, not
+                // the immutable input snapshot captured before the loop.
+                self.rows.insert(Rc::as_ptr(current), base);
+                self.write(body, base, len, width, depth + 1)?;
+                self.ops.push("end 0".into());
+            }
+            Write::Fill(addr, n) => {
+                let (slot, delta) = self.address(addr, depth)?;
+                self.ops
+                    .push(format!("fill {base} {len} {slot} {delta} {n}"));
+            }
+            Write::Set(addr, src) => {
+                let (slot, delta) = self.address(addr, depth)?;
+                match src {
+                    Source::Item(r) => self.read(r, depth + 1)?,
+                    Source::Joined(xs) => {
+                        let source = self.row(xs, depth + 1)?;
+                        self.point(source);
+                    }
+                    Source::Literal(words) => {
+                        let source = self.alloc(words)?;
+                        self.point(source);
+                    }
+                }
+                self.ops
+                    .push(format!("store {base} {len} {slot} {delta} {width}"));
+            }
+        }
+        Ok(())
     }
 
     fn finish(self, layout: Layout, count: usize) -> String {
@@ -379,11 +402,242 @@ impl Plan {
         } else {
             "packed"
         };
+        let opcode = if self.ops.iter().any(|op| op.starts_with("begin ")) {
+            "rowloops"
+        } else {
+            "rowplan"
+        };
         format!(
-            "rowplan {} {data} {} {} {mode} {count} 0",
+            "{opcode} {} {data} {} {} {mode} {count} 0",
             self.words.len(),
             self.ops.len(),
             self.ops.join(" ")
         )
+    }
+}
+
+// Prove one counted tail loop. All captures except the output row, n and
+// the optional reverse cursor must be passed through unchanged.
+impl Path<'_> {
+    pub(super) fn row_loop(&self, fun: &Fun, id: usize, actual: &[Value]) -> R<Vec<Value>> {
+        self.row_outputs(fun, id, actual)
+            .map(|outputs| outputs.into_iter().map(|(v, _)| v).collect())
+    }
+
+    // Return the parameter position for each proven unchanged output.
+    // The outer loop can then verify captures forwarded by the inner call.
+    fn row_outputs(
+        &self,
+        fun: &Fun,
+        id: usize,
+        actual: &[Value],
+    ) -> R<Vec<(Value, Option<usize>)>> {
+        use Stmt::{Branch, Call, Let};
+        let fail = || Stop::Error("standalone: unrecognized loop or residual call".into());
+        let [Let(test, _, Ex::App(P::Lt, cmp)), Branch {
+            c: Ex::Var(flag),
+            t,
+            e,
+            outs,
+        }] = fun.body.stmts.as_slice()
+        else {
+            return Err(fail());
+        };
+        let [Ex::Var(i), bound] = cmp.as_slice() else {
+            return Err(fail());
+        };
+        let End::Yield(base) = &e.end else {
+            return Err(fail());
+        };
+        let [Let(next, _, Ex::App(P::Add, add)), body @ .., Let(updated, _, Ex::App(P::LSet, store)), Call {
+            f,
+            args,
+            outs: tail,
+        }] = t.stmts.as_slice()
+        else {
+            return Err(fail());
+        };
+        let [Ex::Var(dst), index, value] = store.as_slice() else {
+            return Err(fail());
+        };
+        let Some((list, _)) = fun
+            .params
+            .iter()
+            .zip(args)
+            .find_map(|(p, arg)| matches!(arg,Ex::Var(v) if v==updated).then_some(p))
+        else {
+            return Err(fail());
+        };
+        if test != flag
+            || !e.stmts.is_empty()
+            || *f != id
+            || outs.len() != base.len()
+            || tail.len() != base.len()
+            || fun.outs.len() != base.len()
+            || !series::yields(&fun.body, outs)
+            || !series::yields(t, tail)
+            || !matches!(add.as_slice(),[Ex::Var(v),Ex::Num(1.)] if v==i)
+            || fun.params.len() != args.len()
+            || actual.len() != args.len()
+        {
+            return Err(fail());
+        }
+        let param = |v: &u32| fun.params.iter().position(|(p, _)| p == v).ok_or_else(fail);
+        if !matches!(actual[param(i)?], Num(0.)) {
+            return Err(fail());
+        }
+        let count = match bound {
+            Ex::Num(n) if *n >= 0. => Num(*n),
+            Ex::Var(v) if v != i && v != list => actual[param(v)?].clone(),
+            _ => return Err(fail()),
+        };
+        match &count {
+            Count | Num(_) => (),
+            Reduced(xs) if xs.match_slot().is_some_and(|s| s < 8) => (),
+            _ => return Err(fail()),
+        }
+        let mut result = Row::new(&actual[param(list)?])?;
+        let current = Rc::new(Row {
+            layout: result.layout,
+            data: result.data.clone(),
+            inherited: None,
+            writes: vec![],
+        });
+        let mut child = Path {
+            plans: self.plans,
+            known: self.known,
+            funs: &[],
+            vars: Default::default(),
+            output: String::new(),
+            printed: None,
+            scan: Default::default(),
+            system: Default::default(),
+        };
+        let mut cursor = None;
+        let mut aliases = HashMap::new();
+        for (((p, _), arg), initial) in fun.params.iter().zip(args).zip(actual) {
+            let Ex::Var(v) = arg else { return Err(fail()) };
+            let val = if p == i {
+                if v != next {
+                    return Err(fail());
+                }
+                LoopIndex(19, 0)
+            } else if p == list {
+                Indexed(current.clone())
+            } else if body
+                .iter()
+                .any(|s| matches!(s,Let(x,_,Ex::App(P::Sub,_)) if x==v))
+            {
+                if cursor.is_some()
+                    || matches!(bound, Ex::Var(b) if b==p)
+                    || !match initial {
+                        Num(x) => matches!(count, Num(y) if *x==2.*y),
+                        Reduced(xs) => xs.twice_count(&count),
+                        _ => false,
+                    }
+                {
+                    return Err(fail());
+                }
+                cursor = Some((*p, *v));
+                LoopIndex(20, 0)
+            } else {
+                // Nonlocal loop indices and mutable rows may pass through
+                // untouched but may not be consumed as inner-loop locals.
+                if matches!(
+                    initial,
+                    Indexed(_)
+                        | RowText(_)
+                        | ReadCell(_)
+                        | InputLine(_)
+                        | InputFields(_)
+                        | LoopIndex(..)
+                ) {
+                    continue;
+                }
+                initial.clone()
+            };
+            child.vars.insert(*p, val);
+        }
+        for stmt in body {
+            if let Branch { c, t, e: _, outs } = stmt {
+                if !outs.is_empty()
+                    || !t.stmts.is_empty()
+                    || !series::yields(t, outs)
+                    || !matches!(c, Ex::App(P::ValidCount, _))
+                    || !matches!(child.expr(c)?, Bool(true))
+                {
+                    return Err(fail());
+                }
+                continue;
+            }
+            if let Call { f, args, outs } = stmt {
+                let nested = self
+                    .funs
+                    .get(*f)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(fail)?;
+                let values = args.iter().map(|x| child.expr(x)).collect::<R<Vec<_>>>()?;
+                // The child has no function table. Only one level of nesting
+                // can enter here, and each inner row starts from a fresh split.
+                let results = child.row_outputs(nested, *f, &values)?;
+                if results.len() != outs.len() {
+                    return Err(fail());
+                }
+                for ((out, _), (value, source)) in outs.iter().zip(results) {
+                    if let Some(k) = source {
+                        if let Ex::Var(origin) = args[k] {
+                            aliases.insert(*out, origin);
+                        }
+                    } else if !matches!(&value,Indexed(row) if row.inherited.is_some()) {
+                        return Err(fail());
+                    }
+                    child.vars.insert(*out, value);
+                }
+                continue;
+            }
+            let Let(v, _, expr) = stmt else {
+                return Err(fail());
+            };
+            // A temporary mutation must start from a freshly split row.
+            // Literal storage is initialized only once outside the loop.
+            if let Ex::App(P::LSet, args) = expr {
+                if !matches!(args.first(), Some(Ex::Var(x)) if matches!(child.vars.get(x),Some(Indexed(row)) if row.inherited.is_some()))
+                {
+                    return Err(fail());
+                }
+            }
+            let val = child.expr(expr)?;
+            child.vars.insert(*v, val);
+        }
+        let origin = |v: &u32| aliases.get(v).copied().unwrap_or(*v);
+        let invariant = |p: &u32| p != i && p != list && !cursor.is_some_and(|(k, _)| k == *p);
+        for ((p, _), arg) in fun.params.iter().zip(args) {
+            if invariant(p) && !matches!(arg,Ex::Var(v) if origin(v)==*p) {
+                return Err(fail());
+            }
+        }
+        if origin(dst) != *list
+            || cursor.is_some_and(|(_, v)| !matches!(child.vars.get(&v), Some(LoopIndex(20, -2))))
+        {
+            return Err(fail());
+        }
+        let mut body = (*current).clone();
+        body.update(Address::new(&child.expr(index)?)?, &child.expr(value)?)?;
+        let write = body.writes.pop().ok_or_else(fail)?;
+        Rc::make_mut(&mut result).push(Write::Repeat(
+            Address::new(&count)?,
+            current,
+            Box::new(write),
+        ))?;
+        base.iter()
+            .map(|x| match x {
+                Ex::Var(v) if v == list => Ok((Indexed(result.clone()), None)),
+                Ex::Var(v) if invariant(v) => {
+                    let k = param(v)?;
+                    Ok((actual[k].clone(), Some(k)))
+                }
+                _ => Err(fail()),
+            })
+            .collect()
     }
 }

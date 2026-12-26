@@ -100,7 +100,20 @@ printf 'a\n\na b\n' | /tmp/transfer
 
 Each packed cell is four ASCII hexadecimal characters. A single space separates cells in a record. All records in the table must have the same width, including the saved destination on a possible miss. Initialize that destination explicitly, as in `{0000 0000} base@`. The usual `404` fallback has the wrong width. Lists of canonical integers use the numeric layout. A numeric result can be printed or used as an index. Packed results preserve case and leading zeros.
 
-The compiler lays out up to 4,096 words per list and 128 writes per snapshot, with 64 KiB of total word storage. The Slang ELF stage emits checked selections and copies over that storage. It streams the final row in batches of 128. Rebuild existing standalone stages before using the new `rowplan` instruction. The complete fallback planner still needs variable-length input rows and loop-carried list updates.
+The compiler lays out up to 4,096 words per list and 128 recorded updates per snapshot, with 64 KiB of total word storage. The Slang ELF stage emits checked selections and copies over that storage. It streams the final row in batches of 128. A counted loop records its body once. Rebuild existing standalone stages before using `rowloops`.
+
+The [nested loop example](examples/standalone-row-loops.s) takes two counts from stdin. The first line controls how many states inherit their parent's current row. The second controls how many pairs from a shared edge list apply to each state. Each iteration starts with a fresh copy of the selected parent. The reverse cursor starts at twice the pair count and moves back two positions per iteration. This gives the first occurrence of a repeated label the final write.
+
+```sh
+s3 standalone examples/standalone-row-loops.s -o /tmp/rows
+printf 'a b c\n\n' | /tmp/rows
+# 0000 0100 0200
+printf 'a b c\nx y z\n' | /tmp/rows
+# 0700 0880 0200
+cargo test -p s3-cli --test standalone native_nested_row_loops
+```
+
+Here the third cell comes from state zero through state one. Pairs one and three target column zero. Pair one installs `0700` over `0680`. Save the outer index before entering the inner loop, since `n~` can change. The compiler checks the count, cursor, recursive arguments, returned row and unchanged captures. It rejects extra output or an unproven cursor. The example uses fixed tables and one shared edge list. The full fallback stage still reads a different sparse line for each state.
 
 For a loop like `{ -7 xs n~ l= } mark$` with an argument or field count, the compiler checks the whole loop including the recursive arguments and returned list. The assembler fills the smaller of the count and row length with one `rep stosd`. A shifted index or extra output fails this check.
 

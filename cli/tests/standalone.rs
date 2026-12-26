@@ -1508,3 +1508,61 @@ fn native_row_transfers_preserve_sources_and_checked_indices() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_nested_row_loops_keep_order_and_inherited_cells() {
+    let dir = sandbox("row-loops");
+    let source = include_str!("../../examples/standalone-row-loops.s");
+    let cases = [
+        source.to_owned(),
+        source.replace("0 0 1 parents", "-1 0 1 parents")
+            .replace("3 0 1 1 2 0 0 fields", "3 1 0 2 1 1 2 fields"),
+        source.replace("degree~ 2 * =~ cursor#", "6 cursor#")
+            .replace("degree~ edge &&&", "3 edge &&&")
+            .replace("edges <_", "").replace("{~edges~} overrides /l overrides degree #l", ""),
+    ];
+    for (case, program) in cases.iter().enumerate() {
+        fs::write(dir.join("main.s"), program).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{program}: {}", String::from_utf8_lossy(&built.stderr));
+        for states in [0, 1, 2, 3, 4, 9] {
+            for edges in [0, 1, 2, 3, 4, 7] {
+                let input = format!("{}\n{}\n", "s ".repeat(states), "e ".repeat(edges));
+                fs::write(dir.join("input"), &input).unwrap();
+                let execute = |cmd: &mut Command| {
+                    cmd.current_dir(&dir)
+                        .stdin(fs::File::open(dir.join("input")).unwrap())
+                        .output().unwrap()
+                };
+                let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+                let actual = execute(&mut Command::new(dir.join("image")));
+                let label = format!("case {case}, states {states}, edges {edges}");
+                assert!(expected.status.success() && actual.status.success(), "{label}");
+                assert_eq!(actual.stdout, expected.stdout, "{label}");
+                if case == 0 {
+                    match (states, edges) {
+                        (0..=2, _) => assert_eq!(actual.stdout, b"\n 0600 0700 0800"),
+                        (3, 0) => assert_eq!(actual.stdout, b"\n 0000 0100 0200"),
+                        (3, 3) => assert_eq!(actual.stdout, b"\n 0700 0880 0200"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    for invalid in [
+        source.replace("degree~ 2 *", "degree~ 3 *"),
+        source.replace("label [l] cursor:", "label [l]"),
+        source.replace("target [l] cursor:", "target [l] cursor;"),
+        source.replace("cursor:","cursor: {visible} >"),
+        source.replace("rows state~ l=", "rows n~ l="),
+        source.replace("0 target@", "degree; 0 target@"),
+    ] {
+        fs::write(dir.join("main.s"), &invalid).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "unsupported"]);
+        assert!(!built.status.success(), "{invalid}");
+        assert!(!dir.join("unsupported").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
