@@ -175,7 +175,33 @@ def heads(root, name="heads"):
     print(f"{image.stat().st_size} bytes, graph {name} matched across 256 widths and 32,768 states")
 
 
+def scan_diagnostic(root):
+    src = root / "diagnostic.s"
+    image = root / "report"
+    source = (ROOT / "examples/byte-count.s").read_text()
+    src.write_text(source.replace("{pos~ prev#", "{ {bad input} > argc~ <-- } bad$\n{pos~ prev#")
+                   .replace("1 <--! //", "bad.! //"))
+    args = [src, "-o", image]
+    run([S3, "standalone", *args], env=EMPTY, check=True)
+    seed = image.read_bytes()
+    if previous := os.getenv("PREVIOUS_STAGES"):
+        stale = run([S3, "standalone", "--stages", previous, *args], env=EMPTY, capture_output=True)
+        assert stale.returncode and b"incompatible ELF stage" in stale.stderr
+        assert image.read_bytes() == seed
+    if stages := os.getenv("WALK_STAGES"):
+        run([S3, "standalone", "--stages", stages, *args], env=EMPTY, check=True)
+        assert image.read_bytes() == seed
+    for argc in (0, 2, 255, 256, 257):
+        for line in (b"zz\n", b"616261\n"):
+            argv = ["arg"] * argc
+            ref = run([S3, "run", src, *argv], input=line, capture_output=True)
+            got = run([image, *argv], input=line, env=EMPTY, capture_output=True)
+            assert (got.stdout, got.returncode) == (ref.stdout, ref.returncode)
+    print("Scan diagnostic and status matched through argument-count wraparound")
+
+
 def main(root):
+    scan_diagnostic(root)
     heads(root)
     heads(root, "chains")
     heads(root, "links")

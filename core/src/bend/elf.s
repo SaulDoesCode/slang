@@ -577,6 +577,9 @@
   {~load~~writer~} image@
   {~image~} chars #s chars~ 2 / =~ sizes l {~image~} codes l } unitcells$
 { row <_ {~row~} fields /l fields 0 op [l]
+  {Acknowledge the row selection and diagnostic protocol before the image.
+   Earlier assemblers silently ignore unknown operations.} //
+  {~op~} elf2 = {s3elf2} >? //
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //
   {~op~} {stream64} = 1 withfraction#? //
   {branch 1 linekey 1} {~op~} 0 ?) 1 == branch.? //

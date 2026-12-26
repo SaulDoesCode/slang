@@ -1012,11 +1012,19 @@ pub fn build_refine() -> Result<Vec<u8>, String> {
 }
 
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
+    // Old external assemblers silently treated unknown scan modes as
+    // unchecked scans. Require an explicit response for extended programs.
+    if rows.iter().any(|row| row.split_ascii_whitespace().any(|word|
+        matches!(word, "failmsg" | "pickeq" | "seed")))
+    {
+        rows.push_front("elf2".into());
+    }
     rows.push_front(rows.len().to_string());
     link(stages, llvm::ELF, rows)
 }
 
 fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<String>) -> Result<Vec<u8>, String> {
+    let extended = rows.get(1).is_some_and(|row| row == "elf2");
     let output = llvm::run_stage(stages, stage, rows).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
@@ -1024,6 +1032,10 @@ fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<Str
     // external stage protocol for whitespace-separated chunks as well.
     let compact;
     let mut hex = output.trim();
+    if extended {
+        hex = hex.strip_prefix("s3elf2")
+            .ok_or("incompatible ELF stage, rebuild with s3 stages --standalone")?.trim_start();
+    }
     if hex.contains(char::is_whitespace) {
         compact = hex.split_whitespace().collect::<String>();
         hex = &compact;
