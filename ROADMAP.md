@@ -2,8 +2,8 @@
 
 ## Next compiler session
 
-1. **Traverse complete partition chains in Slang.** [Graph chains](BACKENDS.md#graph-chains) now retain both outputs. The [key probe](examples/standalone-probe.s) checks two candidates and selects the newest equal integer key. Next follow links until a match or the sentinel, proving termination from decreasing indices. Test a match past two collisions, then integrate group reuse into `walk.s`.
-2. [Call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) now combine disjoint ranges with matching script environments and ordered axes. Next support equivalent input orders by remapping names while preserving each guard’s original axis order. Exercise holes, redefinitions and different bounds.
+1. **Compile composite partition keys.** [Complete chain lookup](BACKENDS.md#complete-partition-lookup) now follows decreasing sibling links to a match or -1. The standalone integer example and `walk.s` share the search. Next carry signed weight pairs and ordered successor signatures through the same native lookup so the full classification pass can use it.
+2. [Call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) now pool checked ranges by input name and preserve the guard order of each declaration. The [reversed-axis example](examples/law-strips.s) matched all 20 argument counts in its period. Next extend input tracking to proven copies of unchanged numeric bindings.
 3. [FlatsDB first matches](DATA.md#batched-first-matches) now use packed sibling links and admit a third cached set within a 2 MiB threshold. The 16,375-node fixture dropped from 1,737,144 to 430,136 retained bytes. Next profile dense XOR scans and mixed-size rotations around the threshold.
 4. Native scan handlers can print a literal and return a computed status or the pre-scan cursor. Extended programs reject stale assemblers. Next distinguish malformed input from an out-of-range cursor using the source program’s own branches.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.

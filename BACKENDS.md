@@ -217,6 +217,20 @@ printf '2\n7 8 9 8\n0 1 0 1\n1 3\n0 1\n3 2\n0 1\n' | target/probe
 
 The 3,268-byte probe matched the interpreter and independent indexing across widths 1 through 256. A separate 32,768-state case checked alternating keys in a single bucket. Rebuild external stages with `s3 stages --standalone` for seeded lists, key selection and computed diagnostic exits. These operations require an `elf2` acknowledgment before the compiler accepts the image. Set `PREVIOUS_STAGES` to a pre-acknowledgment stage directory alongside `WALK_STAGES` in the column checker to exercise stale-stage rejection and output preservation.
 
+### Complete partition lookup
+
+[The complete search](examples/standalone-groups.s) shares `lookupgroup$` with [walk.s](core/src/bend/walk.s). Supply the width, stored integer keys, requested keys, column indices and successor rows. Each selected successor identifies a bucket. The search returns the newest matching state or -1. Here the four states all select bucket zero. The first request must pass three other keys and the last exhausts the chain.
+
+```sh
+target/debug/s3 standalone --i32-input examples/standalone-groups.s -o target/groups
+printf '1\n5 6 7 8\n5 6 8 9\n0 0 0 0\n0\n0\n0\n0\n' | target/groups
+# 0 1 3 -1
+```
+
+At iteration `n` the head is -1 or an earlier state. The compiler checks that the sibling at `n` receives the previous head from the same bucket before that head becomes `n`. It requires a shared count, identity indices, unchanged captures and the same chain for both projections. Each traversal step therefore decreases a nonnegative index or reaches -1. The Slang assembler emits a backward jump with constant stack space. Missing key cells retain the script’s zero default.
+
+The 2,568-byte Linux x86-64 executable matched Slang and an independent reverse search across widths 1 through 256. A separate native check reached the oldest key and exhausted a 32,768-state chain. Rebuild external stages with `s3 stages --standalone` for the `elf3` acknowledgment. The integer specialization covers the search itself. The hosted partitioner uses the same Slang routine with composite keys, inserts only on a miss and reuses the returned group otherwise. The freestanding refinement helper still handles full weighted partitions separately.
+
 ### Runtime graph widths
 
 The [runtime example](examples/standalone-width.s) accepts the width as a single canonical integer on the first line, then the state indices, column indices and rows. The width is an unchanged loop capture. A width outside 1 through 256 or more than 524,288 total cells returns status 2 before reading the table. A row with the wrong number of cells uses the program’s own failure path.
