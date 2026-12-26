@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
   s3 stages -o directory                  build the six s compiler stages
+  s3 stages --plan -o directory           build the freestanding sparse fallback planner
   s3 stages --weighted -o directory       build the freestanding walk-weighted stage
   s3 stages --unit -o directory           build the freestanding walk-unit stage
   s3 stages --standalone -o directory     build scan, walk, elf and native walk helpers

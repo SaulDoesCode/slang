@@ -32,7 +32,14 @@ fn plan(
         .join(" ");
     let mut input = std::collections::VecDeque::from([bits(used), links, bits(stops)]);
     input.extend(rows);
-    let output = match run_stage(stages, WALK, input) {
+    // Legacy stage directories and the seed compiler use walk.s. Keep
+    // refinement on that stage even when a native sparse planner exists.
+    let stage = if stages.is_some_and(|dir| dir.join("walk-plan").is_file()) {
+        crate::bend::llvm::Stage { name: "walk-plan", source: WALK.source }
+    } else {
+        WALK
+    };
+    let output = match run_stage(stages, stage, input) {
         Ok(text) => text,
         Err(Failure::Unsupported(_)) => return None,
         Err(Failure::Compiler(reason)) => {

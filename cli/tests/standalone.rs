@@ -1566,3 +1566,68 @@ fn native_nested_row_loops_keep_order_and_inherited_cells() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_sparse_planner_checks_the_graph_before_emitting_rows() {
+    let dir = sandbox("walk-plan");
+    let built = Command::new(env!("CARGO_BIN_EXE_s3"))
+        .current_dir(&dir)
+        .env("PATH", "")
+        .args(["stages", "--plan", "-o", "."])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let stage = dir.join("walk-plan");
+    let bytes = fs::read(&stage).unwrap();
+    assert_eq!(&bytes[..4], b"\x7fELF");
+    assert_eq!(&bytes[56..58], &[1, 0]);
+    let execute = |cmd: &mut Command, input: &str| {
+        fs::write(dir.join("input"), input).unwrap();
+        cmd.current_dir(&dir)
+            .env("PATH", "")
+            .stdin(fs::File::open(dir.join("input")).unwrap())
+            .output().unwrap()
+    };
+    let mut flags = ["0"; 256];
+    flags[97] = "1";
+    flags[98] = "1";
+    let mask = flags.join(" ");
+    let valid = format!("{mask}\n0 3 0 2\n1 0 1 0\n2 97 1 97 2\n0\n1 98 3\n1 97 2");
+    fs::write(dir.join("walk.s"), include_str!("../../core/src/bend/walk.s")).unwrap();
+    let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "walk.s"]), &valid);
+    assert!(expected.status.success());
+    assert!(expected.stdout.ends_with(b"\n 0080 0100 0080\n 0080 0280 0300\n 0080 0100 0300\n 0080 0280 0300"));
+    for input in [&valid, &format!("{valid}\n")] {
+        let actual = execute(&mut Command::new(&stage), input);
+        assert!(actual.status.success());
+        assert_eq!(actual.stdout, expected.stdout);
+    }
+    // Cross a read boundary and target state zero explicitly. The second
+    // occurrence of byte 97 must not replace the first, even for word 0000.
+    let rows = "256 ".to_owned() + &"97 0 97 1 ".repeat(128);
+    let dense = format!("{mask}\n0 0 1 2\n0 1 0 1\n{}", (rows.trim_end().to_owned()+"\n").repeat(4));
+    let actual = execute(&mut Command::new(&stage), &dense);
+    assert!(actual.status.success());
+    assert!(actual.stdout.ends_with(&b"\n 0000 0000 0000".repeat(4)));
+
+    for invalid in [
+        valid.replace("0 3 0 2", "0 3 0 1"),
+        valid.replace("0 3 0 2", "0 4 0 2"),
+        valid.replace("1 0 1 0\n", "1 0 2 0\n"),
+        valid.replace("2 97 1 97 2", "1 97 1 97 2"),
+        valid.replace("2 97 1 97 2", "257 97 1 97 2"),
+        valid.replace("1 98 3", "1 99 3"),
+        valid.replace("1 98 3", "1 256 3"),
+        valid.replace("1 98 3", "1 98 4"),
+        valid.replace("1 98 3", "1 98 4294967297"),
+        valid[..valid.len()-1].to_owned(),
+        format!("{}1\n{}0\n", "1 ".repeat(255), "0 ".repeat(2048)),
+        format!("{mask}\n{}0\n", "0 ".repeat(32768)),
+    ] {
+        let bad = execute(&mut Command::new(&stage), &invalid);
+        assert_eq!(bad.status.code(), Some(2));
+        assert_eq!(bad.stdout, b"\n invalid fallback graph");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

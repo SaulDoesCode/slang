@@ -113,7 +113,7 @@ printf 'a b c\nx y z\n' | /tmp/rows
 cargo test -p s3-cli --test standalone native_nested_row_loops
 ```
 
-Here the third cell comes from state zero through state one. Pairs one and three target column zero. Pair one installs `0700` over `0680`. Save the outer index before entering the inner loop, since `n~` can change. The compiler checks the count, cursor, recursive arguments, returned row and unchanged captures. It rejects extra output or an unproven cursor. The example uses fixed tables and one shared edge list. The full fallback stage still reads a different sparse line for each state.
+Here the third cell comes from state zero through state one. Pairs one and three target column zero. Pair one installs `0700` over `0680`. Save the outer index before entering the inner loop, since `n~` can change. The compiler checks the count, cursor, recursive arguments, returned row and unchanged captures. It rejects extra output or an unproven cursor. The example uses fixed tables and one shared edge list. The [native sparse planner](#native-sparse-planner) handles different input lines through a dedicated Slang emitter.
 
 For a loop like `{ -7 xs n~ l= } mark$` with an argument or field count, the compiler checks the whole loop including the recursive arguments and returned list. The assembler fills the smaller of the count and row length with one `rep stosd`. A shifted index or extra output fails this check.
 
@@ -135,7 +135,7 @@ cmp "$dir/seed" "$dir/staged"
 "$dir/staged" parent
 ```
 
-The two outputs are `0200 0480` and `0480 0100`. The timed command starts from an existing release seed and builds all five stages on Linux x86-64.
+The two outputs are `0200 0480` and `0480 0100`. The timed command starts from an existing release seed and builds all six standalone stages on Linux x86-64.
 
 ### Measuring bootstrap memory
 
@@ -267,6 +267,27 @@ printf 'weighted\n32\n0 1 0\n' | target/native-stride/stride-live
 
 The check compares the first output field with the full stage for all 256 widths in both modes and 40 larger regression cases. It also checks 1,024 cases around the stride cutoff, rejects 14 invalid headers and verifies the assembled reader bytes. It uses GNU as and objcopy for verification. The seed builds the image with an empty PATH. For comparison with separately compiled stages, run `target/debug/s3 stages --standalone -o target/fields-stages` and then `WALK_STAGES=target/fields-stages python3 tools/llvm/native_stride.py`. Building those stages still requires rustc.
 
+### Native sparse planner
+
+On Linux x86-64, `s3 stages --plan -o DIR` builds just `walk-plan`. The [Slang emitter](core/src/bend/plan.s) assembles x86-64 instructions with symbolic branches and passes one block to the [Slang ELF linker](core/src/bend/elf.s). The seed needs no external assembler or Rust compiler for this helper. It implements the planning protocol of [walk.s](core/src/bend/walk.s) separately. This does not compile arbitrary input loops from Slang source.
+
+```sh
+cargo build --release -p s3-cli
+target/release/s3 stages --standalone -o target/stages
+target/release/s3 standalone --stages target/stages examples/byte-walk.s -o target/scan-aba
+target/scan-aba
+WALK_STAGES=target/stages python3 -B tools/llvm/native_plan.py
+```
+
+The compiler selects `walk-plan` when present and otherwise sends the request to `walk`. The seed uses the interpreter. All routes use the same checks on the response. The native reader expects the compiler's internal format of unsigned decimal fields separated by single spaces, one LF per line, with EOF also accepted after the final number.
+
+1. Read 256 presence bits, the parent IDs starting with root parent zero, and one stop bit per state.
+2. Assign byte classes and build a parent-first queue from reverse sibling links. Reject cycles and graphs larger than 32,768 states or 524,288 dense cells.
+3. Read each state's degree and up to 256 label/target pairs. Store the first explicit value per cell. Temporary bit 16 distinguishes an explicit transition to state zero from a missing transition, leaving bit 15 for the stop flag.
+4. Visit states in queue order and fill only absent cells from their parent. Emit the class map, width, queue and little-endian rows in state order. No table bytes are written until validation finishes.
+
+The [checker](tools/llvm/native_plan.py) compares 258 complete responses against Slang, independently checks every cell at the maximum layout and verifies invocation during staged compilation. On the development host a 12-state input with 256 edges per state took a median 0.499 ms through `walk-plan`, 6.128 ms through the compiled `walk` stage and 6.501 ms through the interpreter. These are nine rotating measurements after warmup including process startup and pipes. They measure compile-time planning only.
+
 ### Native unit walk
 
 On Linux x86-64, the seed can build the unit specialization without invoking rustc, an assembler or a linker. The new file is a 1,603-byte freestanding ELF. Pass the directory containing the other stages to install it alongside them.
@@ -282,11 +303,11 @@ The response contains `0`, `0000`, `2080` and `4080` on successive lines. The ze
 
 The compiler specializes the Slang `choose$` definition from [walk.s](core/src/bend/walk.s) with the [unit input checks](core/src/bend/unit.s). It links the two successful stride outputs to a [bounded writer](tools/llvm/unit_cells.S) through [elf.s](core/src/bend/elf.s). The reader retains one byte per mask entry in this mode. Widths are 1–256, masks contain 1–32,768 fields, and every field must be exactly `0` or `1`. Bad headers and masks exit with status 2 before writing output. The writer handles short writes and interrupted system calls.
 
-With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Fallback planning and weighted state refinement still use `walk`. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing scan, walk and elf stages. The checker uses GNU as and objcopy to verify the embedded instructions.
+With `walk-unit` present, `s3 standalone --stages DIR` uses it for single-counter unit layouts. The compiler checks the stride and every returned cell before substitution. Weighted state refinement still uses `walk`. Set `WALK_STAGES=DIR` when running the Python check to verify the actual invocation and compare compiled images using the existing scan, walk and elf stages. The checker uses GNU as and objcopy to verify the embedded instructions.
 
 ### Native weighted walk
 
-On Linux x86-64, `s3 stages --standalone -o DIR` installs both native helpers alongside the scan, walk and elf stages. To add just the weighted helper to an existing directory, use the following commands. Building this helper from the seed requires no external tools.
+On Linux x86-64, `s3 stages --standalone -o DIR` installs all three native helpers alongside the scan, walk and elf stages. To add just the weighted helper to an existing directory, use the following commands. Building this helper from the seed requires no external tools.
 
 ```sh
 target/release/s3 stages --weighted -o target/stages

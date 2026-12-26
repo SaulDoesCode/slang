@@ -940,9 +940,23 @@ pub fn build_cells(weighted: bool) -> Result<Vec<u8>, String> {
     assemble(rows, None)
 }
 
+/// The Slang planner emits a single block into the ELF linker's lists.
+/// Zero more blocks follow on stdin. No external assembler is required.
+pub fn build_plan() -> Result<Vec<u8>, String> {
+    let planner = llvm::Stage {
+        name: "walk-plan",
+        source: concat!(include_str!("plan.s"), "\n", include_str!("elf.s")),
+    };
+    link(None, planner, VecDeque::from(["0".into()]))
+}
+
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     rows.push_front(rows.len().to_string());
-    let output = llvm::run_stage(stages, llvm::ELF, rows).map_err(|e| match e {
+    link(stages, llvm::ELF, rows)
+}
+
+fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<String>) -> Result<Vec<u8>, String> {
+    let output = llvm::run_stage(stages, stage, rows).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
     // A normal assembler response is a single hex string. Preserve the
