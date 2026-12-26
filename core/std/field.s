@@ -19,4 +19,23 @@ std/curve.s.
 {0 max _sdw@ abs {~_sdw~} 0.5 mul sub} 'sdstroke' ><  {distance width → centered outline distance} //
 {dup 0 gt {div 0.5 swap sub saturate} {drop 0 le {1} {0} if} if}
  'sdcover' ><  {distance pixelWidth → linear edge coverage, hard edge for zero width} //
+
+{Repeat about the origin. Keep the integer cell for per-tile variation.
+ A zero period leaves the coordinate alone.} //
+{abs _tfp@ {~_tfp~} 0 eq {0}
+ {dup {~_tfp~} div round _tfi@
+  {~_tfi~} {~_tfp~} mul sub {~_tfi~}} if} 'tileaxis' ><  {x period → local cell} //
+{tileaxis _tfid@ {~_tfid~} 2 mod 1 eq neg? {~_tfid~}} 'mirroraxis' ><
+
+{Keep the outer bounds fixed as the corner radius grows.} //
+{_tfr@ 0 max _tfh@ 0 max _tfw@
+ {~_tfr~} 0 {~_tfw~} {~_tfh~} min clamp _tfr@
+ {~_tfw~} {~_tfr~} sub {~_tfh~} {~_tfr~} sub sdbox
+ {~_tfr~} sub} 'sdroundbox' ><  {x y halfWidth halfHeight radius → distance} //
+
+{Polynomial smooth minimum. Beyond the blend width use the nearer shape.} //
+{_tfk@ _tfb@ _tfa@ {~_tfa~} {~_tfb~} min
+ {~_tfk~} 0 gt
+ {{~_tfa~} {~_tfb~} sub abs {~_tfk~} div 1 swap sub 0 max sq
+  {~_tfk~} 0.25 mul mul sub} when} 'sdblend' ><  {a b width → smooth union} //
 \)

@@ -6,6 +6,35 @@ Import only the modules you need. The modules are written in Slang and available
 
 After a release build run `python3 tools/check_beacon.py target/release/s3`. This checks every pixel, compares each PCM sample to an independent calculation within one quantization step and retries with existing output files. `s3 native --strict examples/creative.s` currently rejects an unresolved line length in the standard conditional. Use `s3 run` for the examples.
 
+## Repeated shapes and Truchet tiles
+
+Run `s3 run examples/truchet.s` from a writable directory with a fresh
+`truchet.ppm` name. The [print](examples/truchet.s) draws a 96 × 96 image.
+Change `37 seed#` to reroute the curves. Each tile connects the same four edge
+midpoints, so either orientation meets the next tile.
+
+Import `std/field.s.` to use these words. Each axis produces two values.
+The cell number is on top, ready to save or feed to `cellnoise`.
+
+| Input and word | Result |
+| --- | --- |
+| `x period tileaxis` | Local coordinate and nearest cell number. Halfway points go to the higher cell. |
+| `x period mirroraxis` | Same pair with the local coordinate reflected in odd cells. |
+| `x y halfWidth halfHeight radius sdroundbox` | Rounded rectangle distance. Radius is clipped to the smaller nonnegative half size. The outside dimensions stay fixed. |
+| `a b width sdblend` | Smooth union. When the distances differ by at least the width, or the width is nonpositive, returns their minimum. |
+
+Both axis words use the magnitude of the period. Zero gives the original
+coordinate and cell zero. For a repeated row of rounded rectangles, keep
+the coordinate and save the cell for later shading.
+
+```s
+std/field.s.
+18 16 tileaxis column@ 0 5 3 1 sdroundbox 1 sdcover >
+```
+
+This samples two units to the right of the center of column one. Coverage is 1.
+Smooth unions can expand a silhouette by up to a quarter of the blend width.
+
 ## Generative textures and music
 
 Run `s3 run examples/tidelands.s` in a writable directory. [Tidelands](examples/tidelands.s) uses one seed to draw a 96 × 96 periodic relief map and synthesize a melody against a second rhythm. It writes `tidelands.ppm` and `tidelands.wav` with exclusive creation. Move existing outputs before rerunning. Change `37 key#` to vary the texture and tune together.
