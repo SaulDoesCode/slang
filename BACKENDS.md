@@ -439,7 +439,9 @@ The benchmark checks every original state and byte against each emitted table, c
 | Inherited fallback rows | 34 | 6 | 3,397 B | 1,381 B | 448 ms | 838 ms |
 | Distinct transition rows | 993 | 993 | 72,445 B | 72,445 B | 542 ms | 669 ms |
 
-Build times are local medians of three debug-compiler invocations using embedded stages. The fallback scan measured 3.401 and 3.483 ns/byte respectively in this run. The demonstrated gain is image size. The distinct-row control uses 31 weight values. A separate attempted control with 993 different numeric weights failed loop recognition on both compilers.
+Build times are local medians of three debug-compiler invocations using embedded stages. The fallback scan measured 3.401 and 3.483 ns/byte respectively in this run. The demonstrated gain is image size. The distinct-row control uses 31 weight values. The additional control with 993 different numeric weights now passes. Beyond 64 distinct values the evaluator retains a missing-value check between the lookup and addition. The standalone compiler recognizes that exact check when the state indexes a complete numeric column and every delta fits a signed 32-bit word. A short column or fractional delta still fails compilation.
+
+In the current run the fallback example emitted 1,387 bytes for six rows. Both distinct controls retained all 993 rows and emitted 72,451 bytes each. The checker inspected every transition and both weights, compared seed and staged images, and checked three input streams against Slang for the distinct-weight case.
 
 Print either total, print both in either order, or replace the final line with `hits~ score~ - =~ >` or `hits~ score~ >> {win} >? {loss} >! //`. These continuations reuse the saved totals. The benchmark checks both results, verifies the loop bytes against [walk.S](tools/llvm/walk.S) and times the scan alone against optimized Rust on the same tables.
 

@@ -7,16 +7,17 @@ from statistics import median
 from time import perf_counter
 
 
-def source(unique=False):
+def source(unique=False, distinct=False):
     labels = bytes(range(31)).hex()
     states = 993
+    period = states if distinct else (31 if unique else 2)
     rows = [
         ([labels] * 32 + ["{}"] * 961, "labels"),
         ([31 * i for i in range(32)] + [0] * 961, "bases"),
         (range(1, states), "edges"),
         ([0] * states, "failure"),
         ([1] * states, "stops"),
-        ([-3 * (i % (31 if unique else 2)) for i in range(states)], "weights"),
+        ([-3 * (i % period) for i in range(states)], "weights"),
     ]
     if unique:
         # Distinguish leaves by their own weight and the weight reached
@@ -30,7 +31,8 @@ def source(unique=False):
     return tables + "input <_" + template.replace("state~ 3 ==", "state~ 992 ==")
 
 
-def verify(image, states, unique):
+def verify(image, states, unique, distinct):
+    period = 993 if distinct else (31 if unique else 2)
     # Walk every original edge, including the default column. Derive the
     # quotient from the ELF itself and require consistent destinations.
     table = image.read_bytes()[125:]
@@ -38,7 +40,7 @@ def verify(image, states, unique):
     for state in range(993):
         row = mapping[state]
         pair = unpack_from("<ii", table, 256 + 64 * states + 8 * row)
-        assert pair == (int(state == 992), -3 * (state % (31 if unique else 2)))
+        assert pair == (int(state == 992), -3 * (state % period))
         for byte in range(256):
             target = (31 * state if state < 32 else 0) + byte + 1 if byte < 31 else 0
             if unique and state >= 32 and byte < 2:
@@ -48,18 +50,18 @@ def verify(image, states, unique):
             word, = unpack_from("<H", table, 256 + 64 * row + 2 * col)
             dest = word & 32767
             assert dest < states and mapping.setdefault(target, dest) == dest
-            assert bool(word & 32768) == bool(target == 992 or target % (31 if unique else 2))
+            assert bool(word & 32768) == bool(target == 992 or target % period)
     assert set(mapping.values()) == set(range(states))
 
 
-def build(src, image, states, unique):
-    src.write_text(source(unique))
+def build(src, image, states, unique, distinct=False):
+    src.write_text(source(unique, distinct))
     times = []
     for _ in range(3):
         start = perf_counter()
         subprocess.run([S3, "standalone", src, "-o", image], check=True)
         times.append(perf_counter() - start)
-    verify(image, states, unique)
+    verify(image, states, unique, distinct)
     if stages := os.getenv("WALK_STAGES"):
         staged = image.with_suffix(".staged")
         subprocess.run([S3, "standalone", "--stages", stages, src, "-o", staged], check=True)
@@ -85,3 +87,10 @@ if __name__ == "__main__":
         assert subprocess.check_output([image], input=data) == expected
     build(src, image, 993, True)
     assert subprocess.check_output([image], input=data) == subprocess.check_output([S3, "run", src], input=data)
+
+    # More than 64 distinct weights retain an explicit absence guard.
+    if not os.getenv("WALK_BASELINE") and not os.getenv("WALK_ROWS"):
+        build(src, image, 993, False, distinct=True)
+        for line in (data, b"00001e1eff00\n", b"ff\n"):
+            assert subprocess.check_output([image], input=line) == subprocess.check_output(
+                [S3, "run", src], input=line)

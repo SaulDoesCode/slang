@@ -823,6 +823,17 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
     let score = include_str!("../../examples/byte-score.s");
     compare(include_str!("../../examples/byte-rating.s"));
     compare(&example.replace("1 <--!", "2 <--!"));
+    // 65 distinct numeric values exceed the evaluator's finite domain.
+    // The lookup retains an absence check even for a complete column.
+    let wide = format!(
+        "61 {} labels \\l\n{} bases \\l\n64 edges \\l\n{} failure \\l\n{} stops \\l\n{} weights \\l\ninput <_{}",
+        "{} ".repeat(64), "0 ".repeat(65), "0 ".repeat(65), "1 ".repeat(65),
+        (0..65).map(|n| n.to_string()).collect::<Vec<_>>().join(" "),
+        score.split_once("input <_").unwrap().1,
+    );
+    compare(&wide);
+    assert!(!build(&wide.replace("64 weights", "weights")).status.success());
+    assert!(!build(&wide.replace("64 weights", "64.5 weights")).status.success());
     compare(&score.replace("1 <--!", "0 <--!"));
     compare(&score.replace("1 <--!", "255 <--!"));
     for (src, factor) in [(score, 3), (example, 7), (score, -2)] {

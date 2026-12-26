@@ -473,9 +473,20 @@ struct Change {
 // Each update consumes an independent, complete group of statements.
 // No update may observe the other accumulator or depend on the last byte.
 fn update(body: &[Stmt], change: &Change, state: u32, n: usize) -> Option<Vec<i32>> {
-    if let [Stmt::Let(dst, _, App(P::If, expr)), Stmt::Let(out, _, App(P::Add, args))] = body {
+    if let [Stmt::Let(dst, _, App(P::If, expr)), middle @ .., Stmt::Let(out, _, App(P::Add, args))] = body {
+        // Beyond the finite value-domain limit the evaluator keeps an
+        // absence check. A complete numeric column indexed by the proven
+        // state cannot select the absent arm. Verify both uses of the item.
+        let item = match middle {
+            [] => dst,
+            [Stmt::Let(id, _, App(P::If, guard))] if matches!(guard.as_slice(),
+                [App(P::IsX, check), App(P::VT, fallback), Var(v)]
+                if v == dst && var(check, dst)
+                    && matches!(fallback.as_slice(), [Str(s)] if s.as_ref() == "404")) => id,
+            _ => return None,
+        };
         if *out != change.next
-            || !matches!(args.as_slice(),[Var(v),App(P::VNum,x)] if *v==change.acc && var(x,dst))
+            || !matches!(args.as_slice(),[Var(v),App(P::VNum,x)] if *v==change.acc && var(x,item))
         {
             return None;
         }
