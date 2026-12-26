@@ -117,6 +117,7 @@ enum Source {
     Item(Rc<Read>),
     Joined(Rc<Row>),
     Select(Rc<Choice>),
+    Lookup(Rc<GroupLookup>),
 }
 
 pub(super) struct Choice {
@@ -287,6 +288,7 @@ impl Row {
     pub(super) fn update(&mut self, i: Address, value: &Value) -> R<()> {
         if self.matrix() || self.projected() { return reject("retained rows are immutable"); }
         let src = match value {
+            Group(g) if self.layout == Layout::Number => Source::Lookup(g.clone()),
             Chosen(choice) if self.layout == Layout::Number => Source::Select(choice.clone()),
             ReadCell(r) if r.row.layout == self.layout => Source::Item(r.clone()),
             RowText(row)
@@ -597,6 +599,15 @@ impl Plan {
             Source::Literal(words) => {
                 let source = self.alloc(words)?;
                 self.point(source);
+            }
+            Source::Lookup(g) => {
+                let keys = self.row(&g.keys, depth)?;
+                let links = self.row(&g.links, depth)?;
+                let result = self.alloc(&[-1])?;
+                self.read(&g.wanted, depth)?;
+                self.ops.push("save 0".into());
+                self.read(&g.head, depth)?;
+                self.ops.push(format!("seekgroup {keys} {} {links} {result}", g.keys.extent(0)));
             }
             Source::Select(choice) => {
                 self.read(&choice.lhs, depth)?;
@@ -936,7 +947,10 @@ impl Path<'_> {
                 let values = args.iter().map(|x| child.expr(x)).collect::<R<Vec<_>>>()?;
                 // The child has no function table. Only one level of nesting
                 // can enter here, and each inner row starts from a fresh split.
-                let results = child.row_outputs(nested, *f, &values)?;
+                let results = match group_outputs(nested, *f, &values) {
+                    Some(outputs) => outputs,
+                    None => child.row_outputs(nested, *f, &values)?,
+                };
                 if results.len() != outs.len() {
                     return Err(fail());
                 }
@@ -945,7 +959,7 @@ impl Path<'_> {
                         if let Ex::Var(origin) = args[k] {
                             aliases.insert(*out, origin);
                         }
-                    } else if !matches!(&value,Indexed(row) if row.inherited.is_some()) {
+                    } else if !matches!(&value, Group(_)) && !matches!(&value,Indexed(row) if row.inherited.is_some()) {
                         return Err(fail());
                     }
                     child.vars.insert(*out, value);
@@ -1030,6 +1044,105 @@ impl Path<'_> {
             })
             .collect()
     }
+}
+
+// A numeric specialization of the tail search shared with walk.s.
+pub(super) struct GroupLookup {
+    head: Rc<Read>,
+    wanted: Rc<Read>,
+    keys: Rc<Row>,
+    links: Rc<Row>,
+}
+
+impl GroupLookup {
+    // Establish the inductive invariant for unchecked sibling loads. At
+    // iteration n every head is -1 or in [0,n). The sibling at n receives
+    // that exact old head before the same bucket is assigned identity[n].
+    fn decreasing(head: &Read, links: &Row) -> bool {
+        let ([Write::Chain(a, true)], [Write::Chain(b, false)]) =
+            (head.row.writes.as_slice(), links.writes.as_slice()) else { return false };
+        let Write::Set(Address::Direct(19, 0), Source::Item(old)) = &a.save else { return false };
+        let Write::Set(bucket, Source::Item(id)) = &a.replace else { return false };
+        Rc::ptr_eq(a, b)
+            && head.fallback == [-1]
+            && matches!(a.heads.writes.as_slice(), [Write::Seed(_, Some(-1))])
+            && Rc::ptr_eq(&old.row, &a.current)
+            && old.index == *bucket
+            && old.fallback == [-1]
+            && matches!(id.row.writes.as_slice(), [Write::Seed(_, None)])
+            && id.index == Address::Direct(19, 0)
+            && [a.heads.input, a.siblings.input, id.row.input].iter().all(|slot|
+                matches!(slot, Some(s) if a.count == Address::Direct(*s, 0)))
+    }
+}
+
+// Verify both terminal paths, the exact recursive edge and every forwarded
+// capture. The names and parameter order of the source program are immaterial.
+fn group_outputs(fun: &Fun, id: usize, actual: &[Value]) -> Option<Vec<(Value, Option<usize>)>> {
+    use Ex::{App, Num as N, Str, Var};
+    use Stmt::{Branch, Call, Let};
+    let [Let(test, _, App(P::Lt, stop)), Branch { c: Var(flag), t, e, outs }] =
+        fun.body.stmts.as_slice() else { return None };
+    let [Var(cursor), N(0.)] = stop.as_slice() else { return None };
+    let [Let(candidate, _, App(P::If, load)), Let(want, _, key_expr),
+        Let(found, _, candidate_expr), Let(eq, _, App(P::VEq, comparison)),
+        Branch { c: Var(check), t: hit, e: next, outs: merged }] =
+        e.stmts.as_slice() else { return None };
+    let [Let(older, _, App(P::If, link)), Let(val, _, older_expr),
+        Let(step, _, App(P::VNum, num)), Call { f, args, outs: tail }] =
+        next.stmts.as_slice() else { return None };
+    let lookup = |xs: &[Ex], default: f64| match xs {
+        [App(P::LHas, has), App(P::LGet, get), App(P::VN, fallback)] =>
+            match (has.as_slice(), get.as_slice(), fallback.as_slice()) {
+                ([Var(a), Var(i)], [Var(b), Var(j)], [N(n)])
+                    if a == b && i == cursor && j == cursor && *n == default => Some(*a),
+                _ => None,
+            },
+        _ => None,
+    };
+    let present = |x: &Ex| match x {
+        App(P::If, xs) => match xs.as_slice() {
+            [App(P::IsX, test), App(P::VT, missing), Var(v)]
+                if matches!(test.as_slice(), [Var(i)] if i == v)
+                    && matches!(missing.as_slice(), [Str(s)] if s.as_ref() == "404") => Some(*v),
+            _ => None,
+        },
+        _ => None,
+    };
+    let n = fun.outs.len();
+    if test != flag || eq != check || *f != id || !t.stmts.is_empty() || !hit.stmts.is_empty()
+        || !matches!(comparison.as_slice(), [Var(a), Var(b)] if a == want && b == found)
+        || present(candidate_expr)? != *candidate || present(older_expr)? != *older
+        || !matches!(num.as_slice(), [Var(v)] if v == val)
+        || !series::yields(&fun.body, outs) || !series::yields(e, merged)
+        || !series::yields(next, tail) || [outs.len(), merged.len(), tail.len()] != [n; 3]
+        || args.len() != fun.params.len() || actual.len() != args.len()
+    { return None; }
+    for ((p, _), arg) in fun.params.iter().zip(args) {
+        let expected = if p == cursor { step } else { p };
+        if !matches!(arg, Var(v) if v == expected) { return None; }
+    }
+    let slot = |v| fun.params.iter().position(|(p, _)| *p == v);
+    let ReadCell(head) = &actual[slot(*cursor)?] else { return None };
+    let ReadCell(wanted) = &actual[slot(present(key_expr)?)?] else { return None };
+    let Indexed(keys) = &actual[slot(lookup(load, 0.)?)?] else { return None };
+    let Indexed(links) = &actual[slot(lookup(link, -1.)?)?] else { return None };
+    if !GroupLookup::decreasing(head, links) || !wanted.numeric()
+        || keys.input.is_none() || !keys.writes.is_empty() || keys.layout != Layout::Number
+        || keys.inherited.is_some()
+    { return None; }
+    let search = Rc::new(GroupLookup {
+        head: head.clone(), wanted: wanted.clone(), keys: keys.clone(), links: links.clone(),
+    });
+    let (End::Yield(empty), End::Yield(equal)) = (&t.end, &hit.end) else { return None };
+    if empty.len() != n || equal.len() != n { return None; }
+    empty.iter().zip(equal).map(|(a, b)| {
+        let (Var(v), Var(w)) = (a, b) else { return None };
+        if v != w { return None; }
+        if v == cursor { return Some((Group(search.clone()), None)); }
+        let k = slot(*v)?;
+        Some((actual[k].clone(), Some(k)))
+    }).collect()
 }
 
 // Recognize a split, checked width and append of the same input line.

@@ -42,11 +42,11 @@ def staged(directory):
         command = [S3, "standalone", "--stages", root, src, "-o", image]
         run(command, check=True, env=EMPTY)
         assert (root / "called").exists() and seed.read_bytes() == image.read_bytes()
-        verify(image, 6, False)
+        verify(image, 6, False, distinct=False)
         # Force an illegal merge. The compiler must preserve the complete table.
         probe.write_text("#!/bin/sh\n/bin/cat >/dev/null\nprintf '" + "\\n 0" * 993 + "'\n")
         run(command, check=True, env=EMPTY)
-        verify(image, 993, False)
+        verify(image, 993, False, distinct=False)
         print("Staged invocation confirmed, 6 verified rows, 993 after invalid merge")
 
 

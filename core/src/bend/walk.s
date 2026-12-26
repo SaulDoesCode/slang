@@ -110,13 +110,16 @@ alphabet <_ links <_
   a~ 257 * =~ b~ + =~ count~ % =~ count~ + =~ count~ % =~ hash# } weightkey$
 { r_head~ r_siblings l groups~ r_heads hash~ l=
   {~key~} keys l groups~ result l groups; } insertgroup$
-{ probe~ 0 << insertgroup.? <-? //
-  keys probe~ candidate [l]
-  {~key~} {~candidate~} = probe~ result l? <-? //
-  r_siblings probe~ older [l] older~ probe# lookupgroup.. } lookupgroup$
+{Each inserted group links to an older group or -1. The same lookup
+ returns the matching group or the sentinel in the standalone reader.} //
+{ probe~ 0 << <-? //
+  0 candidate@ keys probe~ candidate [l]
+  {~key~} {~candidate~} = <-? //
+  -1 older@ r_siblings probe~ older [l] {~older~} probe# lookupgroup.. } lookupgroup$
 { n~ r_state#
   initial~ 1 == weightkey.? refinekey.! //
-  r_heads hash~ r_head [l] r_head~ probe# lookupgroup. } classifyrow$
+  r_heads hash~ r_head [l] r_head~ probe# lookupgroup.
+  probe~ 0 << insertgroup.? probe~ result l! // } classifyrow$
 { emptyheads r_heads lcopy keys l- r_siblings l- result l-
   0 groups# count~ classifyrow &&& result ids lcopy } partition$
 {If the refinement budget runs out, split by raw successors.

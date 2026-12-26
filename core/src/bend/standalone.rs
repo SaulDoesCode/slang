@@ -104,6 +104,7 @@ enum Value {
     ReadCell(Rc<indexed::Read>),
     CellEq(Rc<indexed::Read>, Rc<indexed::Read>),
     Chosen(Rc<indexed::Choice>),
+    Group(Rc<indexed::GroupLookup>),
     RowText(Rc<indexed::Row>),
     RowLine(String),
     Num(f64),
@@ -341,6 +342,7 @@ impl Path<'_> {
                         None => Ok(Num(xs.len() as f64)),
                     },
                     (P::Join, [Indexed(xs), Text(sep)]) if sep == " " && !xs.matrix() && !xs.projected() => Ok(RowText(xs.clone())),
+                    (P::VN, [Group(g)]) => Ok(Group(g.clone())),
                     (P::VN | P::VNum | P::Fmt, [ReadCell(r)]) if r.numeric() => Ok(ReadCell(r.clone())),
                     (P::SplitWs, [ReadCell(r)]) => r.split(),
                     (P::VOf | P::VText | P::VT, [v @ (RowText(_) | ReadCell(_))]) => Ok(v.clone()),
@@ -1014,7 +1016,9 @@ pub fn build_refine() -> Result<Vec<u8>, String> {
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     // Old external assemblers silently treated unknown scan modes as
     // unchecked scans. Require an explicit response for extended programs.
-    if rows.iter().any(|row| row.split_ascii_whitespace().any(|word|
+    if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "seekgroup")) {
+        rows.push_front("elf3".into());
+    } else if rows.iter().any(|row| row.split_ascii_whitespace().any(|word|
         matches!(word, "failmsg" | "pickeq" | "seed")))
     {
         rows.push_front("elf2".into());
@@ -1024,7 +1028,11 @@ fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Res
 }
 
 fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<String>) -> Result<Vec<u8>, String> {
-    let extended = rows.get(1).is_some_and(|row| row == "elf2");
+    let protocol = match rows.get(1).map(String::as_str) {
+        Some("elf3") => Some("s3elf3"),
+        Some("elf2") => Some("s3elf2"),
+        _ => None,
+    };
     let output = llvm::run_stage(stages, stage, rows).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
@@ -1032,8 +1040,8 @@ fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<Str
     // external stage protocol for whitespace-separated chunks as well.
     let compact;
     let mut hex = output.trim();
-    if extended {
-        hex = hex.strip_prefix("s3elf2")
+    if let Some(marker) = protocol {
+        hex = hex.strip_prefix(marker)
             .ok_or("incompatible ELF stage, rebuild with s3 stages --standalone")?.trim_start();
     }
     if hex.contains(char::is_whitespace) {

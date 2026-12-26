@@ -1721,6 +1721,8 @@ fn native_refinement_preserves_recursive_classes_and_signed_pairs() {
     };
     let stage = dir.join("walk-refine");
     for (input, groups) in [
+        // All six pairs hash to zero in walk.s. Reuse the oldest and a middle group.
+        ("refine\n1\n0 6 12 18 0 12\n0 0 0 0 0 0\n0\n0\n0\n0\n0\n0\n", vec![0, 1, 2, 3, 0, 2]),
         // Two disjoint cycles are equivalent despite different successor IDs.
         ("refine\n1\n0 0 0 0\n0 0 0 0\n1 \n0 \n3 \n2 \n", vec![0, 0, 0, 0]),
         // A late difference propagates back through the chain.
@@ -2038,5 +2040,24 @@ fn retained_input_rows_seed_independent_lists_and_scatter() {
     let effect = probe.replace("{~latest~} found@? //", "announce.? //")
         .replace("columns answers lcopy", "{ {selected} > } announce$ columns answers lcopy");
     assert!(!build(&effect).status.success());
+    let groups = include_str!("../../examples/standalone-groups.s");
+    let walk = include_str!("../../core/src/bend/walk.s");
+    let body = walk.split("{ probe~ 0 << <-?").nth(1).unwrap().split("} lookupgroup$").next().unwrap();
+    assert!(groups.contains(&format!("{{ probe~ 0 << <-?{body}}} lookupgroup$")));
+    let built = build(groups);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare("1\n5 6 7 8\n5 6 8 9\n0 0 0 0\n0\n0\n0\n0\n", 0, "\n 0 1 3 -1");
+    compare("1\n5 6 5 8\n5 5 8 6\n0 0 0 0\n0\n0\n0\n0\n", 0, "\n 2 2 3 1");
+    compare("1\n7\n0 7\n0 0\n0\n0\n", 0, "\n 1 0");
+    for invalid in [
+        groups.replace("-1 emptyheads", "0 emptyheads"),
+        groups.replace("identity n~ state", "identity 0 state"),
+        groups.replace("r_siblings n~ l=", "r_siblings 0 l="),
+        groups.replace("heads {~target~} previous", "heads 0 previous"),
+        groups.replace("probe~ 0 <<", "probe~ 1 <<"),
+        groups.replace("lookupgroup..", "{effect} > lookupgroup.."),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -144,14 +144,25 @@ def heads(root, name="heads"):
             siblings.append(expected[row[col]])
             expected[row[col]] = state
         inputs = [[width], cols, *rows]
-        if name == "probe":
+        if name in ("probe", "groups"):
             keys = [rng.choice([-2147483648, -7, 0, 1, 2147483647]) for _ in rows]
             inputs.insert(1, keys)
+            queries = keys
+            if name == "groups":
+                queries = [rng.choice(keys + [99]) for _ in rows]
+                inputs.insert(2, queries)
+                # Force a long collision chain on alternate widths.
+                if width % 2 == 0:
+                    for row, col in zip(rows, cols):
+                        row[col] = 0
+
             # Independent oracle. Scan each bucket in reverse insertion order.
             buckets = [row[col] for row, col in zip(rows, cols)]
             expected = []
-            for bucket, key in zip(buckets, keys):
-                newest = [i for i in reversed(range(n)) if buckets[i] == bucket][:2]
+            for bucket, key in zip(buckets, queries):
+                newest = [i for i in reversed(range(n)) if buckets[i] == bucket]
+                if name == "probe":
+                    newest = newest[:2]
                 expected.append(next((i for i in newest if keys[i] == key), -1))
         elif name == "chains":
             expected = siblings
@@ -162,7 +173,13 @@ def heads(root, name="heads"):
     # Exercise the last cell in every list and overwrite the same head repeatedly.
     n = 32768
     data = b"1\n" + b"0 " * n + b"\n" + b"32767\n" * n
-    if name == "probe":
+    if name == "groups":
+        # Traverse every link to find the oldest key and to prove a miss.
+        keys = b"7 " + b"8 " * (n - 1)
+        queries = b"7 9 " + b"8 " * (n - 2)
+        data = b"1\n" + keys + b"\n" + queries + b"\n" + data[2:]
+        expected = [0, -1] + [n - 1] * (n - 2)
+    elif name == "probe":
         data = b"1\n" + b"4 5 " * (n // 2) + b"\n" + data[2:]
         expected = [n - 2, n - 1] * (n // 2)
     elif name == "links":
@@ -206,6 +223,7 @@ def main(root):
     heads(root, "chains")
     heads(root, "links")
     heads(root, "probe")
+    heads(root, "groups")
     runtime_width(root)
     retained(root)
     stream(root)
