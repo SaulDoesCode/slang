@@ -46,10 +46,11 @@
   {~test~~left~~right~} codes l
   leftsize~ rightsize~ + =~ width~ + =~ sizes l } branch$
 { rcword~ value# le. {bf~hex~b83c0000000f05} finish@
-  12 exitsize# length~ 0 == <-? //
+  12 exitsize# prefixmessage. } exitcode$
+{ length~ 0 == <-? //
   length~ value# le.
   {e8~hex~~payload~5eba~hex~bf01000000b8010000000f05~finish~} finish@
-  length~ 35 + =~ exitsize# } exitcode$
+  length~ 23 + =~ exitsize~ + =~ exitsize# } prefixmessage$
 { fields 1 rcword [l] fields 2 length [l] fields 3 payload [l]
   exitcode. {~finish~} codes l exitsize~ sizes l } leaf$
 {Only the low exit byte survives. Signed byte immediates have the same
@@ -504,9 +505,11 @@
   bias~ value# u8.
   {8b4424206bf8~multiplier~83c7~hex~b83c0000000f05} finish@
   17 exitsize# } dynamicexit$
+{ dynamicexit. fields 13 length [l] fields 14 payload [l] prefixmessage. } messageexit$
 { fields 10 offsetword [l] offsetword~ 0 >> 1 weighted#? //
   {~tallymode~} handle = staticexit.? //
   {~tallymode~} failcode = dynamicexit.? //
+  {~tallymode~} failmsg = messageexit.? //
   exitsize~ value# le.
   {0641bcffffffff} invalid@
   {4539cc0f86~hex~~finish~} limitcheck@ } handler$
@@ -533,7 +536,7 @@
   fieldcount~ 10 >>= fields 9 tallymode [l]? //
   {034531c9} invalid@ {} limitcheck@ 0 weighted#
   fieldcount~ 11 == 1 weighted#? //
-  {handle 1 failcode 1} {~tallymode~} 0 ?) 1 == handler.? //
+  {handle 1 failcode 1 failmsg 1} {~tallymode~} 0 ?) 1 == handler.? //
   {~tallymode~} checked = {0cbf01000000b83c0000000f05} invalid@? {4539cc760cbf01000000b83c0000000f05} limitcheck@? //
   {walk_input.S validates one hex line before exposing its decoded bytes.} //
   {41b9~arg5~4c8dbb~arg7~} inputcode@

@@ -856,6 +856,10 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
         )
         .replace("1 <--! //", "failed.! //")
         .replace("0 pos# 0 state#", "2 pos# 2 state#");
+    compare(&diagnostic.replace("64 <--", "prev~ <--"));
+    compare(&diagnostic.replace("64 <--", "argc~ <--"));
+    compare(&diagnostic.replace("input <_", "argc~ 256 % =~ 3 * =~ 17 + =~ status# input <_")
+        .replace("64 <--", "status~ <--"));
     compare(&diagnostic);
     compare(&diagnostic.replace("malformed λ", &"x".repeat(150)));
     for expr in [

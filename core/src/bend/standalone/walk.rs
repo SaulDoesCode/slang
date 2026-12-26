@@ -230,11 +230,16 @@ impl Scan {
         }
         self.start.1 *= plan.scale;
         self.tally = Some(match plan.checked {
-            OnFailure::Capture(i) => match args[i] {
-                Count => OnFailure::Affine(1, 255),
-                Linear(a, b) => OnFailure::Affine(a as u8, (b - a) as u8),
+            OnFailure::Capture(i, ref text) if i == plan.pos => {
+                // The full hex line is checked before any transition. Once
+                // started, the verified cursor never exceeds the input.
+                OnFailure::Exit(self.start.0 as u8, text.clone())
+            }
+            OnFailure::Capture(i, ref text) => match args[i] {
+                Count => OnFailure::Affine(1, 255, text.clone()),
+                Linear(a, b) => OnFailure::Affine(a as u8, (b - a) as u8, text.clone()),
                 Num(n) if n.fract() == 0.0 && (0.0..=255.0).contains(&n) => {
-                    OnFailure::Exit(n as u8, Rc::from(""))
+                    OnFailure::Exit(n as u8, text.clone())
                 }
                 _ => return reject("unsupported byte_walk failure status"),
             },
@@ -336,8 +341,12 @@ impl Scan {
         }
         let mode = match self.tally.as_ref()? {
             OnFailure::Continue => "count",
-            OnFailure::Capture(_) => return None,
-            OnFailure::Affine(scale, bias) => {
+            OnFailure::Capture(..) => return None,
+            OnFailure::Affine(scale, bias, text) => {
+                if !text.is_empty() {
+                    return Some(format!("{} failmsg {} {scale} {bias} {} {}",
+                        self.row()?, self.weights.unwrap_or(0), text.len(), hex(text.as_bytes())));
+                }
                 return Some(format!(
                     "{} failcode {} {scale} {bias}",
                     self.row()?,
@@ -388,8 +397,8 @@ impl Scan {
 enum OnFailure {
     Continue,
     Exit(u8, Rc<str>),
-    Capture(usize),
-    Affine(u8, u8),
+    Capture(usize, Rc<str>),
+    Affine(u8, u8, Rc<str>),
 }
 
 pub(super) struct Progress {
@@ -821,17 +830,17 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
             && t.stmts.is_empty()
             && yields(t, &[]) =>
         {
+            let text = match e.stmts.as_slice() {
+                [] => Rc::from(""),
+                [Stmt::Write(Str(s))] if s.len() <= 4096 => s.clone(),
+                _ => return None,
+            };
             match &e.end {
                 End::Exit(N(code)) if code.fract() == 0.0 && (0.0..=255.0).contains(code) => {
-                    let text = match e.stmts.as_slice() {
-                        [] => Rc::from(""),
-                        [Stmt::Write(Str(s))] if s.len() <= 4096 => s.clone(),
-                        _ => return None,
-                    };
                     OnFailure::Exit(*code as u8, text)
                 }
-                End::Exit(Var(v)) if e.stmts.is_empty() => {
-                    OnFailure::Capture(fun.params.iter().position(|(id, _)| id == v)?)
+                End::Exit(Var(v)) => {
+                    OnFailure::Capture(fun.params.iter().position(|(id, _)| id == v)?, text)
                 }
                 _ => return None,
             }
@@ -893,9 +902,9 @@ fn progress(funs: &[Option<Fun>], id: usize, stages: Option<&std::path::Path>) -
             });
         }
     }
-    // An exit can only reuse a value invariant across all loop iterations.
-    if let OnFailure::Capture(i) = checked {
-        if !matches!(args[i], Var(id) if id == fun.params[i].0) {
+    // Only the pre-scan cursor or an invariant may supply the exit code.
+    if let OnFailure::Capture(i, _) = checked {
+        if i != pos_slot && !matches!(args[i], Var(id) if id == fun.params[i].0) {
             return None;
         }
     }
