@@ -8,6 +8,8 @@
 4. [Weighted minimization](BACKENDS.md#reproduce-weighted-minimization) now runs in Slang. On the fallback trie it reduced 34 rows to 6 and the ELF from 3,397 to 1,381 bytes. Both stage runners agreed on both benchmark images. The distinct-row control kept all 993 states. Investigate the separate rejection of 993 distinct numeric weights. Extend scan failures beyond invariant argument-derived exit codes.
 5. Profile failure-link construction on random patterns and long shared suffixes with [the pattern benchmark](tools/bench_flats_patterns.py). Track the route cache separately from link construction.
 
+See [language and library plans](#slang-language-and-library-plans) and [creative exports and Studio](#creative-exports-and-online-studio) for work beyond this queue.
+
 ## Standalone bootstrap progress
 
 The 1,939-byte [runtime-width graph](examples/standalone-width.s) matched interpreted Slang across widths 1 through 256. The seed and staged compilers emitted identical bytes. Both index bounds and the full 524,288-cell table were exercised.
@@ -34,6 +36,12 @@ Use the [Rust memory benchmark](tools/llvm/bench_memory.py) when seed resource l
 1. Copy only changed paths for splits and pooled edits. Measure touched pages and preserve unaffected borrowers. Keep the three-block inline edit as a baseline.
 2. Infer line lengths across library calls in strict mode. Start with `examples/word-cubes.s`, then specialize scalar words from [the creative modules](CREATIVE.md). Unresolved standalone execution must still fail. For LLVM rewrites, evaluate [Alive2](https://users.cs.utah.edu/~regehr/alive2-pldi21.pdf) as optional development-time bounded translation validation. Retain differential runs for loops outside its bounds. Keep it out of bootstrap dependencies.
 3. Compare exact wide integer cubes against byte-wise expansion on real data. Include masked and reversed views, encoding overhead, lookup latency and peak memory before assigning a durable descriptor.
+
+## Creative exports and online Studio
+
+- **Export a finished track.** Feed the same rendered sample blocks to WAV, MP3 and Ogg Vorbis writers. Let a program select sample rate, channel layout and encoder quality, flush the last partial block and save a playable file directly. Check duration, channel order and clipping with independent decoders. Keep encoding off the playback thread.
+- **Bring the online Studio up to date.** Generate completion, word help and runnable examples from the same library inventory as [the standard library](core/std/all.s). Start with two end-to-end projects. Render, audition and download a track. Assemble an illustrated EPUB, inspect its ZIP entries and download the book or a gzip-compressed tarball of its sources. Show which operations require native capabilities before running a project.
+- **Extend GPU support.** Expose adapter capabilities and optional extensions to Slang. Start with storage buffers, workgroup atomics and reductions. Let the same program select a supported kernel or a CPU implementation. Show the selected path in Studio and use the workloads below to measure it.
 
 ## GPU acceleration and creative work
 
@@ -67,7 +75,7 @@ Treat the single HTML build as a portable preview. Track native desktop acceptan
 
 ## Keeping the targets aligned
 
-Use [the odd-number sum](examples/standalone-sum.s) as a shared program for the interpreter, Studio, the site, native Rust, LLVM and standalone ELF. Keep the [local baseline](tools/check_release.py) independent of paid CI. Run `node studio/web/build.mjs` with the locked Studio dependencies after changing `core/std`. The library tests check the Rust registry, generated modules and browser bundles. Add boundary cases to the shared corpus so worlds and the browser see the same changes. Keep testing Gloam and Echo Court as consumers of the language.
+Use [the odd-number sum](examples/standalone-sum.s) as a shared program for the interpreter, Studio, the site, native Rust, LLVM and standalone ELF. Keep the [local baseline](tools/check_release.py) independent of paid CI. Use focused checks for the change at hand. Batch full regression runs every two development rounds. When `core/std` changes, include `node studio/web/build.mjs` with the locked Studio dependencies in that batch. The library tests check the Rust registry, generated modules and browser bundles. Add boundary cases to the shared corpus so worlds and the browser see the same changes. Keep testing Gloam and Echo Court as consumers of the language.
 
 ## Procedural 3D assets in Slang
 
@@ -115,6 +123,36 @@ Audio, graphics and peer work can proceed independently once the event and snaps
 | Process continuous data | Prototype block operations on existing lists, then compare packed sample, byte and pixel storage | Specify bounds, conversions, lifetimes and alias behavior before exposing views. Keep a reference implementation in s for each optimized operation. |
 
 Prefer library definitions while semantics are changing. Reserve a new word only when a fixture demonstrates a missing guarantee or an operation that cannot be expressed efficiently with current words.
+
+## Slang language and library plans
+
+Design each feature around a short, right-aligned Slang program. Keep the words and their effects understandable without Rust conventions. Share the Slang implementation across targets and specialize only the operations that benefit from native support.
+
+### Make source easier to read
+
+1. **Private scopes.** Add a private mode for a module or nested scope with explicit exports. Give helpers ordinary local names without leading underscores. Resolve local words and scoped imports unambiguously so routine calls need fewer `\` prefixes. Preserve explicit raw access for code that needs it.
+2. **Exceptions and cleanup.** Define how a scope catches, propagates or rethrows an exception, which line values survive and how resources are released on every exit. Show the failing word and its caller in diagnostics.
+3. **Revise real code.** Start with [EPUB](core/std/epub.s) and [ZIP](core/std/zip.s). Compare before and after side by side. Make the public operation easy to find, group helpers by purpose and label binary fields where their meaning is obscure. Keep useful literal tables intact. Check identical output on the same inputs before applying the style elsewhere.
+
+### Values, iteration and parallel work
+
+- **Unsigned words.** Provide `u8`, `u16`, `u32`, `u64` and `u128` with method words for checked conversions, overflow handling, shifts, rotations, bit counts and byte order. Use archive fields to exercise the narrow widths.
+- **Ranges and small vectors.** Define inclusive and exclusive endpoints, descending steps, empty ranges and overflow at the last element. Iterate without building a list. Let the compiler infer inline storage for short Slang lists and spill to a larger buffer on growth while preserving indexing and mutation semantics.
+- **Shared state.** Add atomic load, store, exchange, compare-and-exchange and update words with defined ordering. Infer mutex protection from shared mutations as part of compiler analysis, following the precedent of `fold`. Check access through aliases, diagnose ambiguous protection and conflicting lock orders, and release locks on exceptions. Show inferred lock boundaries in the source inspector.
+- **Parallel iteration.** Add channels with bounded buffering, close and cancellation. Split ranges and lists across workers with work stealing. Preserve input order for collected results, define reduction order and use a sequential path for small jobs.
+
+### Numeric work
+
+- **SIMD dot product.** Specify accumulator width, rounding and tail handling. Compare scalar and vector paths on short, unaligned and long inputs, including audio mixing and similarity search.
+- **Faster math.** Track recent papers and publicly released model-generated algorithms with sources and reproducible inputs. Compare speed, worst-case error, exceptional values and code size against a high-precision reference. Keep approximations opt-in when they change results.
+
+### Tools, systems and the web
+
+- **Text and files.** Add reusable regex patterns with captures, search, replacement and splitting. Support CLI color with plain output for redirected streams and a user override. Build a path library for joining, normalization, relative paths, recursive globs and directory walking with explicit symlink and cycle handling.
+- **Asynchronous I/O.** Use Linux `io_uring` for batched file and socket operations. Track buffer lifetimes through completion and cancellation and retain a portable path on other systems.
+- **Foreign calls.** Support C and Rust FFI through a documented C ABI, including Rust exports with that ABI. Define layouts, ownership, callbacks and error handling. Keep foreign dependencies optional for freestanding programs.
+- **Web cache.** Use a byte-budgeted LRU with exact keys, expiration and separate probationary and protected entries. Promote on reuse so a one-time scan cannot evict the hot set. Measure hit rate and memory under alternating and bursty loads without Bloom filters.
+- **Post-quantum web connections.** Once DNS resolution, TLS, HTTPS and secure WebSockets are mature, integrate hybrid post-quantum key establishment through a vetted TLS provider. Cover HTTPS, WSS and encrypted DNS transports. Keep hostname verification and resolver policy explicit, expose the negotiated mode and test interoperability with mixed-capability peers.
 
 ## Optimization decisions
 
