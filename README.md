@@ -119,6 +119,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [color](CREATIVE.md#work-in-linear-light) — sRGB conversion, linear blending, luminance and RGB bytes
 - [music](CREATIVE.md#schedule-a-voice) — pitch, beat scheduling, decibels, equal-power pan and gated ADSR
 - [media](CREATIVE.md#encode-a-file-in-memory) — PCM16, WAVE and P6 pixmaps. [Beacon](examples/beacon.s) makes a game icon and a pickup sound
+- [zip](DATA.md#zip-archives) — package text, binary assets and files into deterministic ZIP archives · zipnew ziptext zipadd zipfile zipbytes zipsave zipcount ziperror
 - [bytes](DATA.md#byte-strings) — byte powers, reversal, inversion, masked search, histograms, conditional block patches, substring search, slices, little-endian integers, variable-length integers, CRC-32 and conditional file writes
 - [integers](DATA.md#exact-word-cubes) — cubeint cubewords · exact unsigned cubes up to 512-bit inputs
 - [flatpack](DATA.md#background-packing) — pack committed batches on a worker while editing. Try [explicit control](examples/flatsdb-background.s) or [idle and backlog scheduling](examples/flatsdb-schedule.s)

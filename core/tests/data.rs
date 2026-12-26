@@ -890,3 +890,23 @@ fn tagged_indices_preserve_the_stack_and_reject_invalid_fields() {
         00 untag15 zzzz untag15 000000 untag15 >"),
         "\n sentinel 0000 2080 ff7f ffff\n sentinel 0 0 32 1 32767 1\n tag-error tag-error tag-error tag-error\n tag-error tag-error tag-error");
 }
+
+#[test]
+fn zip_entries_are_checked_before_publication() {
+    let empty = "504b0506000000000000000000000000000000000000";
+    assert_eq!(run("std/zip.s. zipnew zipbytes >"), format!("\n {empty}"));
+    for (entries, reason) in [
+        ("{} {} zipadd", "invalid-name"),
+        ("{/abs} {} zipadd", "invalid-name"),
+        ("{a/../b} {} zipadd", "invalid-name"),
+        ("{a//b} {} zipadd", "invalid-name"),
+        ("{c:/path} {} zipadd", "invalid-name"),
+        ("{a} ff zipadd {a} 00 zipadd", "duplicate-name"),
+        ("{a} ff zipadd {a/b} 00 zipadd", "path-conflict"),
+        ("{a/b} ff zipadd {a} 00 zipadd", "path-conflict"),
+        ("{a} {xz} zipadd", "invalid-hex"),
+    ] {
+        let src = format!("std/zip.s. zipnew {entries} {{other}} 00 zipadd ziperror > zipbytes > zipnew zipbytes >");
+        assert_eq!(run(&src), format!("\n {reason}\n \n {empty}"), "{entries}");
+    }
+}

@@ -438,6 +438,35 @@ The five table arguments name lists. State zero is the restart state. Labels, ba
 
 Invalid hex, invalid offsets, an out-of-range transition, or a fallback cycle on the current byte clears `ow` and leaves both destinations unchanged. The walker validates the full input and checks table entries as it uses them. It can leave unused rows unchecked. On the native machine a scan indexes the restart row on first use and shares the validation of eligible immutable buffers across calls.
 
+## ZIP archives
+
+[std/zip.s](core/std/zip.s) writes an ordinary ZIP file from Slang. Use it to distribute a generated image with metadata, save a set of reports, or bundle a database export with its schema. The [asset example](examples/archive.s) creates a small PPM image and a UTF-8 title in one archive.
+
+```
+std/zip.s.
+zipnew
+{notes/title.txt} {Café at dawn} ziptext
+{palette.rgb} {ff8030102040} zipadd
+{source/input.csv} {input.csv} zipfile
+{bundle.zip} zipsave
+{zipcount >} {ziperror > 1 <--} if
+```
+
+| Call | Result |
+| --- | --- |
+| `zipnew` | Clear the current builder, entries and error |
+| `name text ziptext` | Add a UTF-8 text file |
+| `name hex zipadd` | Add raw bytes, including an empty file with `{}` |
+| `name path zipfile` | Read a local file now and store its contents under the archive name |
+| `zipcount` | Return the number of accepted entries |
+| `zipbytes` | Return the complete archive as hex, leaving the builder available for further additions |
+| `path zipsave` | Create a new file using exclusive byte publication. An existing destination is preserved |
+| `ziperror` | Return the builder’s error text, empty on success |
+
+Additions and publication report success through `ow`. A failure blocks later additions and publication until `zipnew`. On failure `zipbytes` returns empty text and clears `ow`. Names must be relative UTF-8 file paths separated by forward slashes. The builder rejects empty components, dot and parent components, backslashes, colons, NUL bytes, duplicate names and file/directory conflicts. Comparisons are byte exact.
+
+The writer uses the ZIP store method, CRC-32, UTF-8 filenames and a fixed 1980-01-01 timestamp. The same ordered entries produce the same bytes. Limits are 16 MiB for the finished archive, 65,534 entries and 65,535 bytes per name. The builder keeps hex data in memory and scans prior names on insertion. It supports writing only, without compression or ZIP64. Run `python3 tools/check_zip.py` after a release build to verify the output with Python’s ZIP reader.
+
 ## Byte strings
 
 Import `std/bytes.s.` independently for binary formats and file services. Offsets and sizes count bytes. The underlying commands take a final destination. The library words return the result on the line.
