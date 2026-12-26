@@ -1438,3 +1438,73 @@ fn live_list_indices_and_counted_writes_match_the_machine() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_row_transfers_preserve_sources_and_checked_indices() {
+    let dir = sandbox("row-transfers");
+    let transfer = include_str!("../../examples/standalone-transfer.s");
+    let inputs = ["", "a", "a b", "a b c"];
+    // Cross the output buffer's 128-item flush boundary.
+    let mut wide = transfer.to_owned();
+    for (base, old) in ["0000 0100", "0200 0380", "0400 0500", "0000 0000"].iter().enumerate() {
+        let cells = (0..129).map(|i| format!("{:04x}", base * 256 + i))
+            .collect::<Vec<_>>().join(" ");
+        wide = wide.replace(old, &cells);
+    }
+    for (source, rest) in [
+        (transfer, &inputs[..]),
+        (wide.as_str(), &inputs[..]),
+        // The destination index and the source index are both indirect.
+        // A missed read retains a negative index or the old item.
+        ("a <_ b <_ c <_
+         {~a~} aa /l aa i #l {~b~} bb /l bb j #l {~c~} cc /l cc k #l
+         -1 -3 3 indices l
+         {-4} from@ indices i~ from [l]
+         {0} dest@ indices j~ dest [l]
+         -2147483648 0 2147483647 xs l
+         73 xs k~ l=
+         {-55} saved@ xs from~ saved [l]
+         99 xs k~ l=
+         {~saved~} xs dest~ l=
+         xs result l/ {~result~} >", &inputs[..]),
+        // A known destination is rebuilt as pushes by partial evaluation.
+        ("a <_ {~a~} aa /l aa i #l
+         10 20 30 xs l xs i~ item [l]
+         -1 -2 -3 ys l {~item~} ys 1 l=
+         ys result l/ {~result~} >", &inputs[..1]),
+    ] {
+        fs::write(dir.join("main.s"), source).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "image"]);
+        assert!(built.status.success(), "{source}: {}", String::from_utf8_lossy(&built.stderr));
+        for a in inputs {
+            for b in rest {
+                for c in rest {
+                    let input = format!("{a}\n{b}\n{c}\n");
+                    fs::write(dir.join("input"), &input).unwrap();
+                    let execute = |cmd: &mut Command| {
+                        cmd.current_dir(&dir)
+                            .stdin(fs::File::open(dir.join("input")).unwrap())
+                            .output().unwrap()
+                    };
+                    let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "main.s"]));
+                    let actual = execute(&mut Command::new(dir.join("image")));
+                    assert!(expected.status.success() && actual.status.success(), "{source}, {input:?}");
+                    assert_eq!(actual.stdout, expected.stdout, "{source}, {input:?}");
+                }
+            }
+        }
+    }
+    for source in [
+        transfer.replace("0200 0380", "0200"),
+        transfer.replace("0000 0000", "404"),
+        transfer.replace("0680", "ZZZZ"),
+        transfer.replace("FFFF", "FF"),
+    ] {
+        fs::write(dir.join("main.s"), &source).unwrap();
+        let built = run(&dir, &["standalone", "main.s", "-o", "unsupported"]);
+        assert!(!built.status.success(), "{source}");
+        assert!(!dir.join("unsupported").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

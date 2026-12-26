@@ -99,7 +99,8 @@ enum Value {
     Indexed(Rc<indexed::Row>),
     HasIndex(Rc<indexed::Row>, indexed::Address),
     Lookup(Rc<indexed::Row>, indexed::Address),
-    RowText(String),
+    ReadCell(Rc<indexed::Read>),
+    RowText(Rc<indexed::Row>),
     RowLine(String),
     Num(f64),
     Text(String),
@@ -234,6 +235,9 @@ impl Path<'_> {
                     Rc::make_mut(data).push(*n)?;
                     return Ok(list);
                 }
+                if matches!(list, Indexed(_)) || matches!(item, ReadCell(_) | RowText(_)) {
+                    return indexed::Row::append(&list, &item);
+                }
                 let mut cells = list.cells()?;
                 if cells.len() >= 4096 {
                     return reject("literal list too large");
@@ -295,7 +299,7 @@ impl Path<'_> {
                     }
                     (P::LHas, [xs, Num(i)]) if !matches!(xs, Indexed(_)) => Ok(Bool(xs.item(*i)?.is_some())),
                     (P::LGet, [xs, Num(i)]) if !matches!(xs, Indexed(_)) => Ok(xs.item(*i)?.unwrap_or_else(|| Text("404".into()))),
-                    (P::LSet, [xs, Num(i), value]) if !matches!(xs, Indexed(_)) => {
+                    (P::LSet, [xs, Num(i), value]) if !matches!(xs, Indexed(_)) && !matches!(value, ReadCell(_) | RowText(_)) => {
                         let mut cells = xs.clone().cells()?;
                         let Some(k) = index(*i, cells.len()) else { return Ok(xs.clone()) };
                         Rc::make_mut(&mut cells)[k] = value.clone().cell()?;
@@ -311,13 +315,16 @@ impl Path<'_> {
                         Rc::make_mut(&mut row).update(indexed::Address::new(i)?, value)?;
                         Ok(Indexed(row))
                     }
-                    (P::If, [HasIndex(a, i), Lookup(b, j), old]) if a == b && i == j => {
-                        Ok(RowText(a.encode(Some((*i, old)))?))
+                    (P::If, [HasIndex(a, i), Lookup(b, j), old]) if i == j && indexed::Row::same(a, b) => {
+                        a.read(i.clone(), old)
                     }
                     (P::LLen, [Indexed(xs)]) => Ok(Num(xs.len() as f64)),
-                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " => Ok(RowText(xs.encode(None)?)),
-                    (P::VOf | P::VText | P::VT, [RowText(row)]) => Ok(RowText(row.clone())),
-                    (P::Cat, [Text(start), RowText(row)]) if start == "\n " => Ok(RowLine(row.clone())),
+                    (P::Join, [Indexed(xs), Text(sep)]) if sep == " " => Ok(RowText(xs.clone())),
+                    (P::VN | P::VNum | P::Fmt, [ReadCell(r)]) if r.numeric() => Ok(ReadCell(r.clone())),
+                    (P::SplitWs, [ReadCell(r)]) => r.split(),
+                    (P::VOf | P::VText | P::VT, [v @ (RowText(_) | ReadCell(_))]) => Ok(v.clone()),
+                    (P::Cat, [Text(start), ReadCell(r)]) if start == "\n " => Ok(RowLine(r.encode()?)),
+                    (P::Cat, [Text(start), RowText(row)]) if start == "\n " => Ok(RowLine(row.encode()?)),
                     (P::LLen, [Cells(xs)]) => Ok(Num(xs.len() as f64)),
                     (P::Join, [Cells(xs), Text(sep)]) => {
                         let mut text = String::new();

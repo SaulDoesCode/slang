@@ -88,7 +88,19 @@ The [row inheritance example](examples/standalone-inherit.s) selects a packed pa
 
 The [live row example](examples/standalone-fill.s) counts words, fills one cell per word, then writes a marker at the next index. The Slang ELF stage copies the literal data to writable stack space. It normalizes negative indices once and checks each access with an unsigned comparison. A read outside the row retains the previous integer destination or prints `404` for a fresh name. A write outside the row has no effect.
 
-Standalone supports up to 4,096 signed 32-bit cells and 128 ordered updates with constant integer replacements. The index can come from `argc~`, a field count or a checked decimal input. Scanned indices can include a constant offset. The result can be a single printed item or a space-joined row. Packed text rows still need a known index.
+Standalone accepts signed 32-bit cells and fixed-width packed rows. A lookup can supply a later write, a source index or a destination index. The compiler retains the source snapshot at the time of the read. Updating that list afterward leaves the saved value intact. Indices can also come from `argc~`, a field count or a checked decimal input. Scanned indices can include a constant offset.
+
+The [transfer example](examples/standalone-transfer.s) follows the same read, split, update, join and install sequence as `inherit` in [walk.s](core/src/bend/walk.s). It counts words on three input lines to choose the child, column and destination. The first lookup maps child 1 to parent 0. The program copies `0000 0100`, replaces column 0 with `0680`, installs the result at state 2 and prints that state.
+
+```sh
+s3 standalone examples/standalone-transfer.s -o /tmp/transfer
+printf 'a\n\na b\n' | /tmp/transfer
+# 0680 0100
+```
+
+Each packed cell is four ASCII hexadecimal characters. A single space separates cells in a record. All records in the table must have the same width, including the saved destination on a possible miss. Initialize that destination explicitly, as in `{0000 0000} base@`. The usual `404` fallback has the wrong width. Lists of canonical integers use the numeric layout. A numeric result can be printed or used as an index. Packed results preserve case and leading zeros.
+
+The compiler lays out up to 4,096 words per list and 128 writes per snapshot, with 64 KiB of total word storage. The Slang ELF stage emits checked selections and copies over that storage. It streams the final row in batches of 128. Rebuild existing standalone stages before using the new `rowplan` instruction. The complete fallback planner still needs variable-length input rows and loop-carried list updates.
 
 For a loop like `{ -7 xs n~ l= } mark$` with an argument or field count, the compiler checks the whole loop including the recursive arguments and returned list. The assembler fills the smaller of the count and row length with one `rep stosd`. A shifted index or extra output fails this check.
 
