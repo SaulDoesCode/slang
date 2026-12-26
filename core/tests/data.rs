@@ -881,3 +881,12 @@ fn shared_update_splits_and_rebuilds_shared_ranges_without_losing_drafts() {
     );
     std::fs::remove_file(p).unwrap();
 }
+
+#[test]
+fn tagged_indices_preserve_the_stack_and_reject_invalid_fields() {
+    assert_eq!(run("std/bytes.s. sentinel 0 0 tag15 32 1 tag15 32767 0 tag15 32767 1 tag15 >
+        sentinel 0000 untag15 2080 untag15 ffff untag15 >
+        32768 0 tag15 0 2 tag15 -1 1 tag15 1 bad tag15 >
+        00 untag15 zzzz untag15 000000 untag15 >"),
+        "\n sentinel 0000 2080 ff7f ffff\n sentinel 0 0 32 1 32767 1\n tag-error tag-error tag-error tag-error\n tag-error tag-error tag-error");
+}

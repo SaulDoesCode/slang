@@ -451,6 +451,7 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 | `haystack needle findbytes` | `byte_find` | First byte offset, −1 if absent, zero for an empty needle. Invalid hex clears `ow` |
 | `le8`, `le16`, `le32`, `levalue` | `byte_le`, `byte_uint` | Encode an unsigned integer at a checked width, or decode one to four bytes |
 | `var14`, `unvar14` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 16,383 |
+| `tag15`, `untag15` | Slang | Pack a 15-bit index and one flag into two little-endian bytes, or restore both operands |
 | `var21`, `unvar21` | Slang | Encode or decode canonical unsigned LEB128 from 0 through 2,097,151 |
 | `hex power powerbytes` | `byte_power` | Raise each byte to an integer power from 1 to 8 and emit that many little-endian bytes per result. Output limit 16 MiB |
 | `hex cubebytes` | Slang | Three bytes per input byte, full unsigned cubes |
@@ -468,6 +469,16 @@ Import `std/bytes.s.` independently for binary formats and file services. Offset
 `batchbytes` takes a nonempty expected hex prefix and a nonempty hex plan. Each command starts with source block, destination block and patch count as unsigned little-endian 16-bit fields. Each patch gives a 16-bit byte offset and length followed by literal bytes. Blocks are zero-based with widths of 1 through 65,535. A plan can contain up to 4,096 commands, write a destination once and append one block. A later command cannot source an earlier destination. The host validates the plan before writing and syncs before the last command. I/O failure can leave partial writes. The caller supplies recovery.
 
 The CLI caches up to three source streams for `findbytes` and `findxor` with 4 KiB to 1 MiB of source bytes and needles at least 23 bytes long. It checks the exact hex prefix before indexing appended data. One eight-byte window per 16 bytes covers every eligible alignment. Normalizing each window by XOR with its first byte allows a shared index for all constant masks. Full comparisons select the earliest match. Long collision chains switch to linear search over the decoded bytes. Each stream retains the hex prefix, decoded bytes, a four-byte link per sampled window and a 64 KiB bucket table. Cache eviction has no effect on stored references.
+
+A tagged index fits a stop marker, tombstone or link flag into the high bit of a two-byte offset. The lower 15 bits hold an index from 0 through 32767. The flag is either 0 or 1.
+
+```s
+std/bytes.s.
+32 1 tag15 >
+2080 untag15 >
+```
+
+The first line of output is `2080`. The second is `32 1`. Both words preserve earlier operands. Invalid fields or a malformed two-byte word return `tag-error` with `ow` clear.
 
 ### Adaptive multicore byte search
 

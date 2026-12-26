@@ -17,6 +17,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
   output = ''
+  const tagged = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(tagged.runText('std/bytes.s. 32 1 tag15 2080 untag15 32768 0 tag15 >', 1000000), 'done', file)
+  assert.equal(output, '\n 2080 32 1 tag-error', file)
+  output = ''
   const creative = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(creative.runText(read('examples/creative.s'), 1000000), 'done', file)
   assert.equal(output, '\n 440 2 84000\n 0.375 1\n -1 5 2\n bcbcbc\n b28238' +

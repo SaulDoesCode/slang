@@ -61,4 +61,20 @@ std/core.s.
  {{~_brest~} 128 mul _bfirst21~ 128 sub add yes} {_berror} guard} guard} '_bthree' ><
 {1 \( _binput@ {~_binput~} bytelen 3 {==} check
  {_bthree} {{~_binput~} unvar14} guard \)} 'unvar21' ><
+
+{A little-endian index with a high flag bit. Keep the index and tag
+ separately addressable for links, stop states and record offsets.} //
+{{tag-error} no} '_btagerr' ><
+{{~_bidxhex~} levalue _bidx# {~_bflaghex~} levalue _bflag#
+ _bidx~ 32768 {<<} check
+ {_bflag~ 2 {<<} check {_bflag~ 32768 mul _bidx~ add le16} {_btagerr} guard}
+ {_btagerr} guard} '_bpacktag' ><
+{2 \( le8 _bflaghex@ _bstatus
+ {le16 _bidxhex@ _bstatus {_bpacktag} {_btagerr} guard}
+ {drop _btagerr} guard \)} 'tag15' ><
+{{~_bword~} levalue _braw# _braw~ 32768 mod _bidx#
+ _bidx~ _braw~ _bidx~ sub 32768 div yes} '_bunpacktag' ><
+{1 \( _bword@ {~_bword~} bytelen _blength@ _bstatus
+ {_blength~ 2 {==} check {_bunpacktag} {_btagerr} guard}
+ {_btagerr} guard \)} 'untag15' ><
 \)
