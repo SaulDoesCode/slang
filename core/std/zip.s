@@ -137,13 +137,42 @@ std/entries.s.
      index.valid {index.footer} when} if}
    {index.failure@} if} if} when} 'index.locate' ><
 
+{Writers on a pipe may defer the CRC and lengths until after the
+ compressed data. Try all twelve bytes first. The CRC itself may be
+ identical to the optional four-byte marker.} //
+{12} 'index.descriptorSize' ><
+{4}  'index.markerSize' ><
+
+{{~index.stop~} index.descriptorSize add index.after#
+ {~index.after~} {~index.directory~} gt
+ {{short-descriptor} index.failure@}
+ {{~index.stop~} index.descriptorSize index.load} if
+ index.valid
+ {{~index.record~} {~index.lengths~} differ
+  {0 index.markerSize index.field {504b0708} differ
+   {{descriptor-mismatch} index.failure@}
+   {{~index.after~} index.markerSize add index.after#
+    {~index.after~} {~index.directory~} gt
+    {{short-descriptor} index.failure@}
+    {{~index.stop~} index.markerSize add index.descriptorSize index.read
+     {{~index.lengths~} differ {{descriptor-mismatch} index.failure@} when}
+     {index.failure@} if} if} if} when} when
+ {~index.after~} index.stop#} 'index.descriptor' ><
+
+{The local record has either the final fields or placeholders.} //
+{14 12 index.field {~index.lengths~} differ
+ {{~index.deferred~} 0 eq
+  {{local-sizes} index.failure@}
+  {14 12 index.field {} index.descriptorSize padbytes differ
+   {{local-sizes} index.failure@} when} if} when} 'index.localSizes' ><
+
 {Local header fields start two bytes earlier than their central copies.
  Compare flags, method, CRC, both sizes and the exact UTF-8 name.} //
 {{~index.local~} zip.localHeader index.load
  index.valid
  {0 4 index.field 504b0304 differ {{local-signature} index.failure@} when
   6 4 index.field {~index.options~} differ {{local-options} index.failure@} when
-  14 12 index.field {~index.lengths~} differ {{local-sizes} index.failure@} when
+  index.localSizes
   26 index.short {~index.width~} ne {{local-name} index.failure@} when
   {~index.local~} zip.localHeader add index.nameStart#
   {~index.nameStart~} {~index.width~} add 28 index.short add index.payload#
@@ -152,7 +181,8 @@ std/entries.s.
  index.valid
  {{~index.nameStart~} {~index.width~} index.read
   {{~index.name~} differ {{local-name} index.failure@} when}
-  {index.failure@} if} when} 'index.agree' ><
+  {index.failure@} if} when
+ index.valid {{~index.deferred~} 1 eq {index.descriptor} when} when} 'index.agree' ><
 
 {index.valid not <-?
  index.names n~ :prior [l]
@@ -175,8 +205,12 @@ std/entries.s.
  {41 1 index.field levalue index.mode#
   {~index.mode~} 16 ge {{~index.mode~} 128 {<<} check {~index.mode~} 144 {>>=} check add
   0 gt {{unsupported-type} index.failure@} when} when} when
- 8 index.short 2048 mod 0 ne {{unsupported-flags} index.failure@} when
- 8 index.short 2048 gt {{unsupported-flags} index.failure@} when
+ {Allow the UTF-8 flag and the data descriptor flag independently.} //
+ 8 index.short 2048 mod index.flags#
+ 8 index.short 4096 ge {{unsupported-flags} index.failure@} when
+ {~index.flags~} 8 mod 0 ne {{unsupported-flags} index.failure@} when
+ {~index.flags~} 8 gt {{unsupported-flags} index.failure@} when
+ {~index.flags~} 8 div index.deferred#
  10 index.short index.method#
  {~index.method~} 0 ne {{~index.method~} 8 ne {{unsupported-method} index.failure@} when} when
  16 12 index.field index.lengths@

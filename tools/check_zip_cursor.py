@@ -3,6 +3,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 from statistics import median
+from struct import pack, unpack_from
 from subprocess import check_call, check_output
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -66,8 +67,36 @@ zipcount >
                 archive.writestr(name, b"content")
         return stream.getvalue()
 
+    class Pipe(BytesIO):
+        def seek(self, *args):
+            raise OSError("not seekable")
+
+    def streamed(method):
+        stream = Pipe()
+        with ZipFile(stream, "w", compression=method) as archive:
+            archive.writestr("測試", b"content")
+        return stream.getvalue()
+
+    # Drop a descriptor marker and move the central directory four bytes
+    # earlier, updating its absolute position in the end record.
+    def unsigned(data):
+        directory, = unpack_from("<I", data, len(data) - 6)
+        marker = directory - 16
+        assert data[marker:marker + 4] == b"PK\x07\x08"
+        return data[:marker] + data[marker + 4:-6] + pack("<I", directory - 4) + data[-2:]
+
+    stored = streamed(0)
+    compressed = streamed(ZIP_DEFLATED)
+    corrupt = bytearray(compressed)
+    corrupt[corrupt.index(b"PK\x07\x08") + 4] ^= 1
     raw = make("one")
     cases = [
+        (stored, "content"),
+        (compressed, "content"),
+        (unsigned(stored), "content"),
+        (unsigned(compressed), "content"),
+        (corrupt, "descriptor-mismatch"),
+        (stored[:14] + b"bad!" + stored[18:], "local-sizes"),
         (make("a", "a"), "duplicate-name"),
         (make("a", "a/b"), "path-conflict"),
         (make("a/b", "a"), "path-conflict"),
