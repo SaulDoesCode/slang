@@ -175,7 +175,7 @@ std/bytes.s.
     {inflate.match.} if } inflate.compressed$
 
 {Stored blocks and uncompressed ZIP entries share the bulk copy.} //
-{ inflate.remaining~ inflate.chunkSize inflate.usedOut~ sub min inflate.take#
+{ inflate.remaining~ 65535 inflate.usedOut~ sub min inflate.take#
   inflate.take~ 0 gt
    {{~inflate.path~} inflate.at~ inflate.take~ readbytes
     {inflate.piece@ inflate.append.
@@ -213,7 +213,8 @@ std/bytes.s.
  {} inflate.history@ 0 inflate.kept# 0 inflate.crc# 0 inflate.written#} 'inflate.member' ><
 {4 frame inflate.limit@ inflate.extent@ inflate.origin@ inflate.path@
    {} inflate.error@ 0 inflate.base# 0 inflate.available#
-   inflate.limit~ inflate.left# inflate.origin~ inflate.at# inflate.at~ inflate.extent~ add inflate.end#
+   {~inflate.limit~} le32 drop {{invalid-expansion-limit} inflate.stop} unless
+   {~inflate.limit~} inflate.left# inflate.origin~ inflate.at# inflate.at~ inflate.extent~ add inflate.end#
    inflate.member
  endframe} 'inflate.open' ><
 {0 frame {} inflate.out@ 0 inflate.usedOut# inflate.pump.

@@ -1,5 +1,6 @@
 {Single-disk ZIP with UTF-8 names. Keep the first failure until zipnew.} //
 std/entries.s.
+std/streams.s.
 0 frame _zip.s~ 1 = endframe <-?
 0 frame 1 _zip.s#
 
@@ -99,15 +100,6 @@ std/entries.s.
 {2 index.field levalue} 'index.short' ><
 {4 index.field levalue} 'index.long' ><
 {index.read {index.record@} {index.failure@} if} 'index.load' ><
-
-{Locate EOF using one exact byte per bit of a classic ZIP offset.
- Only a short read indicates EOF. Preserve all other I/O failures.} //
-{index.valid not <-?
- {~index.length~} {~index.bit~} add index.trial#
- {~index.trial~} dec 1 index.read
- {drop {~index.trial~} index.length#}
- {dup {invalid read length} same {drop} {index.failure@} if} if
- {~index.bit~} 2 div index.bit#} index.probe$
 
 {The final record contains the disk numbers, two counts, directory
  extent and comment length. Reject a signature inside a filename.} //
@@ -255,7 +247,7 @@ std/entries.s.
     {} index.failure@ {} index.selected@ 0 index.bytes@
     index.names l- index.offsets l- index.sizes l-
     index.lengthList l- index.methods l- index.checks l-
-    0 index.length# 2 31 pow index.bit# 32 index.probe &&&
+    {~index.path~} byteextent {index.length#} {index.failure@} if
     index.valid {{~index.length~} 4294967295 eq {{zip64} index.failure@} when} when
     index.valid {{~index.length~} zip.endRecord lt
       {{missing-directory} index.failure@} {index.locate} if} when
@@ -283,6 +275,18 @@ std/entries.s.
       {dup crc32 le32 {~index.expected~} same {yes} {drop {bad-crc} no} if}
       {drop {bad-size} no} if} when} if
  endframe} 'zipread' ><
+
+{1 frame inflate.budget@
+    {~index.path~} index.start~ index.stored~ {~inflate.budget~} inflate.open
+    {zip} inflate.mode@
+    {~index.selected~} {} same {{no-current-member} inflate.stop} when
+    index.bytes~ inflate.left~ gt {{expansion-limit} inflate.stop} when
+    index.bytes~ inflate.left# index.bytes~ inflate.expectedSize#
+    {~index.expected~} inflate.expectedCRC@
+    index.encoding~ 0 eq
+      {1 inflate.active# 1 inflate.final# 0 inflate.kind# index.stored~ inflate.remaining#} when
+    inflate.status
+ endframe} 'zipstream' ><
 
 {2 frame index.take@ index.from@
     {~index.selected~} {} same {{no-current-member} no}

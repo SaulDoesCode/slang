@@ -41,6 +41,7 @@ pub static LIB: &[(&str, &str)] = &[
     ("std/entries.s", include_str!("../std/entries.s")),
     ("std/tar.s", include_str!("../std/tar.s")),
     ("std/inflate.s", include_str!("../std/inflate.s")),
+    ("std/streams.s", include_str!("../std/streams.s")),
     ("std/gzip.s", include_str!("../std/gzip.s")),
     ("std/zip.s", include_str!("../std/zip.s")),
     ("std/epub.s", include_str!("../std/epub.s")),

@@ -890,3 +890,22 @@ The first line prints `8 2 5 9` for count, minimum, mean and maximum. The second
 | `rms`, `peak` | Root mean square and largest absolute sample. |
 
 Use finite numeric samples. Summary and measurement words return zero placeholders with `ow` clear when there are too few samples. The count is always available.
+
+### Sequential compressed reads in Slang
+
+Load `std/archive.s.` for both formats. After `zipopen` and optional `zipseek`, use `maximum zipstream`. For a gzip file use `path maximum gzipstream`. The maximum is an unsigned 32-bit count of expanded bytes across all members. A successful open returns empty text with true status. Both openers replace the current stream.
+
+```slang
+std/archive.s.
+{ inflatechunk {window@} {> 1 <--} if
+  {~window~} {} same <-? //
+  {~window~} bytelen >
+  consume.. } consume$
+{render.gz} 67108864 gzipstream {drop consume.} {> 1 <--} if
+```
+
+Each successful `inflatechunk` returns up to 65,535 bytes in hex. A successful empty window marks verified completion, including empty and concatenated members. A failure returns a diagnostic and clears the status. Earlier bytes are provisional until completion. Keep the file unchanged and wait for the final success before publishing output. The gzip trailer is checked for each member and the expansion allowance carries across member boundaries. Gzip files must be shorter than 4,294,967,295 bytes. Header CRC verification reads the optional header in one byte operation.
+
+[The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The direct whole-value words still use the host inflater.
+
+Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. One local CLI run with 17 MiB of expanded data and a second rolling CRC took 168.49 ms for ZIP and 167.54 ms for gzip using stored DEFLATE blocks. Both input files exceeded 16 MiB. A small dynamic gzip file expanding to the same data took 4,160.82 ms. Per-symbol decoding and history access remain performance work.

@@ -36,6 +36,19 @@ std/core.s.
 {3 \( _bo \byte_append {~_bo~} \)} 'appendbytes' ><
 {3 \( _bo \byte_publish {~_bo~} \)} 'publishbytes' ><
 
+{Locate EOF using one exact byte per bit of a classic archive offset.
+ Only a short read indicates EOF. Preserve all other I/O failures.} //
+{ {~extent.error~} {} differ <-? //
+  extent.length~ extent.bit~ add extent.trial#
+  {~extent.path~} extent.trial~ dec 1 readbytes
+  {drop extent.trial~ extent.length#}
+  {dup {invalid read length} same {drop} {extent.error@} if} if
+  extent.bit~ 2 div extent.bit# } extent.probe$
+{1 frame extent.path@ {} extent.error@
+    0 extent.length# 2 31 pow extent.bit# 32 extent.probe &&&
+    {~extent.error~} {} same {extent.length~ yes} {{~extent.error~} no} if
+ endframe} 'byteextent' ><
+
 {One or two byte unsigned LEB128 for inline record sizes and offsets.} //
 {_bv~ 128 mod 128 add le8 _blo@ _bv~ _bv~ 128 mod sub 128 div le8 _bhi@
  {~_blo~~_bhi~} yes} '_blong' ><

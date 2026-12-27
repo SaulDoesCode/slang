@@ -1,5 +1,5 @@
 {std/gzip.s  One deterministic gzip member from hex or text.} //
-std/bytes.s.
+std/streams.s.
 0 frame _gzip.s~ 1 = endframe <-?
 0 frame 1 _gzip.s#
 
