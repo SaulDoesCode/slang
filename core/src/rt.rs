@@ -612,10 +612,10 @@ struct LawDomain {
 }
 
 impl LawDomain {
-    fn admits(&self, argc: usize, widths: &[usize]) -> bool {
+    fn admits(&self, argc: usize, inputs: &[(usize, i32)]) -> bool {
         let mut index = 0;
-        for (&(_, low, size), &width) in self.axes.iter().zip(widths) {
-            let digit = (argc % width) as i64 - low as i64;
+        for (&(_, low, size), &(width, offset)) in self.axes.iter().zip(inputs) {
+            let digit = (argc % width) as i64 + offset as i64 - low as i64;
             if !(0..size as i64).contains(&digit) {
                 return false;
             }
@@ -636,11 +636,11 @@ struct LawFact {
 }
 
 impl LawFact {
-    fn covers(&self, widths: &[usize]) -> bool {
+    fn covers(&self, inputs: &[(usize, i32)]) -> bool {
         // All axes use the same unchanged argc. A different checked region
         // may cover each tuple, but no tuple may borrow individual axes.
         let mut period = 1;
-        for &width in widths {
+        for &(width, _) in inputs {
             if !(1..=65536).contains(&width) {
                 return false;
             }
@@ -653,16 +653,16 @@ impl LawFact {
                 return false;
             }
         }
-        if self.domains.len() > 8_000_000 / period / widths.len() {
+        if self.domains.len() > 8_000_000 / period / inputs.len() {
             return false;
         }
         // The admission bitmap is indexed in declaration order. Permute
         // the latest assignments once, leaving each guard's strides intact.
-        let inputs = &self.domains[0].axes;
-        let orders: Vec<Vec<usize>> = self.domains.iter().map(|domain| {
+        let axes = &self.domains[0].axes;
+        let orders: Vec<Vec<(usize, i32)>> = self.domains.iter().map(|domain| {
             domain.axes.iter().map(|axis| {
-                let i = inputs.iter().position(|a| a.0 == axis.0).unwrap();
-                widths[i]
+                let i = axes.iter().position(|a| a.0 == axis.0).unwrap();
+                inputs[i]
             }).collect()
         }).collect();
         (0..period).all(|argc| self.domains.iter().zip(&orders)
@@ -673,8 +673,8 @@ impl LawFact {
         let mut at = self.at;
         // Each assignment snapshots its source. A later write to the source
         // cannot invalidate the copy. Zero shadows any previous proof.
-        let mut bindings: Vec<(Sym, usize)> = Vec::new();
-        let mut widths = vec![0; self.domains[0].axes.len()];
+        let mut bindings: Vec<(Sym, (usize, i32))> = Vec::new();
+        let mut inputs = vec![(0, 0); self.domains[0].axes.len()];
         // Bound work per fact. Only cross complete assignments that leave
         // the argument line empty and cannot change argc or any script.
         for _ in 0..64 {
@@ -685,17 +685,27 @@ impl LawFact {
                 }
                 [Op::Lookup(S_ARGC), Op::Word(_, _, Some(m)), Op::Cmd(Cmd::Mod),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if m.fract() == 0. && *m >= 1. =>
-                    (*k, 5, *m as usize),
+                    (*k, 5, (*m as usize, 0)),
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
-                    (*k, 2, 0),
+                    (*k, 2, (0, 0)),
+                [Op::Lookup(src), Op::Word(_, _, Some(n)), Op::Cmd(op @ (Cmd::Add | Cmd::Sub)),
+                 Op::Lookup(S_EQ), Op::SetNum(k), ..] if n.fract() == 0. && n.abs() <= i32::MAX as f64 => {
+                    let Some(&(_, (period, offset))) = bindings.iter().rev().find(|(name, _)| name == src)
+                        else { return };
+                    if !(1..=65536).contains(&period) { return; }
+                    let delta = if *op == Cmd::Add { *n as i32 } else { -(*n as i32) };
+                    let Some(shift) = offset.checked_add(delta) else { return };
+                    if shift.checked_add(period as i32 - 1).is_none() { return; }
+                    (*k, 5, (period, shift))
+                }
                 [Op::Lookup(src), Op::SetNum(k), ..] => {
                     let Some(&(_, modulus)) = bindings.iter().rev().find(|(name, _)| name == src)
                         else { return };
-                    if modulus == 0 { return; }
+                    if modulus.0 == 0 { return; }
                     (*k, 2, modulus)
                 }
                 [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)),
-                 Op::Cmd(test), ..] if self.covers(&widths) && *script == self.script
+                 Op::Cmd(test), ..] if self.covers(&inputs) && *script == self.script
                     && *test == self.comparison && limit.to_bits() == self.limit.to_bits() =>
                 {
                     ops[at + 1] = ops[at + 2].clone();
@@ -709,7 +719,7 @@ impl LawFact {
             }
             bindings.push((key, modulus));
             if let Some(i) = self.domains[0].axes.iter().position(|axis| axis.0 == key) {
-                widths[i] = modulus;
+                inputs[i] = modulus;
             }
             at += width;
         }
