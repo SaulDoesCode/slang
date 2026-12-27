@@ -1,0 +1,122 @@
+{Refine weighted states in first-seen order. Input is one signed integer
+ per line. Read width, state count, then two weights and a row of successor
+ indices for each state. Each round reads an immutable set of labels.} //
+{ 2 <-- } invalid$
+{ column~ width~ == <-? //
+  target <_
+  target~ 0 << invalid.? //
+  target~ states~ >>= invalid.? //
+  target~ edges l
+  column; readedges.. } readedges$
+{ state~ states~ == <-? //
+  left <_ right <_
+  left~ lefts l right~ rights l
+  -1 heads l -1 older l 0 labels l 0 prior l
+  0 column# readedges.
+  state; readstates.. } readstates$
+
+{The previous label stays separate from the projected edges. This leaves
+ room for a full 256-column table. On the last pass use raw indices.} //
+{ cursor~ cells~ == <-? //
+  edges cursor~ destination [l]
+  destination~ projected l
+  cursor; copyedges.. } copyedges$
+{ cursor~ cells~ == <-? //
+  edges cursor~ destination [l]
+  labels destination~ label [l]
+  label~ projected l
+  cursor; project.. } project$
+{ state~ states~ == <-? //
+  labels state~ label [l]
+  label~ prior state~ l=
+  -1 heads state~ l=
+  state; snapshot.. } snapshot$
+
+{Reduce signed weights before multiplication. Every hash collision
+ reaches the full equality check. Only representatives enter the chain.} //
+{ column~ width~ == <-? //
+  start~ column~ + =~ cursor#
+  projected cursor~ part [l]
+  bucket~ 257 * =~ mixed#
+  mixed~ part~ + =~ mixed#
+  mixed~ states~ % =~ bucket#
+  column; hashrow.. } hashrow$
+{ initial~ 0 == <-? //
+  lefts probe~ otherleft [l]
+  rights probe~ otherright [l]
+  left~ otherleft~ == <-! //
+  right~ otherright~ == <-! //
+  1 matched# } equalweights$
+{ column~ width~ == <-? //
+  start~ column~ + =~ cursor#
+  offset~ column~ + =~ other#
+  projected cursor~ part [l]
+  projected other~ counterpart [l]
+  part~ counterpart~ == <-! //
+  column; compare.. } compare$
+{ prior probe~ otherlabel [l]
+  label~ otherlabel~ == <-! //
+  probe~ width~ * =~ offset#
+  0 column# compare.
+  column~ width~ == <-! //
+  1 matched# } equalrows$
+{ probe~ 0 << <-? //
+  0 matched#
+  initial~ 1 == equalweights.? //
+  initial~ 0 == equalrows.? //
+  matched~ 1 == <-? //
+  older probe~ previous [l]
+  previous~ probe#
+  lookup.. } lookup$
+{ lefts state~ left [l] rights state~ right [l]
+  left~ states~ % =~ first#
+  right~ states~ % =~ second#
+  first~ 257 * =~ mixed#
+  mixed~ second~ + =~ mixed#
+  mixed~ states~ % =~ bucket# } weightkey$
+{ prior state~ label [l]
+  label~ bucket#
+  state~ width~ * =~ start#
+  0 column# hashrow. } rowkey$
+{ head~ older state~ l=
+  state~ heads bucket~ l=
+  groups~ labels state~ l=
+  groups; } insert$
+{ labels probe~ found [l]
+  found~ labels state~ l= } reuse$
+{ state~ states~ == <-? //
+  initial~ 1 == weightkey.? //
+  initial~ 0 == rowkey.? //
+  heads bucket~ head [l]
+  head~ probe# lookup.
+  probe~ 0 << insert.? //
+  probe~ 0 >>= reuse.? //
+  state; classify.. } classify$
+{ 0 state# snapshot.
+  0 groups# 0 state# classify. } partition$
+{ projected l- 0 cursor# copyedges. partition. } exact$
+{ groups~ 1 == <-? //
+  groups~ states~ == <-? //
+  groups~ before#
+  projected l- 0 cursor# project. partition.
+  groups~ before~ == <-? //
+  budget~ cells~ - =~ budget#
+  budget~ cells~ << exact.? //
+  budget~ cells~ << <-? //
+  refine.. } refine$
+{ state~ states~ == <-? //
+  labels state~ label [l] label~ >
+  state; report.. } report$
+
+width <_ states <_
+width~ 1 << invalid.? //
+width~ 256 >> invalid.? //
+states~ 1 << invalid.? //
+states~ 32768 >> invalid.? //
+states~ width~ * =~ cells#
+cells~ 524288 >> invalid.? //
+0 state# readstates.
+1048576 budget#
+1 initial# partition.
+0 initial# refine.
+0 state# report.
