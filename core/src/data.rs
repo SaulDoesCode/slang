@@ -76,7 +76,7 @@ pub(crate) fn hex_octets(s: &str) -> impl Iterator<Item = u8> + '_ {
 
 // Byte strings cross the machine boundary as pairs of hex digits. Keep
 // file effects separate from the page format and transaction policy.
-const BYTE_LIMIT: usize = 16 << 20;
+pub(crate) const BYTE_LIMIT: usize = 16 << 20;
 fn size(s: &str) -> Result<usize, String> {
     s.parse::<usize>()
         .ok()
@@ -1034,6 +1034,31 @@ pub(crate) fn slice_valid_hex(s: &str, offset: &str, count: &str) -> Reply {
         .ok_or_else(|| "slice out of bounds".into())
 }
 
+pub(crate) fn crc32(bytes: impl Iterator<Item = u8>) -> u32 {
+    // Generate once at compile time. Keep decoding streaming so a
+    // checkpoint checksum never needs a second image allocation.
+    const CRC: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut n = 0;
+        while n < table.len() {
+            let mut v = n as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                v = (v >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(v & 1)));
+                bit += 1;
+            }
+            table[n] = v;
+            n += 1;
+        }
+        table
+    };
+    let mut crc = !0u32;
+    for b in bytes {
+        crc = (crc >> 8) ^ CRC[(crc as u8 ^ b) as usize];
+    }
+    !crc
+}
+
 fn binary(word: &str, a: &[&str]) -> Reply {
     match word {
         "byte_read" => return read_bytes(a[0], a[1], a[2]),
@@ -1055,6 +1080,8 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     }
     let s = octets(a[0])?;
     match word {
+        "byte_inflate" => crate::inflate::raw(&decode_hex(s), BYTE_LIMIT).map(|v| hex(&v)),
+        "byte_gunzip" => crate::inflate::gzip(&decode_hex(s)).map(|v| hex(&v)),
         "byte_deflate" => {
             let out = crate::pix::deflate(&decode_hex(s), Vec::new());
             if out.len() > BYTE_LIMIT {
@@ -1162,28 +1189,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
             Ok(u32::from_le_bytes(buf).to_string())
         }
         "byte_crc" => {
-            // Generate once at compile time. Keep decoding streaming so a
-            // checkpoint checksum never needs a second image allocation.
-            const CRC: [u32; 256] = {
-                let mut table = [0; 256];
-                let mut n = 0;
-                while n < table.len() {
-                    let mut v = n as u32;
-                    let mut bit = 0;
-                    while bit < 8 {
-                        v = (v >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(v & 1)));
-                        bit += 1;
-                    }
-                    table[n] = v;
-                    n += 1;
-                }
-                table
-            };
-            let mut crc = !0u32;
-            for b in hex_octets(s) {
-                crc = (crc >> 8) ^ CRC[(crc as u8 ^ b) as usize];
-            }
-            Ok((!crc).to_string())
+            Ok(crc32(hex_octets(s)).to_string())
         }
         "byte_cmp" | "byte_common" => {
             // Equal-width hex pairs sort in unsigned byte order after

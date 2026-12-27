@@ -1907,7 +1907,7 @@ impl<'a> EmitRs<'a> {
         o.push_str(PRELUDE);
         if self.uses_data {
             o.push_str("\nmod pix { pub(crate) use super::deflate; }\n");
-            for (name, src) in [("json", include_str!("../json.rs")), ("flat", include_str!("../flat.rs")), ("data", include_str!("../data.rs"))] {
+            for (name, src) in [("json", include_str!("../json.rs")), ("flat", include_str!("../flat.rs")), ("inflate", include_str!("../inflate.rs")), ("data", include_str!("../data.rs"))] {
                 let _ = writeln!(o, "\nmod {} {{\n{}\n}}", name, src);
             }
             o.push_str(r#"
