@@ -21,6 +21,7 @@ std/core.s.
 {1 \( _bo \byte_inflate {~_bo~} \)} 'inflatebytes' ><
 {1 \( _bo \byte_gunzip {~_bo~} \)} 'gunzip' ><
 {1 \( _bo \byte_crc {~_bo~} \)} 'crc32' ><
+{2 frame :next \byte_crc_extend {~:next~} endframe} 'crc32extend' ><
 {1 \( _bo \byte_uint {~_bo~} \)} 'levalue' ><
 {1 \( 1 _bo \byte_le {~_bo~} \)} 'le8' ><
 {1 \( 2 _bo \byte_le {~_bo~} \)} 'le16' ><

@@ -317,6 +317,10 @@ fn png_filter(f: u8, cur: &[u8], prev: Option<&[u8]>, out: &mut [u8]) {
 }
 
 pub(crate) fn crc32(bytes: impl Iterator<Item = u8>) -> u32 {
+    extend_crc32(0, bytes)
+}
+
+pub(crate) fn extend_crc32(previous: u32, bytes: impl Iterator<Item = u8>) -> u32 {
     // Generate once at compile time. Keep decoding streaming so a
     // checkpoint checksum never needs a second image allocation.
     const CRC: [u32; 256] = {
@@ -334,7 +338,7 @@ pub(crate) fn crc32(bytes: impl Iterator<Item = u8>) -> u32 {
         }
         table
     };
-    let mut crc = !0u32;
+    let mut crc = !previous;
     for b in bytes {
         crc = (crc >> 8) ^ CRC[(crc as u8 ^ b) as usize];
     }

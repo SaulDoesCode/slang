@@ -1063,7 +1063,7 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     }
     // These consumers scan or return a bounded slice of an existing value.
     let s = match word {
-        "byte_len" | "byte_crc" | "byte_slice" if valid_hex(a[0]) => a[0],
+        "byte_len" | "byte_crc" | "byte_crc_extend" | "byte_slice" if valid_hex(a[0]) => a[0],
         _ => octets(a[0])?,
     };
     match word {
@@ -1176,6 +1176,10 @@ fn binary(word: &str, a: &[&str]) -> Reply {
                 *slot = byte;
             }
             Ok(u32::from_le_bytes(buf).to_string())
+        }
+        "byte_crc_extend" => {
+            let seed = a[1].parse::<u32>().map_err(|_| "invalid CRC-32")?;
+            Ok(crate::pix::extend_crc32(seed, hex_octets(s)).to_string())
         }
         "byte_crc" => {
             Ok(crc32(hex_octets(s)).to_string())

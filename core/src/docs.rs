@@ -42,6 +42,7 @@ pub const CMDDOC: &[(&str, &str, &str, &str)] = &[
     ("archive", "fs_gunzip", "path budget dest fs_gunzip", "Read gzip members within the byte budget."),
     ("paths", "fs_names", "root dest fs_names", "Read sorted NUL-separated relative filenames without following symlinks."),
     ("bytes", "byte_deflate", "hex dest byte_deflate", "Compress bytes as a raw DEFLATE stream."),
+    ("bytes", "byte_crc_extend", "hex previous dest byte_crc_extend", "Continue IEEE CRC-32 with another byte window."),
     ("bytes", "byte_crc", "hex dest byte_crc", "Compute IEEE CRC-32. ow marks success."),
     ("bytes", "byte_cmp", "a b dest byte_cmp", "Compare byte strings in unsigned lexical order. ow marks success."),
     ("bytes", "byte_view", "hex mode dest byte_view", "XOR each byte with mode modulo 256. Modes 256 through 511 also reverse byte order."),
