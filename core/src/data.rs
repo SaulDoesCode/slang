@@ -1357,7 +1357,7 @@ impl Data {
                 }
             }
             "fs_archive" | "fs_member" | "fs_gunzip" => crate::archive::file(word, a),
-            w if w.starts_with("path_") || w == "fs_walk" => crate::paths::call(w, a),
+            "fs_names" => crate::paths::names(a[0]),
             w if w.starts_with("byte_") => binary(w, a),
             "to_hex" => Ok(hex(a[0].as_bytes())),
             "from_hex" => String::from_utf8(bytes(a[0])?).map_err(|_| "invalid UTF-8".into()),

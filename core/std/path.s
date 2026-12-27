@@ -91,6 +91,98 @@ std/bytes.s.
     {~:base~} {~:target~} :valid~ {path.between} {drop path.invalid} guard
  endframe} 'pathrelative' ><
 
-{2 frame :result path_match {~:result~} endframe} 'pathmatch' ><
-{2 frame :result fs_walk    {~:result~} endframe} 'walkfiles' ><
+{A row records which prefixes match. A star keeps the old cell or
+ extends the new cell to its left. A literal advances diagonally.
+ Use the same recurrence for letters and for whole path components.} //
+{0 glob.row l} glob.zero$
+{glob.row l-  1 glob.row l  glob.width~ glob.zero &&&} 'glob.start' ><
+
+{glob.row n~ glob.left [l]
+ n~ 1 add :column#
+ glob.row :column~ glob.above [l]
+ {~glob.left~} {~glob.above~} add 0 {>>} check glob.row :column~ l=} glob.extend$
+
+{glob.row 0 glob.diagonal [l]  0 glob.row 0 l=} 'glob.advance' ><
+{inc :column@ :value@
+ glob.row {~:column~} glob.diagonal [l]
+ {~:value~} glob.row {~:column~} l=} 'glob.write' ><
+
+{glob.letters n~ :letter [l]
+ {~glob.token~} {?} {=} check
+ {~glob.token~} {~:letter~} {=} check add 0 {>>} check
+ {~glob.diagonal~} mul n~ glob.write} glob.letter$
+
+{glob.pattern n~ glob.token [l]
+ {~glob.token~} {*} {=} check
+ {glob.width~ glob.extend &&&}
+ {glob.advance glob.width~ glob.letter &&&} guard} glob.character$
+
+{Save the outer row while matching one component character by character.} //
+{glob.row glob.saved lcopy
+ glob.width~ :width#  {~glob.diagonal~} :diagonal#
+ {~glob.part~} glob.letters {} /l  glob.letters glob.width #l
+ {~glob.rule~} glob.pattern {} /l  glob.pattern :length #l
+ glob.start  :length~ glob.character &&&
+ glob.row glob.width~ :matched [l]
+ glob.saved glob.row lcopy  :width~ glob.width#  :diagonal~ glob.diagonal@
+ {~:matched~}} 'glob.component' ><
+
+{n~ :index#
+ {~glob.diagonal~} 0 {==} check {0}
+ {glob.parts n~ glob.part [l]
+  {~glob.rule~} {~glob.part~} {=} check {1} {glob.component} guard} guard
+ :index~ glob.write} glob.segment$
+
+{glob.rules n~ glob.rule [l]
+ {~glob.rule~} {**} {=} check
+ {glob.width~ glob.extend &&&}
+ {glob.advance glob.width~ glob.segment &&&} guard} glob.level$
+
+{1 frame asbytes 2f findbytes 0 {==} check endframe} 'path.absolute' ><
+{1 frame :pattern@
+    {~:pattern~} path.absolute glob.absolute#
+    {~:pattern~} asbytes bytelen inc glob.cost#
+    {~:pattern~} glob.rules {/} /l  glob.rules glob.depth #l
+ endframe} 'glob.prepare' ><
+
+{1 frame :path@
+    {~:path~} glob.parts {/} /l  glob.parts glob.width #l
+    glob.start  glob.depth~ glob.level &&&
+    glob.row glob.width~ :hit [l]
+    {~:path~} path.absolute glob.absolute~ {==} check {~:hit~} mul yes
+ endframe} 'glob.test' ><
+
+{2 frame :pattern@ :path@
+    {~:path~} path.valid {~:pattern~} path.valid mul :valid#
+    {~:path~} {~:pattern~} :valid~
+    {glob.prepare glob.test} {drop path.invalid} guard
+ endframe} 'pathmatch' ><
+
+{Names are separated by NUL, which cannot occur in a filename.
+ Quote individual paths only after the filter has accepted them.} //
+{64000000} 'glob.worklimit' ><
+{glob.remaining~ 0 lt <-?
+ walk.names n~ :name [l]
+ {~:name~} asbytes bytelen inc glob.cost~ mul :work#
+ glob.remaining~ :work~ sub glob.remaining#
+ glob.remaining~ 0 lt <-?
+ {~:name~} glob.test 1 eq
+ {~:name~} {:quoted json_quote {~:quoted~} walk.hits l} {drop} if} walk.consider$
+
+{:names@ walk.hits l-  glob.worklimit glob.remaining#
+ 00 astext :separator@
+ {~:names~} walk.names {~:separator~} /l
+ walk.names :count #l  :count~ walk.consider &&&
+ glob.remaining~ 0 lt
+ {{glob work limit} no}
+ {walk.hits :items {,} l/ {[~:items~]} yes} if} 'walk.filter' ><
+
+{1 frame :names fs_names {~:names~} endframe} 'walk.namesof' ><
+{2 frame :pattern@ :root@
+    {~:root~} path.valid {~:pattern~} path.valid mul :valid#
+    {~:root~} {~:pattern~} :valid~
+    {glob.prepare walk.namesof
+     {dup {} same {drop {[]} yes} {walk.filter} if} when}
+    {drop path.invalid} guard
+ endframe} 'walkfiles' ><
 endframe

@@ -118,6 +118,11 @@ def paths():
         ("{a/b.txt} pathext", "txt"),
         ("{a/é.txt} {a/?.txt} pathmatch", "1"),
         ("{a/b/c.txt} {a/*.txt} pathmatch", "0"),
+        ("{a/b.c} {a/?.c} pathmatch", "1"),
+        ("{a/é/ab} {a/**/a*b} pathmatch", "1"),
+        ("{a/b} {a/**/b} pathmatch", "1"),
+        ("{a/b} {a/??} pathmatch", "0"),
+        ("{/a} {**} pathmatch", "0"),
     ]:
         assert run(case) == expected, case
     run("{a} {/tmp} pathrelative", False)
@@ -133,6 +138,12 @@ def paths():
     assert json.loads(run("{assets} {**/*.txt} walkfiles")) == ["a.txt", "sub/two words.txt"]
     assert json.loads(run("{assets} {*.txt} walkfiles")) == ["a.txt"]
     run("{absent} {**} walkfiles", False)
+    Path("empty").mkdir()
+    assert run("{empty} {**} walkfiles") == "[]"
+    if os.name == "posix":
+        for name in ["yes", 'q"uote', "a\\nb"]:
+            Path("empty", name).touch()
+        assert json.loads(run("{empty} {**} walkfiles")) == ["a\\nb", 'q"uote', "yes"]
 
 
 if __name__ == "__main__":
