@@ -2871,8 +2871,13 @@ impl Rt {
     }
 
     fn tail_into(&mut self, idx: usize, k: Sym) {
-        self.clear_locals(idx);
-        match self.frame_for(k) {
+        // Resolve a private script while it still belongs to the caller.
+        // Global/native targets continue to see a cleared frame.
+        let private = self.touched.get(idx).is_some_and(|slots| slots.contains(&k));
+        if !private { self.clear_locals(idx); }
+        let next = self.frame_for(k);
+        if private { self.clear_locals(idx); }
+        match next {
             Some(f) => {
                 if self.fs.len() > idx + 1 {
                     // a native pushed frames before returning: they run, then the target

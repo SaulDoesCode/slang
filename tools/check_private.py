@@ -8,13 +8,23 @@ root = Path(__file__).resolve().parents[1]
 s3 = Path(os.environ.get("S3", root / "target/release/s3")).resolve()
 example = (root / "examples/private.s").read_text()
 
+module = (root / "examples/private-module.s").read_text()
+caller = "{ {outer} > } border$ {outer layout} layout@ "
+use = " table.heading. table.rule. border. {~layout~} >"
+expected_table = ["----------", "Name   Qty", "----------", "----------", "outer", "outer layout"]
+
 with TemporaryDirectory() as folder:
     source = Path(folder) / "private.s"
     binary = Path(folder) / "private"
     code = Path(folder) / "private.rs"
     image = [s3, "standalone", source, "-o", binary]
     interpreter = [s3, "run", source]
+    (Path(folder) / "table.s").write_text(module)
+    source.write_text(caller + "table.s." + use)
+    assert check_output(interpreter, cwd=folder) == "".join("\n " + x for x in expected_table).encode()
     for program, expected in [
+        (caller + "{ " + module + " } install$ install." + use, expected_table),
+        ("{ ⟨inner⟩private { {private} > } inner$ 0 0 == inner.? } last$ last.", ["private"]),
         (example, ["inner", "count 5", "middle", "9", "77", "outer"]),
         ("⟨tally⟩private 12 tally# tally~ > {tally} >", ["12", "tally"]),
         ("{ ⟨value⟩private value; value~ > } test$ test. test.", ["1", "1"]),

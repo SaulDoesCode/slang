@@ -55,4 +55,24 @@ A plain script can start with one list of private bindings. The declaration belo
 
 Use this form for several local names. A single `:count` still works. The two spellings address the same call-frame slot. Declarations apply to suffix operations, conditional forms and interpolation. Bare data, literal text and independently called script bodies retain their original meaning. Use explicit `:name` when passing a local list name as data. Put the declaration before comments or other instructions. A body with lane marks can call a separately declared plain script.
 
-See [the nested example](examples/private.s) and [the three execution modes](tools/check_private.py). These are frame locals. Private modules with explicit exports and scoped imports remain open.
+See [the nested example](examples/private.s) and [the three execution modes](tools/check_private.py). These are frame locals. See the module pattern below for sharing private helpers.
+
+### Sharing a private helper between exports
+
+[The table module](examples/private-module.s) exports `table.heading.` and `table.rule.` with ordinary script definitions. The file starts by making its shared prelude local. Both exports interpolate that prelude when the module loads. Each call then binds a fresh private `border` script. Only interpolate trusted source you wrote.
+
+```slang
+⟨layout⟩private
+{ ⟨border⟩private
+  { {----------} > } border$ } layout@
+
+{~layout~
+  border.
+  {Name   Qty} >
+  border. } table.heading$
+
+{~layout~
+  border.. } table.rule$
+```
+
+A caller's own `layout` and `border` survive both calls. A private helper in final position resolves before the caller's locals are cleared. This convention uses the existing script definitions as exports. It copies the prelude into each body and provides no shared mutable module state, import filter or compile-time export list.
