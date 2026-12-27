@@ -1,4 +1,4 @@
-"""Compare ordinary Slang grouping with stable first occurrence IDs."""
+"""Compare ordinary Slang grouping with first-seen IDs and the refinement ELF."""
 import os
 from pathlib import Path
 from random import Random
@@ -16,7 +16,14 @@ def compare(rows, buckets):
     text.extend(" ".join(map(str, row)) for row in rows)
     data = ("\n".join(text) + "\n").encode()
     first = {}
-    expected = [first.setdefault((bucket, row), i) for i, (bucket, row) in enumerate(zip(buckets, rows))]
+    expected = [first.setdefault((bucket, row), len(first)) for bucket, row in zip(buckets, rows)]
+    if len(rows[0]) == 2:
+        # Self loops cannot split a weight class. The specialized stage
+        # must therefore return precisely the dense signed-pair IDs.
+        columns = [" ".join(map(str, values)) for values in zip(*rows)]
+        request = ["refine", "1", *columns, *map(str, range(len(rows)))]
+        payload = ("\n".join(request) + "\n").encode()
+        assert list(map(int, check_output([stage], input=payload).split())) == expected
     for cmd in ([s3, "run", source], [image]):
         result = list(map(int, check_output(cmd, input=data, timeout=5).split()))
         assert result == expected, (cmd, rows, result, expected)
@@ -24,6 +31,8 @@ def compare(rows, buckets):
 
 with TemporaryDirectory() as directory:
     image = Path(directory) / "partition"
+    stage = Path(directory) / "stages" / "walk-refine"
+    check_call([s3, "stages", "--refine", "-o", stage.parent])
     build = [s3, "standalone", "--i32-input"]
     check_call(build + [source, "-o", image])
     for width in [1, 2, 3, 16, 255, 256]:
@@ -33,8 +42,14 @@ with TemporaryDirectory() as directory:
         compare(rows, [row[-1] % 3 for row in rows])
     compare([(1, 2)], [0])
     compare([(1, 2)] * 35, [0] * 35)
+    pairs = [(rng.randint(-9, 9), rng.randint(-7, 7)) for _ in range(700)]
+    compare(pairs, [(a * 257 + b) % 19 for a, b in pairs])
     bad = Path(directory) / "bad.s"
     for before, after in [
+        ("0 next#", "5 next#"),
+        ("next;?", "next:?"),
+        ("next;?", "next;? next;?"),
+        ("next;?", "{side-effect} >? next;?"),
         ("r_siblings n~ l=", "r_siblings 0 l="),
         ("lookupgroup..", "{surprise} > lookupgroup.."),
         ("-1 latest@", "1 latest@"),

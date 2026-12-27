@@ -84,6 +84,7 @@ enum Value {
     Totals(u8, u8),
     Count,
     LoopIndex(u8, i32),
+    Ordinal,
     System(Contributions),
     SystemText(Contributions),
     SystemLine(Contributions),
@@ -1016,7 +1017,9 @@ pub fn build_refine() -> Result<Vec<u8>, String> {
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     // Old external assemblers silently treated unknown scan modes as
     // unchecked scans. Require an explicit response for extended programs.
-    if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "seekrow")) {
+    if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "picknext")) {
+        rows.push_front("elf5".into());
+    } else if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "seekrow")) {
         rows.push_front("elf4".into());
     } else if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "seekgroup")) {
         rows.push_front("elf3".into());
@@ -1031,6 +1034,7 @@ fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Res
 
 fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<String>) -> Result<Vec<u8>, String> {
     let protocol = match rows.get(1).map(String::as_str) {
+        Some("elf5") => Some("s3elf5"),
         Some("elf4") => Some("s3elf4"),
         Some("elf3") => Some("s3elf3"),
         Some("elf2") => Some("s3elf2"),

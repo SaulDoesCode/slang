@@ -1,4 +1,4 @@
-{Assign each signed row the index of its first occurrence. Each saved
+{Assign consecutive IDs to signed rows in first-seen order. Each saved
  sibling starts the search just before the current insertion. Equal rows
  need the same bucket. Supplying all zeroes is always valid.} //
 widthline <_ {~widthline~} width#
@@ -20,14 +20,13 @@ count~ index &&&
   0 candidate@ graph probe~ candidate [l]
   {~key~} {~candidate~} = <-? //
   -1 older@ r_siblings probe~ older [l] {~older~} probe# lookupgroup.. } lookupgroup$
-emptyheads groups lcopy
+emptyheads groups lcopy 0 next#
 { -1 latest@ r_siblings n~ latest [l]
   {} key@ graph n~ key [l]
   {~latest~} probe# lookupgroup.
   -1 found@ groups probe~ found [l]
   -1 empty@ emptyheads n~ empty [l]
-  0 state@ identity n~ state [l]
-  {~found~} {~empty~} == {~state~} found@? //
+  {~found~} {~empty~} == next~ found@? next;? //
   {~found~} groups n~ l= } classifyrow$
 count~ classifyrow &&&
 groups packed l/ {~packed~} >

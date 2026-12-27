@@ -117,6 +117,7 @@ pub(super) struct Read {
 #[derive(Clone)]
 enum Source {
     Literal(Vec<i32>),
+    Next,
     Item(Rc<Read>),
     Joined(Rc<Row>),
     Select(Rc<Choice>),
@@ -604,6 +605,10 @@ impl Plan {
                 let source = self.row(xs, depth)?;
                 self.point(source);
             }
+            Source::Next => {
+                let pair = self.alloc(&[0, 0])?;
+                self.point(pair);
+            }
             Source::Literal(words) => {
                 let source = self.alloc(words)?;
                 self.point(source);
@@ -632,7 +637,11 @@ impl Plan {
                 self.source(&choice.yes, depth + 1)?;
                 self.ops.push("hold 0".into());
                 self.source(&choice.no, depth + 1)?;
-                self.ops.push("pickeq 0".into());
+                self.ops.push(if matches!(choice.yes, Source::Next) {
+                    "picknext 0"
+                } else {
+                    "pickeq 0"
+                }.into());
             }
         }
         Ok(())
@@ -701,13 +710,31 @@ impl Path<'_> {
         let End::Yield(base) = &e.end else {
             return Err(fail());
         };
-        let [Let(next, _, Ex::App(P::Add, add)), body @ .., Let(updated, _, Ex::App(operation @ (P::LSet | P::LPush), store)), Call {
-            f,
-            args,
-            outs: tail,
-        }] = t.stmts.as_slice()
-        else {
-            return Err(fail());
+        let [Let(next, _, Ex::App(P::Add, add)), body @ .., update,
+             Call { f, args, outs: tail }] = t.stmts.as_slice() else { return Err(fail()) };
+        // A conditional store may consume the next ordinal on one arm.
+        // Both arms must write the same row and index. Only the ordinal
+        // itself may change in addition to the destination and loop index.
+        let mut ordinal = None;
+        let (updated, operation, store) = match update {
+            Let(v, _, Ex::App(op @ (P::LSet | P::LPush), store)) => (v, op, store),
+            Branch { c, t: yes, e: no, outs } if !self.funs.is_empty() => {
+                let [(counter, Ty::F), (out, Ty::L)] = outs.as_slice() else { return Err(fail()) };
+                let [Let(inc, _, Ex::App(P::Add, sum)), Let(a, _, Ex::App(P::LSet, left))] =
+                    yes.stmts.as_slice() else { return Err(fail()) };
+                let [Let(read, _, fallback), Let(b, _, Ex::App(P::LSet, right))] =
+                    no.stmts.as_slice() else { return Err(fail()) };
+                let [Ex::Var(old), Ex::Num(1.)] = sum.as_slice() else { return Err(fail()) };
+                let [Ex::Var(x), Ex::Var(j), Ex::App(P::VN, item)] = left.as_slice() else { return Err(fail()) };
+                if !matches!(item.as_slice(), [Ex::Var(v)] if v == old)
+                    || !matches!(right.as_slice(), [Ex::Var(y), Ex::Var(k), Ex::Var(v)] if x == y && j == k && v == read)
+                    || !series::yields(yes, &[(*inc, Ty::F), (*a, Ty::L)])
+                    || !series::yields(no, &[(*old, Ty::F), (*b, Ty::L)])
+                { return Err(fail()); }
+                ordinal = Some((*counter, *old, c, fallback));
+                (out, &P::LSet, left)
+            }
+            _ => return Err(fail()),
         };
         let Some((list, _)) = fun
             .params
@@ -850,6 +877,7 @@ impl Path<'_> {
         };
         // A second carried destination may save the old head. Keep it
         // write-only so a deferred read cannot cross its overwrite.
+        let mut counter_param = None;
         let mut sibling = None;
         let mut saved = None;
         let mut cursor = None;
@@ -863,6 +891,11 @@ impl Path<'_> {
                 LoopIndex(19, 0)
             } else if p == list {
                 Indexed(current.clone())
+            } else if ordinal.is_some_and(|(out, ..)| *v == out) {
+                if counter_param.replace(*p).is_some() || !matches!(initial, Num(0.))
+                    || !matches!(count, Reduced(_)) || matches!(bound, Ex::Var(b) if b == p)
+                { return Err(fail()); }
+                Ordinal
             } else if body.iter().any(|s| matches!(s,
                 Let(out, _, Ex::App(P::LSet, _)) if out == v))
             {
@@ -1008,7 +1041,7 @@ impl Path<'_> {
         }
         let origin = |v: &u32| aliases.get(v).copied().unwrap_or(*v);
         let second = sibling.as_ref().map(|(k, _, _)| *k);
-        let invariant = |p: &u32| p != i && p != list
+        let invariant = |p: &u32| p != i && p != list && counter_param != Some(*p)
             && second != Some(*p)
             && !cursor.is_some_and(|(k, _)| k == *p);
         for ((p, _), arg) in fun.params.iter().zip(args) {
@@ -1022,7 +1055,18 @@ impl Path<'_> {
             return Err(fail());
         }
         let mut body = (*current).clone();
-        body.update(Address::new(&child.expr(index)?)?, &child.expr(value)?)?;
+        let item = if let Some((_, old, condition, fallback)) = ordinal {
+            if counter_param != Some(origin(&old)) || sibling.is_some() || reads_line {
+                return Err(fail());
+            }
+            let CellEq(lhs, rhs) = child.expr(condition)? else { return Err(fail()) };
+            Chosen(Rc::new(Choice {
+                lhs, rhs, yes: Source::Next, no: Source::numeric(child.expr(fallback)?)?,
+            }))
+        } else {
+            child.expr(value)?
+        };
+        body.update(Address::new(&child.expr(index)?)?, &item)?;
         let write = body.writes.pop().ok_or_else(fail)?;
         let count = Address::new(&count)?;
         let mut other = None;
