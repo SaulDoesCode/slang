@@ -1212,6 +1212,27 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     ] {
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
+    let mixed = include_str!("../../examples/law-mixed.s");
+    let built = build(mixed);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    for n in 0..24 {
+        let args = vec!["x"; n];
+        let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+        let got = Command::new(dir.join("image")).args(args).output().unwrap();
+        assert!(expected.status.success() && got.status.success());
+        assert_eq!(got.stdout, expected.stdout, "mixed periods, {n} arguments");
+    }
+    for invalid in [
+        mixed.replace("x 0 8", "x 0 7"), // first uncovered sum at argc = 11
+        mixed.replace("4 %", "5 %"),   // odd sum at argc = 5
+        mixed.replace("99 fast#", "99 fast# slow~ x#"),
+        mixed.replace("99 fast#", "x~ 2147483640 + =~ huge# huge~ 2147483640 - =~ x#"),
+        mixed.replace("99 fast#", "argc~ 65521 % =~ wide# wide~ x~ + =~ huge# huge~ wide~ - =~ x#"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     // Six and two share a factor. Odd/even mismatches are unreachable.
     let correlated = source.replace("x -1 5 y 0 5", "x -1 5 y 0 1")
         .replace("x~ y~ + =~ 8 <<", "x~ 2 % =~ y~ ==")

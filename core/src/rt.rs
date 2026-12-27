@@ -600,26 +600,50 @@ pub(crate) fn parse_entry(src: &str, it: &mut Interner) -> Result<Code, String> 
     laws(parse_plain(src, it)?, it, true)
 }
 
-// One snapshot of scale * (argc % period) + offset. A zero period
-// marks a missing or overwritten binding. Verify both endpoints after
-// every operation, including intermediate results that later cancel.
-#[derive(Clone, Copy, Default)]
+// Every binding observes the same argc. Reject before allocating a table
+// when the caller would have to check more than one bounded cycle.
+fn joint_period(a: usize, b: usize) -> Option<usize> {
+    if !(1..=65536).contains(&a) || !(1..=65536).contains(&b) {
+        return None;
+    }
+    let (mut x, mut y) = (a, b);
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    (a / x).checked_mul(b).filter(|&p| p <= 65536)
+}
+
+// Keep same-period arithmetic affine. Mixed periods use an immutable
+// snapshot shared by copies, even after a source slot is overwritten.
+#[derive(Clone, Default)]
 struct Remainder {
     period: usize,
     scale: i32,
     offset: i32,
+    cycle: Option<Rc<[i32]>>,
 }
 
 impl Remainder {
-    fn combine(self, rhs: Self, op: Cmd) -> Option<Self> {
-        if self.period != rhs.period || !(1..=65536).contains(&self.period) {
-            return None;
+    fn at(&self, argc: usize) -> i32 {
+        let r = argc % self.period;
+        match &self.cycle {
+            Some(table) => table[r],
+            None => (i64::from(self.scale) * r as i64 + i64::from(self.offset)) as i32,
         }
+    }
+
+    fn combine(self, rhs: Self, op: Cmd) -> Option<Self> {
+        let period = joint_period(self.period, rhs.period)?;
         let combine = if op == Cmd::Add { i32::checked_add } else { i32::checked_sub };
+        if self.period != rhs.period || self.cycle.is_some() || rhs.cycle.is_some() {
+            let values = (0..period).map(|n| combine(self.at(n), rhs.at(n)))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(Self { period, cycle: Some(values.into()), ..Self::default() });
+        }
         let scale = combine(self.scale, rhs.scale)?;
         let offset = combine(self.offset, rhs.offset)?;
-        i32::try_from(i64::from(scale) * (self.period as i64 - 1) + i64::from(offset)).ok()?;
-        Some(Self { period: self.period, scale, offset })
+        i32::try_from(i64::from(scale) * (period as i64 - 1) + i64::from(offset)).ok()?;
+        Some(Self { period, scale, offset, cycle: None })
     }
 }
 
@@ -632,8 +656,8 @@ struct LawDomain {
 impl LawDomain {
     fn admits(&self, argc: usize, inputs: &[Remainder]) -> bool {
         let mut index = 0;
-        for (&(_, low, size), &Remainder { period, scale, offset }) in self.axes.iter().zip(inputs) {
-            let digit = (argc % period) as i64 * i64::from(scale) + offset as i64 - low as i64;
+        for (&(_, low, size), input) in self.axes.iter().zip(inputs) {
+            let digit = i64::from(input.at(argc)) - low as i64;
             if !(0..size as i64).contains(&digit) {
                 return false;
             }
@@ -657,20 +681,9 @@ impl LawFact {
     fn covers(&self, inputs: &[Remainder]) -> bool {
         // All axes use the same unchanged argc. A different checked region
         // may cover each tuple, but no tuple may borrow individual axes.
-        let mut period = 1;
-        for &Remainder { period: width, .. } in inputs {
-            if !(1..=65536).contains(&width) {
-                return false;
-            }
-            let (mut a, mut b) = (period, width);
-            while b != 0 {
-                (a, b) = (b, a % b);
-            }
-            period = (period / a).saturating_mul(width);
-            if period > 65536 {
-                return false;
-            }
-        }
+        let Some(period) = inputs.iter().try_fold(1, |p, v| joint_period(p, v.period)) else {
+            return false;
+        };
         if self.domains.len() > 8_000_000 / period / inputs.len() {
             return false;
         }
@@ -680,7 +693,7 @@ impl LawFact {
         let orders: Vec<Vec<Remainder>> = self.domains.iter().map(|domain| {
             domain.axes.iter().map(|axis| {
                 let i = axes.iter().position(|a| a.0 == axis.0).unwrap();
-                inputs[i]
+                inputs[i].clone()
             }).collect()
         }).collect();
         (0..period).all(|argc| self.domains.iter().zip(&orders)
@@ -697,7 +710,7 @@ impl LawFact {
         // the argument line empty and cannot change argc or any script.
         for _ in 0..64 {
             let latest = |src: &Sym| bindings.iter().rev().find(|(name, _)| name == src)
-                .map(|(_, value)| *value).filter(|v| v.period != 0);
+                .map(|(_, value)| value.clone()).filter(|v| v.period != 0);
             let (key, width, snapshot) = match &ops[at..] {
                 [Op::Push(_), Op::Cmd(Cmd::Comment), ..] => {
                     at += 2;
@@ -705,13 +718,13 @@ impl LawFact {
                 }
                 [Op::Lookup(S_ARGC), Op::Word(_, _, Some(m)), Op::Cmd(Cmd::Mod),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if m.fract() == 0. && *m >= 1. =>
-                    (*k, 5, Remainder { period: *m as usize, scale: 1, offset: 0 }),
+                    (*k, 5, Remainder { period: *m as usize, scale: 1, offset: 0, cycle: None }),
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
                     (*k, 2, Remainder::default()),
                 [Op::Lookup(src), Op::Word(_, _, Some(n)), Op::Cmd(op @ (Cmd::Add | Cmd::Sub)),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if n.fract() == 0. && n.abs() <= i32::MAX as f64 => {
                     let Some(left) = latest(src) else { return };
-                    let right = Remainder { period: left.period, scale: 0, offset: *n as i32 };
+                    let right = Remainder { period: left.period, scale: 0, offset: *n as i32, cycle: None };
                     let Some(value) = left.combine(right, *op) else { return };
                     (*k, 5, value)
                 }
@@ -738,7 +751,7 @@ impl LawFact {
             if (key.0 as usize) < RESERVED.len() || it.is_local(key) {
                 return;
             }
-            bindings.push((key, snapshot));
+            bindings.push((key, snapshot.clone()));
             if let Some(i) = self.domains[0].axes.iter().position(|axis| axis.0 == key) {
                 inputs[i] = snapshot;
             }
