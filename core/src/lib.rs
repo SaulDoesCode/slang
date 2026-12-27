@@ -3,6 +3,7 @@ pub mod build;
 pub mod compile;
 mod inflate;
 mod archive;
+mod paths;
 mod data;
 mod flat;
 pub mod docs;
@@ -42,6 +43,7 @@ pub static LIB: &[(&str, &str)] = &[
     ("std/gzip.s", include_str!("../std/gzip.s")),
     ("std/zip.s", include_str!("../std/zip.s")),
     ("std/epub.s", include_str!("../std/epub.s")),
+    ("std/path.s", include_str!("../std/path.s")),
     ("std/archive.s", include_str!("../std/archive.s")),
     ("std/integers.s", include_str!("../std/integers.s")),
     ("std/flats.s", include_str!("../std/flats.s")),

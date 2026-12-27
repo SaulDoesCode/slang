@@ -1,6 +1,6 @@
 # Data words
 
-These 50 words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and a subset of in-memory binary operations. The new compression word is available in the CLI runtime. The Bend target does not implement these commands.
+These data words run under `s3 run`, `s3 build` and `s3 native`. The page machine also implements JSON, UTF-8 conversion and a subset of in-memory binary operations. Compression, archive reading and filesystem traversal use the CLI runtime. The Bend target does not implement these commands.
 
 The last argument is a destination name. A successful call sets `ow` and writes the result. A failed call clears `ow` and writes a diagnostic to that same name. Test the flag before another comparison or data word changes it. Wrong argument counts are program errors. Use braces around names that already mean a command.
 
@@ -462,7 +462,39 @@ tarnew {guide.epub} {~book~} taradd
 {field-guide.tar.gz} tgzsave {tarcount >} {tarerror > 1 <--} if
 ```
 
-The writers create files exclusively. A builder keeps its first error until reset. Check `ow` after a write and read the corresponding error word for diagnostics. The formats are for creation. Reading an existing archive or inflating compressed input is outside these modules. Builders hold data in memory and the byte operations have a 16 MiB limit. Run `python3 tools/check_archives.py` after a release build to check the generated files with independent Python readers.
+The writers create files exclusively. A builder keeps its first error until reset. Check `ow` after a write and read the corresponding error word for diagnostics. Builders hold data in memory and the byte operations have a 16 MiB limit. Run `python3 tools/check_archives.py` after a release build to check the generated files with independent Python readers.
+
+### Reading archives
+
+```
+std/all.s.
+{guide.epub} archivefile {>} {> 1 <--} if
+{guide.epub} {META-INF/container.xml} readmember {astext >} {> 1 <--} if
+```
+
+| Input and word | Result |
+|---|---|
+| `hex inflatebytes` | Raw DEFLATE to bytes, including stored, fixed and dynamic blocks |
+| `hex gunzip` | Concatenated gzip members to bytes, checking CRC and length per member |
+| `hex archiveinfo` or `path archivefile` | JSON with `format` and an ordered `entries` array |
+| `hex name archiveget` or `path name readmember` | Named file as hex, including empty files |
+
+Each entry has a UTF-8 `name`, a `directory` flag, byte counts `size` and `packed`, and a `method` of `store` or `deflate`. For tar.gz these counts describe the inner tar. A failed operation clears `ow` and returns a diagnostic. Inspection and lookup verify the whole archive on each call. They never write member paths to disk. Input and total expanded bytes are each limited to 16 MiB.
+
+Supported formats include single-disk ZIP with stored or DEFLATE entries and data descriptors, regular tar files and directories with ustar prefixes or common local pax path and timestamp records, and gzip-compressed tar. ZIP64, encryption, links and special files are outside this subset. Absolute paths, dot components, duplicate names and file/directory conflicts fail validation. Tar checksums cover headers only. Run `python3 tools/check_readers.py` after a release build for cross-format checks.
+
+### Paths and recursive search
+
+```
+std/path.s.
+{assets} {**/*.png} walkfiles >
+{assets/models} {../sky.png} pathjoin >
+{assets/models} {assets/sky.png} pathrelative >
+```
+
+Paths use slash separators. `pathclean`, `base path pathjoin`, `base path pathrelative` and `pathparent` operate lexically. An absolute second path replaces the base when joining. Relative conversion needs compatible roots. Use `pathbase`, `pathstem` and `pathext` for the last component, stem and extension without a dot. These operations do not check filesystem containment.
+
+`path glob pathmatch` returns 1 or 0. A question mark matches one Unicode character and a star matches zero or more characters within a component. A whole `**` component matches zero or more levels. `root glob walkfiles` returns a sorted JSON array of matching regular files relative to the root, including hidden names. It rejects a symlink root and skips symlink entries. Use a stable directory tree during a walk. Unreadable directories, invalid UTF-8, over 100,000 entries, more than 16 MiB of cumulative relative paths or exhaustion of the glob work budget clear `ow`.
 
 ### DEFLATE and gzip
 

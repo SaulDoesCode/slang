@@ -150,7 +150,7 @@ Design each feature around a short, right-aligned Slang program. Keep the words 
 
 ### Tools, systems and the web
 
-- **Text and files.** Add reusable regex patterns with captures, search, replacement and splitting. Support CLI color with plain output for redirected streams and a user override. Build a path library for joining, normalization, relative paths, recursive globs and directory walking with explicit symlink and cycle handling.
+- **Text and files.** Add reusable regex patterns with captures, search, replacement and splitting. Support CLI color with plain output for redirected streams and a user override. [Paths and recursive search](DATA.md#paths-and-recursive-search) now cover lexical operations and sorted glob walks that skip symlinks. [Archive readers](DATA.md#reading-archives) handle DEFLATE, gzip, ZIP, tar and tar.gz. Run `tools/check_readers.py` for independent fixtures and failure cases.
 - **Asynchronous I/O.** Use Linux `io_uring` for batched file and socket operations. Track buffer lifetimes through completion and cancellation and retain a portable path on other systems.
 - **Foreign calls.** Support C and Rust FFI through a documented C ABI, including Rust exports with that ABI. Define layouts, ownership, callbacks and error handling. Keep foreign dependencies optional for freestanding programs.
 - **Web cache.** Use a byte-budgeted LRU with exact keys, expiration and separate probationary and protected entries. Promote on reuse so a one-time scan cannot evict the hot set. Measure hit rate and memory under alternating and bursty loads without Bloom filters.

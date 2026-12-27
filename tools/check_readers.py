@@ -14,7 +14,7 @@ S3 = Path(os.environ.get("S3", Path(__file__).resolve().parents[1] / "target/rel
 
 
 def run(code, ok=True):
-    Path("test.s").write_text("std/archive.s. " + code + " {> } {drop {ERROR} >} if")
+    Path("test.s").write_text("std/archive.s. std/path.s. " + code + " {> } {drop {ERROR} >} if")
     result = subprocess.check_output([S3, "run", "test.s"], timeout=15).decode().strip()
     assert (result != "ERROR") == ok, (code, result[:80])
     return result
@@ -97,9 +97,37 @@ def archives():
                    "bytes {a} archiveget astext") == "Hello"
 
 
+def paths():
+    for case, expected in [
+        ("{/a//b/.././c} pathclean", "/a/c"),
+        ("{a/b} {../c} pathjoin", "a/c"),
+        ("{a/b} {/c} pathjoin", "/c"),
+        ("{/a/b} {/a/c/d} pathrelative", "../c/d"),
+        ("{a/b} pathparent", "a"),
+        ("{a/b.txt} pathbase", "b.txt"),
+        ("{a/b.txt} pathstem", "b"),
+        ("{a/b.txt} pathext", "txt"),
+        ("{a/é.txt} {a/?.txt} pathmatch", "1"),
+        ("{a/b/c.txt} {a/*.txt} pathmatch", "0"),
+    ]:
+        assert run(case) == expected, case
+    run("{a} {/tmp} pathrelative", False)
+    Path("assets/sub").mkdir(parents=True)
+    for name in ["a.txt", "sub/two words.txt", "sub/skip.bin"]:
+        Path("assets", name).touch()
+    if os.name == "posix":
+        Path("assets/sub/loop").symlink_to("..")
+        Path("assets/link.txt").symlink_to("a.txt")
+        run("{assets/sub/loop} {**} walkfiles", False)
+    assert json.loads(run("{assets} {**/*.txt} walkfiles")) == ["a.txt", "sub/two words.txt"]
+    assert json.loads(run("{assets} {*.txt} walkfiles")) == ["a.txt"]
+    run("{absent} {**} walkfiles", False)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         os.chdir(root)
         streams()
         archives()
-        print("DEFLATE and gzip, ZIP, tar and tar.gz passed")
+        paths()
+        print("DEFLATE and gzip, ZIP, tar, tar.gz, paths and walks passed")

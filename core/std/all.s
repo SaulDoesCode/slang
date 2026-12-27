@@ -14,4 +14,5 @@ std/noise.s.
 std/sequence.s.
 std/quat.s.
 std/check.s.
+std/path.s.
 std/archive.s.
