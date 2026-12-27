@@ -1,43 +1,6 @@
 use crate::json::J;
 use std::{fs, path::Path};
 type R<T> = Result<T, String>;
-fn clean(s: &str) -> String {
-    let mut stack = vec![];
-    for part in s.split('/') {
-        match part {
-            "" | "." => (),
-            ".." if stack.last().is_some_and(|v| *v != "..") => {
-                stack.pop();
-            }
-            ".." if s.starts_with('/') => (),
-            _ => stack.push(part),
-        }
-    }
-    if s.starts_with('/') {
-        format!("/{}", stack.join("/"))
-    } else if stack.is_empty() {
-        ".".into()
-    } else {
-        stack.join("/")
-    }
-}
-fn relative(base: &str, target: &str) -> R<String> {
-    if base.starts_with('/') != target.starts_with('/') {
-        return Err("different path roots".into());
-    }
-    fn parts(s: &str) -> Vec<&str> {
-        s.split('/').filter(|v| !matches!(*v, "" | ".")).collect()
-    }
-    let (a, b) = (parts(base), parts(target));
-    let n = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    if a[n..].contains(&"..") {
-        return Err("unknown parent path".into());
-    }
-    let mut result = vec![".."; a.len() - n];
-    result.extend_from_slice(&b[n..]);
-    Ok(clean(&result.join("/")))
-}
-
 // Match one component at a time. A complete ** component can consume zero
 // or more components. Both tables retain only the previous row.
 fn component(pattern: &str, value: &str) -> bool {
@@ -129,20 +92,7 @@ pub fn call(word: &str, a: &[&str]) -> R<String> {
         return Err("invalid path or pattern".into());
     }
     let mut budget = 64_000_000;
-    let s = clean(a[0]);
-    let p = Path::new(&s);
     match word {
-        "path_clean" => Ok(s),
-        "path_join" => Ok(if a[1].starts_with('/') {
-            clean(a[1])
-        } else {
-            clean(&format!("{s}/{}", a[1]))
-        }),
-        "path_relative" => relative(&s, &clean(a[1])),
-        "path_parent" => Ok(clean(&format!("{s}/.."))),
-        "path_base" => Ok(s.rsplit('/').next().unwrap_or("").into()),
-        "path_ext" => Ok(p.extension().and_then(|x| x.to_str()).unwrap_or("").into()),
-        "path_stem" => Ok(p.file_stem().and_then(|x| x.to_str()).unwrap_or("").into()),
         "path_match" => Ok((matches(a[1], a[0], &mut budget)? as u8).to_string()),
         "fs_walk" => walk(Path::new(a[0]), a[1], &mut budget),
         _ => Err("unknown path operation".into()),

@@ -104,6 +104,15 @@ def paths():
         ("{a/b} {/c} pathjoin", "/c"),
         ("{/a/b} {/a/c/d} pathrelative", "../c/d"),
         ("{a/b} pathparent", "a"),
+        ("{../../a/../b} pathclean", "../../b"),
+        ("{/../../a//./} pathclean", "/a"),
+        ("{../a} {../b} pathrelative", "../b"),
+        ("{a} {a} pathrelative", "."),
+        ("{safe} {yes/when} pathjoin", "safe/yes/when"),
+        ("{.profile} pathstem", ".profile"),
+        ("{.profile} pathext", ""),
+        ("{a.b.c} pathstem", "a.b"),
+        ("{keep} {a.b.c} pathext", "keep c"),
         ("{a/b.txt} pathbase", "b.txt"),
         ("{a/b.txt} pathstem", "b"),
         ("{a/b.txt} pathext", "txt"),
@@ -112,6 +121,8 @@ def paths():
     ]:
         assert run(case) == expected, case
     run("{a} {/tmp} pathrelative", False)
+    run("{../a} {b} pathrelative", False)
+    run("{" + "é" * 2049 + "} pathclean", False)
     Path("assets/sub").mkdir(parents=True)
     for name in ["a.txt", "sub/two words.txt", "sub/skip.bin"]:
         Path("assets", name).touch()
