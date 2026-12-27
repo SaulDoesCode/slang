@@ -2,6 +2,8 @@
 0 \( _gzip.s~ 1 \= \) <-?
 0 \( 1 _gzip.s#
 std/bytes.s.
+{2 \( _bo \fs_gunzip {~_bo~} \)} 'gunzipfilelimit' ><
+{67108864 gunzipfilelimit} 'gunzipfile' ><
 {1 \( _gzinput@ {~_gzinput~} deflatebytes
  {_gzbody@ {~_gzbody~} bytelen 16777198 gt
   {{gzip-too-large} no}

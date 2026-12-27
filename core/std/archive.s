@@ -3,5 +3,7 @@ std/tar.s.
 std/epub.s.
 {1 \( _bo \byte_archive {~_bo~} \)} 'archiveinfo' ><
 {2 \( _bo \byte_member {~_bo~} \)} 'archiveget' ><
-{0 0 readbytes {archiveinfo} when} 'archivefile' ><
-{2 \( _member@ 0 0 readbytes {{~_member~} archiveget} when \)} 'readmember' ><
+{2 \( _bo \fs_archive {~_bo~} \)} 'archivefilelimit' ><
+{3 \( _bo \fs_member {~_bo~} \)} 'readmemberlimit' ><
+{67108864 archivefilelimit} 'archivefile' ><
+{67108864 readmemberlimit} 'readmember' ><

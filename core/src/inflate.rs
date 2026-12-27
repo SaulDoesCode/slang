@@ -184,7 +184,11 @@ pub fn raw(src: &[u8], limit: usize) -> R<Vec<u8>> {
     }
     Ok(out)
 }
-pub fn gzip(mut src: &[u8]) -> R<Vec<u8>> {
+pub fn gzip(src: &[u8]) -> R<Vec<u8>> {
+    gzip_limit(src, BYTE_LIMIT)
+}
+
+pub fn gzip_limit(mut src: &[u8], limit: usize) -> R<Vec<u8>> {
     let mut out = Vec::new();
     loop {
         if src.len() < 18 || src[..3] != [31, 139, 8] || src[3] & 224 != 0 {
@@ -214,7 +218,7 @@ pub fn gzip(mut src: &[u8]) -> R<Vec<u8>> {
         p += stream(
             src.get(p..).ok_or("short gzip header")?,
             &mut out,
-            BYTE_LIMIT,
+            limit,
         )?;
         let tail = src.get(p..p + 8).ok_or("short gzip trailer")?;
         if tail[..4] != crc32(out[start..].iter().copied()).to_le_bytes()

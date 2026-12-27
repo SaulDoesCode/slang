@@ -1032,7 +1032,8 @@ fn scan_rows<'a>(
 }
 
 pub(crate) fn slice_valid_hex(s: &str, offset: &str, count: &str) -> Reply {
-    let first = size(offset)? * 2;
+    let first = offset.parse::<usize>().ok().filter(|&n| n <= s.len() / 2)
+        .ok_or("slice out of bounds")? * 2;
     let end = first + size(count)? * 2;
     s.get(first..end)
         .map(str::to_ascii_lowercase)
@@ -1083,7 +1084,11 @@ fn binary(word: &str, a: &[&str]) -> Reply {
         }
         _ => {}
     }
-    let s = octets(a[0])?;
+    // These consumers scan or return a bounded slice of an existing value.
+    let s = match word {
+        "byte_len" | "byte_crc" | "byte_slice" if valid_hex(a[0]) => a[0],
+        _ => octets(a[0])?,
+    };
     match word {
         "byte_archive" => crate::archive::read(&decode_hex(s), None),
         "byte_member" => crate::archive::read(&decode_hex(s), Some(a[1])),
@@ -1374,6 +1379,7 @@ impl Data {
                     None => binary(word, a),
                 }
             }
+            "fs_archive" | "fs_member" | "fs_gunzip" => crate::archive::file(word, a),
             w if w.starts_with("path_") || w == "fs_walk" => crate::paths::call(w, a),
             w if w.starts_with("byte_") => binary(w, a),
             "to_hex" => Ok(hex(a[0].as_bytes())),

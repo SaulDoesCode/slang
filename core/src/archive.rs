@@ -12,6 +12,7 @@ struct Reader<'a> {
     entries: Vec<J>,
     names: BTreeMap<String, bool>,
     total: usize,
+    limit: usize,
 }
 impl Reader<'_> {
     fn add(&mut self, name: &str, dir: bool, data: &[u8], packed: usize, method: &str) -> R<()> {
@@ -28,7 +29,7 @@ impl Reader<'_> {
             return Err("unsafe or duplicate archive path".into());
         }
         self.total += data.len();
-        if self.total > BYTE_LIMIT || (dir && !data.is_empty()) {
+        if self.total > self.limit || (dir && !data.is_empty()) {
             return Err("invalid member size".into());
         }
         if !dir && self.want == Some(name) {
@@ -48,7 +49,33 @@ impl Reader<'_> {
     }
 }
 pub fn read(src: &[u8], want: Option<&str>) -> R<String> {
+    read_limit(src, want, BYTE_LIMIT)
+}
+
+// Read binary input directly. An archive need not pass through a hex
+// intermediate twice its size. Bound both input and total expansion.
+pub fn file(word: &str, args: &[&str]) -> R<String> {
+    use std::io::Read;
+    let limit = args.last().unwrap().parse::<usize>().ok()
+        .filter(|n| (1..=isize::MAX as usize / 2).contains(n))
+        .ok_or("invalid archive budget")?;
+    let mut input = Vec::new();
+    std::fs::File::open(args[0]).map_err(|e| e.to_string())?
+        .take(limit as u64 + 1).read_to_end(&mut input).map_err(|e| e.to_string())?;
+    if input.len() > limit {
+        return Err("archive input exceeds budget".into());
+    }
+    match word {
+        "fs_gunzip" => inflate::gzip_limit(&input, limit).map(|data| hex(&data)),
+        "fs_archive" => read_limit(&input, None, limit),
+        "fs_member" => read_limit(&input, Some(args[1]), limit),
+        _ => Err("unknown archive operation".into()),
+    }
+}
+
+fn read_limit(src: &[u8], want: Option<&str>, limit: usize) -> R<String> {
     let mut r = Reader {
+        limit,
         want,
         found: None,
         entries: vec![],
@@ -56,7 +83,7 @@ pub fn read(src: &[u8], want: Option<&str>) -> R<String> {
         total: 0,
     };
     let kind = if src.starts_with(&[31, 139]) {
-        tar(&inflate::gzip(src)?, &mut r)?;
+        tar(&inflate::gzip_limit(src, limit)?, &mut r)?;
         "tar.gz"
     } else if src.starts_with(b"PK\x03\x04") || src.starts_with(b"PK\x05\x06") {
         zip(src, &mut r)?;
@@ -120,7 +147,7 @@ fn zip(s: &[u8], r: &mut Reader) -> R<()> {
             || flags & !0x80e != 0
             || short(h, 34) != 0
             || !matches!(method, 0 | 8)
-            || size > BYTE_LIMIT - r.total
+            || size > r.limit - r.total
         {
             return Err("unsupported or oversized ZIP entry".into());
         }

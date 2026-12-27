@@ -477,11 +477,20 @@ std/all.s.
 | Input and word | Result |
 |---|---|
 | `hex inflatebytes` | Raw DEFLATE to bytes, including stored, fixed and dynamic blocks |
-| `hex gunzip` | Concatenated gzip members to bytes, checking CRC and length per member |
+| `hex gunzip` or `path gunzipfile` | Concatenated gzip members to bytes, checking CRC and length per member |
 | `hex archiveinfo` or `path archivefile` | JSON with `format` and an ordered `entries` array |
 | `hex name archiveget` or `path name readmember` | Named file as hex, including empty files |
 
-Each entry has a UTF-8 `name`, a `directory` flag, byte counts `size` and `packed`, and a `method` of `store` or `deflate`. For tar.gz these counts describe the inner tar. A failed operation clears `ow` and returns a diagnostic. Inspection and lookup verify the whole archive on each call. They never write member paths to disk. Input and total expanded bytes are each limited to 16 MiB.
+Each entry has a UTF-8 `name`, a `directory` flag, byte counts `size` and `packed`, and a `method` of `store` or `deflate`. For tar.gz these counts describe the inner tar. A failed operation clears `ow` and returns a diagnostic. Inspection and lookup verify the whole archive on each call. They never write member paths to disk. The hex-input readers keep the 16 MiB limit. File readers open the binary source directly. `archivefile`, `readmember` and `gunzipfile` allow 64 MiB each for input and cumulative expansion. To set another budget, pass the byte count last. The ZIP budget covers all members, even when looking up a single file. The gzip budget spans all concatenated members.
+
+```
+std/archive.s.
+{photos.zip} 268435456 archivefilelimit >
+{photos.zip} {cover.jpg} 268435456 readmemberlimit {crc32 >} {> 1 <--} if
+{render.raw.gz} 268435456 gunzipfilelimit {bytelen >} {> 1 <--} if
+```
+
+These calls operate in memory. Allow room for the input, expanded bytes and two hex characters per returned byte. Use `bytelen`, `crc32` or `bytepart` directly on larger results. A slice can begin beyond 16 MiB and returns at most 16 MiB per call. The general byte writers and `readbytes` retain their original limits. Run `python3 tools/check_large_archives.py` to exercise large files and boundary errors. Run `python3 tools/check_native_archives.py` to compare ZIP and gzip writer round trips under strict native compilation and the interpreter.
 
 Supported formats include single-disk ZIP with stored or DEFLATE entries and data descriptors, regular tar files and directories with ustar prefixes or common local pax path and timestamp records, and gzip-compressed tar. ZIP64, encryption, links and special files are outside this subset. Absolute paths, dot components, duplicate names and file/directory conflicts fail validation. Tar checksums cover headers only. Run `python3 tools/check_readers.py` after a release build for cross-format checks.
 
