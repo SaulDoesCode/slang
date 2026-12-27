@@ -240,6 +240,31 @@ printf '2\n0 1 2 3\n0 0 0 0\n0 -1\n0 -2\n0 -1\n0 -3\n' | target/signatures
 
 The 2,568-byte Linux x86-64 executable matched Slang and an independent reverse search across widths 1 through 256. A separate native check reached the oldest key and exhausted a 32,768-state chain. Rebuild external stages with `s3 stages --standalone` for the `elf3` acknowledgment. The integer specialization covers the search itself. The hosted partitioner uses the same Slang routine with composite keys, inserts only on a miss and reuses the returned group otherwise. The freestanding refinement helper still handles full weighted partitions separately.
 
+### Ordinary Slang partitioning
+
+[The partition program](examples/standalone-partition.s) accepts a width, a line with one signed integer per state, then one row of signed integers per state. The second line determines the row count. Use canonical decimal input with one space between cells. Output IDs start at zero and follow first occurrence order.
+
+```sh
+target/debug/s3 standalone --i32-input examples/standalone-partition.s -o target/partition
+printf '2\n0 1 2 3 4\n0 -1\n0 -2\n0 -1\n0 -3\n0 -2\n' | target/partition
+# 0 1 0 2 1
+S3=target/debug/s3 python3 tools/check_partition.py
+```
+
+The first loop saves the old head of each bucket before inserting the row. The second starts from that saved link, so a row cannot match itself. A match reuses the earlier ID. A miss reads the still-empty final cell through index -1 and consumes the next ordinal. The compiler checks that both branches update the same destination at the same index. The counter starts at zero, increments once on equality with the sentinel and stays unchanged on the other branch. The Slang assembler returns a snapshot of the old counter.
+
+The bucket is the Euclidean remainder of `257 × first + second + last` by the state count. A missing second cell defaults to zero. A two-cell row uses its last value twice. This is a filter. The search compares every cell, including the interior of a wide row. Many distinct rows with the same three sampled cells can still cause quadratic search work. The compiler accepts up to 15 added signed cells and an integer multiplier with magnitude up to 65,535. It proves the divisor is the enclosing loop's positive trip count before emitting a signed 64-bit divide. Rebuild external stages for `elf5` conditional counters and `elf6` wrapped indices.
+
+The [checker](tools/check_partition.py) verifies bucket heads directly and compares group IDs with independent first occurrences. It also feeds each refinement round to the general executable, checks ordered transitions against interpreted [walk.s](core/src/bend/walk.s) and the specialized stage, and exercises the exact fallback on two 1,024-state chains. Python supplies the next round's signatures during this test. The specialized stage still runs the entire algorithm in production.
+
+Local median milliseconds including launch and I/O for 4,096 three-cell rows with 2,048 distinct keys, one warmup and 11 alternating trials. Both programs use the same compiler. Every trial checks all output IDs.
+
+| Rows | First cell only | Three sampled cells |
+|---|---:|---:|
+| Distinct first cells for distinct keys | 0.930 | 1.006 |
+| Shared first cell | 132.252 | 0.994 |
+| Shared first and last cells | 131.027 | 1.125 |
+
 ### Runtime graph widths
 
 The [runtime example](examples/standalone-width.s) accepts the width as a single canonical integer on the first line, then the state indices, column indices and rows. The width is an unchanged loop capture. A width outside 1 through 256 or more than 524,288 total cells returns status 2 before reading the table. A row with the wrong number of cells uses the program’s own failure path.

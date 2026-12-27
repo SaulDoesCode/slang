@@ -31,6 +31,53 @@ def compare(rows):
         assert result == expected, (cmd, rows, result, expected)
 
 
+def replay(weights, edges, *, fallback=False):
+    """Supply successive keys to the ordinary ELF and compare every ID.
+
+    Python drives the rounds so a failure identifies the precise partition.
+    Production graph traversal and the work limit still live in Slang.
+    """
+    count = len(edges)
+    width = len(edges[0])
+    columns = [" ".join(map(str, values)) for values in zip(*weights)]
+    graph = ["refine", str(width), *columns]
+    graph.extend(" ".join(map(str, row)) for row in edges)
+    payload = ("\n".join(graph) + "\n").encode()
+    reference = list(map(int, check_output([stage], input=payload, timeout=5).split()))
+    if not fallback:
+        walk = root / "core/src/bend/walk.s"
+        interpreted = check_output([s3, "run", walk], input=payload, timeout=20)
+        assert list(map(int, interpreted.split())) == reference
+
+    def partition(rows):
+        lines = [str(len(rows[0])), " ".join(map(str, range(count)))]
+        lines.extend(" ".join(map(str, row)) for row in rows)
+        data = ("\n".join(lines) + "\n").encode()
+        result = list(map(int, check_output([image], input=data, timeout=5).split()))
+        first = {}
+        assert result == [first.setdefault(row, len(first)) for row in rows]
+        return result
+
+    labels = partition(weights)
+    budget = 1 << 20
+    cost = count * width
+    used_raw = False
+    while 1 < len(set(labels)) < count:
+        keys = [(group, *(labels[t] for t in row)) for group, row in zip(labels, edges)]
+        updated = partition(keys)
+        if updated == labels:
+            break
+        labels = updated
+        budget -= cost
+        if budget < cost:
+            labels = partition([(group, *row) for group, row in zip(labels, edges)])
+            used_raw = True
+            break
+    assert labels == reference and used_raw == fallback
+    if fallback:
+        assert labels == list(range(count))
+
+
 with TemporaryDirectory() as directory:
     image = Path(directory) / "partition"
     stage = Path(directory) / "stages" / "walk-refine"
@@ -47,6 +94,17 @@ with TemporaryDirectory() as directory:
     pairs = [(rng.randint(-9, 9), rng.randint(-7, 7)) for _ in range(700)]
     compare(pairs)
     compare([(a, b) for a in [-2147483648, 2147483647, -1, 0] for b in range(3)] * 3)
+    # Twin chains converge recursively. Reversing columns changes the
+    # signature even for the same multiset of successor classes.
+    for width in [1, 2, 31, 255]:
+        weights = [(-7, int(i % 8 == 7)) for i in range(32)]
+        edges = [[min(i + 1, i | 7)] * width for i in range(32)]
+        replay(weights, edges)
+    replay([(1, 0)] * 4 + [(0, -1), (-1, 0)],
+           [[2, 3], [3, 2], [4, 5], [5, 4], [4, 4], [5, 5]])
+    replay([(0, int(i % 1024 == 1023)) for i in range(2048)],
+           [[min(i + 1, i | 1023)] * 8 for i in range(2048)], fallback=True)
+    print("Recursive splits, ordered transitions and exact fallback after 64 rounds passed")
     # A wrong hash can still give the right grouping. Observe the bucket
     # heads directly, including negative numerators and signed extremes.
     formula = "{~first~} 257 * =~ {~second~} + =~ {~last~} + =~ count~ %"
