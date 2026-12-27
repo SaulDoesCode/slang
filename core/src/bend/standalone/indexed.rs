@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum Address {
     Direct(u8, i32),
     Indirect(Rc<Read>),
+    Search(Rc<GroupLookup>),
 }
 
 impl PartialEq for Address {
@@ -13,6 +14,7 @@ impl PartialEq for Address {
         match (self, other) {
             (Self::Direct(a, b), Self::Direct(c, d)) => (a, b) == (c, d),
             (Self::Indirect(a), Self::Indirect(b)) => Rc::ptr_eq(a, b),
+            (Self::Search(a), Self::Search(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -33,6 +35,7 @@ impl Address {
     pub(super) fn new(v: &Value) -> R<Self> {
         match v {
             ReadCell(r) if r.numeric() => Ok(Self::Indirect(r.clone())),
+            Group(g) => Ok(Self::Search(g.clone())),
             LoopIndex(slot, delta) => Ok(Self::Direct(*slot, *delta)),
             Count => Ok(Self::Direct(16, -1)),
             Num(n) => Ok(Self::Direct(17, series::integer(*n)?)),
@@ -398,6 +401,11 @@ impl Plan {
     fn address(&mut self, index: &Address, depth: usize) -> R<(u8, i32)> {
         match index {
             Address::Direct(slot, delta) => Ok((*slot, *delta)),
+            Address::Search(g) => {
+                self.source(&Source::Lookup(g.clone()), depth + 1)?;
+                self.ops.push("save 0".into());
+                Ok((18, 0))
+            }
             Address::Indirect(read) => {
                 self.read(read, depth + 1)?;
                 self.ops.push("save 0".into());
@@ -1066,11 +1074,15 @@ impl GroupLookup {
     // iteration n every head is -1 or in [0,n). The sibling at n receives
     // that exact old head before the same bucket is assigned identity[n].
     fn decreasing(head: &Read, links: &Row) -> bool {
-        let ([Write::Chain(a, true)], [Write::Chain(b, false)]) =
+        let ([Write::Chain(a, latest)], [Write::Chain(b, false)]) =
             (head.row.writes.as_slice(), links.writes.as_slice()) else { return false };
         let Write::Set(Address::Direct(19, 0), Source::Item(old)) = &a.save else { return false };
         let Write::Set(bucket, Source::Item(id)) = &a.replace else { return false };
-        Rc::ptr_eq(a, b)
+        // Starting from a saved sibling is a search of an earlier
+        // prefix. Every sibling was initialized to -1 or written once
+        // with an older head. Out-of-range reads must also yield -1.
+        (*latest || matches!(a.siblings.writes.as_slice(), [Write::Seed(_, Some(-1))]))
+            && Rc::ptr_eq(a, b)
             && head.fallback == [-1]
             && matches!(a.heads.writes.as_slice(), [Write::Seed(_, Some(-1))])
             && Rc::ptr_eq(&old.row, &a.current)
