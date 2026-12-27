@@ -5,7 +5,7 @@
 0 \( 1 _zip.s#
 std/entries.s.
 
-{0 \( {} _zerr@ 0 _zn# 0 _zoff# 0 _zdirsize# 0 _zcompress#
+{0 \( {} _zerr@ 0 _zn# 0 _zoff# 0 _zdirsize# 0 _zlen# 0 _zcompress#
  _znames \l- _zlocal \l- _zcentral \l- yes \)} 'zipnew' ><
 {0 \( _zn~ \)} 'zipcount' ><
 {0 \( {~_zerr~} \)} 'ziperror' ><
