@@ -39,3 +39,20 @@ Use interpolated text for filenames and payloads. A bare lookup can execute a wo
 ## Check the implementation boundary
 
 Trace a public word to the operation doing the work. Record which parts run in Slang and which require a host primitive. Reuse `crc32` and the existing byte operations. Keep format policy in Slang. Test behavior through the CLI and compare compiled output with the interpreter. Report milliseconds with the workload, build mode and timing boundary. For LLVM comparisons, use equivalent inputs and check the output before timing.
+
+### Declaring private names
+
+A plain script can start with one list of private bindings. The declaration below gives each call its own number and helper script. A caller with a `count` or `label` keeps its original binding.
+
+```slang
+{ ⟨count label⟩private
+  4 count#
+  { {inner} > } label$
+  count~ 4 == count;? //
+  label.
+  {count ~count~} > } inner$
+```
+
+Use this form for several local names. A single `:count` still works. The two spellings address the same call-frame slot. Declarations apply to suffix operations, conditional forms and interpolation. Bare data, literal text and independently called script bodies retain their original meaning. Use explicit `:name` when passing a local list name as data. Put the declaration before comments or other instructions. A body with lane marks can call a separately declared plain script.
+
+See [the nested example](examples/private.s) and [the three execution modes](tools/check_private.py). These are frame locals. Private modules with explicit exports and scoped imports remain open.

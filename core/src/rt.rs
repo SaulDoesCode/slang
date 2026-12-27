@@ -1040,10 +1040,59 @@ fn validate_clause(ops: &[Op], it: &Interner, mut defined: FxSet<Sym>) -> Result
     Ok(())
 }
 
+// A declaration belongs to one parsed body. Resolve only symbol-bearing
+// operations, preserving data, source offsets and independently parsed scripts.
+// The ordinary :name lifetime handles returns, recursion and unwinding.
+#[derive(Default)]
+struct PrivateNames(FxMap<Sym, Sym>);
+
+impl PrivateNames {
+    fn declare(&mut self, names: &str, first: bool, it: &mut Interner) -> Result<(), String> {
+        if !first || !self.0.is_empty() || names.trim().is_empty() {
+            return Err("private needs one nonempty declaration at the start of a body".into());
+        }
+        for name in names.split_whitespace() {
+            if RESERVED.contains(&name) || active_form(name) || is_local_name(name)
+                || canon_num(name).is_some() || cmd_of(name).is_some()
+                || name.contains(['{', '}', '⟨', '⟩', '~'])
+            {
+                return Err(format!("invalid private name: {name}"));
+            }
+            if self.0.insert(it.sym(name), it.sym(&format!(":{name}"))).is_some() {
+                return Err(format!("duplicate private name: {name}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve(&self, ops: &mut [Op]) -> Result<(), String> {
+        if self.0.is_empty() { return Ok(()); }
+        if ops.is_empty() { return Err("private requires a plain script body".into()); }
+        let bind = |name: &mut Sym| {
+            if let Some(&local) = self.0.get(name) { *name = local; }
+        };
+        for mut op in ops {
+            while let Op::Cond(_, inner) = op { op = inner; }
+            match op {
+                Op::Lookup(k) | Op::Pop(k) | Op::Def(k) | Op::SetMem(k) | Op::SetNum(k)
+                | Op::Inc(k) | Op::Dec(k) | Op::Call(k) | Op::CallPass(k) => bind(k),
+                Op::Interp(parts) => {
+                    for part in parts {
+                        if let Part::V(k) = part { bind(k); }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Decode plain tokens delimited by scan.s. Preserve the scalar offsets
 /// used by the debugger, including after non-ASCII literals.
 pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str, entry: bool) -> Result<Code, String> {
     let cs: Vec<_> = src.chars().collect();
+    let mut private = PrivateNames::default();
     let mut ops = Vec::new();
     let mut spans = Vec::new();
     let mut cursor = 0;
@@ -1069,11 +1118,14 @@ pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str, entry: boo
         let token = &cs[start..end];
         let op = if token[0] == '⟨' {
             let close = token.iter().position(|&c| c == '⟩').ok_or("unclosed ⟨")?;
-            classify_angle(
-                &token[1..close].iter().collect::<String>(),
-                &token[close + 1..].iter().collect::<String>(),
-                it,
-            )?
+            let stem: String = token[1..close].iter().collect();
+            let suffix: String = token[close + 1..].iter().collect();
+            if suffix == "private" {
+                private.declare(&stem, ops.is_empty(), it)?;
+                cursor = end;
+                continue;
+            }
+            classify_angle(&stem, &suffix, it)?
         } else if let Some(i) = token.iter().position(|&c| c == '{' || c == '\'') {
             let mut prefix: String = token[..i].iter().collect();
             if token[i] == '{' {
@@ -1099,6 +1151,7 @@ pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str, entry: boo
     if !cs[cursor..].iter().copied().all(is_ws) {
         return Err("truncated scan".into());
     }
+    private.resolve(&mut ops)?;
     laws(Code {
         ops,
         spans,
@@ -1111,6 +1164,7 @@ pub(crate) fn parse_scanned(src: &str, it: &mut Interner, rows: &str, entry: boo
 pub fn parse_plain(src: &str, it: &mut Interner) -> Result<Code, String> {
     let cs: Vec<char> = src.chars().collect();
     let n = cs.len();
+    let mut private = PrivateNames::default();
     let mut ops = Vec::new();
     let mut spans = Vec::new();
     let mut i = 0;
@@ -1134,6 +1188,11 @@ pub fn parse_plain(src: &str, it: &mut Interner) -> Result<Code, String> {
                 k += 1;
             }
             let suf: String = cs[j + 1..k].iter().collect();
+            if suf == "private" {
+                private.declare(&stem, ops.is_empty(), it)?;
+                i = k;
+                continue;
+            }
             ops.push(classify_angle(&stem, &suf, it)?);
             spans.push(start);
             i = k;
@@ -1179,6 +1238,7 @@ pub fn parse_plain(src: &str, it: &mut Interner) -> Result<Code, String> {
             spans.push(start);
         }
     }
+    private.resolve(&mut ops)?;
     Ok(Code { ops, spans, unit: NO_UNIT, src: Rc::from(src) })
 }
 
