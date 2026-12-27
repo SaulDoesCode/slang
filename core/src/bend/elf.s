@@ -415,6 +415,14 @@
   {~setup~5a8b0685c0781d31c94439e87308418b8c87~keybase~} setup@
   {~setup~39d1740a418b8487~linkbase~ebdf} setup@
   rowbase. pointrow. {~setup~8906} setup@ } seekgroup$
+{Compare retained signed rows in order. Normalize the query index and
+ reject misses before multiplying by the checked width. Save ecx around
+ repe cmpsd so a collision can retry the entire row at the older link.} //
+{ {~basebytes~} keybase@ rowlengthcode. loadwidth. rowbase. {~basebytes~} linkbase@
+  {~setup~5a8b064885d279034c01ea4c39ea73300fafd1498d9497~keybase~} setup@
+  {~setup~4439e8732089c60faff1498db4b7~keybase~514889d7f3a759740f} setup@
+  {~setup~418b8487~linkbase~ebdbb8ffffffff} setup@
+  rowbase. pointrow. {~setup~8906} setup@ } seekrow$
 { fields pos~ kind [l] pos; rowbase.
   {~kind~} bounds = bounds.? //
   {~kind~} retain = retain.? //
@@ -431,11 +439,12 @@
   {~kind~} point = pointrow.? //
   {Save the true pointer. Pop it and both signed cells after computing
    the false pointer in rsi. Select the true pointer on equality.} //
+  {~kind~} seekrow = seekrow.? //
   {~kind~} seekgroup = seekgroup.? //
   {~kind~} hold = {~setup~56} setup@? //
   {~kind~} pickeq = {~setup~5a585939c8480f44f2} setup@? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 seekgroup 1 hold 1 pickeq 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
+  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 seekrow 1 seekgroup 1 hold 1 pickeq 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$
@@ -587,6 +596,7 @@
 { row <_ {~row~} fields /l fields 0 op [l]
   {Acknowledge the row selection and diagnostic protocol before the image.
    Earlier assemblers silently ignore unknown operations.} //
+  {~op~} elf4 = {s3elf4} >? //
   {~op~} elf3 = {s3elf3} >? //
   {~op~} elf2 = {s3elf2} >? //
   0 withfraction# {~op~} {binary64} = 1 withfraction#? //

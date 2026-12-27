@@ -2098,5 +2098,19 @@ fn retained_input_rows_seed_independent_lists_and_scatter() {
     ] {
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
+    let signatures = include_str!("../../examples/standalone-signatures.s");
+    let built = build(signatures);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    compare("2\n0 1 2 3\n0 0 0 0\n0 -1\n0 -2\n0 -1\n0 -3\n", 0, "\n 2 1 2 3");
+    compare("3\n-1 0 2 1\n0 0 0 0\n0 1 2\n0 2 1\n0 1 2\n0 1 3\n", 0, "\n 3 2 2 1");
+    compare("2\n0 1 5\n0 0 0\n-1 -2\n-1 -3\n-1 -2\n", 0, "\n 2 1 -1");
+    compare("2\n0\n0\n1\n", 2, "\n invalid fallback graph");
+    for bad in [
+        signatures.replace("{} key@", "{0 0} key@"),
+        signatures.replace("identity n~ state", "identity 0 state"),
+        signatures.replace("lookupgroup..", "{effect} > lookupgroup.."),
+    ] {
+        assert!(!build(&bad).status.success());
+    }
     fs::remove_dir_all(dir).unwrap();
 }

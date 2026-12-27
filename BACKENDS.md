@@ -229,6 +229,15 @@ printf '1\n5 6 7 8\n5 6 8 9\n0 0 0 0\n0\n0\n0\n0\n' | target/groups
 
 At iteration `n` the head is -1 or an earlier state. The compiler checks that the sibling at `n` receives the previous head from the same bucket before that head becomes `n`. It requires a shared count, identity indices, unchanged captures and the same chain for both projections. Each traversal step therefore decreases a nonnegative index or reaches -1. The Slang assembler emits a backward jump with constant stack space. Missing key cells retain the script’s zero default.
 
+[Composite lookup](examples/standalone-signatures.s) uses entire signed rows as keys. Supply a width, query row indices, bucket column indices and one row per column index. Use canonical decimal fields separated by single spaces. Each query compares its row against candidates in the selected bucket. Width two supports signed weight pairs. Longer rows distinguish ordered successor classes, including rows differing only in the final component. The assembler requires the `elf4` response for this operation.
+
+```sh
+target/debug/s3 standalone --i32-input examples/standalone-signatures.s -o target/signatures
+printf '2\n0 1 2 3\n0 0 0 0\n0 -1\n0 -2\n0 -1\n0 -3\n' | target/signatures
+# 2 1 2 3
+```
+
+
 The 2,568-byte Linux x86-64 executable matched Slang and an independent reverse search across widths 1 through 256. A separate native check reached the oldest key and exhausted a 32,768-state chain. Rebuild external stages with `s3 stages --standalone` for the `elf3` acknowledgment. The integer specialization covers the search itself. The hosted partitioner uses the same Slang routine with composite keys, inserts only on a miss and reuses the returned group otherwise. The freestanding refinement helper still handles full weighted partitions separately.
 
 ### Runtime graph widths

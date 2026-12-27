@@ -604,6 +604,13 @@ impl Plan {
                 let keys = self.row(&g.keys, depth)?;
                 let links = self.row(&g.links, depth)?;
                 let result = self.alloc(&[-1])?;
+                if let Layout::RuntimeMatrix(line) = g.keys.layout {
+                    let (slot, delta) = self.address(&g.wanted.index, depth)?;
+                    self.ops.push(format!("rowid 0 {slot} {delta}"));
+                    self.read(&g.head, depth)?;
+                    self.ops.push(format!("seekrow {keys} {} {line} {links} {result}", g.keys.extent(0)));
+                    return Ok(());
+                }
                 self.read(&g.wanted, depth)?;
                 self.ops.push("save 0".into());
                 self.read(&g.head, depth)?;
@@ -1127,10 +1134,18 @@ fn group_outputs(fun: &Fun, id: usize, actual: &[Value]) -> Option<Vec<(Value, O
     let ReadCell(wanted) = &actual[slot(present(key_expr)?)?] else { return None };
     let Indexed(keys) = &actual[slot(lookup(load, 0.)?)?] else { return None };
     let Indexed(links) = &actual[slot(lookup(link, -1.)?)?] else { return None };
-    if !GroupLookup::decreasing(head, links) || !wanted.numeric()
-        || keys.input.is_none() || !keys.writes.is_empty() || keys.layout != Layout::Number
-        || keys.inherited.is_some()
-    { return None; }
+    if !GroupLookup::decreasing(head, links) || keys.input.is_none() || keys.inherited.is_some() {
+        return None;
+    }
+    match keys.layout {
+        Layout::Number if wanted.numeric() && keys.writes.is_empty() => {}
+        // The same retained table supplies both operands. Every candidate
+        // belongs to the chain's row domain, so its fallback is unreachable.
+        Layout::RuntimeMatrix(_) if Rc::ptr_eq(keys, &wanted.row)
+            && keys.input == links.input && matches!(keys.writes.as_slice(), [Write::Load(_)])
+            && wanted.fallback.is_empty() => {}
+        _ => return None,
+    }
     let search = Rc::new(GroupLookup {
         head: head.clone(), wanted: wanted.clone(), keys: keys.clone(), links: links.clone(),
     });
