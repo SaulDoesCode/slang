@@ -60,7 +60,7 @@ export function activeForm(t) {
 // ---------- commands ----------
 
 const FIXED = new Set(['check', 'guard', 'match', 'proxy'])
-const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', 'lcopy', 'byte_walk', 'byte_find_rows', 'byte_xfind_rows', 'byte_find_many_rows', 'byte_xfind_many_rows', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
+const CMDS = ['check', 'guard', 'match', 'proxy', '>', '>_', '<', '<_', 'w', '+w', 'mv', 'r', 'r@', '?)', '&&&', '***', 'n', '+', '-', '*', '/', '^', '%', '!!', '=', '!=', ';', '&', '==', '<<', '>>', '<<=', '>>=', 'l', '-l', '[l]', 'l=', 'l-', 'lcopy', 'byte_walk', 'byte_find_rows', 'byte_xfind_rows', 'byte_find_many_rows', 'byte_xfind_many_rows', '#l', '/l', 'l/', '#s', 'f', '+f', '@f', 'f-', 'f_', '_f', '?eof', 't', '-t', '<t', '>t', 't_read', 'sys_unix', 'sys_unix_ms', 'sys_mono_ms', 'sys_pid', '#prng', '`prng', '><', '//', '<-', '<--', '(', ')', '~', '##', 'tcp', '#px', 'px*', 'px', 'px[]', '@px', 'px=', '>px', 'px>', '@@', '@=', 'json_quote', 'json_get', 'json_text', 'json_type', 'json_keys', 'json_set', 'byte_square', 'byte_hist', 'byte_len', 'byte_uint', 'byte_crc', 'byte_crc_extend', 'byte_cmp', 'byte_common', 'byte_power', 'byte_view', 'byte_xfind', 'byte_find', 'byte_le', 'byte_pad', 'byte_slice', 'byte_read', 'byte_publish', 'byte_append', 'byte_batch', 'byte_patch', 'to_hex', 'from_hex', 'tcp_listen', 'tcp_connect', 'tcp_accept', 'tcp_send', 'tcp_recv', 'tcp_close', 'udp_bind', 'udp_send', 'udp_recv', 'udp_close', 'db_open', 'db_get', 'db_put', 'db_del', 'db_keys', 'db_begin', 'db_commit', 'db_rollback', 'db_close']
 const CMD_SET = new Set(CMDS)
 export const cmdOf = (w) => (CMD_SET.has(w) ? w : null)
 export const CMD_WORDS = CMDS
@@ -177,6 +177,7 @@ export function parse(src, it) {
   const cs = Array.from(src)
   const n = cs.length
   const ops = [], spans = []
+  const locals = new Map()
   let i = 0
   while (i < n) {
     if (isWs(cs[i])) { i++; continue }
@@ -188,7 +189,22 @@ export function parse(src, it) {
       const stem = cs.slice(i + 1, j).join('')
       let k = j + 1
       while (k < n && !isWs(cs[k])) k++
-      ops.push(classifyAngle(stem, cs.slice(j + 1, k).join(''), it))
+      const suffix = cs.slice(j + 1, k).join('')
+      if (suffix === 'private') {
+        if (ops.length || locals.size || !stem.trim())
+          throw new Error('private needs one nonempty declaration at the start of a body')
+        for (const name of stem.trim().split(/\s+/u)) {
+          if (RESERVED.includes(name) || activeForm(name) || (name.length > 1 && name.startsWith(':')) ||
+              canonNum(name) !== null || cmdOf(name) || /[{}⟨⟩~]/u.test(name))
+            throw new Error('invalid private name: ' + name)
+          const key = it.sym(name)
+          if (locals.has(key)) throw new Error('duplicate private name: ' + name)
+          locals.set(key, it.sym(':' + name))
+        }
+        i = k
+        continue
+      }
+      ops.push(classifyAngle(stem, suffix, it))
       spans.push(start)
       i = k
       continue
@@ -226,6 +242,19 @@ export function parse(src, it) {
     if (!done && word) {
       const am = ASCII[word] ? [ASCII[word], ''] : /^\[\[([A-Za-z_][\w-]*):$/.test(word) ? ['fork', word.slice(2, -1)] : null
       ops.push(am ? ['mark', am[0], am[1]] : classify(word, it)); spans.push(wstart)
+    }
+  }
+  // Resolve only symbol operands in this body. Data and nested script
+  // source keep their original spelling until the script is parsed.
+  if (locals.size) {
+    if (!ops.length || ops.some(op => op[0] === 'mark')) throw new Error('private requires a plain script body')
+    const bindings = new Set(['lookup', 'pop', 'def', 'setmem', 'setnum', 'inc', 'dec', 'call', 'callpass'])
+    for (let op of ops) {
+      while (op[0] === 'cond') op = op[2]
+      if (bindings.has(op[0]) && locals.has(op[1])) op[1] = locals.get(op[1])
+      if (op[0] === 'interp') {
+        for (const part of op[1]) if (part[0] === 'V' && locals.has(part[1])) part[1] = locals.get(part[1])
+      }
     }
   }
   return groupLanes({ ops, spans, src, unit: -1 }, cs, it)
@@ -662,8 +691,11 @@ export class Rt {
     if (idx < this.touched.length) this.touched.splice(idx, 1)
   }
   tailInto(idx, k) {
-    this.clearLocals(idx)
+    // Resolve a private script before clearing its slot in the caller.
+    const local = this.touched[idx] && this.touched[idx].includes(k)
+    if (!local) this.clearLocals(idx)
     const f = this.frameFor(k)
+    if (local) this.clearLocals(idx)
     if (f) {
       if (this.fs.length > idx + 1) {
         const rest = this.fs.splice(idx + 1)
@@ -1047,8 +1079,10 @@ function byteWord(c, s, path, value) {
     if (n < a.length) throw new Error('padding would truncate')
     return a.padEnd(n, '0')
   }
-  if (c === 'byte_crc') {
-    let crc = -1
+  if (c === 'byte_crc' || c === 'byte_crc_extend') {
+    if (c === 'byte_crc_extend' && (!/^\+?[0-9]+$/.test(path) || Number(path) > 4294967295))
+      throw new Error('invalid CRC-32')
+    let crc = c === 'byte_crc' ? -1 : ~Number(path)
     for (let i=0; i<a.length; i+=2) {
       crc ^= parseInt(a.slice(i,i+2),16)
       for (let bit=0; bit<8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0)
@@ -1188,6 +1222,7 @@ const CMD = {
   'byte_len': dataWord,
   'byte_uint': dataWord,
   'byte_crc': dataWord,
+  'byte_crc_extend': dataWord,
   'byte_cmp': dataWord,
   'byte_common': dataWord,
   'byte_power': dataWord,

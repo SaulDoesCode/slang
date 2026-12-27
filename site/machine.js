@@ -1,9 +1,9 @@
-(()=>{var M={"\u27EA":"fork","\xA6":"lane","\u27EB":"merge","\u2A1D":"join"},H={"[[":"fork","||":"lane","]]":"merge","||>":"join"},Q={fork:"\u27EA",lane:"\xA6",merge:"\u27EB",join:"\u2A1D"},x=class extends Error{constructor(e,t){super(e),this.at=t}};function ee(n){let e=0,t=n.length,_=[];for(;e<t;){let a=n[e];if(!a.m){_.push(a),e++;continue}if(a.m!=="fork")throw new x(`${Q[a.m]} outside a fork`,a.at);_.push(s())}return _;function s(){let a=n[e],l=a.line,o=[],i=!1;for(;e<t;){let d=n[e];if(d.m==="fork"){let f=r();o.push(f),l=f.endLine;continue}if(d.m==="join"){e++,i=!0;break}if(d.m)throw new x(`${Q[d.m]} outside a fork`,d.at);if(d.line!==l)break;o.push(d),e++}return{region:o,joined:i,at:a.at}}function r(){let a=n[e++],l=[[]],o=-1;for(;;){if(e>=t)throw new x("\u27EA without \u27EB",a.at);let i=n[e],d=l[l.length-1];if(i.m==="merge")return e++,{fork:l,label:a.label||"",at:a.at,endLine:i.line};if(i.m==="lane"){e++,l.push([]),o=-1;continue}if(i.m==="fork"){o<0&&(o=d.length),d.push(r());continue}if(i.m==="join"){if(o<0)throw new x("\u2A1D with no open fork",i.at);let f=d.splice(o);d.push({region:f,joined:!0,at:f[0].at}),o=-1,e++;continue}d.push(i),e++}}}function V(n){let e=new Map;for(let r of n){if(!r.fork)continue;let a=r.fork.length,l=e.get(r.label);if(l===void 0||l===1)e.set(r.label,a);else if(a!==1&&a!==l)throw new x(`this \u27EA has ${a} lanes where its set has ${l}`,r.at)}let t=[...e.keys()],_=[[]];for(let r of t){let a=[];for(let l of _)for(let o=0;o<e.get(r);o++)a.push([...l,o]);_=a}let s=[];for(let r of _){let a=[[]];for(let l of n){if(!l.fork){for(let f of a)f.push(l);continue}let o=l.fork.length===1?l.fork[0]:l.fork[r[t.indexOf(l.label)]],i=V(o),d=[];for(let f of a)for(let c of i)d.push(f.concat(c));a=d}s.push(...a)}return s}var ue="?!~$`#;:.@",ge=["=","n","r","rc","rn","$","err","eof","out","threads","_","args","argc","?"],j=0,me=1,we=2,ye=3,te=4,ve=5,ne=6,_e=7;var ke=10,xe=11,qe=12,ze=13,se=1/0;function L(n){if(n===0)return"0";if(Number.isNaN(n))return"NaN";if(n===1/0)return"inf";if(n===-1/0)return"-inf";let e=String(n);if(!e.includes("e"))return e;let t=e.match(/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/),_=t[1],s=t[2]+(t[3]||""),r=+t[4];return r>=0?_+(r>=s.length-1?s+"0".repeat(r-(s.length-1)):s.slice(0,r+1)+"."+s.slice(r+1)):_+"0."+"0".repeat(-r-1)+s}function X(n){if(!/^[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|inf|infinity|nan)$/i.test(n))return null;let e=n.toLowerCase().replace(/^\+/,"");return e==="inf"||e==="infinity"?1/0:e==="-inf"||e==="-infinity"?-1/0:e==="nan"||e==="-nan"?NaN:Number(n)}function Se(n){let e=X(n.trim());return e===null?0:e}function Z(n){let e=X(n);return e===null?null:L(e)===n?e:null}var g=n=>{let e=Z(n);return e===null?n:e},p=n=>typeof n=="number"?L(n):typeof n=="string"?n:n.w,w=n=>typeof n=="number"?n:Se(p(n));function R(n,e){return typeof n=="number"&&typeof e=="number"&&!Number.isNaN(n)&&!Number.isNaN(e)?n===e:p(n)===p(e)}var F=n=>n===" "||n===`
-`||n==="	"||n==="\r",$e=n=>/[ \n\t\r]/.test(n);function je(n){let e=Array.from(n);return e.length>1&&(e[0]==="\\"||ue.includes(e[e.length-1]))}var de=new Set(["check","guard","match","proxy"]),oe=["check","guard","match","proxy",">",">_","<","<_","w","+w","mv","r","r@","?)","&&&","***","n","+","-","*","/","^","%","!!","=","!=",";","&","==","<<",">>","<<=",">>=","l","-l","[l]","l=","l-","lcopy","byte_walk","byte_find_rows","byte_xfind_rows","byte_find_many_rows","byte_xfind_many_rows","#l","/l","l/","#s","f","+f","@f","f-","f_","_f","?eof","t","-t","<t",">t","t_read","sys_unix","sys_unix_ms","sys_mono_ms","sys_pid","#prng","`prng","><","//","<-","<--","(",")","~","##","tcp","#px","px*","px","px[]","@px","px=",">px","px>","@@","@=","json_quote","json_get","json_text","json_type","json_keys","json_set","byte_square","byte_hist","byte_len","byte_uint","byte_crc","byte_cmp","byte_common","byte_power","byte_view","byte_xfind","byte_find","byte_le","byte_pad","byte_slice","byte_read","byte_publish","byte_append","byte_batch","byte_patch","to_hex","from_hex","tcp_listen","tcp_connect","tcp_accept","tcp_send","tcp_recv","tcp_close","udp_bind","udp_send","udp_recv","udp_close","db_open","db_get","db_put","db_del","db_keys","db_begin","db_commit","db_rollback","db_close"],Ne=new Set(oe),Y=n=>Ne.has(n)?n:null,le=oe,U=class{constructor(){this.map=new Map,this.names=[],this.local=[];for(let e of ge)this.sym(e)}sym(e){let t=this.map.get(e);return t!==void 0||(t=this.names.length,this.names.push(e),this.local.push(e.length>1&&e[0]===":"),this.map.set(e,t)),t}name(e){return this.names[e]}};function E(n,e){let t=Y(n);if(t)return[de.has(t)?"native":"cmd",t];let _=Array.from(n);if(_.length>1&&_[0]==="\\"){let a=_.slice(1).join(""),l=Y(a);if(l)return["native",l];let o=E(a,e);return o[0]==="word"?["push",g(o[1])]:o}let s=_[_.length-1],r=_.slice(0,-1).join("");if(r)switch(s){case"?":return["cond",!0,E(r,e)];case"!":return["cond",!1,E(r,e)];case"~":return["lookup",e.sym(r)];case"@":return["pop",e.sym(r)];case"$":return["def",e.sym(r)];case"`":return["setmem",e.sym(r)];case"#":return["setnum",e.sym(r)];case";":return["inc",e.sym(r)];case":":return["dec",e.sym(r)];case".":{let a=Array.from(r);return a.length>1&&a[a.length-1]==="."?["callpass",e.sym(a.slice(0,-1).join(""))]:["call",e.sym(r)]}}return["word",n,e.sym(n),Z(n)]}function fe(n,e,t){if(!e)return["word",n,t.sym(n),null];if(e==="..")return["callpass",t.sym(n)];let _=Array.from(e),s=_[_.length-1],r=_.slice(0,-1).join("");if(s==="?"||s==="!")return["cond",s==="?",fe(n,r,t)];if(r)throw new Error(`\u27E8${n}\u27E9${e}: unknown suffix`);let a={"~":"lookup","@":"pop",$:"def","`":"setmem","#":"setnum",";":"inc",":":"dec",".":"call"}[s];if(!a)throw new Error(`\u27E8${n}\u27E9${e}: unknown suffix`);return[a,t.sym(n)]}function Ae(n,e,t){let _=n.length,s=1,r=e+1,a="",l=[];for(;r<_;){let o=n[r];if(o==="{")s++,a+=o,r++;else if(o==="}"){if(s--,s===0)return a&&l.push(["T",a]),[l,r+1];a+=o,r++}else if(o==="~"&&s===1){let i=r+1;for(;i<_&&n[i]!=="~"&&n[i]!=="{"&&n[i]!=="}"&&!F(n[i]);)i++;i<_&&n[i]==="~"?(i===r+1?a+="~":(a&&(l.push(["T",a]),a=""),l.push(["V",t.sym(n.slice(r+1,i).join(""))])),r=i+1):(a+="~",r++)}else a+=o,r++}throw new Error("unclosed {")}function Ee(n,e){let t=[];for(let _ of[["T",n],...e]){if(_[0]==="T"&&!_[1])continue;let s=t[t.length-1];_[0]==="T"&&s&&s[0]==="T"?s[1]+=_[1]:t.push([..._])}return t.every(_=>_[0]==="T")?["push",g(t.length?t[t.length-1][1]:"")]:["interp",t]}function ae(n,e){let t=Array.from(n),_=t.length,s=[],r=[],a=0;for(;a<_;){if(F(t[a])){a++;continue}let l=a;if(t[a]==="\u27E8"){let f=a+1;for(;f<_&&t[f]!=="\u27E9";)f++;if(f>=_)throw new Error("unclosed \u27E8");let c=t.slice(a+1,f).join(""),h=f+1;for(;h<_&&!F(t[h]);)h++;s.push(fe(c,t.slice(f+1,h).join(""),e)),r.push(l),a=h;continue}let o="",i=!1,d=l;for(;a<_&&!F(t[a]);){let f=t[a];if(M[f]){o&&(s.push(E(o,e)),r.push(d),o="");let c="";if(M[f]==="fork"){let h=/^([A-Za-z_][\w-]*):(?=[^\s⟪¦⟫⨝])/.exec(t.slice(a+1,a+40).join(""));h&&(c=h[1],a+=Array.from(h[0]).length)}s.push(["mark",M[f],c]),r.push(a),a++,d=a;continue}if(f==="{"){let[c,h]=Ae(t,a,e);s.push(Ee(o,c)),o="",r.push(d),a=h,i=!0;break}else if(f==="'"){let c=a+1;for(;c<_&&t[c]!=="'";)c++;if(c>=_)throw new Error("unclosed '");s.push(["push",g(o+t.slice(a+1,c).join(""))]),o="",r.push(d),a=c+1,i=!0;break}else o+=f,a++}if(!i&&o){let f=H[o]?[H[o],""]:/^\[\[([A-Za-z_][\w-]*):$/.test(o)?["fork",o.slice(2,-1)]:null;s.push(f?["mark",f[0],f[1]]:E(o,e)),r.push(d)}}return Re({ops:s,spans:r,src:n,unit:-1},t,e)}function Re(n,e,t){if(!n.ops.some(d=>d[0]==="mark"))return n;let _=[],s=0;for(let d=0;d<=e.length;d++)_.push(s),e[d]===`
-`&&s++;let r=n.ops.map((d,f)=>d[0]==="mark"?{m:d[1],label:d[2],at:n.spans[f],line:_[n.spans[f]]}:{v:d,at:n.spans[f],line:_[n.spans[f]]}),a;try{a=ee(r)}catch(d){throw d instanceof x?new Error(`at ${d.at}: ${d.message}`):d}let l=d=>{let f=[],c=[];for(let h of d)h.region?(f.push(o(h)),c.push(h.at)):(f.push(h.v),c.push(h.at));return{ops:f,spans:c,src:n.src,unit:n.unit}},o=d=>{let f=d.region.filter(b=>b.fork);if(f.length===1&&f[0].fork.length===1&&f[0].fork[0].length===1&&f[0].fork[0][0].v){let b=f[0].fork[0][0].v,k=b[0]==="word"&&b[1].endsWith("\u2026")&&b[1].length>1?b[1].slice(0,-1):b[0]==="callpass"&&t.name(b[1]).endsWith(".")?t.name(b[1]).slice(0,-1):null;if(k)return["lanes",{spread:t.sym(k),shared:l(d.region.filter(y=>!y.fork)),lanes:[],at:d.at}]}let c;try{c=V(d.region)}catch(b){throw b instanceof x?new Error(`at ${b.at}: ${b.message}`):b}let h=f.every(b=>b.fork.every(k=>k.every(y=>y.v&&y.v[0]==="push")));return["lanes",{lanes:c.map(l),simd:h,at:d.at}]},i=l(a);return i.unit=n.unit,i}var $=(1n<<64n)-1n,G=(n,e)=>(n<<BigInt(e)|n>>BigInt(64-e))&$;function O(n){n.z=n.z+0x9E3779B97F4A7C15n&$;let e=n.z;return e=(e^e>>30n)*0xBF58476D1CE4E5B9n&$,e=(e^e>>27n)*0x94D049BB133111EBn&$,e^e>>31n}var W=class{constructor(e,t){let _={z:(e^G(t,32))&$};this.s=[O(_),O(_),O(_),O(_)]}next(){let e=this.s,t=G(e[1]*5n&$,7)*9n&$,_=e[1]<<17n&$;return e[2]^=e[0],e[3]^=e[1],e[1]^=e[2],e[0]^=e[3],e[2]^=_,e[3]=G(e[3],45),t}f64(){return Number(this.next()>>11n)/2**53}},K=n=>BigInt.asUintN(64,BigInt(Math.trunc(n))),P=()=>BigInt(Math.floor(Math.random()*2**32))<<32n|BigInt(Math.floor(Math.random()*2**32)),T=class extends Error{};function q(n){return n>=1?n>=256?255:Math.floor(n)-1:0}function B(n,e){if(!(n>=0))return-1;let t=Math.floor(n);return t<e?t:-1}function Te(n,e,t,_,s,r){let a=B(e,n.w),l=B(t,n.h);if(a>=0&&l>=0){let o=(l*n.w+a)*3;n.px[o]=q(_),n.px[o+1]=q(s),n.px[o+2]=q(r)}}var D=class extends Error{constructor(e){super("exit "+e),this.code=e}};var C=class{constructor(e={}){this.it=new U,this.args=[],this.ow=!1,this.mem=[],this.nums=[],this.scripts=[],this.lists=[],this.repl=new Map,this.replNum=!1,this.gen=1,this.bound=se,this.frames=[],this.units=new Map,this.unitIds=new Map,this.rng=null,this.fs=[],this.touched=[],this.lmap=new Map,this.site=[-1,0],this.ops=0,this.lib=e.lib||{},this.vfs=e.vfs||new Map,this.canvas=null,this.pictures=[],this.write=e.write||(t=>{typeof process<"u"&&process.stdout.write(t)}),this.handles=new Map,this.hostWord=null,this.stdin=e.stdin||null,this.shell=e.shell||null,this.natives=new Map,this.reads=null,this.writes=null,this.tracking=!1,this.lastInterp=null,this.laneAt=null,this.laneStack=[],this.lanesJoined=null,this.laneView=null,this.onJoin=null,this.B={n:1/0},Ie(this)}setArgv(e){this.lists[xe]=e.map(g),this.nset(qe,e.length)}native(e,t){this.natives.set(e,t);let _={val:e,code:{n:t},gen:0,nat:e};this.repl.has(e)||this.repl.set(e,[]),this.repl.get(e).unshift(_)}fail(e){throw new T(this.laneAt!==null?`lane ${this.laneAt}: ${e}`:e)}pop(e){return this.args.length||this.fail(`${e}: stack is empty`),this.args.pop()}name(e){let t=this.it.name(e),_=t.indexOf("");return _<0?t:t.slice(0,_)}l(e){return this.it.local[e]?this.localSym(e):e}localSym(e){let t=Math.max(0,this.fs.length-1),_=e+","+t,s=this.lmap.get(_);return s===void 0&&(s=this.it.sym(this.it.name(e)+""+t),this.it.local[s]=!1,this.lmap.set(_,s)),this.touch(t,s),s}touch(e,t){for(;this.touched.length<=e;)this.touched.push([]);this.touched[e].includes(t)||this.touched[e].push(t)}clearLocals(e){if(e<this.touched.length&&this.touched[e].length){for(let t of this.touched[e])this.mem[t]=void 0,this.nums[t]=void 0,this.lists[t]=void 0,this.scripts[t]=void 0;this.touched[e]=[]}}visible(e){let t=this.repl.get(e);if(!t)return null;for(let _=t.length-1;_>=0;_--)if(t[_].gen<this.bound)return t[_];return null}tryExpand(e){let t=this.visible(e);if(!t)return!1;if(!t.code)this.args.push(t.val);else if(t.code.n){let _=this.bound;this.bound=t.gen,t.code.n(this),this.bound=_}else this.fs.push({body:{ops:t.code.u},pc:0,bound:t.gen,lib:t.lib});return!0}wordRc(e,t,_){if(_!==null){if(this.replNum&&this.tryExpand(e))return;this.args.push(_);return}this.preWord&&this.preWord(e)||this.repl.size&&this.tryExpand(e)||this.hostWord&&this.hostWord(this,e)||this.args.push({w:e,k:t})}cmdSite(e){return!de.has(e)&&this.repl.size&&this.tryExpand(e)?!1:this.cmd(e)}popTo(e){e=this.l(e),this.args.length||this.fail(`${this.name(e)}@: stack is empty`),this.mset(e,this.args.pop())}cv(){return this.canvas||(this.canvas={w:256,h:256,px:new Uint8Array(256*256*3)}),this.canvas}need(e,t){this.args.length<e&&this.fail(`${t}: needs ${e} args, stack has ${this.args.length}`)}t(e){return p(this.args[e])}optT(e){return e<this.args.length?p(this.args[e]):null}x(e){return w(this.args[e])}argSym(e){let t=this.args[e],_=typeof t=="object"?t.k:this.it.sym(p(t));return this.l(_)}dest(e,t){return this.args.length>e?this.argSym(e):t}nset(e,t){this.nums[e]=t,this.writes&&this.writes.add(e)}mset(e,t){this.mem[e]=t,this.writes&&this.writes.add(e)}wrote(e){this.writes&&this.writes.add(e)}read(e){this.reads&&this.reads.add(e)}getVal(e){return this.reads&&this.reads.add(e),this.mem[e]!==void 0?this.mem[e]:this.nums[e]!==void 0?this.nums[e]:e===ze?String(P()):"404"}interp(e){return p(this.getVal(this.l(e)))}lookup(e){return e=this.l(e),!this.replNum&&this.mem[e]===void 0&&this.nums[e]!==void 0?(this.read(e),this.args.push(this.nums[e]),!1):this.dispatch(this.getVal(e))}dispatch(e){let t=null;if(typeof e=="number"){if(this.replNum&&this.tryExpand(L(e)))return!1}else if(typeof e=="object"){if(this.repl.size&&this.tryExpand(e.w)||this.hostWord&&this.hostWord(this,e.w,!0))return!1}else t=e;if(t!==null&&t&&!$e(t)){let _=Y(t);if(_)return this.cmdSite(_);if(je(t)||t[0]==="\u27E8"){let s;if(t[0]==="\u27E8"){let a;try{a=ae(t,this.it)}catch{a=null}if(!a||a.ops.length!==1)return this.args.push(e),!1;s=a.ops[0]}else s=E(t,this.it);return this.step(s,!1)==="done"}if(this.repl.size&&this.tryExpand(t)||this.hostWord&&this.hostWord(this,t,!0))return!1}return this.args.push(e),!1}joined(){return this.args.map(p).join(" ")}setMem(e){e=this.l(e);let t=this.args.length===1?this.args.pop():g(this.joined());this.args=[],this.mset(e,t)}setNum(e){e=this.l(e);let t=this.args.length?w(this.args[0]):0;this.args=[],this.nset(e,t)}incBy(e,t){e=this.l(e);let _=1;this.args.length&&(_=w(this.args[0]),this.args=[]);let s=this.nums[e]??0;this.nset(e,s+t*_)}codeOf(e){let t=this.units.get(e);return t||(t=this.reader?this.reader(e):ae(e,this.it),t.unit=this.unitIds.has(e)?this.unitIds.get(e):-1,this.units.size>4096&&this.units.clear(),this.units.set(e,t),t)}defScript(e){e=this.l(e);let t=this.joined().replace(/\|/g,"~");this.args=[];let _;try{_=this.codeOf(t)}catch(s){this.fail(`${this.name(e)}$: ${s.message}`)}this.scripts[e]={u:_,b:this.gen}}libTexts(){return this._libTexts||(this._libTexts=new Set(Object.values(this.lib)))}inLib(){let e=this.fs[this.fs.length-1];return!!(e&&e.lib)}libSrc(e){let t=e.replace(/^\.\//,"");return this.lib[t]??null}fileText(e){let t=e.replace(/^\.\//,"");return this.vfs.has(t)?this.vfs.get(t):this.libSrc(t)}frameFor(e){let t=this.scripts[e];if(t)return t.n?(t.n(this),null):{body:{ops:t.u},pc:0,bound:t.b};let _=this.name(e);if(this.fileFrame&&this.fileText(_)!==null)return this.fileFrame(_);this.fail(`${_}.: no script or file named '${_}'`)}call(e){let t=this.frameFor(e);t&&this.fs.push(t)}count(e,t){let _=this.args[e],s=typeof _=="number"?_:X(p(_).trim())??NaN;if(Number.isFinite(s)&&s>=0&&Number.isInteger(s))return s;this.fail(`${t}: repeat count must be a whole number >= 0, got '${p(_)}'`)}repeat(e){let t=this.count(0,this.name(e)+".");this.fs.push({body:{rep:{k:e,i:0,n:t,amp:!1}},pc:0,bound:this.bound})}callSite(e){e=this.l(e),this.args.length===1?this.repeat(e):this.call(e)}srcFrame(e){let t;try{t=this.codeOf(e)}catch(_){this.fail("parse: "+_.message)}return{body:{ops:t},pc:0,bound:se}}runSrc(e){this.fs.push(this.srcFrame(e))}fileFrame(e){let t=this.fileText(e);t===null&&this.fail(`${e}: No such file or directory (os error 2)`);let _=this.srcFrame(t);return this.libTexts().has(t)&&(_.lib=!0),_}hostFrame(e){return{body:{host:e},pc:0,bound:this.bound}}guarded(e){try{return e(this),null}catch(t){return this.statusOf(t)}}statusOf(e){let t;if(e instanceof T)t={error:e.message};else if(e instanceof D)t={exit:e.code};else if(e instanceof RangeError)t={error:"too deep: "+e.message};else throw e;for(this.resetFrames(),this.laneView&&this.endView();this.laneStack.length;)this.useState(this.laneStack.pop().fork);return this.laneAt=null,t}resetFrames(){for(;this.fs.length;)this.fs.pop(),this.clearLocals(this.fs.length)}runText(e,t=1/0){let _=this.guarded(s=>s.runSrc(e));return _||this.run(t)}run(e=1/0){e>Number.MAX_SAFE_INTEGER&&(e=Number.MAX_SAFE_INTEGER);let t={n:e},_=this.B;this.B=t;try{let s=this.runTo(0);return this.ops+=e-t.n,s}catch(s){return this.ops+=e-t.n,this.statusOf(s)}finally{this.B=_}}runTo(e){for(;;)try{return this.runInner(this.B,e)}catch(t){if(!(t instanceof T)||!this.recover||!this.recover(t,e))throw t}}recover(e,t){let _=this.fs.length-1;for(;_>=t&&!this.fs[_].catch;)_--;if(_<t)return!1;let s=this.fs[_].catch;for(;this.fs.length>_;)this.fs.pop(),this.clearLocals(this.fs.length);for(this.frames.length=Math.min(this.frames.length,s.frames);this.laneStack.length>s.lanes;)this.useState(this.laneStack.pop().fork);return this.laneAt=s.laneAt,this.args=[],this.mset(ne,g(e.message)),this.runSrc(s.h),!0}st(e){this.fs.length>e+1&&this.runTo(e+1),this.bound=this.fs[e].bound}endFrame(e){this.clearLocals(e),this.fs.splice(e,1),e<this.touched.length&&this.touched.splice(e,1)}tailInto(e,t){this.clearLocals(e);let _=this.frameFor(t);if(_)if(this.fs.length>e+1){let s=this.fs.splice(e+1);this.fs[e]=_,this.fs.push(...s)}else this.fs[e]=_;else this.endFrame(e)}canFastTail(e){return this.fs.length===e+1&&!(this.touched[e]&&this.touched[e].length)}runInner(e,t=0){for(;;){let _=this.fs.length;if(_<=t)return"done";if(e.n<=0)return"ran";let s=_-1,r=this.fs[s];this.bound=r.bound;let a=r.body;if(a.ops&&a.ops.fn){e.n--;let l=a.ops.fn(this,s);l&&l.tail!==void 0?this.tailInto(s,l.tail):this.endFrame(s)}else if(a.ops){if(this.interpret(e,s,r))return"ran"}else a.rep?(e.n--,this.repStep(s,a.rep)):a.host&&(e.n--,this.endFrame(s),a.host(this))}}interpret(e,t,_){let s=_.body.ops,r=s.ops.length,a=_.pc;for(;;){let l="end",o=0;for(;a<r;){if(e.n<=0)return this.fs[t].pc=a,!0;e.n--,this.site=[s.unit,a],this.siteCode=s;let i=s.ops[a];a++;let d=this.step(i,a===r);if(d==="done"){this.fs.length=t+1,l="end";break}if(d&&d.tail!==void 0){l="tail",o=d.tail;break}if(this.fs.length!==t+1){l="pushed";break}}if(l==="end")this.endFrame(t);else if(l==="pushed")a===r?this.endFrame(t):this.fs[t].pc=a;else{if(this.canFastTail(t)){let i=this.scripts[o];if(i&&i.u){this.fs[t].body={ops:i.u},this.fs[t].bound=i.b,this.fs[t].pc=0,this.bound=i.b,s=i.u,r=s.ops.length,a=0;continue}}this.tailInto(t,o)}return!1}}repStep(e,t){if(t.i<t.n){let _=t.i;t.i++,t.amp&&this.nset(me,_),this.args=[],this.call(t.k)}else this.args=[],this.endFrame(e)}step(e,t){switch(e[0]){case"push":this.args.push(e[1]);break;case"interp":this.interpOp(e[1]);break;case"lanes":this.lanesOp(e[1]);break;case"word":this.wordRc(e[1],e[2],e[3]);break;case"cmd":if(this.cmdSite(e[1]))return"done";break;case"native":if(this.cmd(e[1]))return"done";break;case"pop":this.popTo(e[1]);break;case"lookup":if(this.lookup(e[1]))return"done";break;case"def":this.defScript(e[1]);break;case"setmem":this.setMem(e[1]);break;case"setnum":this.setNum(e[1]);break;case"inc":this.incBy(e[1],1);break;case"dec":this.incBy(e[1],-1);break;case"call":{let _=this.l(e[1]);if(t)return this.args.length===1?(this.repeat(_),null):{tail:_};this.args.length===1?this.repeat(_):this.call(_);break}case"callpass":{let _=this.l(e[1]);if(t)return{tail:_};this.call(_);break}case"cond":if(this.ow===e[1])return this.step(e[2],t);break}return null}interpOp(e){let t=this.reads,_=this.tracking?new Set:null;_&&(this.reads=_);let s="";for(let a of e)s+=a[0]==="T"?a[1]:this.interp(a[1]);this.reads=t;let r=g(s);if(this.args.push(r),_){if(t)for(let a of _)t.add(a);this.lastInterp={v:r,parts:e,reads:_,at:this.args.length}}}state(){return{mem:this.mem,nums:this.nums,lists:this.lists,scripts:this.scripts,repl:this.repl}}useState(e){this.mem=e.mem,this.nums=e.nums,this.lists=e.lists,this.scripts=e.scripts,this.repl=e.repl}copyState(e){return{mem:e.mem.slice(),nums:e.nums.slice(),lists:e.lists.map(t=>t&&t.slice()),scripts:e.scripts.slice(),repl:new Map([...e.repl].map(([t,_])=>[t,_.slice()]))}}laneWrites(e,t){let _=new Set,s=new Set,r=Math.max(e.mem.length,e.nums.length,e.lists.length,e.scripts.length);for(let a=0;a<r;a++){let l=e.lists[a],o=t.lists[a],i=l!==o&&(!l||!o||l.length!==o.length||l.some((d,f)=>d!==o[f]));(e.mem[a]!==t.mem[a]||e.nums[a]!==t.nums[a]||e.scripts[a]!==t.scripts[a]||i)&&_.add(a)}for(let[a,l]of e.repl){let o=t.repl.get(a);(!o||o.length!==l.length||l.some((i,d)=>i!==o[d]))&&s.add(a)}return{names:_,repl:s}}lanesOp(e){let t=this.args,_={L:e,fork:this.state(),lanes:[],laneAt:this.laneAt,view:this.laneView,ow0:this.ow};this.endView(),this.laneStack.push(_);let s=e.spread!=null?(this.lists[this.l(e.spread)]||[]).slice():null,r=s?s.length:e.lanes.length,a=this.bound,l=-1,o=()=>{if(l>=0){let i=this.state();_.lanes[l]={args:this.args,st:i,w:this.laneWrites(i,_.fork)},this.useState(_.fork)}if(l++,l>=r){this.joinLanes(_,t);return}this.fs.push(this.hostFrame(o)),this.args=s?[...t,s[l]]:t.slice(),this.useState(this.copyState(_.fork)),this.laneAt=l,this.ow=_.ow0,this.fs.push({body:{ops:s?e.shared:e.lanes[l]},pc:0,bound:a})};this.fs.push(this.hostFrame(o)),this.args=[]}joinLanes(e,t){this.useState(e.fork),this.ow=e.ow0,this.laneStack.pop(),this.laneAt=e.laneAt,this.args=t,this.lanesJoined=e,this.onJoin&&this.onJoin(e)}joinedLanes(e){return this.lanesJoined||this.fail(`${e}: no joined lanes`),this.lanesJoined.lanes}viewLane(e){this.endView();let t=this.joinedLanes("lane")[e];t||this.fail(`lane: no lane ${e}, there are ${this.lanesJoined.lanes.length}`);let _=[];for(let r of t.w.names)_.push([r,this.mem[r],this.nums[r],this.lists[r],this.scripts[r]]),this.mem[r]=t.st.mem[r],this.nums[r]=t.st.nums[r],this.lists[r]=t.st.lists[r],this.scripts[r]=t.st.scripts[r];let s=[];for(let r of t.w.repl)s.push([r,this.repl.get(r)]),this.repl.set(r,t.st.repl.get(r));this.laneView={lane:t,saved:_,savedR:s}}endView(){let e=this.laneView;if(!e)return;let t=e.lane.st;for(let[_,s,r,a,l]of e.saved)this.mem[_]===t.mem[_]&&(this.mem[_]=s),this.nums[_]===t.nums[_]&&(this.nums[_]=r),this.lists[_]===t.lists[_]&&(this.lists[_]=a),this.scripts[_]===t.scripts[_]&&(this.scripts[_]=l);for(let[_,s]of e.savedR)this.repl.get(_)===t.repl.get(_)&&(s?this.repl.set(_,s):this.repl.delete(_));this.laneView=null}onErr(e,t){if(this.args.length>e){let _=this.t(e);this.args=[],this.mset(ne,g(t)),this.runSrc(_)}else this.fail(t)}list(e){return this.lists[e]||(this.lists[e]=[]),this.lists[e]}seedOf(){return this.args.length?this.args.length===1?[K(this.x(0)),0n]:[K(this.x(0)),K(this.x(1))]:null}handle(e){let t=this.handles.get(e);if(!t)throw new Error("no open file");return t}cmd(e){let t=Oe[e];t||this.fail(`${e}: not part of this page`);let _=t.call(this,e);return _!==void 0?_:(this.args=[],!1)}};function A(n){this.need(2,n);let e=this.x(0),t=this.x(1),_=n==="+"?e+t:n==="-"?e-t:n==="*"?e*t:n==="/"?e/t:n==="^"?Math.pow(e,t):e%t;n==="%"&&_<0&&(_+=Math.abs(t)),this.nset(this.dest(2,j),_)}function z(n){this.need(2,n);let e=this.args[0],t=this.args[1];this.ow=ce(n,e,t,this.ow)}function ce(n,e,t,_){return n==="="?R(e,t):n==="!="?!R(e,t):n===";"?_&&!R(e,t):n==="&"?_&&R(e,t):n==="=="?w(e)===w(t):n==="<<"?w(e)<w(t):n===">>"?w(e)>w(t):n==="<<="?w(e)<=w(t):w(e)>=w(t)}function m(n){this.fail(`${n}: threads and the network are not part of the browser machine`)}function re(n){let e=n.seedOf();return e?n.rng=new W(e[0],e[1]):n.rng||(n.rng=new W(P(),P())),n.rng}function J(n){if(/[\uD800-\uDFFF]/u.test(n))throw new Error("invalid JSON");return JSON.stringify(n).replace(/\\(?:\\|b|f)/g,e=>e==="\\b"?"\\u0008":e==="\\f"?"\\u000c":e)}function he(n){return Object.keys(n).sort((e,t)=>{let _=Array.from(e),s=Array.from(t);for(let r=0;r<Math.min(_.length,s.length);r++){let a=_[r].codePointAt(0)-s[r].codePointAt(0);if(a)return a}return _.length-s.length})}function S(n,e=0){if(e>200)throw new Error("invalid JSON");if(n===null||typeof n=="boolean")return String(n);if(typeof n=="string")return J(n);if(typeof n=="number"){if(!Number.isFinite(n))throw new Error("invalid JSON");return L(n)}return Array.isArray(n)?"["+n.map(t=>S(t,e+1)).join(",")+"]":"{"+he(n).map(t=>J(t)+":"+S(n[t],e+1)).join(",")+"}"}function ie(n){let e;try{e=JSON.parse(n)}catch{throw new Error("invalid JSON")}return S(e),e}function pe(n,e,t,_){let s=i=>{if(i.length>33554432||i.length%2||/[^0-9a-f]/i.test(i))throw new Error("invalid hex");return i.toLowerCase()},r=i=>{if(!/^\+?[0-9]+$/.test(i)||Number(i)>16777216)throw new Error("invalid byte count");return Number(i)};if(n==="byte_le"){if(!/^\+?[0-9]+$/.test(e)||Number(e)>4294967295)throw new Error("invalid unsigned integer");let i=r(t);if(i<1||i>4||Number(e)>=256**i)throw new Error("integer does not fit");return Number(e).toString(16).padStart(i*2,"0").match(/../g).reverse().join("")}let a=s(e);if(n==="byte_square"||n==="byte_power"){let i=n==="byte_square"?2:r(t);if(i<1||i>8)throw new Error("invalid byte power");if(a.length*i>33554432)throw new Error(i===2?"square output too large":"power output too large");let d=Array.from({length:256},(f,c)=>(BigInt(c)**BigInt(i)).toString(16).padStart(2*i,"0").match(/../g).reverse().join(""));return a.replace(/../g,f=>d[parseInt(f,16)])}if(n==="byte_view"){let i=r(t);if(i>511)throw new Error("invalid byte transform");let d=new Uint8Array(a.length/2);for(let f=0;f<d.length;f++)d[i<256?f:d.length-1-f]=parseInt(a.slice(2*f,2*f+2),16)^i;return Array.from(d,f=>f.toString(16).padStart(2,"0")).join("")}if(n==="byte_hist"){let i=new Uint32Array(256),d=[];for(let f=0;f<a.length;f+=2)i[parseInt(a.slice(f,f+2),16)]++;return i.forEach((f,c)=>{f&&d.push(c,f)}),d.join(" ")}if(n==="byte_len")return String(a.length/2);if(n==="byte_uint"){if(!a||a.length>8)throw new Error("expected one to four bytes");return String(parseInt(a.match(/../g).reverse().join(""),16))}if(n==="byte_slice"){let i=r(t)*2,d=i+r(_)*2;if(d>a.length)throw new Error("slice out of bounds");return a.slice(i,d)}if(n==="byte_pad"){let i=r(t)*2;if(i<a.length)throw new Error("padding would truncate");return a.padEnd(i,"0")}if(n==="byte_crc"){let i=-1;for(let d=0;d<a.length;d+=2){i^=parseInt(a.slice(d,d+2),16);for(let f=0;f<8;f++)i=i>>>1^(i&1?3988292384:0)}return String(~i>>>0)}let l=s(t);if(n==="byte_xfind"){if(l.length>a.length)return"-1";if(l.length<=2)return"0";let i=(c,h)=>parseInt(c.slice(2*h,2*h+2),16),d=new Uint8Array(l.length/2-1),f=new Uint32Array(d.length);for(let c=0;c<d.length;c++)d[c]=i(l,c)^i(l,c+1);for(let c=1,h=0;c<d.length;c++){for(;h&&d[h]!==d[c];)h=f[h-1];d[h]===d[c]&&h++,f[c]=h}for(let c=1,h=0,b=i(a,0);c<a.length/2;c++){let k=i(a,c),y=b^k;for(b=k;h&&d[h]!==y;)h=f[h-1];if(d[h]===y&&h++,h===d.length)return String(c-h)}return"-1"}if(n==="byte_find"){let i=a.indexOf(l);for(;i>=0&&i%2;)i=a.indexOf(l,i+1);return String(i<0?-1:i/2)}if(n==="byte_cmp")return String(a===l?0:a<l?-1:1);let o=0;for(;o<a.length&&a[o]===l[o];)o++;return String(Math.floor(o/2))}function Me(n,e,t,_){if(n.startsWith("byte_"))return pe(n,e,t,_);if(n==="to_hex")return Array.from(new TextEncoder().encode(e),i=>i.toString(16).padStart(2,"0")).join("");if(n==="from_hex"){if(e.length%2||/[^0-9a-f]/i.test(e))throw new Error("invalid hex");let i=Uint8Array.from(e.match(/../g)||[],d=>parseInt(d,16));try{return new TextDecoder("utf-8",{fatal:!0,ignoreBOM:!0}).decode(i)}catch{throw new Error("invalid UTF-8")}}if(n==="json_quote")return J(e);let s=ie(e);if(t&&!t.startsWith("/")||/~(?![01])/.test(t))throw new Error("invalid pointer");let r=t.split("/").slice(1).map(i=>i.replace(/~1/g,"/").replace(/~0/g,"~")),a=n==="json_set",l=a&&ie(_);if(a&&!r.length)return S(l);let o=s;for(let i=0;i<r.length;i++){let d=r[i],f=a&&i===r.length-1;if(o===null||typeof o!="object")throw new Error("missing");if(Array.isArray(o)){if(f&&d==="-")return o.push(l),S(s);if(!/^(0|[1-9][0-9]*)$/.test(d))throw new Error("invalid index");if(+d>=o.length)throw new Error("missing")}if(f)return Object.defineProperty(o,d,{value:l,enumerable:!0,writable:!0,configurable:!0}),S(s);if(!Object.prototype.hasOwnProperty.call(o,d))throw new Error("missing");o=o[d]}if(n==="json_type")return o===null?"null":Array.isArray(o)?"array":typeof o;if(n==="json_text"){if(typeof o!="string")throw new Error("expected string");return o}if(n==="json_keys"){if(o===null||typeof o!="object"||Array.isArray(o))throw new Error("expected object");return S(he(o))}return S(o)}function u(n){let e=["json_set","byte_slice"].includes(n)?3:["json_quote","to_hex","from_hex","byte_crc","byte_square","byte_hist","byte_len","byte_uint"].includes(n)?1:2;this.need(e+1,n),this.args.length!==e+1&&this.fail(n+": expected "+(e+1)+" args");let t=this.argSym(e),_;try{_=Me(n,this.t(0),this.optT(1),this.optT(2)),this.ow=!0}catch(s){_=s.message,this.ow=!1}this.mset(t,g(_))}function v(n){this.fail(n+": disk stores need the native host")}function I(n){this.need(5,n);let e=this.argSym(0),t=this.argSym(4);this.read(e),this.ow=!1;let _=this.lists[e]||[],s=d=>/^\+?[0-9]+$/.test(d)?Number(d):NaN,r=s(this.t(1)),a=s(this.t(2));if(!(r<=a&&a<=_.length))return;let l;if(n.includes("_many_")){let d=this.argSym(3);this.read(d);let f=this.lists[d]||[];if(!f.length||f.length>64||(a-r)*f.length>1048576||(l=f.map(c=>p(c)),l.reduce((c,h)=>c+h.length,0)>131072))return}else l=[this.t(3)];if(l.some(d=>d.length>33554432||d.length%2||/[^0-9a-f]/i.test(d)))return;let o=[],i=n.startsWith("byte_x")?"byte_xfind":"byte_find";try{for(let d=r;d<a;d++)for(let f of l)o.push(Number(pe(i,p(_[d]),f)))}catch{return}this.wrote(t),this.lists[t]=o,this.ow=!0}var Oe={json_quote:u,json_get:u,json_text:u,json_type:u,json_keys:u,json_set:u,byte_hist:u,byte_len:u,byte_uint:u,byte_crc:u,byte_cmp:u,byte_common:u,byte_power:u,byte_view:u,byte_xfind:u,byte_find:u,byte_le:u,byte_pad:u,byte_slice:u,byte_read:v,byte_publish:v,byte_append:v,byte_batch:v,byte_square:u,byte_patch:v,to_hex:u,from_hex:u,tcp_listen:m,tcp_connect:m,tcp_accept:m,tcp_send:m,tcp_recv:m,tcp_close:m,udp_bind:m,udp_send:m,udp_recv:m,udp_close:m,db_open:v,db_get:v,db_put:v,db_del:v,db_keys:v,db_begin:v,db_commit:v,db_rollback:v,db_close:v,">"(){this.write(`
-`+this.args.map(n=>" "+p(n)).join(""))},">_"(){this.write(this.args.map(p).join(""))},"<"(n){this.need(1,n);let e=this.t(0);this.shell||this.fail("<: no shell in the browser");let t;try{t=this.shell(e)}catch(_){this.fail(`<: ${e}: ${_.message}`)}this.mset(we,g(t.out)),this.nset(ye,t.code)},"<_"(){let n=this.dest(0,ke),e=this.stdin?this.stdin():null;this.mset(n,g(e===null?"":e)),this.mset(_e,e===null?1:0)},w(n){this.need(2,n),this.vfs.set(this.t(0),this.t(1))},"+w"(n){this.need(2,n),this.vfs.set(this.t(0),(this.vfs.get(this.t(0))||"")+this.t(1))},mv(n){this.need(2,n);let e=this.t(0),t=this.t(1);this.vfs.has(e)||this.fail(`mv: ${e} ${t}: No such file or directory (os error 2)`),this.vfs.set(t,this.vfs.get(e)),this.vfs.delete(e)},r(n){this.need(1,n);let e=this.t(0),t=this.args.length>1?this.argSym(1):this.argSym(0),_=this.fileText(e);_===null&&this.fail(`r: ${e}: No such file or directory (os error 2)`),this.mset(t,g(_))},"r@"(n){this.need(4,n);let e=this.t(0),t=this.x(1),_=this.x(2),s=this.argSym(3),r=this.fileText(e);r===null&&this.fail(`r@: ${e}: No such file or directory (os error 2)`);let a=new TextEncoder().encode(r).slice(t,t+_);this.mset(s,g(new TextDecoder().decode(a)))},check(n){this.need(3,n);let e=p(this.args.pop());["=","!=","==","<<",">>","<<=",">>="].includes(e)||this.fail("check: expected =, !=, ==, <<, >>, <<= or >>=");let t=this.args.pop(),_=this.args.pop();return this.args.push(Number(ce(e,_,t,!1))),!1},guard(n){this.need(3,n);let e=this.args.pop(),t=this.args.pop();return this.runSrc(p(w(this.args.pop())!==0?t:e)),!1},match(){let n=this.args.length;(n<4||n%2)&&this.fail("match: expected subject, key/body pairs and default");let e=1;for(;e<n-1&&!R(this.args[0],this.args[e]);)e+=2;let t=this.t(e===n-1?e:e+1);return this.args=[],this.runSrc(t),!1},proxy(){(this.args.length!==3||!this.t(2))&&this.fail("proxy: expected getter, setter and nonempty name");let n=["get","set"].map((e,t)=>{let _=this.t(2)+"."+e,s=this.l(this.it.sym(_));try{return[s,this.codeOf(this.t(t).replace(/\|/g,"~"))]}catch(r){this.fail(_+"$: "+r.message)}});for(let[e,t]of n)this.scripts[e]={u:t,b:this.gen}},"?)"(n){this.need(2,n);let e=this.t(0),t=this.t(1),_=this.optT(2);this.args=[];let s=e.split(/\s+/).filter(Boolean),r=null;for(let l=0;l+1<s.length;l+=2)if(s[l]===t){r=s[l+1];break}let a=r??_;return a!==null&&this.runSrc(a),!1},"&&&"(n){this.need(2,n);let e=this.count(0,"&&&"),t=this.argSym(1);this.fs.push({body:{rep:{k:t,i:0,n:e,amp:!0}},pc:0,bound:this.bound})},"***":m,t:m,"-t":m,"<t":m,">t":m,t_read:m,tcp:m,n(n){this.need(2,n);let e=this.x(0);this.nset(this.argSym(1),e)},"#px"(n){this.need(2,n);let e=a=>a>=1?a>65535?65535:Math.floor(a):1,t=e(this.x(0)),_=e(this.x(1)),s=this.cv();t*_>268435456&&this.fail(`#px: ${t} ${_} is more than 268435456 pixels`);let r=new Uint8Array(t*_*3);for(let a=0;a<Math.min(_,s.h);a++)r.set(s.px.subarray(a*s.w*3,a*s.w*3+Math.min(t,s.w)*3),a*t*3);s.w=t,s.h=_,s.px=r},"px*"(n){this.need(3,n);let e=this.cv(),t=[q(this.x(0)),q(this.x(1)),q(this.x(2))];for(let _=0;_<e.w*e.h;_++)e.px.set(t,_*3)},px(n){this.need(5,n),Te(this.cv(),this.x(0),this.x(1),this.x(2),this.x(3),this.x(4))},"px[]"(n){this.need(7,n);let e=this.cv(),t=[0,1,2,3,4,5,6].map(i=>this.x(i)),_=(i,d,f)=>{if(i!==i||d!==d)return[0,0];let c=Math.max(0,Math.floor(i)),h=Math.min(f,Math.floor(i)+Math.floor(d));return h>c?[c,h]:[0,0]},[s,r]=_(t[0],t[2],e.w),[a,l]=_(t[1],t[3],e.h),o=[q(t[4]),q(t[5]),q(t[6])];for(let i=a;i<l;i++)for(let d=s;d<r;d++)e.px.set(o,(i*e.w+d)*3)},"@px"(n){this.need(5,n);let e=this.cv(),t=B(this.x(0),e.w),_=B(this.x(1),e.h),s=t<0||_<0?[1,1,1]:[0,1,2].map(r=>e.px[(_*e.w+t)*3+r]+1);for(let r=0;r<3;r++)this.nset(this.argSym(2+r),s[r])},"px="(n){this.need(3,n);let e=this.cv(),t=e.w*e.h;for(let _=0;_<3;_++){let s=this.argSym(_);this.read(s);let r=this.lists[s]||[];for(let a=0;a<r.length&&a<t;a++)e.px[a*3+_]=q(w(r[a]))}},"@@"(n){this.need(1,n);let e=this.args.length,t=this.t(0),_=e>=3?[Math.max(0,Math.floor(this.x(1))),Math.max(0,Math.floor(this.x(2)))]:null,s=[];for(let r=_?_[0]:0;!_||r<_[0]+_[1];r++){let a=this.l(this.it.sym(t+r));if(!(this.mem[a]!==void 0||this.nums[a]!==void 0)&&!_)break;s.push(this.getVal(a))}return this.args=s,!1},"@="(n){this.need(1,n);let e=this.args.length,t=this.t(e-1);for(let _=0;_<e-1;_++){let s=this.l(this.it.sym(t+_)),r=this.args[_];typeof r=="number"?this.nset(s,r):this.mset(s,r)}},"px>"(){this.cv(),this.ow=!1;for(let[n,e]of[["tick",0],["sec",0],["mx",-1],["my",-1],["mb",0]])this.nset(this.it.sym(n),e);for(let n of["key","keys"])this.mset(this.it.sym(n),"")},">px"(n){this.need(1,n);let e=this.cv(),t=this.t(0);this.pictures.push({path:t,w:e.w,h:e.h,px:e.px.slice()}),this.vfs.set(t,`(a ${e.w} \xD7 ${e.h} picture)`)},"+":A,"-":A,"*":A,"/":A,"^":A,"%":A,"!!"(){this.ow=!this.ow},"=":z,"!=":z,";":z,"&":z,"==":z,"<<":z,">>":z,"<<=":z,">>=":z,l(n){this.need(2,n);let e=this.args.length,t=this.argSym(e-1),_=this.list(t);for(let s=0;s<e-1;s++)_.push(this.args[s]);this.wrote(t)},"-l"(n){this.need(1,n);let e=this.argSym(0),t=this.list(e);this.wrote(e),this.mset(ve,t.length?t.pop():"404")},"[l]"(n){this.need(3,n);let e=this.argSym(0),t=Math.trunc(this.x(1)),_=this.argSym(2);this.read(e);let s=this.list(e);t<0&&(t+=s.length),t>=0&&t<s.length&&this.mset(_,s[t])},"l="(n){this.need(3,n);let e=this.args[0],t=this.argSym(1),_=Math.trunc(this.x(2)),s=this.list(t);this.wrote(t),_<0&&(_+=s.length),_>=0&&_<s.length&&(s[_]=e)},lcopy(n){this.need(2,n);let e=this.argSym(0),t=this.argSym(1);this.read(e),this.wrote(t),this.lists[t]=this.lists[e]?.slice()},byte_find_rows:I,byte_xfind_rows:I,byte_find_many_rows:I,byte_xfind_many_rows:I,byte_walk(n){this.need(10,n);let[e,t,_,s,r]=[3,4,5,6,7].map(h=>{let b=this.argSym(h);return this.read(b),this.lists[b]}),a=this.argSym(8),l=this.argSym(9);this.ow=!1;let o=h=>{if(h===void 0||!/^\+?[0-9]+$/.test(p(h)))return NaN;let b=Number(p(h));return b<=4294967295?b:NaN},i=e?.length,d=o(this.args[2]),f=o(this.args[1]);if(a===l||!(d<i)||[t,s,r].some(h=>h?.length!==i))return;let c=this.t(0);if(!(!(f<=c.length/2)||c.length>33554432||c.length%2||/[^a-f0-9]/i.test(c))){for(;f<c.length/2;){let h=c.slice(2*f,2*f+2).toLowerCase(),b=i;for(;;){if(!b--||!(d<i))return;let y=p(e[d]).toLowerCase();if(y.length>512||y.length%2||/[^a-f0-9]/.test(y))return;let N=0;for(;N<y.length&&y.slice(N,N+2)!==h;)N+=2;if(N<y.length){d=o(_?.[o(t[d])+N/2]);break}if(d===0)break;d=o(s[d])}f++;let k=o(r[d]);if(Number.isNaN(k))return;if(k)break}this.nset(a,f),this.nset(l,d),this.ow=!0}},"l-"(n){this.need(1,n);let e=this.argSym(0);this.lists[e]=void 0,this.wrote(e)},"#l"(n){this.need(1,n);let e=this.argSym(0);this.read(e);let t=this.lists[e];this.nset(this.dest(1,j),t?t.length:0)},"/l"(n){this.need(2,n);let e=this.t(0),t=this.argSym(1),_=this.optT(2),s=_===null?e.split(/[ \n\t\r\f\v]+/).filter(Boolean):_===""?Array.from(e):e.split(_);this.lists[t]=s.map(g),this.wrote(t)},"l/"(n){this.need(2,n);let e=this.argSym(0),t=this.argSym(1),_=this.optT(2)??" ";this.read(e);let s=this.lists[e];this.mset(t,g(s?s.map(p).join(_):""))},"#s"(n){this.need(1,n);let e=Array.from(p(this.args[0])).length;this.nset(this.dest(1,j),e)},f(n){this.need(3,n);let e=this.t(0),t=this.t(2),_=this.argSym(1),s=this.vfs.get(e);if(s===void 0){if(t[0]==="r")return this.onErr(3,`f: ${e}: No such file or directory (os error 2)`),!1;s=""}t[0]==="w"&&(s=""),this.vfs.set(e,s),this.handles.set(_,{path:e,pos:t[0]==="a"?s.length:0,eof:!1})},"+f"(n){this.need(3,n);let e=this.argSym(0),t=this.x(1),_=this.argSym(2),s=this.handles.get(e);if(!s)return this.onErr(3,`+f: ${this.name(e)}: no open file`),!1;let r=this.mem[_]!==void 0?p(this.mem[_]):"",a=this.vfs.get(s.path);this.vfs.set(s.path,a.slice(0,t).padEnd(t,"\0")+r+a.slice(t+r.length))},"@f"(n){this.need(4,n);let e=this.argSym(0),t=this.x(1),_=this.x(2),s=this.argSym(3),r=this.handles.get(e);r||this.fail(`@f: ${this.name(e)}: no open file`);let a=this.vfs.get(r.path).slice(t,t+_);r.eof=a.length<_,this.mset(s,g(a))},"f-"(n){this.need(1,n),this.handles.delete(this.argSym(0))},f_(n){this.need(2,n);let e=this.argSym(0),t=this.handles.get(e);if(!t)return this.onErr(2,`f_: ${this.name(e)}: no open file`),!1;let _=this.vfs.get(t.path),s=this.t(1)+`
-`;this.vfs.set(t.path,_.slice(0,t.pos)+s+_.slice(t.pos+s.length)),t.pos+=s.length},_f(n){this.need(2,n);let e=this.argSym(0),t=this.argSym(1),_=this.handles.get(e);_||this.fail(`_f: ${this.name(e)}: no open file`);let s=this.vfs.get(_.path);if(_.pos>=s.length){_.eof=!0,this.mset(t,"");return}let r=s.indexOf(`
-`,_.pos);r<0&&(r=s.length);let a=s.slice(_.pos,r);_.pos=Math.min(s.length,r+1),a.endsWith("\r")&&(a=a.slice(0,-1)),this.mset(t,g(a))},"?eof"(n){this.need(1,n);let e=this.handles.get(this.argSym(0));this.mset(_e,!e||e.eof?1:0)},sys_unix(){this.nset(this.dest(0,j),Math.floor(Date.now()/1e3))},sys_unix_ms(){this.nset(this.dest(0,j),Date.now())},sys_mono_ms(){this.nset(this.dest(0,j),Math.floor(globalThis.performance.now()))},sys_pid(){this.nset(this.dest(0,j),0)},"#prng"(){let n=re(this);this.nset(this.dest(2,te),n.f64())},"`prng"(){let n="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",e=re(this),t=this.dest(2,te),_="";for(let s=0;s<32;s++)_+=n[Number(e.next()%52n)];this.mset(t,g(_))},"><"(n){this.need(2,n);let e=this.t(1),t=this.args[0],_=null;try{_=this.codeOf(p(t))}catch{}Z(e)!==null&&(this.replNum=!0);let s=this.gen++;this.repl.has(e)||this.repl.set(e,[]);let r=!!(this.siteCode&&this.libTexts().has(this.siteCode.src));this.repl.get(e).push({val:t,code:_?{u:_}:null,gen:s,lib:r})},"("(n){this.need(1,n);let e=this.args.length-1,t=this.count(e,"(");this.args.pop();let _=Math.min(t,e);return this.frames.push(this.args.splice(0,e-_)),!1},")"(){let n=this.frames.pop();return n||this.fail("): no open frame"),this.args=n.concat(this.args),!1},"~"(){return this.args.length||this.fail("~: stack is empty"),this.runSrc(p(this.args.pop())),!1},"##"(){return this.args.push(this.args.length),!1},"//"(){},"<-"(){return!0},"<--"(){throw new D(this.args.length?Math.trunc(w(this.args[0])):0)}};function Ie(n){let e=(t,_)=>n.native(t,_);e("lanes",t=>{t.args.push(t.joinedLanes("lanes").length)}),e("lane",t=>{let _=t.count(t.args.length-1,"lane");t.args.pop(),t.viewLane(_),t.args.push(...t.lanesJoined.lanes[_].args)}),e("endlane",t=>t.endView()),e("collect",t=>{for(let _ of t.joinedLanes("collect"))t.args.push(..._.args)}),e("into",t=>{t.need(1,"into");let _=t.argSym(t.args.length-1);t.args.pop();let s=[];for(let r of t.joinedLanes("into"))s.push(...r.args);t.lists[_]=s,t.wrote(_)}),e("reduce",t=>{let _=p(t.pop("reduce")),s=t.joinedLanes("reduce");if(s.length){t.args.push(...s[0].args);for(let r=s.length-1;r>=1;r--)t.fs.push(t.srcFrame(_)),t.fs.push(t.hostFrame(()=>t.args.push(...s[r].args)))}}),e("lanewise",t=>{let _=p(t.pop("lanewise")),s=t.lanesJoined,r=t.joinedLanes("lanewise");t.endView();let a=t.args,l=t.state(),o=t.ow;t.fs.push(t.hostFrame(()=>{t.useState(l),t.args=a,t.laneAt=s.laneAt,t.ow=o}));for(let i=r.length-1;i>=0;i--)t.fs.push(t.hostFrame(()=>{let d=t.state();r[i]={args:t.args,st:d,w:t.laneWrites(d,s.fork)}})),t.fs.push(t.srcFrame(_)),t.fs.push(t.hostFrame(()=>{t.useState(r[i].st),t.args=r[i].args.slice(),t.laneAt=i,t.ow=o}));t.args=[]}),e("try",t=>{let _=p(t.pop("try")),s=p(t.pop("try"));t.args=[];let r=t.hostFrame(()=>{});r.catch={h:_,frames:t.frames.length,lanes:t.laneStack.length,laneAt:t.laneAt},t.fs.push(r),t.runSrc(s)})}var be={"std/all.s":`{std/all.s  the general library in one word: core, line, text, CSV, math, statistics, time, money, vec, vec3, curve, noise, sequence, quat, check} //
+(()=>{var O={"\u27EA":"fork","\xA6":"lane","\u27EB":"merge","\u2A1D":"join"},P={"[[":"fork","||":"lane","]]":"merge","||>":"join"},Q={fork:"\u27EA",lane:"\xA6",merge:"\u27EB",join:"\u2A1D"},k=class extends Error{constructor(e,t){super(e),this.at=t}};function ee(n){let e=0,t=n.length,a=[];for(;e<t;){let i=n[e];if(!i.m){a.push(i),e++;continue}if(i.m!=="fork")throw new k(`${Q[i.m]} outside a fork`,i.at);a.push(s())}return a;function s(){let i=n[e],l=i.line,o=[],_=!1;for(;e<t;){let d=n[e];if(d.m==="fork"){let f=r();o.push(f),l=f.endLine;continue}if(d.m==="join"){e++,_=!0;break}if(d.m)throw new k(`${Q[d.m]} outside a fork`,d.at);if(d.line!==l)break;o.push(d),e++}return{region:o,joined:_,at:i.at}}function r(){let i=n[e++],l=[[]],o=-1;for(;;){if(e>=t)throw new k("\u27EA without \u27EB",i.at);let _=n[e],d=l[l.length-1];if(_.m==="merge")return e++,{fork:l,label:i.label||"",at:i.at,endLine:_.line};if(_.m==="lane"){e++,l.push([]),o=-1;continue}if(_.m==="fork"){o<0&&(o=d.length),d.push(r());continue}if(_.m==="join"){if(o<0)throw new k("\u2A1D with no open fork",_.at);let f=d.splice(o);d.push({region:f,joined:!0,at:f[0].at}),o=-1,e++;continue}d.push(_),e++}}}function K(n){let e=new Map;for(let r of n){if(!r.fork)continue;let i=r.fork.length,l=e.get(r.label);if(l===void 0||l===1)e.set(r.label,i);else if(i!==1&&i!==l)throw new k(`this \u27EA has ${i} lanes where its set has ${l}`,r.at)}let t=[...e.keys()],a=[[]];for(let r of t){let i=[];for(let l of a)for(let o=0;o<e.get(r);o++)i.push([...l,o]);a=i}let s=[];for(let r of a){let i=[[]];for(let l of n){if(!l.fork){for(let f of i)f.push(l);continue}let o=l.fork.length===1?l.fork[0]:l.fork[r[t.indexOf(l.label)]],_=K(o),d=[];for(let f of i)for(let c of _)d.push(f.concat(c));i=d}s.push(...i)}return s}var ge="?!~$`#;:.@",de=["=","n","r","rc","rn","$","err","eof","out","threads","_","args","argc","?"],A=0,we=1,ye=2,ve=3,te=4,xe=5,ne=6,ae=7;var ke=10,qe=11,ze=12,Se=13,se=1/0;function U(n){if(n===0)return"0";if(Number.isNaN(n))return"NaN";if(n===1/0)return"inf";if(n===-1/0)return"-inf";let e=String(n);if(!e.includes("e"))return e;let t=e.match(/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/),a=t[1],s=t[2]+(t[3]||""),r=+t[4];return r>=0?a+(r>=s.length-1?s+"0".repeat(r-(s.length-1)):s.slice(0,r+1)+"."+s.slice(r+1)):a+"0."+"0".repeat(-r-1)+s}function Z(n){if(!/^[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|inf|infinity|nan)$/i.test(n))return null;let e=n.toLowerCase().replace(/^\+/,"");return e==="inf"||e==="infinity"?1/0:e==="-inf"||e==="-infinity"?-1/0:e==="nan"||e==="-nan"?NaN:Number(n)}function $e(n){let e=Z(n.trim());return e===null?0:e}function H(n){let e=Z(n);return e===null?null:U(e)===n?e:null}var g=n=>{let e=H(n);return e===null?n:e},b=n=>typeof n=="number"?U(n):typeof n=="string"?n:n.w,y=n=>typeof n=="number"?n:$e(b(n));function E(n,e){return typeof n=="number"&&typeof e=="number"&&!Number.isNaN(n)&&!Number.isNaN(e)?n===e:b(n)===b(e)}var B=n=>n===" "||n===`
+`||n==="	"||n==="\r",je=n=>/[ \n\t\r]/.test(n);function le(n){let e=Array.from(n);return e.length>1&&(e[0]==="\\"||ge.includes(e[e.length-1]))}var oe=new Set(["check","guard","match","proxy"]),fe=["check","guard","match","proxy",">",">_","<","<_","w","+w","mv","r","r@","?)","&&&","***","n","+","-","*","/","^","%","!!","=","!=",";","&","==","<<",">>","<<=",">>=","l","-l","[l]","l=","l-","lcopy","byte_walk","byte_find_rows","byte_xfind_rows","byte_find_many_rows","byte_xfind_many_rows","#l","/l","l/","#s","f","+f","@f","f-","f_","_f","?eof","t","-t","<t",">t","t_read","sys_unix","sys_unix_ms","sys_mono_ms","sys_pid","#prng","`prng","><","//","<-","<--","(",")","~","##","tcp","#px","px*","px","px[]","@px","px=",">px","px>","@@","@=","json_quote","json_get","json_text","json_type","json_keys","json_set","byte_square","byte_hist","byte_len","byte_uint","byte_crc","byte_crc_extend","byte_cmp","byte_common","byte_power","byte_view","byte_xfind","byte_find","byte_le","byte_pad","byte_slice","byte_read","byte_publish","byte_append","byte_batch","byte_patch","to_hex","from_hex","tcp_listen","tcp_connect","tcp_accept","tcp_send","tcp_recv","tcp_close","udp_bind","udp_send","udp_recv","udp_close","db_open","db_get","db_put","db_del","db_keys","db_begin","db_commit","db_rollback","db_close"],Ae=new Set(fe),I=n=>Ae.has(n)?n:null,ce=fe,Y=class{constructor(){this.map=new Map,this.names=[],this.local=[];for(let e of de)this.sym(e)}sym(e){let t=this.map.get(e);return t!==void 0||(t=this.names.length,this.names.push(e),this.local.push(e.length>1&&e[0]===":"),this.map.set(e,t)),t}name(e){return this.names[e]}};function R(n,e){let t=I(n);if(t)return[oe.has(t)?"native":"cmd",t];let a=Array.from(n);if(a.length>1&&a[0]==="\\"){let i=a.slice(1).join(""),l=I(i);if(l)return["native",l];let o=R(i,e);return o[0]==="word"?["push",g(o[1])]:o}let s=a[a.length-1],r=a.slice(0,-1).join("");if(r)switch(s){case"?":return["cond",!0,R(r,e)];case"!":return["cond",!1,R(r,e)];case"~":return["lookup",e.sym(r)];case"@":return["pop",e.sym(r)];case"$":return["def",e.sym(r)];case"`":return["setmem",e.sym(r)];case"#":return["setnum",e.sym(r)];case";":return["inc",e.sym(r)];case":":return["dec",e.sym(r)];case".":{let i=Array.from(r);return i.length>1&&i[i.length-1]==="."?["callpass",e.sym(i.slice(0,-1).join(""))]:["call",e.sym(r)]}}return["word",n,e.sym(n),H(n)]}function pe(n,e,t){if(!e)return["word",n,t.sym(n),null];if(e==="..")return["callpass",t.sym(n)];let a=Array.from(e),s=a[a.length-1],r=a.slice(0,-1).join("");if(s==="?"||s==="!")return["cond",s==="?",pe(n,r,t)];if(r)throw new Error(`\u27E8${n}\u27E9${e}: unknown suffix`);let i={"~":"lookup","@":"pop",$:"def","`":"setmem","#":"setnum",";":"inc",":":"dec",".":"call"}[s];if(!i)throw new Error(`\u27E8${n}\u27E9${e}: unknown suffix`);return[i,t.sym(n)]}function Ne(n,e,t){let a=n.length,s=1,r=e+1,i="",l=[];for(;r<a;){let o=n[r];if(o==="{")s++,i+=o,r++;else if(o==="}"){if(s--,s===0)return i&&l.push(["T",i]),[l,r+1];i+=o,r++}else if(o==="~"&&s===1){let _=r+1;for(;_<a&&n[_]!=="~"&&n[_]!=="{"&&n[_]!=="}"&&!B(n[_]);)_++;_<a&&n[_]==="~"?(_===r+1?i+="~":(i&&(l.push(["T",i]),i=""),l.push(["V",t.sym(n.slice(r+1,_).join(""))])),r=_+1):(i+="~",r++)}else i+=o,r++}throw new Error("unclosed {")}function Re(n,e){let t=[];for(let a of[["T",n],...e]){if(a[0]==="T"&&!a[1])continue;let s=t[t.length-1];a[0]==="T"&&s&&s[0]==="T"?s[1]+=a[1]:t.push([...a])}return t.every(a=>a[0]==="T")?["push",g(t.length?t[t.length-1][1]:"")]:["interp",t]}function ie(n,e){let t=Array.from(n),a=t.length,s=[],r=[],i=new Map,l=0;for(;l<a;){if(B(t[l])){l++;continue}let o=l;if(t[l]==="\u27E8"){let c=l+1;for(;c<a&&t[c]!=="\u27E9";)c++;if(c>=a)throw new Error("unclosed \u27E8");let p=t.slice(l+1,c).join(""),h=c+1;for(;h<a&&!B(t[h]);)h++;let x=t.slice(c+1,h).join("");if(x==="private"){if(s.length||i.size||!p.trim())throw new Error("private needs one nonempty declaration at the start of a body");for(let u of p.trim().split(/\s+/u)){if(de.includes(u)||le(u)||u.length>1&&u.startsWith(":")||H(u)!==null||I(u)||/[{}⟨⟩~]/u.test(u))throw new Error("invalid private name: "+u);let z=e.sym(u);if(i.has(z))throw new Error("duplicate private name: "+u);i.set(z,e.sym(":"+u))}l=h;continue}s.push(pe(p,x,e)),r.push(o),l=h;continue}let _="",d=!1,f=o;for(;l<a&&!B(t[l]);){let c=t[l];if(O[c]){_&&(s.push(R(_,e)),r.push(f),_="");let p="";if(O[c]==="fork"){let h=/^([A-Za-z_][\w-]*):(?=[^\s⟪¦⟫⨝])/.exec(t.slice(l+1,l+40).join(""));h&&(p=h[1],l+=Array.from(h[0]).length)}s.push(["mark",O[c],p]),r.push(l),l++,f=l;continue}if(c==="{"){let[p,h]=Ne(t,l,e);s.push(Re(_,p)),_="",r.push(f),l=h,d=!0;break}else if(c==="'"){let p=l+1;for(;p<a&&t[p]!=="'";)p++;if(p>=a)throw new Error("unclosed '");s.push(["push",g(_+t.slice(l+1,p).join(""))]),_="",r.push(f),l=p+1,d=!0;break}else _+=c,l++}if(!d&&_){let c=P[_]?[P[_],""]:/^\[\[([A-Za-z_][\w-]*):$/.test(_)?["fork",_.slice(2,-1)]:null;s.push(c?["mark",c[0],c[1]]:R(_,e)),r.push(f)}}if(i.size){if(!s.length||s.some(_=>_[0]==="mark"))throw new Error("private requires a plain script body");let o=new Set(["lookup","pop","def","setmem","setnum","inc","dec","call","callpass"]);for(let _ of s){for(;_[0]==="cond";)_=_[2];if(o.has(_[0])&&i.has(_[1])&&(_[1]=i.get(_[1])),_[0]==="interp")for(let d of _[1])d[0]==="V"&&i.has(d[1])&&(d[1]=i.get(d[1]))}}return Ee({ops:s,spans:r,src:n,unit:-1},t,e)}function Ee(n,e,t){if(!n.ops.some(d=>d[0]==="mark"))return n;let a=[],s=0;for(let d=0;d<=e.length;d++)a.push(s),e[d]===`
+`&&s++;let r=n.ops.map((d,f)=>d[0]==="mark"?{m:d[1],label:d[2],at:n.spans[f],line:a[n.spans[f]]}:{v:d,at:n.spans[f],line:a[n.spans[f]]}),i;try{i=ee(r)}catch(d){throw d instanceof k?new Error(`at ${d.at}: ${d.message}`):d}let l=d=>{let f=[],c=[];for(let p of d)p.region?(f.push(o(p)),c.push(p.at)):(f.push(p.v),c.push(p.at));return{ops:f,spans:c,src:n.src,unit:n.unit}},o=d=>{let f=d.region.filter(h=>h.fork);if(f.length===1&&f[0].fork.length===1&&f[0].fork[0].length===1&&f[0].fork[0][0].v){let h=f[0].fork[0][0].v,x=h[0]==="word"&&h[1].endsWith("\u2026")&&h[1].length>1?h[1].slice(0,-1):h[0]==="callpass"&&t.name(h[1]).endsWith(".")?t.name(h[1]).slice(0,-1):null;if(x)return["lanes",{spread:t.sym(x),shared:l(d.region.filter(u=>!u.fork)),lanes:[],at:d.at}]}let c;try{c=K(d.region)}catch(h){throw h instanceof k?new Error(`at ${h.at}: ${h.message}`):h}let p=f.every(h=>h.fork.every(x=>x.every(u=>u.v&&u.v[0]==="push")));return["lanes",{lanes:c.map(l),simd:p,at:d.at}]},_=l(i);return _.unit=n.unit,_}var j=(1n<<64n)-1n,V=(n,e)=>(n<<BigInt(e)|n>>BigInt(64-e))&j;function C(n){n.z=n.z+0x9E3779B97F4A7C15n&j;let e=n.z;return e=(e^e>>30n)*0xBF58476D1CE4E5B9n&j,e=(e^e>>27n)*0x94D049BB133111EBn&j,e^e>>31n}var L=class{constructor(e,t){let a={z:(e^V(t,32))&j};this.s=[C(a),C(a),C(a),C(a)]}next(){let e=this.s,t=V(e[1]*5n&j,7)*9n&j,a=e[1]<<17n&j;return e[2]^=e[0],e[3]^=e[1],e[1]^=e[2],e[0]^=e[3],e[2]^=a,e[3]=V(e[3],45),t}f64(){return Number(this.next()>>11n)/2**53}},G=n=>BigInt.asUintN(64,BigInt(Math.trunc(n))),J=()=>BigInt(Math.floor(Math.random()*2**32))<<32n|BigInt(Math.floor(Math.random()*2**32)),T=class extends Error{};function q(n){return n>=1?n>=256?255:Math.floor(n)-1:0}function F(n,e){if(!(n>=0))return-1;let t=Math.floor(n);return t<e?t:-1}function Te(n,e,t,a,s,r){let i=F(e,n.w),l=F(t,n.h);if(i>=0&&l>=0){let o=(l*n.w+i)*3;n.px[o]=q(a),n.px[o+1]=q(s),n.px[o+2]=q(r)}}var W=class extends Error{constructor(e){super("exit "+e),this.code=e}};var D=class{constructor(e={}){this.it=new Y,this.args=[],this.ow=!1,this.mem=[],this.nums=[],this.scripts=[],this.lists=[],this.repl=new Map,this.replNum=!1,this.gen=1,this.bound=se,this.frames=[],this.units=new Map,this.unitIds=new Map,this.rng=null,this.fs=[],this.touched=[],this.lmap=new Map,this.site=[-1,0],this.ops=0,this.lib=e.lib||{},this.vfs=e.vfs||new Map,this.canvas=null,this.pictures=[],this.write=e.write||(t=>{typeof process<"u"&&process.stdout.write(t)}),this.handles=new Map,this.hostWord=null,this.stdin=e.stdin||null,this.shell=e.shell||null,this.natives=new Map,this.reads=null,this.writes=null,this.tracking=!1,this.lastInterp=null,this.laneAt=null,this.laneStack=[],this.lanesJoined=null,this.laneView=null,this.onJoin=null,this.B={n:1/0},Me(this)}setArgv(e){this.lists[qe]=e.map(g),this.nset(ze,e.length)}native(e,t){this.natives.set(e,t);let a={val:e,code:{n:t},gen:0,nat:e};this.repl.has(e)||this.repl.set(e,[]),this.repl.get(e).unshift(a)}fail(e){throw new T(this.laneAt!==null?`lane ${this.laneAt}: ${e}`:e)}pop(e){return this.args.length||this.fail(`${e}: stack is empty`),this.args.pop()}name(e){let t=this.it.name(e),a=t.indexOf("");return a<0?t:t.slice(0,a)}l(e){return this.it.local[e]?this.localSym(e):e}localSym(e){let t=Math.max(0,this.fs.length-1),a=e+","+t,s=this.lmap.get(a);return s===void 0&&(s=this.it.sym(this.it.name(e)+""+t),this.it.local[s]=!1,this.lmap.set(a,s)),this.touch(t,s),s}touch(e,t){for(;this.touched.length<=e;)this.touched.push([]);this.touched[e].includes(t)||this.touched[e].push(t)}clearLocals(e){if(e<this.touched.length&&this.touched[e].length){for(let t of this.touched[e])this.mem[t]=void 0,this.nums[t]=void 0,this.lists[t]=void 0,this.scripts[t]=void 0;this.touched[e]=[]}}visible(e){let t=this.repl.get(e);if(!t)return null;for(let a=t.length-1;a>=0;a--)if(t[a].gen<this.bound)return t[a];return null}tryExpand(e){let t=this.visible(e);if(!t)return!1;if(!t.code)this.args.push(t.val);else if(t.code.n){let a=this.bound;this.bound=t.gen,t.code.n(this),this.bound=a}else this.fs.push({body:{ops:t.code.u},pc:0,bound:t.gen,lib:t.lib});return!0}wordRc(e,t,a){if(a!==null){if(this.replNum&&this.tryExpand(e))return;this.args.push(a);return}this.preWord&&this.preWord(e)||this.repl.size&&this.tryExpand(e)||this.hostWord&&this.hostWord(this,e)||this.args.push({w:e,k:t})}cmdSite(e){return!oe.has(e)&&this.repl.size&&this.tryExpand(e)?!1:this.cmd(e)}popTo(e){e=this.l(e),this.args.length||this.fail(`${this.name(e)}@: stack is empty`),this.mset(e,this.args.pop())}cv(){return this.canvas||(this.canvas={w:256,h:256,px:new Uint8Array(256*256*3)}),this.canvas}need(e,t){this.args.length<e&&this.fail(`${t}: needs ${e} args, stack has ${this.args.length}`)}t(e){return b(this.args[e])}optT(e){return e<this.args.length?b(this.args[e]):null}x(e){return y(this.args[e])}argSym(e){let t=this.args[e],a=typeof t=="object"?t.k:this.it.sym(b(t));return this.l(a)}dest(e,t){return this.args.length>e?this.argSym(e):t}nset(e,t){this.nums[e]=t,this.writes&&this.writes.add(e)}mset(e,t){this.mem[e]=t,this.writes&&this.writes.add(e)}wrote(e){this.writes&&this.writes.add(e)}read(e){this.reads&&this.reads.add(e)}getVal(e){return this.reads&&this.reads.add(e),this.mem[e]!==void 0?this.mem[e]:this.nums[e]!==void 0?this.nums[e]:e===Se?String(J()):"404"}interp(e){return b(this.getVal(this.l(e)))}lookup(e){return e=this.l(e),!this.replNum&&this.mem[e]===void 0&&this.nums[e]!==void 0?(this.read(e),this.args.push(this.nums[e]),!1):this.dispatch(this.getVal(e))}dispatch(e){let t=null;if(typeof e=="number"){if(this.replNum&&this.tryExpand(U(e)))return!1}else if(typeof e=="object"){if(this.repl.size&&this.tryExpand(e.w)||this.hostWord&&this.hostWord(this,e.w,!0))return!1}else t=e;if(t!==null&&t&&!je(t)){let a=I(t);if(a)return this.cmdSite(a);if(le(t)||t[0]==="\u27E8"){let s;if(t[0]==="\u27E8"){let i;try{i=ie(t,this.it)}catch{i=null}if(!i||i.ops.length!==1)return this.args.push(e),!1;s=i.ops[0]}else s=R(t,this.it);return this.step(s,!1)==="done"}if(this.repl.size&&this.tryExpand(t)||this.hostWord&&this.hostWord(this,t,!0))return!1}return this.args.push(e),!1}joined(){return this.args.map(b).join(" ")}setMem(e){e=this.l(e);let t=this.args.length===1?this.args.pop():g(this.joined());this.args=[],this.mset(e,t)}setNum(e){e=this.l(e);let t=this.args.length?y(this.args[0]):0;this.args=[],this.nset(e,t)}incBy(e,t){e=this.l(e);let a=1;this.args.length&&(a=y(this.args[0]),this.args=[]);let s=this.nums[e]??0;this.nset(e,s+t*a)}codeOf(e){let t=this.units.get(e);return t||(t=this.reader?this.reader(e):ie(e,this.it),t.unit=this.unitIds.has(e)?this.unitIds.get(e):-1,this.units.size>4096&&this.units.clear(),this.units.set(e,t),t)}defScript(e){e=this.l(e);let t=this.joined().replace(/\|/g,"~");this.args=[];let a;try{a=this.codeOf(t)}catch(s){this.fail(`${this.name(e)}$: ${s.message}`)}this.scripts[e]={u:a,b:this.gen}}libTexts(){return this._libTexts||(this._libTexts=new Set(Object.values(this.lib)))}inLib(){let e=this.fs[this.fs.length-1];return!!(e&&e.lib)}libSrc(e){let t=e.replace(/^\.\//,"");return this.lib[t]??null}fileText(e){let t=e.replace(/^\.\//,"");return this.vfs.has(t)?this.vfs.get(t):this.libSrc(t)}frameFor(e){let t=this.scripts[e];if(t)return t.n?(t.n(this),null):{body:{ops:t.u},pc:0,bound:t.b};let a=this.name(e);if(this.fileFrame&&this.fileText(a)!==null)return this.fileFrame(a);this.fail(`${a}.: no script or file named '${a}'`)}call(e){let t=this.frameFor(e);t&&this.fs.push(t)}count(e,t){let a=this.args[e],s=typeof a=="number"?a:Z(b(a).trim())??NaN;if(Number.isFinite(s)&&s>=0&&Number.isInteger(s))return s;this.fail(`${t}: repeat count must be a whole number >= 0, got '${b(a)}'`)}repeat(e){let t=this.count(0,this.name(e)+".");this.fs.push({body:{rep:{k:e,i:0,n:t,amp:!1}},pc:0,bound:this.bound})}callSite(e){e=this.l(e),this.args.length===1?this.repeat(e):this.call(e)}srcFrame(e){let t;try{t=this.codeOf(e)}catch(a){this.fail("parse: "+a.message)}return{body:{ops:t},pc:0,bound:se}}runSrc(e){this.fs.push(this.srcFrame(e))}fileFrame(e){let t=this.fileText(e);t===null&&this.fail(`${e}: No such file or directory (os error 2)`);let a=this.srcFrame(t);return this.libTexts().has(t)&&(a.lib=!0),a}hostFrame(e){return{body:{host:e},pc:0,bound:this.bound}}guarded(e){try{return e(this),null}catch(t){return this.statusOf(t)}}statusOf(e){let t;if(e instanceof T)t={error:e.message};else if(e instanceof W)t={exit:e.code};else if(e instanceof RangeError)t={error:"too deep: "+e.message};else throw e;for(this.resetFrames(),this.laneView&&this.endView();this.laneStack.length;)this.useState(this.laneStack.pop().fork);return this.laneAt=null,t}resetFrames(){for(;this.fs.length;)this.fs.pop(),this.clearLocals(this.fs.length)}runText(e,t=1/0){let a=this.guarded(s=>s.runSrc(e));return a||this.run(t)}run(e=1/0){e>Number.MAX_SAFE_INTEGER&&(e=Number.MAX_SAFE_INTEGER);let t={n:e},a=this.B;this.B=t;try{let s=this.runTo(0);return this.ops+=e-t.n,s}catch(s){return this.ops+=e-t.n,this.statusOf(s)}finally{this.B=a}}runTo(e){for(;;)try{return this.runInner(this.B,e)}catch(t){if(!(t instanceof T)||!this.recover||!this.recover(t,e))throw t}}recover(e,t){let a=this.fs.length-1;for(;a>=t&&!this.fs[a].catch;)a--;if(a<t)return!1;let s=this.fs[a].catch;for(;this.fs.length>a;)this.fs.pop(),this.clearLocals(this.fs.length);for(this.frames.length=Math.min(this.frames.length,s.frames);this.laneStack.length>s.lanes;)this.useState(this.laneStack.pop().fork);return this.laneAt=s.laneAt,this.args=[],this.mset(ne,g(e.message)),this.runSrc(s.h),!0}st(e){this.fs.length>e+1&&this.runTo(e+1),this.bound=this.fs[e].bound}endFrame(e){this.clearLocals(e),this.fs.splice(e,1),e<this.touched.length&&this.touched.splice(e,1)}tailInto(e,t){let a=this.touched[e]&&this.touched[e].includes(t);a||this.clearLocals(e);let s=this.frameFor(t);if(a&&this.clearLocals(e),s)if(this.fs.length>e+1){let r=this.fs.splice(e+1);this.fs[e]=s,this.fs.push(...r)}else this.fs[e]=s;else this.endFrame(e)}canFastTail(e){return this.fs.length===e+1&&!(this.touched[e]&&this.touched[e].length)}runInner(e,t=0){for(;;){let a=this.fs.length;if(a<=t)return"done";if(e.n<=0)return"ran";let s=a-1,r=this.fs[s];this.bound=r.bound;let i=r.body;if(i.ops&&i.ops.fn){e.n--;let l=i.ops.fn(this,s);l&&l.tail!==void 0?this.tailInto(s,l.tail):this.endFrame(s)}else if(i.ops){if(this.interpret(e,s,r))return"ran"}else i.rep?(e.n--,this.repStep(s,i.rep)):i.host&&(e.n--,this.endFrame(s),i.host(this))}}interpret(e,t,a){let s=a.body.ops,r=s.ops.length,i=a.pc;for(;;){let l="end",o=0;for(;i<r;){if(e.n<=0)return this.fs[t].pc=i,!0;e.n--,this.site=[s.unit,i],this.siteCode=s;let _=s.ops[i];i++;let d=this.step(_,i===r);if(d==="done"){this.fs.length=t+1,l="end";break}if(d&&d.tail!==void 0){l="tail",o=d.tail;break}if(this.fs.length!==t+1){l="pushed";break}}if(l==="end")this.endFrame(t);else if(l==="pushed")i===r?this.endFrame(t):this.fs[t].pc=i;else{if(this.canFastTail(t)){let _=this.scripts[o];if(_&&_.u){this.fs[t].body={ops:_.u},this.fs[t].bound=_.b,this.fs[t].pc=0,this.bound=_.b,s=_.u,r=s.ops.length,i=0;continue}}this.tailInto(t,o)}return!1}}repStep(e,t){if(t.i<t.n){let a=t.i;t.i++,t.amp&&this.nset(we,a),this.args=[],this.call(t.k)}else this.args=[],this.endFrame(e)}step(e,t){switch(e[0]){case"push":this.args.push(e[1]);break;case"interp":this.interpOp(e[1]);break;case"lanes":this.lanesOp(e[1]);break;case"word":this.wordRc(e[1],e[2],e[3]);break;case"cmd":if(this.cmdSite(e[1]))return"done";break;case"native":if(this.cmd(e[1]))return"done";break;case"pop":this.popTo(e[1]);break;case"lookup":if(this.lookup(e[1]))return"done";break;case"def":this.defScript(e[1]);break;case"setmem":this.setMem(e[1]);break;case"setnum":this.setNum(e[1]);break;case"inc":this.incBy(e[1],1);break;case"dec":this.incBy(e[1],-1);break;case"call":{let a=this.l(e[1]);if(t)return this.args.length===1?(this.repeat(a),null):{tail:a};this.args.length===1?this.repeat(a):this.call(a);break}case"callpass":{let a=this.l(e[1]);if(t)return{tail:a};this.call(a);break}case"cond":if(this.ow===e[1])return this.step(e[2],t);break}return null}interpOp(e){let t=this.reads,a=this.tracking?new Set:null;a&&(this.reads=a);let s="";for(let i of e)s+=i[0]==="T"?i[1]:this.interp(i[1]);this.reads=t;let r=g(s);if(this.args.push(r),a){if(t)for(let i of a)t.add(i);this.lastInterp={v:r,parts:e,reads:a,at:this.args.length}}}state(){return{mem:this.mem,nums:this.nums,lists:this.lists,scripts:this.scripts,repl:this.repl}}useState(e){this.mem=e.mem,this.nums=e.nums,this.lists=e.lists,this.scripts=e.scripts,this.repl=e.repl}copyState(e){return{mem:e.mem.slice(),nums:e.nums.slice(),lists:e.lists.map(t=>t&&t.slice()),scripts:e.scripts.slice(),repl:new Map([...e.repl].map(([t,a])=>[t,a.slice()]))}}laneWrites(e,t){let a=new Set,s=new Set,r=Math.max(e.mem.length,e.nums.length,e.lists.length,e.scripts.length);for(let i=0;i<r;i++){let l=e.lists[i],o=t.lists[i],_=l!==o&&(!l||!o||l.length!==o.length||l.some((d,f)=>d!==o[f]));(e.mem[i]!==t.mem[i]||e.nums[i]!==t.nums[i]||e.scripts[i]!==t.scripts[i]||_)&&a.add(i)}for(let[i,l]of e.repl){let o=t.repl.get(i);(!o||o.length!==l.length||l.some((_,d)=>_!==o[d]))&&s.add(i)}return{names:a,repl:s}}lanesOp(e){let t=this.args,a={L:e,fork:this.state(),lanes:[],laneAt:this.laneAt,view:this.laneView,ow0:this.ow};this.endView(),this.laneStack.push(a);let s=e.spread!=null?(this.lists[this.l(e.spread)]||[]).slice():null,r=s?s.length:e.lanes.length,i=this.bound,l=-1,o=()=>{if(l>=0){let _=this.state();a.lanes[l]={args:this.args,st:_,w:this.laneWrites(_,a.fork)},this.useState(a.fork)}if(l++,l>=r){this.joinLanes(a,t);return}this.fs.push(this.hostFrame(o)),this.args=s?[...t,s[l]]:t.slice(),this.useState(this.copyState(a.fork)),this.laneAt=l,this.ow=a.ow0,this.fs.push({body:{ops:s?e.shared:e.lanes[l]},pc:0,bound:i})};this.fs.push(this.hostFrame(o)),this.args=[]}joinLanes(e,t){this.useState(e.fork),this.ow=e.ow0,this.laneStack.pop(),this.laneAt=e.laneAt,this.args=t,this.lanesJoined=e,this.onJoin&&this.onJoin(e)}joinedLanes(e){return this.lanesJoined||this.fail(`${e}: no joined lanes`),this.lanesJoined.lanes}viewLane(e){this.endView();let t=this.joinedLanes("lane")[e];t||this.fail(`lane: no lane ${e}, there are ${this.lanesJoined.lanes.length}`);let a=[];for(let r of t.w.names)a.push([r,this.mem[r],this.nums[r],this.lists[r],this.scripts[r]]),this.mem[r]=t.st.mem[r],this.nums[r]=t.st.nums[r],this.lists[r]=t.st.lists[r],this.scripts[r]=t.st.scripts[r];let s=[];for(let r of t.w.repl)s.push([r,this.repl.get(r)]),this.repl.set(r,t.st.repl.get(r));this.laneView={lane:t,saved:a,savedR:s}}endView(){let e=this.laneView;if(!e)return;let t=e.lane.st;for(let[a,s,r,i,l]of e.saved)this.mem[a]===t.mem[a]&&(this.mem[a]=s),this.nums[a]===t.nums[a]&&(this.nums[a]=r),this.lists[a]===t.lists[a]&&(this.lists[a]=i),this.scripts[a]===t.scripts[a]&&(this.scripts[a]=l);for(let[a,s]of e.savedR)this.repl.get(a)===t.repl.get(a)&&(s?this.repl.set(a,s):this.repl.delete(a));this.laneView=null}onErr(e,t){if(this.args.length>e){let a=this.t(e);this.args=[],this.mset(ne,g(t)),this.runSrc(a)}else this.fail(t)}list(e){return this.lists[e]||(this.lists[e]=[]),this.lists[e]}seedOf(){return this.args.length?this.args.length===1?[G(this.x(0)),0n]:[G(this.x(0)),G(this.x(1))]:null}handle(e){let t=this.handles.get(e);if(!t)throw new Error("no open file");return t}cmd(e){let t=Ce[e];t||this.fail(`${e}: not part of this page`);let a=t.call(this,e);return a!==void 0?a:(this.args=[],!1)}};function N(n){this.need(2,n);let e=this.x(0),t=this.x(1),a=n==="+"?e+t:n==="-"?e-t:n==="*"?e*t:n==="/"?e/t:n==="^"?Math.pow(e,t):e%t;n==="%"&&a<0&&(a+=Math.abs(t)),this.nset(this.dest(2,A),a)}function S(n){this.need(2,n);let e=this.args[0],t=this.args[1];this.ow=he(n,e,t,this.ow)}function he(n,e,t,a){return n==="="?E(e,t):n==="!="?!E(e,t):n===";"?a&&!E(e,t):n==="&"?a&&E(e,t):n==="=="?y(e)===y(t):n==="<<"?y(e)<y(t):n===">>"?y(e)>y(t):n==="<<="?y(e)<=y(t):y(e)>=y(t)}function w(n){this.fail(`${n}: threads and the network are not part of the browser machine`)}function re(n){let e=n.seedOf();return e?n.rng=new L(e[0],e[1]):n.rng||(n.rng=new L(J(),J())),n.rng}function X(n){if(/[\uD800-\uDFFF]/u.test(n))throw new Error("invalid JSON");return JSON.stringify(n).replace(/\\(?:\\|b|f)/g,e=>e==="\\b"?"\\u0008":e==="\\f"?"\\u000c":e)}function be(n){return Object.keys(n).sort((e,t)=>{let a=Array.from(e),s=Array.from(t);for(let r=0;r<Math.min(a.length,s.length);r++){let i=a[r].codePointAt(0)-s[r].codePointAt(0);if(i)return i}return a.length-s.length})}function $(n,e=0){if(e>200)throw new Error("invalid JSON");if(n===null||typeof n=="boolean")return String(n);if(typeof n=="string")return X(n);if(typeof n=="number"){if(!Number.isFinite(n))throw new Error("invalid JSON");return U(n)}return Array.isArray(n)?"["+n.map(t=>$(t,e+1)).join(",")+"]":"{"+be(n).map(t=>X(t)+":"+$(n[t],e+1)).join(",")+"}"}function _e(n){let e;try{e=JSON.parse(n)}catch{throw new Error("invalid JSON")}return $(e),e}function ue(n,e,t,a){let s=_=>{if(_.length>33554432||_.length%2||/[^0-9a-f]/i.test(_))throw new Error("invalid hex");return _.toLowerCase()},r=_=>{if(!/^\+?[0-9]+$/.test(_)||Number(_)>16777216)throw new Error("invalid byte count");return Number(_)};if(n==="byte_le"){if(!/^\+?[0-9]+$/.test(e)||Number(e)>4294967295)throw new Error("invalid unsigned integer");let _=r(t);if(_<1||_>4||Number(e)>=256**_)throw new Error("integer does not fit");return Number(e).toString(16).padStart(_*2,"0").match(/../g).reverse().join("")}let i=s(e);if(n==="byte_square"||n==="byte_power"){let _=n==="byte_square"?2:r(t);if(_<1||_>8)throw new Error("invalid byte power");if(i.length*_>33554432)throw new Error(_===2?"square output too large":"power output too large");let d=Array.from({length:256},(f,c)=>(BigInt(c)**BigInt(_)).toString(16).padStart(2*_,"0").match(/../g).reverse().join(""));return i.replace(/../g,f=>d[parseInt(f,16)])}if(n==="byte_view"){let _=r(t);if(_>511)throw new Error("invalid byte transform");let d=new Uint8Array(i.length/2);for(let f=0;f<d.length;f++)d[_<256?f:d.length-1-f]=parseInt(i.slice(2*f,2*f+2),16)^_;return Array.from(d,f=>f.toString(16).padStart(2,"0")).join("")}if(n==="byte_hist"){let _=new Uint32Array(256),d=[];for(let f=0;f<i.length;f+=2)_[parseInt(i.slice(f,f+2),16)]++;return _.forEach((f,c)=>{f&&d.push(c,f)}),d.join(" ")}if(n==="byte_len")return String(i.length/2);if(n==="byte_uint"){if(!i||i.length>8)throw new Error("expected one to four bytes");return String(parseInt(i.match(/../g).reverse().join(""),16))}if(n==="byte_slice"){let _=r(t)*2,d=_+r(a)*2;if(d>i.length)throw new Error("slice out of bounds");return i.slice(_,d)}if(n==="byte_pad"){let _=r(t)*2;if(_<i.length)throw new Error("padding would truncate");return i.padEnd(_,"0")}if(n==="byte_crc"||n==="byte_crc_extend"){if(n==="byte_crc_extend"&&(!/^\+?[0-9]+$/.test(t)||Number(t)>4294967295))throw new Error("invalid CRC-32");let _=n==="byte_crc"?-1:~Number(t);for(let d=0;d<i.length;d+=2){_^=parseInt(i.slice(d,d+2),16);for(let f=0;f<8;f++)_=_>>>1^(_&1?3988292384:0)}return String(~_>>>0)}let l=s(t);if(n==="byte_xfind"){if(l.length>i.length)return"-1";if(l.length<=2)return"0";let _=(c,p)=>parseInt(c.slice(2*p,2*p+2),16),d=new Uint8Array(l.length/2-1),f=new Uint32Array(d.length);for(let c=0;c<d.length;c++)d[c]=_(l,c)^_(l,c+1);for(let c=1,p=0;c<d.length;c++){for(;p&&d[p]!==d[c];)p=f[p-1];d[p]===d[c]&&p++,f[c]=p}for(let c=1,p=0,h=_(i,0);c<i.length/2;c++){let x=_(i,c),u=h^x;for(h=x;p&&d[p]!==u;)p=f[p-1];if(d[p]===u&&p++,p===d.length)return String(c-p)}return"-1"}if(n==="byte_find"){let _=i.indexOf(l);for(;_>=0&&_%2;)_=i.indexOf(l,_+1);return String(_<0?-1:_/2)}if(n==="byte_cmp")return String(i===l?0:i<l?-1:1);let o=0;for(;o<i.length&&i[o]===l[o];)o++;return String(Math.floor(o/2))}function Oe(n,e,t,a){if(n.startsWith("byte_"))return ue(n,e,t,a);if(n==="to_hex")return Array.from(new TextEncoder().encode(e),_=>_.toString(16).padStart(2,"0")).join("");if(n==="from_hex"){if(e.length%2||/[^0-9a-f]/i.test(e))throw new Error("invalid hex");let _=Uint8Array.from(e.match(/../g)||[],d=>parseInt(d,16));try{return new TextDecoder("utf-8",{fatal:!0,ignoreBOM:!0}).decode(_)}catch{throw new Error("invalid UTF-8")}}if(n==="json_quote")return X(e);let s=_e(e);if(t&&!t.startsWith("/")||/~(?![01])/.test(t))throw new Error("invalid pointer");let r=t.split("/").slice(1).map(_=>_.replace(/~1/g,"/").replace(/~0/g,"~")),i=n==="json_set",l=i&&_e(a);if(i&&!r.length)return $(l);let o=s;for(let _=0;_<r.length;_++){let d=r[_],f=i&&_===r.length-1;if(o===null||typeof o!="object")throw new Error("missing");if(Array.isArray(o)){if(f&&d==="-")return o.push(l),$(s);if(!/^(0|[1-9][0-9]*)$/.test(d))throw new Error("invalid index");if(+d>=o.length)throw new Error("missing")}if(f)return Object.defineProperty(o,d,{value:l,enumerable:!0,writable:!0,configurable:!0}),$(s);if(!Object.prototype.hasOwnProperty.call(o,d))throw new Error("missing");o=o[d]}if(n==="json_type")return o===null?"null":Array.isArray(o)?"array":typeof o;if(n==="json_text"){if(typeof o!="string")throw new Error("expected string");return o}if(n==="json_keys"){if(o===null||typeof o!="object"||Array.isArray(o))throw new Error("expected object");return $(be(o))}return $(o)}function m(n){let e=["json_set","byte_slice"].includes(n)?3:["json_quote","to_hex","from_hex","byte_crc","byte_square","byte_hist","byte_len","byte_uint"].includes(n)?1:2;this.need(e+1,n),this.args.length!==e+1&&this.fail(n+": expected "+(e+1)+" args");let t=this.argSym(e),a;try{a=Oe(n,this.t(0),this.optT(1),this.optT(2)),this.ow=!0}catch(s){a=s.message,this.ow=!1}this.mset(t,g(a))}function v(n){this.fail(n+": disk stores need the native host")}function M(n){this.need(5,n);let e=this.argSym(0),t=this.argSym(4);this.read(e),this.ow=!1;let a=this.lists[e]||[],s=d=>/^\+?[0-9]+$/.test(d)?Number(d):NaN,r=s(this.t(1)),i=s(this.t(2));if(!(r<=i&&i<=a.length))return;let l;if(n.includes("_many_")){let d=this.argSym(3);this.read(d);let f=this.lists[d]||[];if(!f.length||f.length>64||(i-r)*f.length>1048576||(l=f.map(c=>b(c)),l.reduce((c,p)=>c+p.length,0)>131072))return}else l=[this.t(3)];if(l.some(d=>d.length>33554432||d.length%2||/[^0-9a-f]/i.test(d)))return;let o=[],_=n.startsWith("byte_x")?"byte_xfind":"byte_find";try{for(let d=r;d<i;d++)for(let f of l)o.push(Number(ue(_,b(a[d]),f)))}catch{return}this.wrote(t),this.lists[t]=o,this.ow=!0}var Ce={json_quote:m,json_get:m,json_text:m,json_type:m,json_keys:m,json_set:m,byte_hist:m,byte_len:m,byte_uint:m,byte_crc:m,byte_crc_extend:m,byte_cmp:m,byte_common:m,byte_power:m,byte_view:m,byte_xfind:m,byte_find:m,byte_le:m,byte_pad:m,byte_slice:m,byte_read:v,byte_publish:v,byte_append:v,byte_batch:v,byte_square:m,byte_patch:v,to_hex:m,from_hex:m,tcp_listen:w,tcp_connect:w,tcp_accept:w,tcp_send:w,tcp_recv:w,tcp_close:w,udp_bind:w,udp_send:w,udp_recv:w,udp_close:w,db_open:v,db_get:v,db_put:v,db_del:v,db_keys:v,db_begin:v,db_commit:v,db_rollback:v,db_close:v,">"(){this.write(`
+`+this.args.map(n=>" "+b(n)).join(""))},">_"(){this.write(this.args.map(b).join(""))},"<"(n){this.need(1,n);let e=this.t(0);this.shell||this.fail("<: no shell in the browser");let t;try{t=this.shell(e)}catch(a){this.fail(`<: ${e}: ${a.message}`)}this.mset(ye,g(t.out)),this.nset(ve,t.code)},"<_"(){let n=this.dest(0,ke),e=this.stdin?this.stdin():null;this.mset(n,g(e===null?"":e)),this.mset(ae,e===null?1:0)},w(n){this.need(2,n),this.vfs.set(this.t(0),this.t(1))},"+w"(n){this.need(2,n),this.vfs.set(this.t(0),(this.vfs.get(this.t(0))||"")+this.t(1))},mv(n){this.need(2,n);let e=this.t(0),t=this.t(1);this.vfs.has(e)||this.fail(`mv: ${e} ${t}: No such file or directory (os error 2)`),this.vfs.set(t,this.vfs.get(e)),this.vfs.delete(e)},r(n){this.need(1,n);let e=this.t(0),t=this.args.length>1?this.argSym(1):this.argSym(0),a=this.fileText(e);a===null&&this.fail(`r: ${e}: No such file or directory (os error 2)`),this.mset(t,g(a))},"r@"(n){this.need(4,n);let e=this.t(0),t=this.x(1),a=this.x(2),s=this.argSym(3),r=this.fileText(e);r===null&&this.fail(`r@: ${e}: No such file or directory (os error 2)`);let i=new TextEncoder().encode(r).slice(t,t+a);this.mset(s,g(new TextDecoder().decode(i)))},check(n){this.need(3,n);let e=b(this.args.pop());["=","!=","==","<<",">>","<<=",">>="].includes(e)||this.fail("check: expected =, !=, ==, <<, >>, <<= or >>=");let t=this.args.pop(),a=this.args.pop();return this.args.push(Number(he(e,a,t,!1))),!1},guard(n){this.need(3,n);let e=this.args.pop(),t=this.args.pop();return this.runSrc(b(y(this.args.pop())!==0?t:e)),!1},match(){let n=this.args.length;(n<4||n%2)&&this.fail("match: expected subject, key/body pairs and default");let e=1;for(;e<n-1&&!E(this.args[0],this.args[e]);)e+=2;let t=this.t(e===n-1?e:e+1);return this.args=[],this.runSrc(t),!1},proxy(){(this.args.length!==3||!this.t(2))&&this.fail("proxy: expected getter, setter and nonempty name");let n=["get","set"].map((e,t)=>{let a=this.t(2)+"."+e,s=this.l(this.it.sym(a));try{return[s,this.codeOf(this.t(t).replace(/\|/g,"~"))]}catch(r){this.fail(a+"$: "+r.message)}});for(let[e,t]of n)this.scripts[e]={u:t,b:this.gen}},"?)"(n){this.need(2,n);let e=this.t(0),t=this.t(1),a=this.optT(2);this.args=[];let s=e.split(/\s+/).filter(Boolean),r=null;for(let l=0;l+1<s.length;l+=2)if(s[l]===t){r=s[l+1];break}let i=r??a;return i!==null&&this.runSrc(i),!1},"&&&"(n){this.need(2,n);let e=this.count(0,"&&&"),t=this.argSym(1);this.fs.push({body:{rep:{k:t,i:0,n:e,amp:!0}},pc:0,bound:this.bound})},"***":w,t:w,"-t":w,"<t":w,">t":w,t_read:w,tcp:w,n(n){this.need(2,n);let e=this.x(0);this.nset(this.argSym(1),e)},"#px"(n){this.need(2,n);let e=i=>i>=1?i>65535?65535:Math.floor(i):1,t=e(this.x(0)),a=e(this.x(1)),s=this.cv();t*a>268435456&&this.fail(`#px: ${t} ${a} is more than 268435456 pixels`);let r=new Uint8Array(t*a*3);for(let i=0;i<Math.min(a,s.h);i++)r.set(s.px.subarray(i*s.w*3,i*s.w*3+Math.min(t,s.w)*3),i*t*3);s.w=t,s.h=a,s.px=r},"px*"(n){this.need(3,n);let e=this.cv(),t=[q(this.x(0)),q(this.x(1)),q(this.x(2))];for(let a=0;a<e.w*e.h;a++)e.px.set(t,a*3)},px(n){this.need(5,n),Te(this.cv(),this.x(0),this.x(1),this.x(2),this.x(3),this.x(4))},"px[]"(n){this.need(7,n);let e=this.cv(),t=[0,1,2,3,4,5,6].map(_=>this.x(_)),a=(_,d,f)=>{if(_!==_||d!==d)return[0,0];let c=Math.max(0,Math.floor(_)),p=Math.min(f,Math.floor(_)+Math.floor(d));return p>c?[c,p]:[0,0]},[s,r]=a(t[0],t[2],e.w),[i,l]=a(t[1],t[3],e.h),o=[q(t[4]),q(t[5]),q(t[6])];for(let _=i;_<l;_++)for(let d=s;d<r;d++)e.px.set(o,(_*e.w+d)*3)},"@px"(n){this.need(5,n);let e=this.cv(),t=F(this.x(0),e.w),a=F(this.x(1),e.h),s=t<0||a<0?[1,1,1]:[0,1,2].map(r=>e.px[(a*e.w+t)*3+r]+1);for(let r=0;r<3;r++)this.nset(this.argSym(2+r),s[r])},"px="(n){this.need(3,n);let e=this.cv(),t=e.w*e.h;for(let a=0;a<3;a++){let s=this.argSym(a);this.read(s);let r=this.lists[s]||[];for(let i=0;i<r.length&&i<t;i++)e.px[i*3+a]=q(y(r[i]))}},"@@"(n){this.need(1,n);let e=this.args.length,t=this.t(0),a=e>=3?[Math.max(0,Math.floor(this.x(1))),Math.max(0,Math.floor(this.x(2)))]:null,s=[];for(let r=a?a[0]:0;!a||r<a[0]+a[1];r++){let i=this.l(this.it.sym(t+r));if(!(this.mem[i]!==void 0||this.nums[i]!==void 0)&&!a)break;s.push(this.getVal(i))}return this.args=s,!1},"@="(n){this.need(1,n);let e=this.args.length,t=this.t(e-1);for(let a=0;a<e-1;a++){let s=this.l(this.it.sym(t+a)),r=this.args[a];typeof r=="number"?this.nset(s,r):this.mset(s,r)}},"px>"(){this.cv(),this.ow=!1;for(let[n,e]of[["tick",0],["sec",0],["mx",-1],["my",-1],["mb",0]])this.nset(this.it.sym(n),e);for(let n of["key","keys"])this.mset(this.it.sym(n),"")},">px"(n){this.need(1,n);let e=this.cv(),t=this.t(0);this.pictures.push({path:t,w:e.w,h:e.h,px:e.px.slice()}),this.vfs.set(t,`(a ${e.w} \xD7 ${e.h} picture)`)},"+":N,"-":N,"*":N,"/":N,"^":N,"%":N,"!!"(){this.ow=!this.ow},"=":S,"!=":S,";":S,"&":S,"==":S,"<<":S,">>":S,"<<=":S,">>=":S,l(n){this.need(2,n);let e=this.args.length,t=this.argSym(e-1),a=this.list(t);for(let s=0;s<e-1;s++)a.push(this.args[s]);this.wrote(t)},"-l"(n){this.need(1,n);let e=this.argSym(0),t=this.list(e);this.wrote(e),this.mset(xe,t.length?t.pop():"404")},"[l]"(n){this.need(3,n);let e=this.argSym(0),t=Math.trunc(this.x(1)),a=this.argSym(2);this.read(e);let s=this.list(e);t<0&&(t+=s.length),t>=0&&t<s.length&&this.mset(a,s[t])},"l="(n){this.need(3,n);let e=this.args[0],t=this.argSym(1),a=Math.trunc(this.x(2)),s=this.list(t);this.wrote(t),a<0&&(a+=s.length),a>=0&&a<s.length&&(s[a]=e)},lcopy(n){this.need(2,n);let e=this.argSym(0),t=this.argSym(1);this.read(e),this.wrote(t),this.lists[t]=this.lists[e]?.slice()},byte_find_rows:M,byte_xfind_rows:M,byte_find_many_rows:M,byte_xfind_many_rows:M,byte_walk(n){this.need(10,n);let[e,t,a,s,r]=[3,4,5,6,7].map(p=>{let h=this.argSym(p);return this.read(h),this.lists[h]}),i=this.argSym(8),l=this.argSym(9);this.ow=!1;let o=p=>{if(p===void 0||!/^\+?[0-9]+$/.test(b(p)))return NaN;let h=Number(b(p));return h<=4294967295?h:NaN},_=e?.length,d=o(this.args[2]),f=o(this.args[1]);if(i===l||!(d<_)||[t,s,r].some(p=>p?.length!==_))return;let c=this.t(0);if(!(!(f<=c.length/2)||c.length>33554432||c.length%2||/[^a-f0-9]/i.test(c))){for(;f<c.length/2;){let p=c.slice(2*f,2*f+2).toLowerCase(),h=_;for(;;){if(!h--||!(d<_))return;let u=b(e[d]).toLowerCase();if(u.length>512||u.length%2||/[^a-f0-9]/.test(u))return;let z=0;for(;z<u.length&&u.slice(z,z+2)!==p;)z+=2;if(z<u.length){d=o(a?.[o(t[d])+z/2]);break}if(d===0)break;d=o(s[d])}f++;let x=o(r[d]);if(Number.isNaN(x))return;if(x)break}this.nset(i,f),this.nset(l,d),this.ow=!0}},"l-"(n){this.need(1,n);let e=this.argSym(0);this.lists[e]=void 0,this.wrote(e)},"#l"(n){this.need(1,n);let e=this.argSym(0);this.read(e);let t=this.lists[e];this.nset(this.dest(1,A),t?t.length:0)},"/l"(n){this.need(2,n);let e=this.t(0),t=this.argSym(1),a=this.optT(2),s=a===null?e.split(/[ \n\t\r\f\v]+/).filter(Boolean):a===""?Array.from(e):e.split(a);this.lists[t]=s.map(g),this.wrote(t)},"l/"(n){this.need(2,n);let e=this.argSym(0),t=this.argSym(1),a=this.optT(2)??" ";this.read(e);let s=this.lists[e];this.mset(t,g(s?s.map(b).join(a):""))},"#s"(n){this.need(1,n);let e=Array.from(b(this.args[0])).length;this.nset(this.dest(1,A),e)},f(n){this.need(3,n);let e=this.t(0),t=this.t(2),a=this.argSym(1),s=this.vfs.get(e);if(s===void 0){if(t[0]==="r")return this.onErr(3,`f: ${e}: No such file or directory (os error 2)`),!1;s=""}t[0]==="w"&&(s=""),this.vfs.set(e,s),this.handles.set(a,{path:e,pos:t[0]==="a"?s.length:0,eof:!1})},"+f"(n){this.need(3,n);let e=this.argSym(0),t=this.x(1),a=this.argSym(2),s=this.handles.get(e);if(!s)return this.onErr(3,`+f: ${this.name(e)}: no open file`),!1;let r=this.mem[a]!==void 0?b(this.mem[a]):"",i=this.vfs.get(s.path);this.vfs.set(s.path,i.slice(0,t).padEnd(t,"\0")+r+i.slice(t+r.length))},"@f"(n){this.need(4,n);let e=this.argSym(0),t=this.x(1),a=this.x(2),s=this.argSym(3),r=this.handles.get(e);r||this.fail(`@f: ${this.name(e)}: no open file`);let i=this.vfs.get(r.path).slice(t,t+a);r.eof=i.length<a,this.mset(s,g(i))},"f-"(n){this.need(1,n),this.handles.delete(this.argSym(0))},f_(n){this.need(2,n);let e=this.argSym(0),t=this.handles.get(e);if(!t)return this.onErr(2,`f_: ${this.name(e)}: no open file`),!1;let a=this.vfs.get(t.path),s=this.t(1)+`
+`;this.vfs.set(t.path,a.slice(0,t.pos)+s+a.slice(t.pos+s.length)),t.pos+=s.length},_f(n){this.need(2,n);let e=this.argSym(0),t=this.argSym(1),a=this.handles.get(e);a||this.fail(`_f: ${this.name(e)}: no open file`);let s=this.vfs.get(a.path);if(a.pos>=s.length){a.eof=!0,this.mset(t,"");return}let r=s.indexOf(`
+`,a.pos);r<0&&(r=s.length);let i=s.slice(a.pos,r);a.pos=Math.min(s.length,r+1),i.endsWith("\r")&&(i=i.slice(0,-1)),this.mset(t,g(i))},"?eof"(n){this.need(1,n);let e=this.handles.get(this.argSym(0));this.mset(ae,!e||e.eof?1:0)},sys_unix(){this.nset(this.dest(0,A),Math.floor(Date.now()/1e3))},sys_unix_ms(){this.nset(this.dest(0,A),Date.now())},sys_mono_ms(){this.nset(this.dest(0,A),Math.floor(globalThis.performance.now()))},sys_pid(){this.nset(this.dest(0,A),0)},"#prng"(){let n=re(this);this.nset(this.dest(2,te),n.f64())},"`prng"(){let n="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",e=re(this),t=this.dest(2,te),a="";for(let s=0;s<32;s++)a+=n[Number(e.next()%52n)];this.mset(t,g(a))},"><"(n){this.need(2,n);let e=this.t(1),t=this.args[0],a=null;try{a=this.codeOf(b(t))}catch{}H(e)!==null&&(this.replNum=!0);let s=this.gen++;this.repl.has(e)||this.repl.set(e,[]);let r=!!(this.siteCode&&this.libTexts().has(this.siteCode.src));this.repl.get(e).push({val:t,code:a?{u:a}:null,gen:s,lib:r})},"("(n){this.need(1,n);let e=this.args.length-1,t=this.count(e,"(");this.args.pop();let a=Math.min(t,e);return this.frames.push(this.args.splice(0,e-a)),!1},")"(){let n=this.frames.pop();return n||this.fail("): no open frame"),this.args=n.concat(this.args),!1},"~"(){return this.args.length||this.fail("~: stack is empty"),this.runSrc(b(this.args.pop())),!1},"##"(){return this.args.push(this.args.length),!1},"//"(){},"<-"(){return!0},"<--"(){throw new W(this.args.length?Math.trunc(y(this.args[0])):0)}};function Me(n){let e=(t,a)=>n.native(t,a);e("lanes",t=>{t.args.push(t.joinedLanes("lanes").length)}),e("lane",t=>{let a=t.count(t.args.length-1,"lane");t.args.pop(),t.viewLane(a),t.args.push(...t.lanesJoined.lanes[a].args)}),e("endlane",t=>t.endView()),e("collect",t=>{for(let a of t.joinedLanes("collect"))t.args.push(...a.args)}),e("into",t=>{t.need(1,"into");let a=t.argSym(t.args.length-1);t.args.pop();let s=[];for(let r of t.joinedLanes("into"))s.push(...r.args);t.lists[a]=s,t.wrote(a)}),e("reduce",t=>{let a=b(t.pop("reduce")),s=t.joinedLanes("reduce");if(s.length){t.args.push(...s[0].args);for(let r=s.length-1;r>=1;r--)t.fs.push(t.srcFrame(a)),t.fs.push(t.hostFrame(()=>t.args.push(...s[r].args)))}}),e("lanewise",t=>{let a=b(t.pop("lanewise")),s=t.lanesJoined,r=t.joinedLanes("lanewise");t.endView();let i=t.args,l=t.state(),o=t.ow;t.fs.push(t.hostFrame(()=>{t.useState(l),t.args=i,t.laneAt=s.laneAt,t.ow=o}));for(let _=r.length-1;_>=0;_--)t.fs.push(t.hostFrame(()=>{let d=t.state();r[_]={args:t.args,st:d,w:t.laneWrites(d,s.fork)}})),t.fs.push(t.srcFrame(a)),t.fs.push(t.hostFrame(()=>{t.useState(r[_].st),t.args=r[_].args.slice(),t.laneAt=_,t.ow=o}));t.args=[]}),e("try",t=>{let a=b(t.pop("try")),s=b(t.pop("try"));t.args=[];let r=t.hostFrame(()=>{});r.catch={h:a,frames:t.frames.length,lanes:t.laneStack.length,laneAt:t.laneAt},t.fs.push(r),t.runSrc(s)})}var me={"std/all.s":`{std/all.s  the general library in one word: core, line, text, CSV, math, statistics, time, money, vec, vec3, curve, noise, sequence, quat, check, archive} //
 std/core.s.
 std/line.s.
 std/text.s.
@@ -19,12 +19,24 @@ std/noise.s.
 std/sequence.s.
 std/quat.s.
 std/check.s.
+std/path.s.
+std/archive.s.
+`,"std/archive.s":`{std/archive.s  Load archive and publication formats together.} //
+std/tar.s.
+std/epub.s.
+{1 frame :result \\byte_archive {~:result~} endframe} 'archiveinfo' ><
+{2 frame :result \\byte_member {~:result~} endframe} 'archiveget' ><
+{2 frame :result \\fs_archive {~:result~} endframe} 'archivefilelimit' ><
+{3 frame :result \\fs_member {~:result~} endframe} 'readmemberlimit' ><
+{archivebudget archivefilelimit} 'archivefile' ><
+{archivebudget readmemberlimit} 'readmember' ><
 `,"std/bytes.s":`{std/bytes.s  Byte strings use hex pairs. Operations use byte offsets.
  Each primitive preserves earlier operands and returns a value with ow
  set or a diagnostic with ow clear. Integers use little endian order.} //
 0 \\( _bytes.s~ 1 \\= \\) <-?
 0 \\( 1 _bytes.s#
 std/core.s.
+{16 1024 mul 1024 mul} 'bytecapacity' ><
 {1 \\( _bo \\to_hex {~_bo~} \\)} 'asbytes' ><
 {1 \\( _bo \\from_hex {~_bo~} \\)} 'astext' ><
 {2 \\( _bo \\byte_view {~_bo~} \\)} 'viewbytes' ><
@@ -37,7 +49,11 @@ std/core.s.
 {4 \\( _bo \\byte_batch {~_bo~} \\)} 'batchbytes' ><
 {1 \\( _bo \\byte_hist {~_bo~} \\)} 'bytehist' ><
 {1 \\( _bo \\byte_len {~_bo~} \\)} 'bytelen' ><
+{1 \\( _bo \\byte_deflate {~_bo~} \\)} 'deflatebytes' ><
+{1 \\( _bo \\byte_inflate {~_bo~} \\)} 'inflatebytes' ><
+{1 \\( _bo \\byte_gunzip {~_bo~} \\)} 'gunzip' ><
 {1 \\( _bo \\byte_crc {~_bo~} \\)} 'crc32' ><
+{2 frame :next \\byte_crc_extend {~:next~} endframe} 'crc32extend' ><
 {1 \\( _bo \\byte_uint {~_bo~} \\)} 'levalue' ><
 {1 \\( 1 _bo \\byte_le {~_bo~} \\)} 'le8' ><
 {1 \\( 2 _bo \\byte_le {~_bo~} \\)} 'le16' ><
@@ -51,6 +67,19 @@ std/core.s.
 {5 \\( _bo \\byte_patch {~_bo~} \\)} 'patchbytes' ><
 {3 \\( _bo \\byte_append {~_bo~} \\)} 'appendbytes' ><
 {3 \\( _bo \\byte_publish {~_bo~} \\)} 'publishbytes' ><
+
+{Locate EOF using one exact byte per bit of a classic archive offset.
+ Only a short read indicates EOF. Preserve all other I/O failures.} //
+{ {~extent.error~} {} differ <-? //
+  extent.length~ extent.bit~ add extent.trial#
+  {~extent.path~} extent.trial~ dec 1 readbytes
+  {drop extent.trial~ extent.length#}
+  {dup {invalid read length} same {drop} {extent.error@} if} if
+  extent.bit~ 2 div extent.bit# } extent.probe$
+{1 frame extent.path@ {} extent.error@
+    0 extent.length# 2 31 pow extent.bit# 32 extent.probe &&&
+    {~extent.error~} {} same {extent.length~ yes} {{~extent.error~} no} if
+ endframe} 'byteextent' ><
 
 {One or two byte unsigned LEB128 for inline record sizes and offsets.} //
 {_bv~ 128 mod 128 add le8 _blo@ _bv~ _bv~ 128 mod sub 128 div le8 _bhi@
@@ -135,6 +164,11 @@ std/bytes.s.
 `,"std/core.s":`{std/core.s  stack words, line arithmetic, conditions, quotations, loops} //
 0 \\( _core.s~ 1 \\= \\) <-?
 0 \\(  1 _core.s#
+
+{Name the two frame instructions once. Later replacements of the
+ punctuation do not change the meaning of these words.} //
+{\\(}                                    'frame'    ><   {\u2026 values n \u2192 values} //
+{\\)}                                    'endframe' ><   {results \u2192 \u2026 results} //
 
 {stack} //
 {_a@}                                  'drop' ><   {a \u2192} //
@@ -300,6 +334,92 @@ std/core.s.
 {bits} //
 {2 swap pow div dup 1 mod sub 2 mod}   'bitof' ><  {v n \u2192 bit n of v} //
 {_n@ _v@ {~_v~} {~_v~} {~_n~} bitof 2 mul neg inc 2 {~_n~} pow mul add}   'flip' ><   {v n \u2192 v with bit n toggled} //
+`,"std/entries.s":`{Shared archive member names. Work on encoded bytes, never evaluate paths.} //
+0 \\( _entries.s~ 1 \\= \\) <-?
+0 \\( 1 _entries.s#
+std/bytes.s.
+{{~_apath~} swap findbytes 0 ge {1 _abad#} when} '_aforbid' ><
+{1 \\( asbytes _aname@ 0 _abad#
+ {2f~_aname~2f} _apath@
+ 00 _aforbid 5c _aforbid 3a _aforbid 2f2f _aforbid
+ 2f2e2f _aforbid 2f2e2e2f _aforbid
+ _abad~ 0 eq {{~_aname~} yes} {{invalid-name} no} if \\)} 'entryname' ><
+{2 \\( _anew@ _aold@ {} _aerr@
+ {~_aold~} {~_anew~} same {{duplicate-name} _aerr@} when
+ {~_aold~} {~_anew~2f} findbytes 0 eq {{path-conflict} _aerr@} when
+ {~_anew~} {~_aold~2f} findbytes 0 eq {{path-conflict} _aerr@} when
+ {~_aerr~} {~_aerr~} {} same \\)} 'entrycheck' ><
+\\)
+`,"std/epub.s":`{std/epub.s  Reflowable EPUB 3 books. Chapters accept plain UTF-8 text.
+ Build the container on demand and restore any unrelated ZIP builder.} //
+0 \\( _epub.s~ 1 \\= \\) <-?
+0 \\( 1 _epub.s#
+std/zip.s.
+std/text.s.
+{1 \\( {&} {&amp;} subst {<} {&lt;} subst {>} {&gt;} subst
+ {"} {&quot;} subst {'} {&apos;} subst \\)} 'xmlescape' ><
+{0 \\( {~_eerr~} \\)} 'epuberror' ><
+{0 \\( _en~ \\)} 'epubcount' ><
+{{~_eerr~} {} same} '_eok' ><
+{4 \\( xmlescape _eauthor@ xmlescape _etitle@ xmlescape _elang@ xmlescape _eid@
+ {} _eerr@ 0 _en# _echapters \\l- _etoc \\l- _eitems \\l- _espine \\l-
+ {} _ecover@ {} _estyle@ {} _ecitem@ {} _esitem@
+ {~_eid~} {} same {{missing-id} _eerr@} when
+ {~_elang~} {} same {{missing-language} _eerr@} when
+ {~_etitle~} {} same {{missing-title} _eerr@} when _eok \\)} 'epubnew' ><
+{1 \\( _estyle@ _eok \\)} 'epubstyle' ><
+{1 \\( _ecover@ _eok
+ {{~_ecover~} 0 8 bytepart {89504e470d0a1a0a} same
+ {} {{expected-png} _eerr@} if} when _eok \\)} 'epubcover' ><
+{2 \\( xmlescape {~_nl~} {</p><p>} subst _ebody@ xmlescape _eheading@
+ _eok {{~_eheading~} {} same {{missing-heading} _eerr@} when} when
+ _eok {_en;
+ {<section><h1>~_eheading~</h1><p>~_ebody~</p></section>} _echapters \\l
+ {<li><a href="ch~_en~.xhtml">~_eheading~</a></li>} _etoc \\l
+ {<item id="ch~_en~" href="ch~_en~.xhtml" media-type="application/xhtml+xml"/>} _eitems \\l
+ {<itemref idref="ch~_en~"/>} _espine \\l} when {} _ebody@ _eok \\)} 'epubchapter' ><
+{zip.names _eoldnames \\lcopy zip.records _eoldlocal \\lcopy zip.directory _eoldcentral \\lcopy
+ {~zip.failure~} _eolderr@ zip.entries~ _eoldn# zip.offset~ _eoldoff# zip.directorySize~ _eoldsize#
+ zip.compress~ _eoldmode# zipnew} '_epush' ><
+{_eoldnames zip.names \\lcopy _eoldlocal zip.records \\lcopy _eoldcentral zip.directory \\lcopy
+ _eoldnames \\l- _eoldlocal \\l- _eoldcentral \\l-
+ {~_eolderr~} zip.failure@ _eoldn~ zip.entries# _eoldoff~ zip.offset# _eoldsize~ zip.directorySize#
+ _eoldmode~ zip.compress#} '_epop' ><
+{_echapters n~ _ech \\[l] n~ inc _eindex#
+ {EPUB/ch~_eindex~.xhtml}
+ {~_ehead~<title>~_etitle~ \u2014 ~_eindex~</title></head><body>~_ech~</body></html>} ziptext} _eputchapter$
+{_epush
+ {mimetype} {application/epub+zip} ziptext zipcompress
+ {META-INF/container.xml}
+ {<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>} ziptext
+ {} _elink@ {} _esitem@ {} _ecitem@
+ {~_estyle~} {} differ
+ {{EPUB/style.css} {~_estyle~} ziptext
+  {<link rel="stylesheet" href="style.css" type="text/css"/>} _elink@
+  {<item id="style" href="style.css" media-type="text/css"/>} _esitem@} when
+ {~_ecover~} {} differ
+ {{EPUB/cover.png} {~_ecover~} zipadd
+  {<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>} _ecitem@} when
+ {<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="~_elang~" xml:lang="~_elang~"><head>~_elink~} _ehead@
+ _en~ _eputchapter \\&&&
+ _etoc _enav {} \\l/ _eitems _emanifest {} \\l/ _espine _erefs {} \\l/
+ {EPUB/nav.xhtml}
+ {~_ehead~<title>~_etitle~</title></head><body><nav epub:type="toc"><h1>~_etitle~</h1><ol>~_enav~</ol></nav></body></html>} ziptext
+ {EPUB/book.opf}
+ {<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:identifier id="bookid">~_eid~</dc:identifier><dc:language>~_elang~</dc:language>
+<dc:title>~_etitle~</dc:title><dc:creator>~_eauthor~</dc:creator>
+<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>~_ecitem~~_esitem~~_emanifest~</manifest>
+<spine>~_erefs~</spine></package>} ziptext
+ zipbytes _ebook@ ziperror _eerr@ _epop} '_epack' ><
+{0 \\( _eok {_en~ 0 eq {{empty-book} _eerr@} when} when
+ _eok {_epack {~_ebook~} {} _ebook@} {{}} if _eok \\)} 'epubbytes' ><
+{1 \\( _edest@ epubbytes {_efile@ {~_edest~} {-} {~_efile~} publishbytes
+ {drop} {_eerr@} if {} _efile@} {drop} if _eok \\)} 'epubsave' ><
+{call-epubnew} _eerr@ 0 _en#
+\\)
 `,"std/field.s":`{std/field.s  Planar signed distances. Negative inside, zero on the edge.
  Pass local coordinates and nonnegative half sizes.} //
 0 \\( _field.s~ 1 \\= \\) <-?
@@ -1291,22 +1411,59 @@ flatsearchnew
 {2 \\( 0 _ftext@ 1 _acxor@ _acfind \\) _fmatch spill _fgood} 'flatfindxorb' ><
 {2 \\( 1 _ftext@ 1 _acxor@ asbytes swap asbytes swap _acfind \\) _fmatch spill _fgood} 'flatfindxor' ><
 
-{One first offset per pattern per key. Pattern IDs follow list order.
- The batch owns scratch columns independent of the streaming trie.} //
-{_acoffsets _acindex~ _acwhere \\[l] _acindex;
- _acwhere~ 0 ge {{~_acbatchkey~} n~ _acwhere~ _fmatch \\l} when} _accolumn$
-{_fkeys _acfirst~ n~ add _acbatchkey \\[l] _accolumns~ _accolumn \\&&&} _acbatchrow$
-{_aclist@ _fstart _fseek _fmatch \\l-
- _fgood {_flo~ _acfirst# _fn~ _fhi# 12 _acbound \\&&&
- {~_aclist~} _accolumns \\#l
- _acxor~ 1 eq
- {_fvalues _acfirst~ _flo~ {~_aclist~} _acoffsets \\byte_xfind_many_rows}
- {_fvalues _acfirst~ _flo~ {~_aclist~} _acoffsets \\byte_find_many_rows} if
- {0 _acindex# _flo~ _acfirst~ sub _acbatchrow \\&&&}
- {{invalid-batch} _ffail} if} when
- _fgood {} {_fmatch \\l-} if} '_acmany' ><
-{2 \\( 0 _acxor@ _acmany \\) _fmatch spill _fgood} 'flatfindmanyb' ><
-{2 \\( 1 _acxor@ _acmany \\) _fmatch spill _fgood} 'flatfindmanyxorb' ><
+{One offset for each row and pattern. Both output formats use the same
+ prefix bounds and prepared search. A miss is -1. Empty patterns match at zero.} //
+{batch.destination@ batch.patterns@ _fstart _fseek
+ _fgood
+ {_flo~ batch.first# _fn~ _fhi# 12 _acbound &&&
+  _flo~ batch.first~ sub batch.rows#
+  {~batch.patterns~} batch.columns #l
+  batch.masked~ 1 eq
+  {_fvalues batch.first~ _flo~ {~batch.patterns~} {~batch.destination~} byte_xfind_many_rows}
+  {_fvalues batch.first~ _flo~ {~batch.patterns~} {~batch.destination~} byte_find_many_rows} if
+  {{invalid-batch} _ffail} unless} when
+ _fgood} 'batch.search' ><
+
+{batch.offsets batch.index~ batch.where [l] batch.index;
+ {~batch.where~} 0 ge {{~batch.key~} n~ {~batch.where~} _fmatch l} when} batch.column$
+{_fkeys batch.first~ n~ add batch.key [l]
+ batch.columns~ batch.column &&&} batch.row$
+{0 frame _fmatch l- endframe {batch.offsets} batch.search
+ {0 batch.index# batch.rows~ batch.row &&&} when} 'batch.triples' ><
+{2 frame 0 batch.masked@ batch.triples endframe _fmatch spill _fgood} 'flatfindmanyb' ><
+{2 frame 1 batch.masked@ batch.triples endframe _fmatch spill _fgood} 'flatfindmanyxorb' ><
+
+{A matrix owns a snapshot of the selected keys and offsets. Keeping
+ the keys beside their offsets preserves row identity across edits.} //
+{0 frame matrix.keys l- matrix.offsets l-
+    0 matrix.rows# 0 matrix.columns#
+ endframe} 'flatmatrixclear' ><
+flatmatrixclear
+{_fkeys batch.first~ n~ add :key [l] {~:key~} matrix.keys l} matrix.copyKey$
+{{matrix.offsets} batch.search
+ {matrix.keys l-
+  batch.rows~ matrix.rows# batch.columns~ matrix.columns#
+  matrix.rows~ matrix.copyKey &&&} when
+ _fgood} 'matrix.capture' ><
+{2 frame 0 batch.masked@ matrix.capture endframe} 'flatmatrixb' ><
+{2 frame 1 batch.masked@ matrix.capture endframe} 'flatmatrixxorb' ><
+{0 frame matrix.rows~ endframe}    'flatrows' ><
+{0 frame matrix.columns~ endframe} 'flatcolumns' ><
+
+{1 frame matrix.row@ {~matrix.row~} le32 drop
+    {{~matrix.row~} matrix.rows~ lt} when
+ endframe} 'matrix.inRange' ><
+{1 frame matrix.inRange
+    {matrix.keys {~matrix.row~} :key [l] {~:key~} yes}
+    {{outside-matrix} no} if
+ endframe} 'flatrowkey' ><
+{2 frame matrix.column@ matrix.inRange
+    {{~matrix.column~} le32 drop} when
+    {{~matrix.column~} matrix.columns~ lt} when
+    {{~matrix.row~} matrix.columns~ mul {~matrix.column~} add :index#
+     matrix.offsets :index~ :offset [l] {~:offset~} yes}
+    {{outside-matrix} no} if
+ endframe} 'flatoffset' ><
 
 {_aclabels _acat~ _acset \\[l]
  {~_acset~} {~_acbyte~} findbytes _acslot#
@@ -1741,6 +1898,264 @@ std/text.s.
  _pftotal~ _pfds~ _pfdp~ _pfend~ _pfend~ digitsum dup _pfds~ add \\)} 'pfreport' ><
 
 \\)
+`,"std/gzip.s":`{std/gzip.s  One deterministic gzip member from hex or text.} //
+std/streams.s.
+0 frame _gzip.s~ 1 = endframe <-?
+0 frame 1 _gzip.s#
+
+{File budgets count bytes of input and expanded data separately.} //
+{64 1024 mul 1024 mul} 'archivebudget' ><
+{2 frame :bytes \\fs_gunzip {~:bytes~} endframe} 'gunzipfilelimit' ><
+{archivebudget gunzipfilelimit}                 'gunzipfile' ><
+
+{Magic, DEFLATE, no flags, epoch timestamp, default speed, unknown OS.} //
+{1f8b08000000000000ff} 'gzip.header' ><
+{10 8 add}             'gzip.overhead' ><   {header plus CRC and length} //
+
+{1 frame :source@
+    {~:source~} crc32   le32 :checksum@
+    {~:source~} bytelen le32 :length@
+    {~:checksum~~:length~}
+ endframe} 'gzip.trailer' ><
+
+{2 frame :body@ gzip.trailer :trailer@ gzip.header :header@
+    {~:header~~:body~~:trailer~} yes
+ endframe} 'gzip.assemble' ><
+
+{dup bytelen gzip.overhead add bytecapacity gt
+ {drop drop {gzip-too-large} no} {gzip.assemble} if} 'gzip.member' ><
+
+{1 frame dup deflatebytes {gzip.member} {nip no} if endframe} 'gzipbytes' ><
+{asbytes gzipbytes} 'gziptext' ><
+
+{2 frame swap 0 0 readbytes {gzipbytes} when
+    {{-} swap publishbytes} {nip no} if
+ endframe} 'gzipfile' ><
+endframe
+`,"std/inflate.s":`{Incremental RFC 1951 decoder. The input cursor is the next unread
+ byte. At most seven low-order bits survive a field read. One reader
+ is active at a time. The first error survives until the next open.} //
+std/bytes.s.
+0 frame _inflate.s~ 1 = endframe <-?
+0 frame 1 _inflate.s#
+
+{32768} 'inflate.historySize' ><
+{4096}  'inflate.chunkSize'   ><
+{512}   'inflate.inputSize'   ><
+{{~inflate.error~} {} same} 'inflate.ok' ><
+{1 frame :reason@ inflate.ok {~:reason~} inflate.error@? // endframe} 'inflate.stop' ><
+
+{A cache miss reads only the remaining compressed extent. Stored
+ blocks bypass this cache and move the same absolute cursor.} //
+{ inflate.at~ inflate.end~ ge {{truncated-input} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.at~ inflate.base#
+  inflate.end~ inflate.at~ sub inflate.inputSize min inflate.available#
+  {~inflate.path~} inflate.at~ inflate.available~ readbytes
+  {inflate.buffer@} {inflate.stop} if } inflate.refill$
+{ inflate.at~ inflate.base~ sub inflate.available~ ge inflate.refill.? //
+  inflate.ok not <-? //
+  {~inflate.buffer~} inflate.at~ inflate.base~ sub 1 bytepart levalue inflate.octet#
+  inflate.at;
+  inflate.octet~ 2 inflate.have~ pow mul inflate.acc~ add inflate.acc#
+  inflate.have~ 8 add inflate.have# } inflate.pull$
+{ inflate.ok not <-? //
+  inflate.have~ inflate.need~ ge <-? //
+  inflate.pull. inflate.fill.. } inflate.fill$
+{1 frame inflate.need# inflate.fill.
+    2 inflate.need~ pow inflate.radix#
+    inflate.acc~ inflate.radix~ mod inflate.value#
+    inflate.acc~ inflate.value~ sub inflate.radix~ div inflate.acc#
+    inflate.have~ inflate.need~ sub 0 max inflate.have#
+    inflate.value~
+ endframe} 'inflate.bits' ><
+{0 inflate.have# 0 inflate.acc#} 'inflate.align' ><
+
+{Canonical codes. Order symbols by length then numeric value.
+ The literal and distance alphabets occupy consecutive slices.} //
+{16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15} inflate.order /l
+{3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258} inflate.lengths /l
+{0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0} inflate.lengthBits /l
+{1 2 3 4 5 7 9 13 17 25 33 49 65 97 129 193 257 385 513 769 1025 1537 2049 3073 4097 6145 8193 12289 16385 24577} inflate.distances /l
+{0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13} inflate.distanceBits /l
+{inflate.counts l- inflate.symbols l- 0 inflate.start#} 'inflate.clearTrees' ><
+{ 0 inflate.frequencies l } inflate.zero$
+{ inflate.codes n~ inflate.start~ add inflate.width [l]
+  inflate.width~ 0 eq <-? //
+  inflate.frequencies inflate.width~ inflate.freq [l]
+  inflate.freq~ inc inflate.frequencies inflate.width~ l=
+  0 inflate.symbols l } inflate.count$
+{ inflate.frequencies n~ inc inflate.freq [l]
+  inflate.freq~ inflate.counts l
+  inflate.next~ inflate.positions l
+  inflate.next~ inflate.freq~ add inflate.next#
+  inflate.free~ 2 mul inflate.freq~ sub inflate.free#
+  inflate.free~ 0 lt {{oversubscribed-tree} inflate.stop} when } inflate.level$
+{ inflate.codes n~ inflate.start~ add inflate.width [l]
+  inflate.width~ 0 eq <-? //
+  inflate.positions inflate.width~ inflate.place [l]
+  n~ inflate.symbols inflate.place~ l=
+  inflate.place~ inc inflate.positions inflate.width~ l= } inflate.placeSymbol$
+{1 frame inflate.size#
+    inflate.frequencies l- 16 inflate.zero &&&
+    inflate.positions l- 0 inflate.positions l
+    inflate.symbols inflate.next #l inflate.next~ inflate.firstSymbol#
+    inflate.size~ inflate.count &&&
+    1 inflate.free# 15 inflate.level &&&
+    inflate.free~ 0 gt
+      {inflate.complete~ 1 eq {{incomplete-tree} inflate.stop} when
+       inflate.frequencies 1 inflate.ones [l] inflate.next~ inflate.firstSymbol~ sub inflate.ones~ ne {{incomplete-tree} inflate.stop} when} when
+    inflate.size~ inflate.placeSymbol &&&
+ endframe} 'inflate.tree' ><
+
+{Read the transmitted code most significant bit first, subtracting
+ the symbols at each shorter length before descending a level.} //
+{ inflate.ok not <-? //
+  inflate.depth~ 15 eq {{invalid-code} inflate.stop} when
+  inflate.ok not <-? //
+  1 inflate.bits inflate.bit#
+  inflate.code~ 2 mul inflate.bit~ add inflate.code#
+  inflate.counts inflate.treeBase~ inflate.depth~ add inflate.freq [l]
+  inflate.depth;
+  inflate.code~ inflate.freq~ lt <-? //
+  inflate.code~ inflate.freq~ sub inflate.code#
+  inflate.index~ inflate.freq~ add inflate.index#
+  inflate.descend.. } inflate.descend$
+{ 0 inflate.depth# 0 inflate.code# 0 inflate.symbol#
+  inflate.descend. inflate.ok not <-? //
+  inflate.symbols inflate.index~ inflate.code~ add inflate.chosen [l]
+  inflate.chosen~ inflate.symbol# } inflate.decode$
+{0 inflate.treeBase# 0 inflate.index# inflate.decode.} 'inflate.literal' ><
+{15 inflate.treeBase# inflate.distanceStart~ inflate.index# inflate.decode.} 'inflate.distance' ><
+
+{ inflate.widthValue~ inflate.codes l } inflate.repeat$
+{2 frame inflate.widthValue@ inflate.amount@
+    inflate.amount~ inflate.repeat &&&
+ endframe} 'inflate.run' ><
+{inflate.clearTrees 0 inflate.complete#
+ inflate.literalCount~ inflate.tree
+ inflate.symbols inflate.distanceStart #l
+ inflate.literalCount~ inflate.start# inflate.distanceCount~ inflate.tree} 'inflate.pair' ><
+{inflate.codes l-
+ 144 8 inflate.run 112 9 inflate.run 24 7 inflate.run 8 8 inflate.run
+ 32 5 inflate.run 288 inflate.literalCount# 32 inflate.distanceCount# inflate.pair} 'inflate.fixed' ><
+
+{ inflate.order n~ inflate.entry [l]
+  3 inflate.bits inflate.codes inflate.entry~ l= } inflate.codeLength$
+{ inflate.ok not <-? //
+  inflate.codes inflate.used #l
+  inflate.used~ inflate.required~ eq <-? //
+  inflate.literal inflate.ok not <-? //
+  1 inflate.copies# inflate.symbol~ inflate.repeated#
+  inflate.symbol~ 16 eq
+    {inflate.used~ 0 eq {{missing-previous-length} inflate.stop} when
+     inflate.codes -1 inflate.previous [l] inflate.previous~ inflate.repeated#
+     2 inflate.bits 3 add inflate.copies#} when
+  inflate.symbol~ 17 eq {0 inflate.repeated# 3 inflate.bits 3 add inflate.copies#} when
+  inflate.symbol~ 18 eq {0 inflate.repeated# 7 inflate.bits 11 add inflate.copies#} when
+  inflate.copies~ inflate.used~ add inflate.required~ gt {{long-repeat} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.copies~ inflate.repeated~ inflate.run
+  inflate.expand.. } inflate.expand$
+{ 5 inflate.bits 257 add inflate.literalCount#
+  5 inflate.bits 1 add inflate.distanceCount#
+  4 inflate.bits 4 add inflate.codeCount#
+  inflate.literalCount~ 286 gt {{invalid-literal-count} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.codes l- 19 0 inflate.run inflate.codeCount~ inflate.codeLength &&&
+  inflate.clearTrees 1 inflate.complete# 19 inflate.tree
+  inflate.codes l- inflate.literalCount~ inflate.distanceCount~ add inflate.required#
+  inflate.expand. inflate.ok not <-? //
+  inflate.codes 256 inflate.terminator [l]
+  inflate.terminator~ 0 eq {{missing-terminator} inflate.stop} when
+  inflate.pair } inflate.dynamic$
+
+{A match may copy bytes it just produced. Double the known prefix
+ until it covers the requested length, even for distance one.} //
+{ inflate.known~ inflate.take~ ge <-? //
+  {~inflate.piece~~inflate.piece~} inflate.piece@
+  inflate.known~ 2 mul inflate.known#
+  inflate.grow.. } inflate.grow$
+{ inflate.take~ inflate.left~ gt {{expansion-limit} inflate.stop} when
+  inflate.ok not <-? //
+  {~inflate.out~~inflate.piece~} inflate.out@
+  inflate.usedOut~ inflate.take~ add inflate.usedOut#
+  inflate.left~ inflate.take~ sub inflate.left# } inflate.append$
+{ inflate.symbol~ 285 gt {{reserved-length} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.symbol~ 257 sub inflate.lengthCode#
+  inflate.lengths inflate.lengthCode~ inflate.minimum [l]
+  inflate.lengthBits inflate.lengthCode~ inflate.extra [l]
+  inflate.extra~ inflate.bits inflate.minimum~ add inflate.take#
+  inflate.distance
+  inflate.symbol~ 29 gt {{reserved-distance} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.distances inflate.symbol~ inflate.minimum [l]
+  inflate.distanceBits inflate.symbol~ inflate.extra [l]
+  inflate.extra~ inflate.bits inflate.minimum~ add inflate.back#
+  inflate.kept~ inflate.usedOut~ add inflate.back~ sub inflate.from#
+  inflate.from~ 0 lt {{invalid-distance} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.take~ inflate.back~ min inflate.known#
+  {~inflate.history~~inflate.out~} inflate.from~ inflate.known~ bytepart inflate.piece@
+  inflate.known~ inflate.take~ lt
+    {inflate.grow. {~inflate.piece~} 0 inflate.take~ bytepart inflate.piece@} when
+  inflate.append. } inflate.match$
+{ inflate.literal inflate.ok not <-? //
+  inflate.symbol~ 256 eq {0 inflate.active#} when
+  inflate.active~ 0 eq <-? //
+  inflate.symbol~ 256 lt
+    {1 inflate.take# inflate.symbol~ le8 inflate.piece@ inflate.append.}
+    {inflate.match.} if } inflate.compressed$
+
+{Stored blocks and uncompressed ZIP entries share the bulk copy.} //
+{ inflate.remaining~ 65535 inflate.usedOut~ sub min inflate.take#
+  inflate.take~ 0 gt
+   {{~inflate.path~} inflate.at~ inflate.take~ readbytes
+    {inflate.piece@ inflate.append.
+     inflate.at~ inflate.take~ add inflate.at#
+     inflate.remaining~ inflate.take~ sub inflate.remaining#}
+    {inflate.stop} if} when
+  inflate.remaining~ 0 eq {0 inflate.active#} when } inflate.stored$
+{ inflate.align 16 inflate.bits inflate.remaining#
+  16 inflate.bits inflate.remaining~ add 65535 ne {{invalid-stored-length} inflate.stop} when
+  inflate.at~ inflate.remaining~ add inflate.end~ gt {{truncated-block} inflate.stop} when } inflate.uncompressed$
+{ 1 inflate.bits inflate.final# 2 inflate.bits inflate.kind#
+  1 inflate.active#
+  inflate.kind~ 0 eq {inflate.uncompressed.} when
+  inflate.kind~ 1 eq {inflate.fixed} when
+  inflate.kind~ 2 eq {inflate.dynamic.} when
+  inflate.kind~ 3 eq {{reserved-block} inflate.stop} when } inflate.block$
+{ inflate.ok not <-? //
+  inflate.usedOut~ inflate.chunkSize ge <-? //
+  inflate.active~ 0 eq
+    {inflate.final~ 1 eq {1 inflate.done#} {inflate.block.} if} when
+  inflate.done~ 1 eq <-? //
+  inflate.ok not <-? //
+  inflate.kind~ 0 eq {inflate.stored.} {inflate.compressed.} if
+  inflate.pump.. } inflate.pump$
+
+{A checkpoint owns only the last 32 KiB. Preserve the bit cursor,
+ current code tables and partial stored-block length across pulls.} //
+{ {~inflate.out~} inflate.crc~ crc32extend inflate.crc#
+  inflate.written~ inflate.usedOut~ add inflate.written#
+  inflate.kept~ inflate.usedOut~ add inflate.availableOut#
+  inflate.availableOut~ inflate.historySize min inflate.kept#
+  {~inflate.history~~inflate.out~} inflate.availableOut~ inflate.kept~ sub
+    inflate.kept~ bytepart inflate.history@ } inflate.checkpoint$
+{inflate.align 0 inflate.final# 0 inflate.active# 0 inflate.done#
+ {} inflate.history@ 0 inflate.kept# 0 inflate.crc# 0 inflate.written#} 'inflate.member' ><
+{4 frame inflate.limit@ inflate.extent@ inflate.origin@ inflate.path@
+   {} inflate.error@ 0 inflate.base# 0 inflate.available#
+   {~inflate.limit~} le32 drop {{invalid-expansion-limit} inflate.stop} unless
+   {~inflate.limit~} inflate.left# inflate.origin~ inflate.at# inflate.at~ inflate.extent~ add inflate.end#
+   inflate.member
+ endframe} 'inflate.open' ><
+{0 frame {} inflate.out@ 0 inflate.usedOut# inflate.pump.
+    inflate.ok {inflate.checkpoint.} when
+    inflate.ok {{~inflate.out~} yes} {{~inflate.error~} no} if
+ endframe} 'inflate.pullBlock' ><
+endframe
 `,"std/integers.s":`{std/integers.s  Exact little-endian unsigned cubes.
  Keep uncarried base-256 coefficients until the last pass. At 64
  bytes each coefficient is bounded by 64 * 64 * 255^3, below 2^36.
@@ -2093,6 +2508,194 @@ std/curve.s.
 {x y columns rows seed strength \u2192 displaced x y, periodic displacement in cell units} //
 {2 mul 1 sub abs 1 swap sub} 'ridge' ><  {fold a unit field into ridges} //
 \\)
+`,"std/path.s":`{std/path.s  Slash paths. No lexical operation touches the filesystem.} //
+std/bytes.s.
+0 frame _path.s~ 1 = endframe <-?
+0 frame 1 _path.s#
+
+{Keep the host path boundary in bytes, including for Unicode names.} //
+{4096} 'path.limit' ><
+{1 frame asbytes :encoded@
+    {~:encoded~} 00 findbytes -1 {==} check
+    {~:encoded~} bytelen path.limit {<<=} check mul
+ endframe} 'path.valid' ><
+{drop {invalid path or pattern} no} 'path.invalid' ><
+
+{A leading slash anchors the stack. At its root a parent is a no-op.
+ A relative path can accumulate any number of unresolved parents.} //
+{path.parts :length #l :length~ 0 eq {{~path.prefix~} {} same {{..} path.parts l} when}
+ {path.parts -1 :last [l] {~:last~} {..} same
+  {{..} path.parts l} {path.parts -l} if} if} 'path.up' ><
+
+{path.input n~ :part [l]
+ {~:part~} {} same <-?
+ {~:part~} {.} same <-?
+ {~:part~} {..} same  {~:part~} {drop path.up} {path.parts l} if} path.step$
+
+{path.parts :joined {/} l/
+ {~path.prefix~~:joined~} dup {} same {drop {.}} when yes} 'path.render' ><
+
+{dup {} same {drop {.}} when
+ path.input {/} /l  path.parts l-
+ path.input 0 :first [l]
+ {~:first~} {} same {/} {} drop? nip! path.prefix@
+ path.input :count #l  :count~ path.step &&&
+ path.render} 'path.normalize' ><
+
+{1 frame dup path.valid {path.normalize} {path.invalid} guard endframe} 'pathclean' ><
+
+{2 frame :tail@ :base@
+    {~:base~} path.valid {~:tail~} path.valid mul :valid#
+    {~:base~} {~:tail~} :valid~
+    { :child@ pathclean :parent@
+      {~:child~} asbytes 2f findbytes 0 eq
+      {~:child~} {~:parent~/~:child~} drop? nip! path.normalize }
+    {drop path.invalid} guard
+ endframe} 'pathjoin' ><
+{{..} pathjoin} 'pathparent' ><
+
+{1 frame pathclean
+    {dup {.} differ {drop {} :name@ path.parts -1 :name [l] {~:name~}} when yes} when
+ endframe} 'pathbase' ><
+
+{A dot at the start of a filename belongs to the stem.} //
+{dup {.} same {drop {}} when  dup {..} same {drop {}} when
+ :name@ {~:name~} path.dots {.} /l
+ path.dots :count #l  path.dots 0 :first [l]
+ {~:first~} {} same 2 1 drop? nip! :count~ lt
+ {~:name~} {drop path.dots -l path.dots :stem {.} l/ {~:stem~} {~$~}}
+ {{}} if yes} 'path.suffix' ><
+{1 frame pathbase {path.suffix nip}  when endframe} 'pathext'  ><
+{1 frame pathbase {path.suffix drop} when endframe} 'pathstem' ><
+
+{Compare components only while both sides still share a prefix.
+  An unmatched parent in the base would require knowing the working directory.} //
+{n~ path.common~ ne <-?
+ path.from n~ :left [l]  path.to n~ :right [l]
+ {~:left~} {~:right~} same path.common;?} path.compare$
+
+{path.from n~ path.common~ add :part [l]
+ {~:part~} {..} same 1 path.unknown#? //
+ {..} path.parts l} path.ascend$
+
+{path.to n~ path.common~ add :part [l]
+ {~:part~} path.parts l} path.descend$
+
+{path.from :left #l  path.to :right #l
+ 0 path.common#  0 path.unknown#
+ :left~ :right~ min path.compare &&&
+ path.parts l-  {} path.prefix@
+ :left~  path.common~ sub path.ascend  &&&
+ :right~ path.common~ sub path.descend &&&
+ path.unknown~ 1 eq {{unknown parent path} no} {path.render} if} 'path.route' ><
+
+{2 frame :target@ path.normalize drop
+    path.parts path.from lcopy  {~path.prefix~} :root@
+    {~:target~} path.normalize drop  path.parts path.to lcopy
+    {~:root~} {~path.prefix~} same
+    {path.route} {{different path roots} no} if
+ endframe} 'path.between' ><
+
+{2 frame :target@ :base@
+    {~:base~} path.valid {~:target~} path.valid mul :valid#
+    {~:base~} {~:target~} :valid~ {path.between} {drop path.invalid} guard
+ endframe} 'pathrelative' ><
+
+{A row records which prefixes match. A star keeps the old cell or
+ extends the new cell to its left. A literal advances diagonally.
+ Use the same recurrence for letters and for whole path components.} //
+{0 glob.row l} glob.zero$
+{glob.row l-  1 glob.row l  glob.width~ glob.zero &&&} 'glob.start' ><
+
+{glob.row n~ glob.left [l]
+ n~ 1 add :column#
+ glob.row :column~ glob.above [l]
+ {~glob.left~} {~glob.above~} add 0 {>>} check glob.row :column~ l=} glob.extend$
+
+{glob.row 0 glob.diagonal [l]  0 glob.row 0 l=} 'glob.advance' ><
+{inc :column@ :value@
+ glob.row {~:column~} glob.diagonal [l]
+ {~:value~} glob.row {~:column~} l=} 'glob.write' ><
+
+{glob.letters n~ :letter [l]
+ {~glob.token~} {?} {=} check
+ {~glob.token~} {~:letter~} {=} check add 0 {>>} check
+ {~glob.diagonal~} mul n~ glob.write} glob.letter$
+
+{glob.pattern n~ glob.token [l]
+ {~glob.token~} {*} {=} check
+ {glob.width~ glob.extend &&&}
+ {glob.advance glob.width~ glob.letter &&&} guard} glob.character$
+
+{Save the outer row while matching one component character by character.} //
+{glob.row glob.saved lcopy
+ glob.width~ :width#  {~glob.diagonal~} :diagonal#
+ {~glob.part~} glob.letters {} /l  glob.letters glob.width #l
+ {~glob.rule~} glob.pattern {} /l  glob.pattern :length #l
+ glob.start  :length~ glob.character &&&
+ glob.row glob.width~ :matched [l]
+ glob.saved glob.row lcopy  :width~ glob.width#  :diagonal~ glob.diagonal@
+ {~:matched~}} 'glob.component' ><
+
+{n~ :index#
+ {~glob.diagonal~} 0 {==} check {0}
+ {glob.parts n~ glob.part [l]
+  {~glob.rule~} {~glob.part~} {=} check {1} {glob.component} guard} guard
+ :index~ glob.write} glob.segment$
+
+{glob.rules n~ glob.rule [l]
+ {~glob.rule~} {**} {=} check
+ {glob.width~ glob.extend &&&}
+ {glob.advance glob.width~ glob.segment &&&} guard} glob.level$
+
+{1 frame asbytes 2f findbytes 0 {==} check endframe} 'path.absolute' ><
+{1 frame :pattern@
+    {~:pattern~} path.absolute glob.absolute#
+    {~:pattern~} asbytes bytelen inc glob.cost#
+    {~:pattern~} glob.rules {/} /l  glob.rules glob.depth #l
+ endframe} 'glob.prepare' ><
+
+{1 frame :path@
+    {~:path~} glob.parts {/} /l  glob.parts glob.width #l
+    glob.start  glob.depth~ glob.level &&&
+    glob.row glob.width~ :hit [l]
+    {~:path~} path.absolute glob.absolute~ {==} check {~:hit~} mul yes
+ endframe} 'glob.test' ><
+
+{2 frame :pattern@ :path@
+    {~:path~} path.valid {~:pattern~} path.valid mul :valid#
+    {~:path~} {~:pattern~} :valid~
+    {glob.prepare glob.test} {drop path.invalid} guard
+ endframe} 'pathmatch' ><
+
+{Names are separated by NUL, which cannot occur in a filename.
+ Quote individual paths only after the filter has accepted them.} //
+{64000000} 'glob.worklimit' ><
+{glob.remaining~ 0 lt <-?
+ walk.names n~ :name [l]
+ {~:name~} asbytes bytelen inc glob.cost~ mul :work#
+ glob.remaining~ :work~ sub glob.remaining#
+ glob.remaining~ 0 lt <-?
+ {~:name~} glob.test 1 eq
+ {~:name~} {:quoted json_quote {~:quoted~} walk.hits l} {drop} if} walk.consider$
+
+{:names@ walk.hits l-  glob.worklimit glob.remaining#
+ 00 astext :separator@
+ {~:names~} walk.names {~:separator~} /l
+ walk.names :count #l  :count~ walk.consider &&&
+ glob.remaining~ 0 lt
+ {{glob work limit} no}
+ {walk.hits :items {,} l/ {[~:items~]} yes} if} 'walk.filter' ><
+
+{1 frame :names fs_names {~:names~} endframe} 'walk.namesof' ><
+{2 frame :pattern@ :root@
+    {~:root~} path.valid {~:pattern~} path.valid mul :valid#
+    {~:root~} {~:pattern~} :valid~
+    {glob.prepare walk.namesof
+     {dup {} same {drop {[]} yes} {walk.filter} if} when}
+    {drop path.invalid} guard
+ endframe} 'walkfiles' ><
+endframe
 `,"std/quat.s":`{std/quat.s  Right-handed rotations. Vector part first, scalar last.} //
 0 \\( _quat.s~ 1 \\= \\) <-?
 0 \\( 1 _quat.s#
@@ -2245,6 +2848,67 @@ statsreset
 {0 \\( _statn~ 0 gt {_statsq~ _statn~ div sqrt _statpeak~ mul} {0} if _statn~ 0 gt \\)} 'rms' ><
 {0 \\( _statpeak~ _statn~ 0 gt \\)} 'peak' ><
 \\)
+`,"std/streams.s":`{Sequential ZIP and gzip reads. Each call returns a hex window or
+ a diagnostic. Only successful empty output certifies the whole stream.} //
+std/inflate.s.
+0 frame _streams.s~ 1 = endframe <-?
+0 frame 1 _streams.s#
+{call-stream-open} inflate.error@
+{inflate.ok {{} yes} {{~inflate.error~} no} if} 'inflate.status' ><
+
+{Gzip optional fields occur in extra, filename, comment and CRC order.} //
+{1 frame :flag@ gzip.flags~ :flag~ 2 mul mod :flag~ ge endframe} 'gzip.has' ><
+{ inflate.ok not <-? //
+  8 inflate.bits 0 eq <-? //
+  gzip.skipString.. } gzip.skipString$
+{ inflate.at~ gzip.headerStart~ sub gzip.headerBytes#
+  {~inflate.path~} gzip.headerStart~ gzip.headerBytes~ readbytes
+  {crc32 65536 mod gzip.headerCRC#
+   16 inflate.bits gzip.headerCRC~ ne {{bad-header-crc} inflate.stop} when}
+  {inflate.stop} if } gzip.checkHeader$
+{ inflate.member inflate.at~ gzip.headerStart#
+  16 inflate.bits 35615 ne {{bad-gzip-magic} inflate.stop} when
+  8 inflate.bits 8 ne {{bad-gzip-method} inflate.stop} when
+  8 inflate.bits gzip.flags#
+  gzip.flags~ 32 ge {{reserved-gzip-flags} inflate.stop} when
+  inflate.ok not <-? //
+  6 inflate.at~ add inflate.at#   {timestamp, extra flags and OS} //
+  4 gzip.has {16 inflate.bits inflate.at~ add inflate.at#} when
+  8 gzip.has {gzip.skipString.} when
+  16 gzip.has {gzip.skipString.} when
+  2 gzip.has {gzip.checkHeader.} when
+  inflate.at~ 8 add inflate.end~ gt {{truncated-gzip} inflate.stop} when } gzip.begin$
+{2 frame inflate.budget@ gzip.path@
+   {~gzip.path~} byteextent
+   {gzip.size@
+    {~gzip.path~} 0 gzip.size~ {~inflate.budget~} inflate.open
+    {gzip} inflate.mode@
+    gzip.size~ 4294967295 eq {{file-too-large} inflate.stop} when
+    inflate.ok {gzip.begin.} when}
+   {inflate.error@} if
+   inflate.status
+ endframe} 'gzipstream' ><
+
+{ inflate.align
+  32 inflate.bits inflate.crc~ ne {{bad-crc} inflate.stop} when
+  32 inflate.bits inflate.written~ ne {{bad-size} inflate.stop} when
+  inflate.ok not <-? //
+  inflate.at~ inflate.end~ lt gzip.begin.? // } gzip.finish$
+{ inflate.at~ inflate.end~ ne {{bad-extent} inflate.stop} when
+  inflate.written~ inflate.expectedSize~ ne {{bad-size} inflate.stop} when
+  inflate.crc~ le32 {~inflate.expectedCRC~} differ {{bad-crc} inflate.stop} when } inflate.finishZip$
+
+{ inflate.ok not <-? //
+  inflate.done~ 1 eq <-? //
+  inflate.pullBlock drop inflate.ok not <-? //
+  inflate.done~ 1 eq
+   {{~inflate.mode~} {gzip} same {gzip.finish.} {inflate.finishZip.} if} when
+  inflate.usedOut~ 0 gt <-? //
+  inflate.next.. } inflate.next$
+{0 frame {} inflate.out@ inflate.next.
+    inflate.ok {{~inflate.out~} yes} {{~inflate.error~} no} if
+ endframe} 'inflatechunk' ><
+endframe
 `,"std/sys.s":`{std/sys.s  System queries preserve the line and append one number.
  Compare monotonic readings only by subtraction. Its origin is platform specific.} //
 0 \\( _sys.s~ 1 \\= \\) <-?
@@ -2263,6 +2927,180 @@ std/core.s.
 {2 \\( \\mv \\)}                 'sysmove' ><   {source destination \u2192 move a file} //
 {1 \\( \\<-- \\)}                'sysexit' ><   {status \u2192 terminate} //
 \\)
+`,"std/tar.s":`{POSIX ustar regular files. Fixed mode 0644, owner zero, Unix epoch.
+ The header checksum includes eight spaces in the checksum field.} //
+std/entries.s.
+std/gzip.s.
+0 frame _tar.s~ 1 = endframe <-?
+0 frame 1 _tar.s#
+
+{100} 'tar.nameWidth' ><
+{155} 'tar.prefixWidth' ><
+{2020202020202020} 'tar.blankCheck' ><
+{7573746172003030} 'tar.signature' ><
+
+{0 frame {} tar.problem@ 0 tar.entries# 0 tar.total# tar.names l- tar.blocks l- yes endframe} 'tarnew' ><
+{0 frame tar.entries~ endframe} 'tarcount' ><
+{0 frame {~tar.problem~} endframe} 'tarerror' ><
+{{~tar.problem~} {} same} 'tar.ready' ><
+{tar.names n~ tar.previous [l]
+ {~tar.previous~} {~tar.name~} entrycheck {drop} {tar.problem@} if} tar.compare$
+{tar.quotient~ 8 mod tar.remainder# tar.quotient~ tar.remainder~ sub 8 div tar.quotient#
+ {~tar.remainder~~tar.digits~} tar.digits@} tar.prepend$
+{2 frame tar.width@ tar.quotient# {} tar.digits@ {~tar.width~} tar.prepend &&&
+ {~tar.digits~} asbytes endframe} 'tar.encode' ><
+{tar.histogram tar.index~ tar.byte [l] tar.index; tar.histogram tar.index~ tar.frequency [l] tar.index;
+ tar.byte~ tar.frequency~ mul tar.sum~ add tar.sum#} tar.accumulate$
+{1 frame bytehist tar.pairs@
+ {~tar.pairs~} tar.histogram /l tar.histogram tar.cells #l 0 tar.index# 0 tar.sum#
+ tar.cells~ 2 div tar.accumulate &&& tar.sum~ endframe} 'tar.checksum' ><
+{A slash can separate the prefix and leaf only if both fields fit.
+ Search from the first byte that leaves at most 100 bytes after it.} //
+{tar.nameLength~ tar.nameWidth sub dec tar.firstSlash#
+ {~tar.name~} tar.firstSlash~ tar.nameWidth inc bytepart 2f findbytes tar.distance#
+ tar.distance~ 0 lt {{name-too-long} tar.problem@} when
+ tar.firstSlash~ tar.distance~ add tar.cut#
+ tar.cut~ tar.prefixWidth gt {{name-too-long} tar.problem@} when
+ tar.ready
+ {{~tar.name~} 0 tar.cut~ bytepart tar.prefix@
+  {~tar.name~} tar.cut~ inc tar.nameLength~ tar.cut~ sub dec bytepart tar.leaf@} when} 'tar.split' ><
+
+{{~tar.name~} bytelen tar.nameLength#
+ tar.nameLength~ tar.nameWidth gt
+ {tar.nameLength~ tar.prefixWidth tar.nameWidth add inc gt
+  {{name-too-long} tar.problem@} {tar.split} if}
+ {{} tar.prefix@ {~tar.name~} tar.leaf@} if} 'tar.layout' ><
+
+{Encode mode, uid, gid, size and timestamp as NUL-terminated octal.} //
+{0 frame
+    {~tar.leaf~} tar.nameWidth padbytes :name@
+    {0000644} asbytes :mode@  {0000000} asbytes :owner@
+    tar.size~ 11 tar.encode :size@  {00000000000} asbytes :epoch@
+    {~:name~~:mode~00~:owner~00~:owner~00~:size~00~:epoch~00} :before@
+
+    {0} asbytes 101 padbytes :regular@
+    tar.signature :signature@
+    {~:regular~~:signature~} 189 padbytes :metadata@
+    {~:metadata~~tar.prefix~} 356 padbytes :after@
+    tar.blankCheck :spaces@
+    {~:before~~:spaces~~:after~} tar.checksum 6 tar.encode :check@
+    {~:before~~:check~0020~:after~} tar.blocks l
+ endframe
+ {~tar.data~} tar.padded~ padbytes tar.blocks l
+ {~tar.name~} tar.names l tar.entries; tar.nextSize~ tar.total#} 'tar.record' ><
+{2 frame tar.data@ tar.filename@
+ tar.ready {{~tar.filename~} entryname {tar.name@} {tar.problem@} if} when
+ tar.ready {tar.layout} when
+ tar.ready {tar.entries~ tar.compare &&&} when
+ tar.ready {{~tar.data~} bytelen {tar.size#} {drop {invalid-hex} tar.problem@} if} when
+ tar.ready {tar.size~ tar.round tar.padded#
+  tar.total~ 512 add tar.padded~ add tar.nextSize#
+  tar.nextSize~ 1024 add bytecapacity gt {{archive-too-large} tar.problem@} {tar.record} if} when
+ {} tar.data@ tar.ready endframe} 'taradd' ><
+{asbytes taradd} 'tartext' ><
+{2 frame tar.source@ tar.entry@ tar.ready {{~tar.source~} 0 0 readbytes
+ {tar.content@ {~tar.entry~} {~tar.content~} taradd {} tar.content@}
+ {tar.problem@} if} when tar.ready endframe} 'tarfile' ><
+{0 frame tar.ready {tar.blocks tar.joined {} l/ {~tar.joined~} tar.total~ 1024 add padbytes {} tar.joined@}
+ {{} no} if endframe} 'tarbytes' ><
+{tarbytes {gzipbytes} when} 'tgzbytes' ><
+{tar.output@ tar.ready {{~tar.destination~} {-} {~tar.output~} publishbytes {drop} {tar.problem@} if}
+ {} if {} tar.output@ tar.ready} 'tar.write' ><
+{1 frame tar.destination@ tarbytes tar.write endframe} 'tarsave' ><
+{1 frame tar.destination@ tar.ready {tgzbytes {tar.write} {tar.problem@ no} if} when endframe} 'tgzsave' ><
+
+{Read regular ustar files one header at a time. The cursor is independent
+ of the builder. A successful empty name marks two zero blocks.} //
+{512} 'tar.block' ><
+{1 frame :size@
+    {~:size~} tar.block {~:size~} tar.block mod sub tar.block mod add
+ endframe} 'tar.round' ><
+{{~tar.failure~} {} same} 'tar.valid' ><
+{2 frame :length@ :start@
+    {~tar.header~} {~:start~} {~:length~} bytepart
+ endframe} 'tar.field' ><
+
+{An octal field may have leading spaces and trailing spaces or NULs.
+ Reject non-octal digits and digits following a terminator.} //
+{tar.valid not <-?
+ {~tar.number~} n~ 1 bytepart levalue tar.ascii#
+ tar.ascii~ 32 eq {tar.started~ 1 eq {1 tar.ended#} when} when
+ tar.ascii~ 32 eq <-?
+ tar.ascii~ 0 eq {1 tar.ended#} when
+ tar.ascii~ 0 eq <-?
+ tar.ascii~ 48 {>>=} check tar.ascii~ 55 {<<=} check mul
+ tar.ended~ 0 {==} check mul
+ {1 tar.started# tar.value~ 8 mul tar.ascii~ 48 sub add tar.value#}
+ {{invalid-octal} tar.failure@} guard} tar.digit$
+
+{1 frame tar.number@
+    0 tar.started# 0 tar.ended# 0 tar.value#
+    {~tar.number~} bytelen tar.digit &&&
+    tar.started~ 0 eq {{invalid-octal} tar.failure@} when
+    tar.value~
+ endframe} 'tar.octal' ><
+
+{148 8 tar.field tar.octal tar.expected#
+ 0 148 tar.field :before@ 156 356 tar.field :after@
+ tar.blankCheck :spaces@
+ {~:before~~:spaces~~:after~} tar.checksum
+ tar.expected~ ne {{bad-checksum} tar.failure@} when} 'tar.verify' ><
+
+{1 frame :field@
+    {~:field~} 00 findbytes :end#
+    {~:field~} 0 :end~ :end~ 0 lt {drop drop} {bytepart} if
+ endframe} 'tar.trim' ><
+
+{345 tar.prefixWidth tar.field tar.trim :prefix@
+ 0 tar.nameWidth tar.field tar.trim :leaf@
+ {~:prefix~} {~:leaf~} {~:prefix~} {} same
+ {nip} {:leaf@ :prefix@ {~:prefix~2f~:leaf~}} if
+ astext {dup entryname {drop} {tar.failure@ drop} if}
+ {drop {invalid-name} tar.failure@} if
+ tar.valid {tar.current@} when} 'tar.filename' ><
+
+{257 8 tar.field tar.signature differ {{unsupported-tar} tar.failure@} when
+ 156 1 tar.field :type@
+ {~:type~} 30 differ {{~tar.header~} 156 1 bytepart 00 differ
+ {{unsupported-type} tar.failure@} when} when
+ tar.valid {124 12 tar.field tar.octal tar.length#} when
+ tar.valid {tar.filename} when
+ tar.valid {tar.payload~ tar.length~ tar.round add tar.position#} when} 'tar.regular' ><
+
+{{~tar.path~} tar.payload~ tar.block readbytes
+ {{~tar.zero~} differ {{missing-end-block} tar.failure@} when}
+ {tar.failure@} if} 'tar.end' ><
+
+{0 frame
+    {} tar.current@ 0 tar.length#
+    tar.valid
+    {{~tar.path~} tar.position~ tar.block readbytes
+     {tar.header@ tar.position~ tar.block add tar.payload#
+      {~tar.header~} {~tar.zero~} same
+      {tar.end} {tar.verify tar.valid {tar.regular} when} if}
+     {tar.failure@} if} when
+    tar.valid {{~tar.current~} yes} {{~tar.failure~} no} if
+ endframe} 'tarnext' ><
+
+{1 frame tar.path@ 0 tar.position# {} tar.failure@
+    {} tar.block padbytes tar.zero@ tarnext
+ endframe} 'taropen' ><
+{0 frame tar.length~ endframe} 'tarsize' ><
+
+{Never pass a zero count to readbytes. Its zero means read to EOF.} //
+{2 frame tar.count@ tar.start@
+    {~tar.current~} {} differ
+    {{~tar.start~} le32 drop { {~tar.count~} le32 drop } when
+     {{~tar.start~} {~tar.count~} add tar.length~ le
+      {{~tar.count~} 0 eq {{} yes}
+       {{~tar.path~} tar.payload~ {~tar.start~} add {~tar.count~} readbytes} if}
+      {{outside-member} no} if}
+     {{invalid-range} no} if}
+    {{no-current-member} no} if
+ endframe} 'tarpart' ><
+{call-taropen} tar.failure@ {} tar.current@ 0 tar.length#
+tarnew
+endframe
 `,"std/text.s":`{std/text.s  text: build, split, join, case, search, format} //
 0 \\( _text.s~ 1 \\= \\) <-?
 0 \\(  1 _text.s#
@@ -2452,4 +3290,307 @@ std/math.s.
  {~_wdx~} {~_wdy~} {~_wdz~} v3len2 dup 0 eq inc? div 0 1 clamp _wu@
  {~_wdx~} {~_wdy~} {~_wdz~} {~_wu~} v3scale {~_wsx~} {~_wsy~} {~_wsz~} v3add} 'v3closest' ><   {point start end \u2192 nearest point on segment} //
 \\)
-`};window.S={Rt:C,LIB:be,CMD_WORDS:le};})();
+`,"std/zip.s":`{Single-disk ZIP with UTF-8 names. Keep the first failure until zipnew.} //
+std/entries.s.
+std/streams.s.
+0 frame _zip.s~ 1 = endframe <-?
+0 frame 1 _zip.s#
+
+{30} 'zip.localHeader' ><
+{46} 'zip.directoryHeader' ><
+{22} 'zip.endRecord' ><
+{65535} 'zip.nameLimit' ><
+{65534} 'zip.entryLimit' ><   {all ones signals ZIP64} //
+
+{1 zip.compress#} 'zipcompress' ><
+{0 zip.compress#} 'zipstore' ><
+{0 frame
+    {} zip.failure@  0 zip.entries#  0 zip.offset#  0 zip.directorySize#
+    zip.names l-  zip.records l-  zip.directory l-  zipstore yes
+ endframe} 'zipnew' ><
+{0 frame {~zip.entries~} endframe}    'zipcount' ><
+{0 frame {~zip.failure~} endframe} 'ziperror' ><
+{ziperror {} same}                 'zip.ready' ><
+
+{zip.names n~ :previous [l]
+ {~:previous~} {~zip.name~} entrycheck {drop} {zip.failure@} if} zip.compare$
+
+{{~zip.filename~} entryname
+ {zip.name@ {~zip.name~} bytelen zip.nameSize#
+  {~zip.nameSize~} zip.nameLimit gt
+  {{invalid-name} zip.failure@} when
+  zip.ready {{~zip.entries~} zip.compare &&&} when}
+ {zip.failure@} if} 'zip.validate' ><
+
+{Keep stored bytes when compression fails or expands the payload.} //
+{:candidate@ {~:candidate~} bytelen :size#
+ {~:candidate~} :size~ :size~ {~zip.size~} lt
+ {1 frame zip.packedSize# endframe zip.body@ {0800} zip.method@} {drop drop} if} 'zip.choose' ><
+
+{{0000} zip.method@ {~zip.data~} zip.body@ {~zip.size~} zip.packedSize#
+ zip.compress~ 1 eq
+ {{~zip.data~} deflatebytes {zip.choose} {drop} if} when} 'zip.pack' ><
+
+{Both records use version 2.0, UTF-8, and midnight on January 1, 1980.} //
+{0 frame
+    {~zip.data~} crc32 le32 :checksum@
+    {~zip.packedSize~}    le32 :packed@
+    {~zip.size~}          le32 :original@
+    {~zip.nameSize~}      le16 :length@
+    {~zip.offset~}        le32 :offset@
+    {14000008~zip.method~00002100~:checksum~~:packed~~:original~~:length~0000} :fields@
+    {504b0304~:fields~~zip.name~~zip.body~}                      zip.records l
+    {504b01021400~:fields~00000000000000000000~:offset~~zip.name~} zip.directory l
+    {~zip.name~} zip.names l  zip.entries;
+    zip.nextOffset~ zip.offset#  zip.nextSize~ zip.directorySize#
+ endframe} 'zip.record' ><
+
+{zip.pack
+ {~zip.offset~} zip.localHeader add {~zip.nameSize~} add {~zip.packedSize~} add zip.nextOffset#
+ {~zip.directorySize~} zip.directoryHeader add {~zip.nameSize~} add zip.nextSize#
+ zip.nextOffset~ zip.nextSize~ add zip.endRecord add bytecapacity gt
+ {{archive-too-large} zip.failure@} {zip.record} if} 'zip.append' ><
+
+{2 frame zip.data@ zip.filename@
+    zip.ready
+    {{~zip.entries~} zip.entryLimit ge
+     {{too-many-files} zip.failure@} {zip.validate} if} when
+    zip.ready
+    {{~zip.data~} bytelen zip.size@ {zip.append} {{invalid-hex} zip.failure@} if} when
+    {} zip.body@ {} zip.data@ zip.ready
+ endframe} 'zipadd' ><
+{asbytes zipadd} 'ziptext' ><
+
+{0 frame
+    zip.records   :files   {} l/
+    zip.directory :index   {} l/
+    {~zip.entries~}       le16 :count@
+    {~zip.offset~}        le32 :start@
+    {~zip.directorySize~} le32 :length@
+    {~:files~~:index~504b050600000000~:count~~:count~~:length~~:start~0000} yes
+ endframe} 'zip.finish' ><
+{0 frame zip.ready {zip.finish} {{} no} if endframe} 'zipbytes' ><
+
+{2 frame zip.ready
+    {0 0 readbytes {zipadd} {zip.failure@ drop} if} {drop drop} if
+    zip.ready
+ endframe} 'zipfile' ><
+{1 frame zip.ready
+    {{-} zipbytes publishbytes {drop} {zip.failure@} if} {drop} if
+    zip.ready
+ endframe} 'zipsave' ><
+
+{The index and writer have independent lifetimes. Only metadata is
+ retained. Reopen the same unchanged file for each payload window.} //
+{{~index.failure~} {} same} 'index.valid' ><
+{2 frame :count@ :start@
+    {~index.path~} {~:start~} {~:count~} readbytes
+ endframe} 'index.read' ><
+{2 frame :count@ :start@
+    {~index.record~} {~:start~} {~:count~} bytepart
+ endframe} 'index.field' ><
+{2 index.field levalue} 'index.short' ><
+{4 index.field levalue} 'index.long' ><
+{index.read {index.record@} {index.failure@} if} 'index.load' ><
+
+{The final record contains the disk numbers, two counts, directory
+ extent and comment length. Reject a signature inside a filename.} //
+{4 index.long 0 ne {{multi-disk} index.failure@} when
+ 10 index.short index.entries#
+ 8 index.short {~index.entries~} ne {{entry-count} index.failure@} when
+ {~index.entries~} zip.entryLimit gt {{zip64} index.failure@} when
+ 16 index.long index.directory#
+ 12 index.long bytecapacity gt {{directory-too-large} index.failure@} when
+ 12 index.long {~index.directory~} add index.end#
+ {~index.end~} {~index.marker~} ne {{directory-offset} index.failure@} when
+ {~index.end~} zip.endRecord add 20 index.short add {~index.length~} ne
+ {{directory-size} index.failure@} when} 'index.footer' ><
+
+{{~index.length~} zip.endRecord sub index.final#
+ {~index.final~} zip.endRecord index.load
+ index.valid
+ {0 4 index.field 504b0506 same
+  {{~index.final~} index.marker# index.footer}
+  {{~index.length~} zip.nameLimit zip.endRecord add min index.tail#
+   {~index.length~} {~index.tail~} sub index.base#
+   {~index.base~} {~index.tail~} index.read
+   {reversebytes {06054b50} findbytes index.back#
+    {~index.back~} zip.endRecord 4 sub lt
+    {{missing-directory} index.failure@}
+    {{~index.length~} {~index.back~} sub 4 sub index.marker# {~index.marker~} zip.endRecord index.load
+     index.valid {index.footer} when} if}
+   {index.failure@} if} if} when} 'index.locate' ><
+
+{Writers on a pipe may defer the CRC and lengths until after the
+ compressed data. Try all twelve bytes first. The CRC itself may be
+ identical to the optional four-byte marker.} //
+{12} 'index.descriptorSize' ><
+{4}  'index.markerSize' ><
+
+{{~index.stop~} index.descriptorSize add index.after#
+ {~index.after~} {~index.directory~} gt
+ {{short-descriptor} index.failure@}
+ {{~index.stop~} index.descriptorSize index.load} if
+ index.valid
+ {{~index.record~} {~index.lengths~} differ
+  {0 index.markerSize index.field {504b0708} differ
+   {{descriptor-mismatch} index.failure@}
+   {{~index.after~} index.markerSize add index.after#
+    {~index.after~} {~index.directory~} gt
+    {{short-descriptor} index.failure@}
+    {{~index.stop~} index.markerSize add index.descriptorSize index.read
+     {{~index.lengths~} differ {{descriptor-mismatch} index.failure@} when}
+     {index.failure@} if} if} if} when} when
+ {~index.after~} index.stop#} 'index.descriptor' ><
+
+{The local record has either the final fields or placeholders.} //
+{14 12 index.field {~index.lengths~} differ
+ {{~index.deferred~} 0 eq
+  {{local-sizes} index.failure@}
+  {14 12 index.field {} index.descriptorSize padbytes differ
+   {{local-sizes} index.failure@} when} if} when} 'index.localSizes' ><
+
+{Local header fields start two bytes earlier than their central copies.
+ Compare flags, method, CRC, both sizes and the exact UTF-8 name.} //
+{{~index.local~} zip.localHeader index.load
+ index.valid
+ {0 4 index.field 504b0304 differ {{local-signature} index.failure@} when
+  6 4 index.field {~index.options~} differ {{local-options} index.failure@} when
+  index.localSizes
+  26 index.short {~index.width~} ne {{local-name} index.failure@} when
+  {~index.local~} zip.localHeader add index.nameStart#
+  {~index.nameStart~} {~index.width~} add 28 index.short add index.payload#
+  {~index.payload~} {~index.packed~} add index.stop#
+  {~index.stop~} {~index.directory~} gt {{outside-archive} index.failure@} when} when
+ index.valid
+ {{~index.nameStart~} {~index.width~} index.read
+  {{~index.name~} differ {{local-name} index.failure@} when}
+  {index.failure@} if} when
+ index.valid {{~index.deferred~} 1 eq {index.descriptor} when} when} 'index.agree' ><
+
+{index.valid not <-?
+ index.names n~ :prior [l]
+ {~:prior~} {~index.name~} entrycheck {drop} {index.failure@} if} index.compare$
+
+{{~index.position~} zip.directoryHeader add {~index.width~} index.read
+ {index.name@ {~index.name~} astext
+  {entryname {drop} {index.failure@} if} {drop {invalid-name} index.failure@} if}
+ {index.failure@} if
+ {Charge both names of each pair before comparing them.} //
+ {~index.work~} {~index.nameBytes~} add {~index.width~} {~index.used~} mul add index.work#
+ {~index.nameBytes~} {~index.width~} add index.nameBytes#
+ {~index.work~} bytecapacity gt {{name-work-limit} index.failure@} when
+ index.valid {{~index.used~} index.compare &&&} when} 'index.checkName' ><
+
+{0 4 index.field 504b0102 differ {{directory-signature} index.failure@} when
+ 34 index.short 0 ne {{multi-disk} index.failure@} when
+ 8 4 index.field index.options@
+ 5 1 index.field levalue 3 eq
+ {41 1 index.field levalue index.mode#
+  {~index.mode~} 16 ge {{~index.mode~} 128 {<<} check {~index.mode~} 144 {>>=} check add
+  0 gt {{unsupported-type} index.failure@} when} when} when
+ {Allow the UTF-8 flag and the data descriptor flag independently.} //
+ 8 index.short 2048 mod index.flags#
+ 8 index.short 4096 ge {{unsupported-flags} index.failure@} when
+ {~index.flags~} 8 mod 0 ne {{unsupported-flags} index.failure@} when
+ {~index.flags~} 8 gt {{unsupported-flags} index.failure@} when
+ {~index.flags~} 8 div index.deferred#
+ 10 index.short index.method#
+ {~index.method~} 0 ne {{~index.method~} 8 ne {{unsupported-method} index.failure@} when} when
+ 16 12 index.field index.lengths@
+ 16 4 index.field index.crc@
+ 20 index.long index.packed# 24 index.long index.size#
+ {~index.method~} 0 eq {{~index.packed~} {~index.size~} ne {{stored-size} index.failure@} when} when
+ 28 index.short index.width#
+ {~index.width~} 0 eq {{invalid-name} index.failure@} when
+ {~index.position~} zip.directoryHeader add {~index.width~} add
+ 30 index.short add 32 index.short add index.next#
+ {~index.next~} {~index.end~} gt {{directory-size} index.failure@} when
+ 42 index.long index.local#
+ {~index.local~} zip.localHeader add {~index.directory~} gt {{outside-archive} index.failure@} when
+ {~index.local~} {~index.stop~} lt {{overlapping-records} index.failure@} when} 'index.central' ><
+
+{index.valid not <-?
+ {~index.position~} zip.directoryHeader index.load
+ index.valid {index.central} when
+ index.valid {index.checkName} when
+ index.valid {index.agree} when
+ index.valid
+ {{~index.name~} index.names l  {~index.payload~} index.offsets l
+  {~index.size~} index.sizes l     {~index.packed~} index.lengthList l
+  {~index.method~} index.methods l {~index.crc~} index.checks l
+  {~index.next~} index.position# index.used;} when} index.entry$
+
+{0 frame
+    index.valid
+    {{~index.cursor~} {~index.used~} lt
+     {index.names {~index.cursor~} index.selected [l]
+      index.offsets {~index.cursor~} index.start [l]
+      index.sizes {~index.cursor~} index.bytes [l]
+      index.lengthList {~index.cursor~} index.stored [l]
+      index.methods {~index.cursor~} index.encoding [l]
+      index.checks {~index.cursor~} index.expected [l]
+      {~index.selected~} astext}
+     {{} index.selected@ 0 index.bytes@ {} yes} if}
+    {{~index.failure~} no} if
+ endframe} 'index.select' ><
+
+{1 frame index.path@
+    {} index.failure@ {} index.selected@ 0 index.bytes@
+    index.names l- index.offsets l- index.sizes l-
+    index.lengthList l- index.methods l- index.checks l-
+    {~index.path~} byteextent {index.length#} {index.failure@} if
+    index.valid {{~index.length~} 4294967295 eq {{zip64} index.failure@} when} when
+    index.valid {{~index.length~} zip.endRecord lt
+      {{missing-directory} index.failure@} {index.locate} if} when
+    0 index.work# 0 index.nameBytes# 0 index.stop# 0 index.used# 0 index.cursor#
+    index.valid {{~index.directory~} index.position# {~index.entries~} index.entry &&&} when
+    index.valid {{~index.position~} {~index.end~} ne {{directory-size} index.failure@} when} when
+    index.select
+ endframe} 'zipopen' ><
+{0 frame {~index.cursor~} {~index.used~} lt {index.cursor;} when index.select endframe} 'zipnext' ><
+{0 frame {~index.bytes~} endframe} 'zipsize' ><
+
+{index.names n~ :item [l]
+ {~:item~} {~index.wanted~} same {n~ index.cursor#} when} index.match$
+{1 frame asbytes index.wanted@
+    {~index.used~} index.cursor#
+    index.valid {{~index.used~} index.match &&&} when
+    index.select {dup {} same {drop {missing-member} no} {yes} if} when
+ endframe} 'zipseek' ><
+
+{0 frame
+    {~index.selected~} {} same {{no-current-member} no}
+    {{~index.stored~} 0 eq {{} yes} {{~index.start~} {~index.stored~} index.read} if
+     {{~index.encoding~} 8 eq {inflatebytes} {yes} if} when
+     {dup bytelen {~index.bytes~} eq
+      {dup crc32 le32 {~index.expected~} same {yes} {drop {bad-crc} no} if}
+      {drop {bad-size} no} if} when} if
+ endframe} 'zipread' ><
+
+{1 frame inflate.budget@
+    {~index.path~} index.start~ index.stored~ {~inflate.budget~} inflate.open
+    {zip} inflate.mode@
+    {~index.selected~} {} same {{no-current-member} inflate.stop} when
+    index.bytes~ inflate.left~ gt {{expansion-limit} inflate.stop} when
+    index.bytes~ inflate.left# index.bytes~ inflate.expectedSize#
+    {~index.expected~} inflate.expectedCRC@
+    index.encoding~ 0 eq
+      {1 inflate.active# 1 inflate.final# 0 inflate.kind# index.stored~ inflate.remaining#} when
+    inflate.status
+ endframe} 'zipstream' ><
+
+{2 frame index.take@ index.from@
+    {~index.selected~} {} same {{no-current-member} no}
+    {{~index.encoding~} 0 ne {{compressed-member} no}
+     {{~index.from~} le32 drop {{~index.take~} le32 drop} when
+      {{~index.from~} {~index.take~} add {~index.bytes~} le
+       {{~index.take~} 0 eq {{} yes}
+        {{~index.start~} {~index.from~} add {~index.take~} index.read} if}
+       {{outside-member} no} if}
+      {{invalid-range} no} if} if} if
+ endframe} 'zippart' ><
+{call-zipopen} index.failure@ {} index.selected@ 0 index.bytes@ 0 index.used# 0 index.cursor#
+zipnew
+endframe
+`};window.S={Rt:D,LIB:me,CMD_WORDS:ce};})();

@@ -17,6 +17,20 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
   output = ''
+  const scoped = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(scoped.runText(read('examples/private.s'), 1000000), 'done', file)
+  assert.equal(output, '\n inner\n count 5\n middle\n 9\n 77\n outer', file)
+  for (const bad of ['⟨⟩private', '⟨argc⟩private', '⟨a a⟩private', '⟨:x⟩private', '1 x# ⟨x⟩private'])
+    assert.match(new Rt({ lib: LIB }).runText(bad + ' 4 x# x~ >').error, /private/, file)
+  output = ''
+  const table = new Rt({ lib: { ...LIB, 'table.s': read('examples/private-module.s') }, write: text => { output += text } })
+  assert.equal(table.runText('{ {outer} > } border$ {outer layout} layout@ table.s. table.heading. table.rule. border. {~layout~} >', 1000000), 'done', file)
+  assert.equal(output, '\n ----------\n Name   Qty\n ----------\n ----------\n outer\n outer layout', file)
+  output = ''
+  const rolling = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(rolling.runText('std/bytes.s. {31323334} crc32 seed@ {3536373839} seed~ crc32extend >', 1000000), 'done', file)
+  assert.equal(output, '\n 3421780262', file)
+  output = ''
   const tagged = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(tagged.runText('std/bytes.s. 32 1 tag15 2080 untag15 32768 0 tag15 >', 1000000), 'done', file)
   assert.equal(output, '\n 2080 32 1 tag-error', file)
