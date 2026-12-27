@@ -467,6 +467,18 @@ Build the previous stage in a separate checkout with `s3 stages --refine -o OLD`
 | 512 × 16 | Repeated chains of eight | 1.189 | 1.044 |
 | 32,768 × 1 | Distinct pairs | 8.981 | 8.182 |
 
+### Weighted scan timing
+
+For the separate runtime comparison, build the six-state quotient of the 993-state weighted trie. The [loop benchmark](tools/llvm/bench_walk.rs) checks both totals against an independent result on every scan. It alternates order, warms up once and takes the median of 11 rounds of eight scans. Each scan reads 1 MiB. This times the assembly loop checked against Slang output and an optimized Rust loop on the same table, excluding compilation, process launch and file I/O.
+
+```sh
+S3=target/debug/s3 PYTHONPATH=tools/llvm python3 -c 'import bench_compact as b; b.build(b.ROOT/"target/compact.s", b.ROOT/"target/packed", 6, False)'
+WALK_WIDTH=32 rustc -O --cfg wide --cfg weights --cfg compact tools/llvm/bench_walk.rs -o target/bench-compact
+target/bench-compact target/packed 32 6
+```
+
+Multiply the reported nanoseconds per byte by 1.048576 for milliseconds per scan. Two local runs measured 3.889 and 3.852 ms for the Slang loop and 4.405 and 5.065 ms for Rust. The refinement changes affect compilation. These scan measurements describe one workload and do not measure the effect of those changes.
+
 ### Reproduce weighted minimization
 
 Run on Linux x86-64 from the repository root. The optional compiled stages still use rustc during bootstrap.

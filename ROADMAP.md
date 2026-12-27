@@ -2,8 +2,8 @@
 
 ## Next compiler session
 
-1. **Compile group insertion and reuse.** [Composite lookup](BACKENDS.md#complete-partition-lookup) now compares signed weight pairs and ordered successor rows in the Slang ELF assembler. The 2,587-byte executable matched 184 queries across widths 1 through 256. Next generate the keys inside the classification pass and assign a new group only on a miss.
-2. **Native control flow.** Nested calls with distinct literal bodies now retain their scripts during specialization. [ZIP and gzip round trips](tools/check_native_archives.py) passed strict native compilation. Two-entry ZIP builders and loops driven by 0, 1 and 8 runtime arguments matched the interpreter. Next check dynamic duplicate names and error propagation through builders. [File readers](DATA.md#reading-archives) support larger files with explicit byte budgets. A strict native program verified 20 MiB ZIP and gzip inputs.
+1. **Compile the existing Slang partition loop.** Start with `classifyrow`, `insertgroup` and `partition` in [walk.s](core/src/bend/walk.s). They already compute the keys, reuse groups and insert misses. The [specialized Slang ELF emitter](core/src/bend/refine.s) already handles full weighted refinement. Compile the ordinary loop through the general standalone compiler, checking ordered group IDs against both implementations. Retire the specialized path once it covers signed weights, collisions and the bounded fallback. See [the timings and comparison procedure](BACKENDS.md#native-weighted-refinement).
+2. **Read ZIP members in windows.** Build on [the Slang tar cursor](DATA.md#reading-a-tar-file-in-windows) and the existing byte range operations. Start with central directory lookup, local record agreement and stored member ranges. Track duplicate names and conflicting paths. Keep whole-file validation separate from range reads. For compressed members, preserve the history window across chunks and reuse the existing checksum word. The current ZIP, gzip and tar.gz file readers still buffer input and expanded bytes.
 3. [Call-site proofs](BEND.md#reusing-a-fact-at-a-call-site) now track signed offsets through copies of remainder inputs. The interpreter and standalone image agreed for all 20 argument counts in the example period. Reversed axes with a shifted guard also rejected a one-value coverage gap. Next track multiple expressions derived from the same remainder through a call.
 4. [FlatsDB first matches](DATA.md#batched-first-matches) release excess trie capacity. Dense mixed XOR rotation at width 520 retained three sets within 2 MiB and fell from 365.7 to 48.8 microseconds in the local benchmark. Next measure repeated row decoding separately from trie traversal.
 5. Native scan handlers can print a literal and return a computed status or the pre-scan cursor. Extended programs reject stale assemblers. Next distinguish malformed input from an out-of-range cursor using the source program’s own branches.
@@ -11,9 +11,19 @@
 
 See [language and library plans](#slang-language-and-library-plans) and [creative exports and Studio](#creative-exports-and-online-studio) for work beyond this queue.
 
+## Current implementation and checks
+
+Read [Writing Slang](STYLE.md) before changing library code. Use the public words in [DATA.md](DATA.md). The interpreter and strict native compiler both use the standard library. Strict native still emits Rust. Freestanding compilation is a separate target.
+
+- [Paths](core/std/path.s) now implement all seven lexical operations, glob matching and walk filtering in Slang. The host enumerates files with `fs_names`. The former raw path instructions and `fs_walk` have been removed. Check [reader and walk fixtures](tools/check_readers.py).
+- The [ZIP](core/std/zip.s), [gzip](core/std/gzip.s) and [tar](core/std/tar.s) writers compose records in Slang. PNG and the Slang `crc32` binding share one host implementation. DEFLATE, general in-memory archive decoding, file access and CRC computation still depend on host code. [Independent format checks](tools/check_archives.py) cover EPUB builder isolation and mixed stored and compressed entries. [Strict native checks](tools/check_native_archives.py) cover dynamic duplicate names, both path conflict directions, unsafe paths, preserving the first error, blocking publication and resetting the builder.
+- [Tar cursor checks](tools/check_tar_cursor.py) exercise an 80 MiB sparse archive, malformed headers and UTF-8 names spanning both ustar fields. The cursor is for regular files and does not validate skipped data. The existing [large-file checks](tools/check_large_archives.py) cover the 64 MiB default and adjustable ZIP and gzip reader budgets. The 16 MiB limit remains on individual general-purpose byte reads and in-memory builders.
+
+For these library checks, build once with `cargo build --offline -p s3-cli`, then run each relevant script with `S3=target/debug/s3 python3 tools/check_tar_cursor.py` or the corresponding filename. The CLI embeds the standard library, so rebuild after editing it.
+
 ## Standalone bootstrap progress
 
-The 1,919-byte [graph heads example](examples/standalone-heads.s) matched interpreted Slang and independent indexing across widths 1 through 256. Seed and staged builds were byte-identical. A separate native check wrote the last head 32,768 times and verified all untouched entries. Full partition classification still needs sibling chains and key comparisons.
+The 1,919-byte [graph heads example](examples/standalone-heads.s) matched interpreted Slang and independent indexing across widths 1 through 256. Seed and staged builds were byte-identical. A separate native check wrote the last head 32,768 times and verified all untouched entries. For later sibling-chain and composite-key work, see [partition lookup](BACKENDS.md#complete-partition-lookup).
 
 The 1,939-byte [runtime-width graph](examples/standalone-width.s) matched interpreted Slang across widths 1 through 256. The seed and staged compilers emitted identical bytes. Both index bounds and the full 524,288-cell table were exercised.
 
