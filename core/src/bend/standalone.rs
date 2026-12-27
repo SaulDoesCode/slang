@@ -2,6 +2,8 @@
 //! Only compiler values cross the assembler boundary. No source enters the image.
 mod fold;
 mod indexed;
+mod loops;
+pub use loops::build_loops;
 mod series;
 pub(super) mod walk;
 use super::{
@@ -1015,12 +1017,13 @@ pub fn build_cells(weighted: bool) -> Result<Vec<u8>, String> {
 // Link a Slang emitter with the shared register setup, decimal I/O,
 // branch fixups and ELF writer. No external assembler is required.
 macro_rules! walk_image {
-    ($name:literal, $source:literal) => {{
+    ($name:literal, $source:literal $(, $extra:literal)*) => {{
         let stage = llvm::Stage {
             name: $name,
             source: concat!(
                 include_str!("walk-start.s"), "\n",
                 include_str!($source), "\n",
+                $(include_str!($extra), "\n",)*
                 include_str!("walk-finish.s"), "\n",
                 include_str!("elf.s")
             ),
@@ -1034,7 +1037,7 @@ pub fn build_plan() -> Result<Vec<u8>, String> {
 }
 
 pub fn build_refine() -> Result<Vec<u8>, String> {
-    walk_image!("walk-refine", "refine.s")
+    walk_image!("walk-refine", "refine.s", "signed.s")
 }
 
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {

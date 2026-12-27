@@ -696,3 +696,17 @@ The [native scalar pass](core/src/bend/constants.rs) tracks immutable numbers an
 `s3 build` and `s3 rs` save the initial deterministic state and keep looking for independent literal arithmetic after runtime operations. A chain such as `3 4 + =~ 2 * =~` can use a precomputed 14. The compiler checks up to 64 operations per chain. If arguments are pending, names or commands have been replaced, or the result slot is shadowed, the generated code uses the original operations. Use `--no-fold` to disable both the snapshot and this optimization.
 
 Standalone compilation can also evaluate a fixed reduction inside a runtime branch when its inputs are known and the work fits the compile-time budget. Dynamic reductions still compile to native arithmetic or loops.
+
+### Numeric loops and complete refinement
+
+```sh
+target/debug/s3 standalone --loops examples/standalone-refine.s -o target/refine
+printf '1\n3\n2\n3\n1\n2\n3\n2\n2\n4\n2\n' | target/refine
+S3=target/debug/s3 python3 tools/check_refinement.py
+```
+
+[The ordinary program](examples/standalone-refine.s) reads one canonical signed decimal integer per line. Supply width, state count, then two weights and the ordered successor indices for each state. The example prints 0, 1, 2. Equal weights initially group the first two states. Their successors have different weights, so the next round splits them. The program retains the previous class separately and projects up to 524,288 edges. After spending its 1,048,576-cell budget it splits by raw successor indices once. No intermediate rows cross the process boundary.
+
+The existing Rust scanner passes typed tokens to [loops.s](core/src/bend/loops.s), which recognizes statements and emits machine code through the shared Slang linker and signed input reader. This experimental profile accepts definitions before use, calls to earlier scripts, self tail calls, comparisons followed by conditional calls or returns and `//`, numeric stores and increments, checked addition, subtraction, multiplication, positive-divisor remainder, decimal input and output, and list push, clear, indexed read and update. It keeps text input and list-read destinations separate from numeric stores. Use up to 32 lists with 524,288 cells each. Stay within signed 32-bit values and initialize slots before reading. Invalid input, uninitialized reads, arithmetic overflow and buffer exhaustion exit with status 2. The output buffer holds just under 3 MiB. Other source forms and external stage directories fail at build time.
+
+[The comparison](tools/check_refinement.py) checks both programs against the specialized stage and times nine executions including process startup and I/O. The input formats differ. Local medians for 2,048 states were 17.15 ms for the ordinary ELF and 7.04 ms for the specialized stage at width 8 with exact fallback. At width 256 with stable labels they took 18.88 and 7.95 ms. Production still uses the faster specialized stage.

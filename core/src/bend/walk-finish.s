@@ -66,6 +66,7 @@
 {number} mark
   {6641c745000a20} emit    {mov WORD PTR [r13],0x200a} //
   {4983c502} emit          {add r13,2} //
+{digits} mark
   {bf0a000000} emit        {mov edi,10} //
   {31c9} emit              {xor ecx,ecx} //
 {divide} mark
