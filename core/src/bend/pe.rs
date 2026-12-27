@@ -953,7 +953,18 @@ impl Pe {
                 HK::Inline => {
                     let (hdyn, hsteps, hid) = (self.heads[i].dyn0, self.heads[i].steps0, self.heads[i].id);
                     let deep = i < base && self.heads.iter().filter(|h| h.key == key).count() >= MAX_NEST;
-                    if self.dyn_ev != hdyn || self.steps - hsteps > LOOP_STEPS || deep {
+                    // Higher-order words like if can be nested with different
+                    // literal bodies. Widening them together loses the scripts
+                    // before Eval can specialize them. Keep tail loops and
+                    // recursive calls with the same arguments on the usual path.
+                    let nested_eval = i < base
+                        && matches!(&body, HB::Code(..))
+                        && self.heads.iter().filter(|h| h.key == key).count() < 12
+                        && self.heads[i].saved.as_ref().is_some_and(|outer| {
+                            st.args.iter().rev().zip(outer.args.iter().rev()).take(2)
+                                .any(|pair| matches!(pair, (A::K(a), A::K(b)) if !matches!((a,b), (Val::N(_),Val::N(_))) && !same_val(a,b)))
+                        });
+                    if (self.dyn_ev != hdyn && !nested_eval) || self.steps - hsteps > LOOP_STEPS || deep {
                         let saved = self.heads[i].saved.as_ref().unwrap().clone();
                         let sb = self.heads[i].b;
                         let cb = self.base_of(st, &key);
