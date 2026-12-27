@@ -2,6 +2,7 @@ pub mod bend;
 pub mod build;
 pub mod compile;
 mod inflate;
+mod archive;
 mod data;
 mod flat;
 pub mod docs;

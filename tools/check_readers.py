@@ -1,4 +1,8 @@
 """Exercise the Slang readers against independent Python fixtures."""
+import io
+import json
+import tarfile
+import zipfile
 import gzip
 import os
 import subprocess
@@ -41,8 +45,61 @@ def streams():
     assert run("{Hello} gziptext gunzip astext") == "Hello"
 
 
+def archives():
+    class Stream(io.BytesIO):
+        def seek(self, *args):
+            raise io.UnsupportedOperation
+
+    payload = b"abc" * 1000
+    name = "dir/café.txt"
+    buf = Stream()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.comment = b"Zip comment"
+        z.mkdir("dir/")
+        z.writestr(name, payload, zipfile.ZIP_DEFLATED)
+        z.writestr("empty", b"")
+    zipped = buf.getvalue()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        folder = tarfile.TarInfo("dir/")
+        folder.type = tarfile.DIRTYPE
+        t.addfile(folder)
+        f = tarfile.TarInfo(name)
+        f.size = len(payload)
+        t.addfile(f, io.BytesIO(payload))
+        t.addfile(tarfile.TarInfo("empty"))
+    tar = buf.getvalue()
+    for blob, kind in [(zipped, "zip"), (tar, "tar"), (gzip.compress(tar), "tar.gz")]:
+        info = json.loads(read(blob, "archiveinfo"))
+        assert info["format"] == kind
+        folder, file, empty = info["entries"]
+        assert folder["directory"] and file["name"] == name and file["size"] == len(payload)
+        assert file["method"] == ("deflate" if kind == "zip" else "store")
+        assert empty["size"] == 0
+        assert run("{input.bin} {" + name + "} readmember") == payload.hex()
+        assert json.loads(run("{input.bin} archivefile")) == info
+        read(blob, "{missing} archiveget", False)
+        read(blob[:len(blob)//8], "archiveinfo", False)
+    for blob, pos in [(tar, 10), (zipped, zipped.index(b"PK\x07\x08")+4),
+                      (zipped, zipped.index(b"PK\x01\x02")+16)]:
+        bad = bytearray(blob)
+        bad[pos] ^= 1
+        read(bad, "archiveinfo", False)
+    for path in ["../x", "/root", "ok/sub", "x\\\\y"]:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("ok", payload)
+            z.writestr(path, b"")
+        read(buf.getvalue(), "{ok} archiveget", False)
+    for fmt in ("zip", "tar", "tgz"):
+        prefix = "zip" if fmt == "zip" else "tar"
+        assert run(prefix + "new {a} {Hello} " + prefix + "text " + fmt +
+                   "bytes {a} archiveget astext") == "Hello"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         os.chdir(root)
         streams()
-        print("DEFLATE and gzip passed")
+        archives()
+        print("DEFLATE and gzip, ZIP, tar and tar.gz passed")

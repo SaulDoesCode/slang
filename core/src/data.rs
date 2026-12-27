@@ -1080,6 +1080,8 @@ fn binary(word: &str, a: &[&str]) -> Reply {
     }
     let s = octets(a[0])?;
     match word {
+        "byte_archive" => crate::archive::read(&decode_hex(s), None),
+        "byte_member" => crate::archive::read(&decode_hex(s), Some(a[1])),
         "byte_inflate" => crate::inflate::raw(&decode_hex(s), BYTE_LIMIT).map(|v| hex(&v)),
         "byte_gunzip" => crate::inflate::gzip(&decode_hex(s)).map(|v| hex(&v)),
         "byte_deflate" => {

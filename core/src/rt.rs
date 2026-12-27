@@ -308,6 +308,8 @@ cmds! {
     "byte_crc" => ByteCrc,
     "byte_inflate" => ByteInflate,
     "byte_gunzip" => ByteGunzip,
+    "byte_archive" => ByteArchive,
+    "byte_member" => ByteMember,
     "byte_deflate" => ByteDeflate,
     "byte_cmp" => ByteCmp,
     "byte_common" => ByteCommon,
@@ -349,8 +351,8 @@ impl Cmd {
     pub fn data_arity(self) -> Option<usize> {
         use Cmd::*;
         match self {
-            ByteSquare | ByteHist | ByteLen | ByteUint | ByteCrc | ByteInflate | ByteGunzip | ByteDeflate | JsonQuote | ToHex | FromHex | UdpClose | TcpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
-            ByteCmp | ByteCommon | BytePower | ByteView | ByteXfind | ByteFind | ByteLe | BytePad | JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
+            ByteSquare | ByteHist | ByteLen | ByteUint | ByteCrc | ByteInflate | ByteGunzip | ByteArchive | ByteDeflate | JsonQuote | ToHex | FromHex | UdpClose | TcpClose | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => Some(1),
+            ByteMember | ByteCmp | ByteCommon | BytePower | ByteView | ByteXfind | ByteFind | ByteLe | BytePad | JsonGet | JsonText | JsonType | JsonKeys | UdpBind | UdpRecv | TcpListen | DbOpen | DbGet | DbDel => Some(2),
             ByteBatch => Some(4),
             BytePatch => Some(5),
             ByteSlice | ByteRead | BytePublish | ByteAppend | JsonSet | UdpSend | TcpConnect | TcpAccept | TcpSend | TcpRecv | DbPut => Some(3),
@@ -3801,7 +3803,7 @@ impl Rt {
                     self.fail(format!(">px: {}: {}", p, e))
                 }
             }
-            ByteSquare | ByteHist | ByteLen | ByteUint | ByteCrc | ByteInflate | ByteGunzip | ByteDeflate | ByteCmp | ByteCommon | BytePower | ByteView | ByteXfind | ByteFind | ByteLe | BytePad | ByteSlice | ByteRead | BytePublish | ByteAppend | ByteBatch | BytePatch | JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
+            ByteSquare | ByteHist | ByteLen | ByteUint | ByteCrc | ByteInflate | ByteGunzip | ByteArchive | ByteDeflate | ByteMember | ByteCmp | ByteCommon | BytePower | ByteView | ByteXfind | ByteFind | ByteLe | BytePad | ByteSlice | ByteRead | BytePublish | ByteAppend | ByteBatch | BytePatch | JsonQuote | JsonGet | JsonText | JsonType | JsonKeys | JsonSet | ToHex | FromHex | UdpBind | UdpSend | UdpRecv | UdpClose | TcpListen | TcpConnect | TcpAccept | TcpSend | TcpRecv | TcpClose | DbOpen | DbGet | DbPut | DbDel | DbKeys | DbBegin | DbCommit | DbRollback | DbClose => {
                 if self.data.query.is_some() && c.word().starts_with("db_") {
                     // Query programs use the original implicit transaction and stack ABI.
                     // The ordinary machine retains its explicit handles and destinations.
