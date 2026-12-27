@@ -1,16 +1,35 @@
 {std/gzip.s  One deterministic gzip member from hex or text.} //
-0 \( _gzip.s~ 1 \= \) <-?
-0 \( 1 _gzip.s#
 std/bytes.s.
-{2 \( _bo \fs_gunzip {~_bo~} \)} 'gunzipfilelimit' ><
-{67108864 gunzipfilelimit} 'gunzipfile' ><
-{1 \( _gzinput@ {~_gzinput~} deflatebytes
- {_gzbody@ {~_gzbody~} bytelen 16777198 gt
-  {{gzip-too-large} no}
-  {{~_gzinput~} crc32 le32 _gzcrc@ {~_gzinput~} bytelen le32 _gzlen@
-   {1f8b08000000000000ff~_gzbody~~_gzcrc~~_gzlen~} yes} if
-  {} _gzbody@} when {} _gzinput@ \)} 'gzipbytes' ><
+0 frame _gzip.s~ 1 = endframe <-?
+0 frame 1 _gzip.s#
+
+{File budgets count bytes of input and expanded data separately.} //
+{64 1024 mul 1024 mul} 'archivebudget' ><
+{2 frame :bytes \fs_gunzip {~:bytes~} endframe} 'gunzipfilelimit' ><
+{archivebudget gunzipfilelimit}                 'gunzipfile' ><
+
+{Magic, DEFLATE, no flags, epoch timestamp, default speed, unknown OS.} //
+{1f8b08000000000000ff} 'gzip.header' ><
+{10 8 add}             'gzip.overhead' ><   {header plus CRC and length} //
+{16 1024 mul 1024 mul} 'bytecapacity' ><
+
+{1 frame :source@
+    {~:source~} crc32   le32 :checksum@
+    {~:source~} bytelen le32 :length@
+    {~:checksum~~:length~}
+ endframe} 'gzip.trailer' ><
+
+{2 frame :body@ gzip.trailer :trailer@ gzip.header :header@
+    {~:header~~:body~~:trailer~} yes
+ endframe} 'gzip.assemble' ><
+
+{dup bytelen gzip.overhead add bytecapacity gt
+ {drop drop {gzip-too-large} no} {gzip.assemble} if} 'gzip.member' ><
+
+{1 frame dup deflatebytes {gzip.member} {nip no} if endframe} 'gzipbytes' ><
 {asbytes gzipbytes} 'gziptext' ><
-{2 \( _gzout@ _gzin@ {~_gzin~} 0 0 readbytes
- {gzipbytes {_gzfile@ {~_gzout~} {-} {~_gzfile~} publishbytes {} _gzfile@} when} when \)} 'gzipfile' ><
-\)
+
+{2 frame swap 0 0 readbytes {gzipbytes} when
+    {{-} swap publishbytes} {nip no} if
+ endframe} 'gzipfile' ><
+endframe

@@ -316,29 +316,36 @@ fn png_filter(f: u8, cur: &[u8], prev: Option<&[u8]>, out: &mut [u8]) {
     }
 }
 
-fn crc32(chunks: &[&[u8]]) -> u32 {
-    let mut t = [0u32; 256];
-    for (n, e) in t.iter_mut().enumerate() {
-        let mut c = n as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 { 0xedb88320 ^ (c >> 1) } else { c >> 1 };
+pub(crate) fn crc32(bytes: impl Iterator<Item = u8>) -> u32 {
+    // Generate once at compile time. Keep decoding streaming so a
+    // checkpoint checksum never needs a second image allocation.
+    const CRC: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut n = 0;
+        while n < table.len() {
+            let mut v = n as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                v = (v >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(v & 1)));
+                bit += 1;
+            }
+            table[n] = v;
+            n += 1;
         }
-        *e = c;
+        table
+    };
+    let mut crc = !0u32;
+    for b in bytes {
+        crc = (crc >> 8) ^ CRC[(crc as u8 ^ b) as usize];
     }
-    let mut c = 0xffffffffu32;
-    for d in chunks {
-        for &b in d.iter() {
-            c = t[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
-        }
-    }
-    c ^ 0xffffffff
+    !crc
 }
 
 fn png_chunk(o: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     o.extend_from_slice(&(data.len() as u32).to_be_bytes());
     o.extend_from_slice(kind);
     o.extend_from_slice(data);
-    o.extend_from_slice(&crc32(&[kind, data]).to_be_bytes());
+    o.extend_from_slice(&crc32(kind.iter().chain(data).copied()).to_be_bytes());
 }
 
 /// Bits written low bit first, as deflate reads them.

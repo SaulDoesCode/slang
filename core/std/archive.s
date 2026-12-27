@@ -1,9 +1,9 @@
 {std/archive.s  Load archive and publication formats together.} //
 std/tar.s.
 std/epub.s.
-{1 \( _bo \byte_archive {~_bo~} \)} 'archiveinfo' ><
-{2 \( _bo \byte_member {~_bo~} \)} 'archiveget' ><
-{2 \( _bo \fs_archive {~_bo~} \)} 'archivefilelimit' ><
-{3 \( _bo \fs_member {~_bo~} \)} 'readmemberlimit' ><
-{67108864 archivefilelimit} 'archivefile' ><
-{67108864 readmemberlimit} 'readmember' ><
+{1 frame :result \byte_archive {~:result~} endframe} 'archiveinfo' ><
+{2 frame :result \byte_member {~:result~} endframe} 'archiveget' ><
+{2 frame :result \fs_archive {~:result~} endframe} 'archivefilelimit' ><
+{3 frame :result \fs_member {~:result~} endframe} 'readmemberlimit' ><
+{archivebudget archivefilelimit} 'archivefile' ><
+{archivebudget readmemberlimit} 'readmember' ><

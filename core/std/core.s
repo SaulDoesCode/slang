@@ -2,6 +2,11 @@
 0 \( _core.s~ 1 \= \) <-?
 0 \(  1 _core.s#
 
+{Name the two frame instructions once. Later replacements of the
+ punctuation do not change the meaning of these words.} //
+{\(}                                    'frame'    ><   {… values n → values} //
+{\)}                                    'endframe' ><   {results → … results} //
+
 {stack} //
 {_a@}                                  'drop' ><   {a →} //
 {_a@ {~_a~} {~_a~}}                    'dup' ><    {a → a a} //
