@@ -86,3 +86,21 @@ tarnext {{}} same {{done}} {{bad-end}} if >
     source.write_text("\n".join(program) + "\n")
     compare([message for _, message in cases])
     print("Malformed tar and unsafe path checks passed")
+
+    # Exercise both exact field boundaries with a multibyte prefix.
+    full = "測" * 51 + "ab/" + "x" * 100
+    nested = "a/" + "b" * 120 + "/c"
+    source.write_text(f"""std/tar.s.
+tarnew {{{full}}} {{one}} tartext
+{{{nested}}} {{two}} tartext
+{{saved.tar}} tarsave
+{{saved.tar}} taropen > tarnext >
+tarnew {{{'x' * 101}}} {{data}} tartext tarerror >
+tarnew {{{'x' * 156}/y}} {{data}} tartext tarerror >
+""")
+    verify([s3, "run", source], [full, nested, "name-too-long", "name-too-long"])
+    with tarfile.open(root / "saved.tar") as saved:
+        assert saved.getnames() == [full, nested]
+        assert saved.extractfile(full).read() == b"one"
+        assert saved.extractfile(nested).read() == b"two"
+    print("Slang ustar prefix and leaf boundaries passed")

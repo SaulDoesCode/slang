@@ -494,6 +494,22 @@ These calls operate in memory. Allow room for the input, expanded bytes and two 
 
 Supported formats include single-disk ZIP with stored or DEFLATE entries and data descriptors, regular tar files and directories with ustar prefixes or common local pax path and timestamp records, and gzip-compressed tar. ZIP64, encryption, links and special files are outside this subset. Absolute paths, dot components, duplicate names and file/directory conflicts fail validation. Tar checksums cover headers only. Run `python3 tools/check_readers.py` after a release build for cross-format checks.
 
+### Reading a tar file in windows
+
+Use the [Slang cursor](core/std/tar.s) for uncompressed POSIX ustar archives of regular files. It reads one 512-byte header at a time and skips payloads by seeking. Keep the source file unchanged while reading. The cursor stores a path and offsets, and each read reopens that path.
+
+```slang
+std/tar.s.
+{bundle.tar} taropen {>} {> 1 <--} if
+tarsize >
+0 tarsize 4096 min tarpart {>} {> 1 <--} if
+tarnext {>} {> 1 <--} if
+```
+
+`taropen` selects the first member. `tarnext` advances one member. Both return its UTF-8 name, an empty string with true status at the two zero end blocks, or a diagnostic with false status. `tarsize` reports the current length in bytes. `offset count tarpart` returns exactly that range as hex. The starting offset is an unsigned 32-bit integer relative to the payload. A zero count returns empty data. A single read can return at most 16 MiB.
+
+The cursor checks the header checksum, octal size, type and path of each visited member. It preserves repeated names in order. It does not check later headers, cross-entry name conflicts or skipped payloads. Use `archivefile` for whole-archive validation. The cursor and writer have independent state. Run [the range tests](tools/check_tar_cursor.py) with an 80 MiB sparse fixture.
+
 ### Paths and recursive search
 
 ```
@@ -502,6 +518,8 @@ std/path.s.
 {assets/models} {../sky.png} pathjoin >
 {assets/models} {assets/sky.png} pathrelative >
 ```
+
+Load `std/path.s.` before using the path words. Programs that called the former raw `path_*` instructions or `fs_walk` directly need to switch to the words below. Slang handles lexical operations, pattern matching and result formatting. The host instruction `fs_names` enumerates files and returns NUL-separated relative paths.
 
 Paths use slash separators. `pathclean`, `base path pathjoin`, `base path pathrelative` and `pathparent` operate lexically. An absolute second path replaces the base when joining. Relative conversion needs compatible roots. Use `pathbase`, `pathstem` and `pathext` for the last component, stem and extension without a dot. These operations do not check filesystem containment.
 
@@ -522,7 +540,7 @@ Each call returns a result and sets `ow` on success. File creation returns empty
 
 ### Tarballs
 
-[std/tar.s](core/std/tar.s) produces POSIX ustar regular files in insertion order. Names are relative UTF-8 paths up to 100 bytes and follow the ZIP path checks. Each entry uses mode 0644, numeric owner and group zero, and a fixed timestamp at the Unix epoch. It pads entries to 512 bytes and ends the archive with two zero blocks.
+[std/tar.s](core/std/tar.s) produces POSIX ustar regular files in insertion order. Names follow the ZIP path checks. A relative UTF-8 path fits in the 100-byte name field or splits at a slash into a prefix of at most 155 bytes and a suffix of at most 100 bytes. Each entry uses mode 0644, numeric owner and group zero, and a fixed timestamp at the Unix epoch. It pads entries to 512 bytes and ends the archive with two zero blocks.
 
 | Call | Result |
 | --- | --- |
