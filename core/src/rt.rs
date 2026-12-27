@@ -671,6 +671,9 @@ impl LawFact {
 
     fn apply(self, ops: &mut [Op], it: &Interner) {
         let mut at = self.at;
+        // Each assignment snapshots its source. A later write to the source
+        // cannot invalidate the copy. Zero shadows any previous proof.
+        let mut bindings: Vec<(Sym, usize)> = Vec::new();
         let mut widths = vec![0; self.domains[0].axes.len()];
         // Bound work per fact. Only cross complete assignments that leave
         // the argument line empty and cannot change argc or any script.
@@ -685,6 +688,12 @@ impl LawFact {
                     (*k, 5, *m as usize),
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
                     (*k, 2, 0),
+                [Op::Lookup(src), Op::SetNum(k), ..] => {
+                    let Some(&(_, modulus)) = bindings.iter().rev().find(|(name, _)| name == src)
+                        else { return };
+                    if modulus == 0 { return; }
+                    (*k, 2, modulus)
+                }
                 [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)),
                  Op::Cmd(test), ..] if self.covers(&widths) && *script == self.script
                     && *test == self.comparison && limit.to_bits() == self.limit.to_bits() =>
@@ -698,6 +707,7 @@ impl LawFact {
             if (key.0 as usize) < RESERVED.len() || it.is_local(key) {
                 return;
             }
+            bindings.push((key, modulus));
             if let Some(i) = self.domains[0].axes.iter().position(|axis| axis.0 == key) {
                 widths[i] = modulus;
             }

@@ -1151,6 +1151,29 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
         assert!(expected.status.success() && got.status.success());
         assert_eq!(got.stdout, expected.stdout, "{n} arguments");
     }
+    // Both axes arrive via copies. Overwriting the original slot after
+    // copying leaves the snapshot unchanged.
+    let copied = source.replace("=~ y#", "=~ tmp# tmp~ saved# 9 tmp# saved~ y#")
+        .replace("=~ x#", "=~ tmp# tmp~ x# 8 tmp#");
+    let result = build(&copied);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    for n in 0..20 {
+        let args = vec!["x"; n];
+        let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+        let got = Command::new(dir.join("image")).args(args).output().unwrap();
+        assert!(expected.status.success() && got.status.success());
+        assert_eq!(got.stdout, expected.stdout, "copied inputs, {n} arguments");
+    }
+    for invalid in [
+        copied.replace("tmp~ x#", "9 tmp# tmp~ x#"),
+        copied.replace("tmp~ x#", "argc~ 5 % =~ tmp# tmp~ x#"),
+        copied.replace("tmp~ x#", "tmp~ x# saved~ x#"),
+        copied.replace("saved~ y#", "unknown~ y#"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     // Six and two share a factor. Odd/even mismatches are unreachable.
     let correlated = source.replace("x -1 5 y 0 5", "x -1 5 y 0 1")
         .replace("x~ y~ + =~ 8 <<", "x~ 2 % =~ y~ ==")
