@@ -72,9 +72,37 @@ def benchmark():
         print(f"{key} median {median(samples)*1000:.3f} ms")
 
 
+def compare_stages(baseline):
+    """Alternate processes, including launch and I/O, after one warmup."""
+    for name, count, width, period in [
+        ("uniform", 4096, 64, 1),
+        ("split", 512, 16, 8),
+        ("distinct", 32768, 1, 32768),
+    ]:
+        left = list(range(count)) if period == count else [
+            int((i + 1) % period == 0) for i in range(count)
+        ]
+        rows = [[min(i + 1, i | (period - 1))] * width for i in range(count)]
+        data = request(left, [0] * count, rows)
+        expected = b"".join(f"\n {i % period}".encode() for i in range(count))
+        times = [[], []]
+        programs = [baseline, STAGE]
+        for trial in range(32):
+            for index in [trial % 2, 1 - trial % 2]:
+                start = perf_counter()
+                output = check_output([programs[index]], input=data, env=EMPTY)
+                elapsed = perf_counter() - start
+                assert output == expected, (name, index)
+                if trial:
+                    times[index].append(elapsed * 1000)
+        print(f"{name} median ms, old {median(times[0]):.3f}, new {median(times[1]):.3f}")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     run([S3, "stages", "--refine", "-o", OUT], check=True, env=EMPTY)
+    if baseline := os.getenv("REFINE_BASELINE"):
+        compare_stages(Path(baseline).resolve())
     rng = Random(301)
     for width in range(1, 257):
         rows = []

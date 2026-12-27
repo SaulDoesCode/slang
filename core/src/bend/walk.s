@@ -125,7 +125,10 @@ alphabet <_ links <_
 {If the refinement budget runs out, split by raw successors.
  Keeping the previous class preserves both deltas and every split.} //
 { ids prior lcopy identity ids lcopy partition. } exactrows$
-{ groups~ count~ == <-? //
+{With one weight class every successor maps to that same class,
+ so no ordered successor signature can split it.} //
+{ groups~ 1 == <-? //
+  groups~ count~ == <-? //
   groups~ previous# ids prior lcopy partition.
   groups~ previous~ == <-? //
   budget~ cells~ - =~ budget#

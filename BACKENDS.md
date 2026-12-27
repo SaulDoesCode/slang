@@ -444,7 +444,7 @@ The byte check compares both variants with GNU as and objcopy. Run it with `--wr
 
 ### Native weighted refinement
 
-On Linux x86-64, `s3 stages --refine -o DIR` builds the 1,324-byte `walk-refine` ELF from [refine.s](core/src/bend/refine.s). It shares [branch fixups and memory setup](core/src/bend/walk-start.s) and [decimal I/O and linking](core/src/bend/walk-finish.s) with the sparse planner. This is a specialized Slang emitter. The seed interprets [walk.s](core/src/bend/walk.s) and older stage directories can still use the hosted `walk` executable.
+On Linux x86-64, `s3 stages --refine -o DIR` builds the `walk-refine` ELF from [refine.s](core/src/bend/refine.s). It shares [branch fixups and memory setup](core/src/bend/walk-start.s) and [decimal I/O and linking](core/src/bend/walk-finish.s) with the sparse planner. This is a specialized Slang emitter. The seed interprets [walk.s](core/src/bend/walk.s) and older stage directories can still use the hosted `walk` executable.
 
 The compiler sends `refine`, the width, two signed 32-bit weight columns and a row of successor IDs for each state. The helper checks widths from 1 through 256, up to 32,768 states and up to 524,288 cells. It assigns IDs in first-seen order, comparing both weights initially and then each prior class and its ordered successor classes. Hash matches require a full key comparison. Each changing pass costs one visit per cell. When the remaining 1,048,576-cell budget cannot cover another pass, the last split uses raw successors and the prior class. The compiler independently checks both weights and every mapped transition before packing rows.
 
@@ -454,6 +454,18 @@ WALK_STAGES=target/refine-stages python3 tools/llvm/native_refine.py
 ```
 
 The [checker](tools/llvm/native_refine.py) compares all widths with Slang, exercises two chains that exhaust the budget after 64 splits and checks a maximum-size graph. A staged build must invoke the helper and match the seed image. A deliberately invalid merge must preserve the original 993 rows. Set `LEGACY_WALK` to a full build’s `walk` executable to include it in the timing comparison. On this host, 512 states in eight-state chains with 16 columns took 1.032 ms natively, 45.455 ms with the hosted helper and 52.174 ms through the interpreter. These are medians of nine rotating trials after warmup including startup and pipes. They measure refinement during compilation.
+
+### Refinement timing
+
+When every state has the same signed weight pair, every successor maps to the sole group. Both `walk.s` and the freestanding emitter stop after the weight pass in that case. The native partitioner also sizes its bucket mask from the state count. The clear loop and the index calculation share that mask. Every collision still requires an exact comparison.
+
+Build the previous stage in a separate checkout with `s3 stages --refine -o OLD`. Set `REFINE_BASELINE` to the absolute path of its `walk-refine` when running the checker above. It alternates the two executables, checks every output ID and reports the median of 31 timed calls after warmup. The following local measurements include launch and pipe I/O.
+
+| States × width | Weight layout | Previous ms | Updated ms |
+|---|---|---:|---:|
+| 4,096 × 64 | One common pair | 13.478 | 11.301 |
+| 512 × 16 | Repeated chains of eight | 1.189 | 1.044 |
+| 32,768 × 1 | Distinct pairs | 8.981 | 8.182 |
 
 ### Reproduce weighted minimization
 

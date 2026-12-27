@@ -83,13 +83,34 @@
   {4139d8} emit                 {cmp r8d,ebx} //
   {row} below
 
+{The state count in ebx is in 1..32768. Use the next strictly
+ larger power of two for the heads. The mask at arena offset 12
+ controls both the number of cleared heads and the bucket index.} //
+{ {0fbdcb} emit                 {bsr ecx,ebx} //
+  {b802000000} emit             {mov eax,2} //
+  {d3e0} emit                   {shl eax,cl} //
+  {ffc8} emit                   {dec eax} //
+  {89450c} emit                 {mov [rbp+12],eax} //
+} 'size.buckets' ><
+
+{ {488dbd00100a00} emit         {lea rdi,[rbp+0xa1000]} //
+  {8b4d0c} emit                 {mov ecx,[rbp+12]} //
+  {ffc1} emit                   {inc ecx} //
+  {31c0} emit                   {xor eax,eax} //
+  {f3ab} emit                   {rep stosd} //
+} 'clear.buckets' ><
+
 {Partition weights first. On each later pass keep the previous class} //
 {as the first key word so a split can never be undone.} //
+  size.buckets
   {4c8db500100400} emit         {lea r14,[rbp+0x41000]} //
   {4c8dbd00100600} emit         {lea r15,[rbp+0x61000]} //
   {4c8d9d00100000} emit         {lea r11,[rbp+0x1000]} //
   {41ba02000000} emit           {mov r10d,2} //
   {partition} invoke
+  {A uniform weight makes every successor signature identical.} //
+  {4183f901} emit               {cmp r9d,1} //
+  {finished} equal
 {again} mark
   {4d87fe} emit                 {xchg r14,r15} //
   {4139d9} emit                 {cmp r9d,ebx} //
@@ -154,10 +175,7 @@
 {signed deltas on the first pass. Representatives are one-based in} //
 {heads (a1000) and sibling links (81000). Group IDs start at zero.} //
 {partition} mark
-  {488dbd00100a00} emit         {lea rdi,[rbp+0xa1000]} //
-  {b900000100} emit             {mov ecx,65536} //
-  {31c0} emit                   {xor eax,eax} //
-  {f3ab} emit                   {rep stosd} //
+  clear.buckets
   {4531c0} emit                 {xor r8d,r8d} //
   {4531c9} emit                 {xor r9d,r9d} //
   {4c89da} emit                 {mov rdx,r11} //
@@ -174,7 +192,7 @@
   {89f8} emit                   {mov eax,edi} //
   {c1e810} emit                 {shr eax,16} //
   {31f8} emit                   {xor eax,edi} //
-  {0fb7c0} emit                 {movzx eax,ax} //
+  {23450c} emit                 {and eax,[rbp+12]} //
   {488dbc8500100a00} emit       {lea rdi,[rbp+rax*4+0xa1000]} //
   {57} emit                     {push rdi} //
   {8b07} emit                   {mov eax,[rdi]} //
