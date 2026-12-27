@@ -146,6 +146,31 @@ Each node stores its incoming byte, first child and next sibling. A direct root 
 
 The mixed XOR benchmark rotates 64-pattern sets of lengths 128, 256 and a third variable width. Each search checks every first offset in a masked concatenation. Prepared tries now release slack exceeding 25% of their live node count. At width 520, the three-set estimate fell from 2,290,856 to 1,515,032 bytes. All three fit again and the median of 33 searches fell from 365.7 to 48.8 microseconds on the test host. Width 1024 still retained two sets. Width 500 already fit and varied from 46.0 to 83.8 microseconds across runs. Use the batch command above to repeat the comparison.
 
+### Reusable offset matrices
+
+Use a matrix for dense results or repeated access to specific cells. A successful capture keeps one offset per pattern per selected key, including misses. A capture reads the current workspace. Later edits leave that snapshot intact. Capture again to refresh it. A failed capture leaves the previous matrix available.
+
+```slang
+std/flatsearch.s. flatdbshared
+61 00fefdfc flatputb
+010203 0203 010203 patterns l
+61 patterns flatmatrixxorb
+flatrows flatcolumns >
+0 flatrowkey 0 1 flatoffset >
+flatmatrixclear
+```
+
+The example prints `1 3` and `61 2`. Use `flatmatrixb` for exact matches. Rows follow key order, columns follow the original pattern order and both start at zero. A miss returns -1 with true status. Invalid indices return `outside-matrix` with false status. `flatmatrixclear` releases the saved keys and offsets. The matrix is separate from the streaming cursor and triple results.
+
+The [component benchmark](core/src/data.rs) uses 64 exact patterns drawn from one 1 MiB row. Run `cargo test --release -p s3-core --lib time_batch_components -- --ignored --nocapture`. The probes run separately, so their times do not add up to the query time. Decoding includes a byte sum to keep the loop observable. The walk starts from decoded bytes and stops when all patterns have appeared.
+
+| Median ms over 15 trials | Validation | Decode and sum | Decoded walk | Cached query |
+|---|---:|---:|---:|---:|
+| Hits spread across the row | 0.1312 | 1.5437 | 5.5191 | 7.2111 |
+| All hits in the first 2 KiB | 0.0966 | 2.3013 | 0.0062 | 0.1341 |
+
+The [Slang CLI benchmark](tools/bench_flats_matrix.py) measures preparing results for 32 keys and 16 patterns. On a local release build, materializing 512 triples took 9.3 ms per query and capturing the matrix took about 0.1 ms. With no hits the respective times were 0.5 and 0.1 ms. These are medians of nine groups of ten calls with a millisecond clock. The matrix avoids constructing a line of triples. Reading every matrix cell individually is additional work.
+
 ## Multi-pattern search
 
 [std/flatsearch.s](core/std/flatsearch.s) implements an Aho–Corasick trie and failure links in Slang. It works with ordered workspace values, including current staged edits. Run `s3 run examples/flatsdb-search.s` for [a complete query](examples/flatsdb-search.s).

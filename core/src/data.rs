@@ -1692,6 +1692,64 @@ mod tests {
         }
     }
 
+    // Separate probes, not a decomposition of wall time. The real search
+    // interleaves decoding with traversal and may finish before the suffix.
+    #[test]
+    #[ignore = "run optimized with --nocapture for local timing"]
+    fn time_batch_components() {
+        use std::hint::black_box;
+        let mut seed = 731u32;
+        let data: Vec<u8> = (0..1 << 20).map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        }).collect();
+        let text = hex(&data);
+        let rows = [std::borrow::Cow::Borrowed(text.as_str())];
+        let checksum: u64 = data.iter().map(|&v| u64::from(v)).sum();
+        for early in [false, true] {
+            let stride = if early { 32 } else { data.len() / 64 };
+            let patterns: Vec<_> = (0..64).map(|id| {
+                let at = stride * id;
+                std::borrow::Cow::Owned(hex(&data[at..at + 32]))
+            }).collect();
+            let expected: Vec<_> = (0..64).map(|id| (id * stride) as f64).collect();
+            let mut cache = BatchCache::default();
+            let trie = prepare_batch(&patterns, false).unwrap();
+            let mut times = [vec![], vec![], vec![], vec![]];
+            for round in 0..16 {
+                for offset in 0..4 {
+                    let test = (round + offset) % 4;
+                    let start = Instant::now();
+                    match test {
+                        0 => { black_box(octets(black_box(&text)).unwrap()); }
+                        1 => {
+                            let total: u64 = hex_octets(black_box(&text)).map(u64::from).sum();
+                            assert_eq!(total, checksum);
+                        }
+                        2 => {
+                            let mut state = 0;
+                            let mut seen = 0u64;
+                            for &byte in black_box(&data) {
+                                state = advance(&trie.nodes, &trie.root, state, byte);
+                                seen |= trie.nodes[state].hits;
+                                if seen == u64::MAX { break; }
+                            }
+                            assert_eq!(seen, u64::MAX);
+                        }
+                        _ => assert_eq!(cache.search(&rows, &patterns, false).unwrap(), expected),
+                    }
+                    if round != 0 { times[test].push(start.elapsed()); }
+                }
+            }
+            for (label, mut samples) in ["validate", "decode + sum", "decoded walk", "cached query"]
+                .iter().zip(times)
+            {
+                samples.sort_unstable();
+                println!("early={early} {label} {:.4} ms", samples[7].as_secs_f64() * 1000.);
+            }
+        }
+    }
+
     #[test]
     fn batch_cache_tracks_patterns_and_reads_current_rows() {
         let mut cache = BatchCache::default();

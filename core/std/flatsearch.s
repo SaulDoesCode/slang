@@ -31,22 +31,59 @@ flatsearchnew
 {2 \( 0 _ftext@ 1 _acxor@ _acfind \) _fmatch spill _fgood} 'flatfindxorb' ><
 {2 \( 1 _ftext@ 1 _acxor@ asbytes swap asbytes swap _acfind \) _fmatch spill _fgood} 'flatfindxor' ><
 
-{One first offset per pattern per key. Pattern IDs follow list order.
- The batch owns scratch columns independent of the streaming trie.} //
-{_acoffsets _acindex~ _acwhere \[l] _acindex;
- _acwhere~ 0 ge {{~_acbatchkey~} n~ _acwhere~ _fmatch \l} when} _accolumn$
-{_fkeys _acfirst~ n~ add _acbatchkey \[l] _accolumns~ _accolumn \&&&} _acbatchrow$
-{_aclist@ _fstart _fseek _fmatch \l-
- _fgood {_flo~ _acfirst# _fn~ _fhi# 12 _acbound \&&&
- {~_aclist~} _accolumns \#l
- _acxor~ 1 eq
- {_fvalues _acfirst~ _flo~ {~_aclist~} _acoffsets \byte_xfind_many_rows}
- {_fvalues _acfirst~ _flo~ {~_aclist~} _acoffsets \byte_find_many_rows} if
- {0 _acindex# _flo~ _acfirst~ sub _acbatchrow \&&&}
- {{invalid-batch} _ffail} if} when
- _fgood {} {_fmatch \l-} if} '_acmany' ><
-{2 \( 0 _acxor@ _acmany \) _fmatch spill _fgood} 'flatfindmanyb' ><
-{2 \( 1 _acxor@ _acmany \) _fmatch spill _fgood} 'flatfindmanyxorb' ><
+{One offset for each row and pattern. Both output formats use the same
+ prefix bounds and prepared search. A miss is -1. Empty patterns match at zero.} //
+{batch.destination@ batch.patterns@ _fstart _fseek
+ _fgood
+ {_flo~ batch.first# _fn~ _fhi# 12 _acbound &&&
+  _flo~ batch.first~ sub batch.rows#
+  {~batch.patterns~} batch.columns #l
+  batch.masked~ 1 eq
+  {_fvalues batch.first~ _flo~ {~batch.patterns~} {~batch.destination~} byte_xfind_many_rows}
+  {_fvalues batch.first~ _flo~ {~batch.patterns~} {~batch.destination~} byte_find_many_rows} if
+  {{invalid-batch} _ffail} unless} when
+ _fgood} 'batch.search' ><
+
+{batch.offsets batch.index~ batch.where [l] batch.index;
+ {~batch.where~} 0 ge {{~batch.key~} n~ {~batch.where~} _fmatch l} when} batch.column$
+{_fkeys batch.first~ n~ add batch.key [l]
+ batch.columns~ batch.column &&&} batch.row$
+{0 frame _fmatch l- endframe {batch.offsets} batch.search
+ {0 batch.index# batch.rows~ batch.row &&&} when} 'batch.triples' ><
+{2 frame 0 batch.masked@ batch.triples endframe _fmatch spill _fgood} 'flatfindmanyb' ><
+{2 frame 1 batch.masked@ batch.triples endframe _fmatch spill _fgood} 'flatfindmanyxorb' ><
+
+{A matrix owns a snapshot of the selected keys and offsets. Keeping
+ the keys beside their offsets preserves row identity across edits.} //
+{0 frame matrix.keys l- matrix.offsets l-
+    0 matrix.rows# 0 matrix.columns#
+ endframe} 'flatmatrixclear' ><
+flatmatrixclear
+{_fkeys batch.first~ n~ add :key [l] {~:key~} matrix.keys l} matrix.copyKey$
+{{matrix.offsets} batch.search
+ {matrix.keys l-
+  batch.rows~ matrix.rows# batch.columns~ matrix.columns#
+  matrix.rows~ matrix.copyKey &&&} when
+ _fgood} 'matrix.capture' ><
+{2 frame 0 batch.masked@ matrix.capture endframe} 'flatmatrixb' ><
+{2 frame 1 batch.masked@ matrix.capture endframe} 'flatmatrixxorb' ><
+{0 frame matrix.rows~ endframe}    'flatrows' ><
+{0 frame matrix.columns~ endframe} 'flatcolumns' ><
+
+{1 frame matrix.row@ {~matrix.row~} le32 drop
+    {{~matrix.row~} matrix.rows~ lt} when
+ endframe} 'matrix.inRange' ><
+{1 frame matrix.inRange
+    {matrix.keys {~matrix.row~} :key [l] {~:key~} yes}
+    {{outside-matrix} no} if
+ endframe} 'flatrowkey' ><
+{2 frame matrix.column@ matrix.inRange
+    {{~matrix.column~} le32 drop} when
+    {{~matrix.column~} matrix.columns~ lt} when
+    {{~matrix.row~} matrix.columns~ mul {~matrix.column~} add :index#
+     matrix.offsets :index~ :offset [l] {~:offset~} yes}
+    {{outside-matrix} no} if
+ endframe} 'flatoffset' ><
 
 {_aclabels _acat~ _acset \[l]
  {~_acset~} {~_acbyte~} findbytes _acslot#
