@@ -1244,6 +1244,14 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     let guarded = annotated.replace("y 0 4 x 2 3}", "y -1 5 x 2 3} {y~ 5 <<} requires");
     assert!(build(&guarded).status.success());
     assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    // Shift only the second axis. The high strip declares it first.
+    let offset = annotated.replace("y 0 4", "y -1 3")
+        .replace("=~ y#", "=~ raw# raw~ 1 - =~ y#")
+        .replace("y -1 3 x 2 3}", "y -1 4 x 2 3} {y~ 4 <<} requires");
+    assert!(build(&offset).status.success());
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    assert!(!build(&offset.replace("y~ 4 <<", "y~ 3 <<")).status.success());
+    assert!(!build(&offset.replace("raw~ 1 -", "raw~ 2 -")).status.success());
     // Both axes individually admit 4, but (4, 4) violates the guard.
     for src in [
         source.replace("4 %", "5 %"),
