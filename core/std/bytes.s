@@ -4,6 +4,7 @@
 0 \( _bytes.s~ 1 \= \) <-?
 0 \( 1 _bytes.s#
 std/core.s.
+{16 1024 mul 1024 mul} 'bytecapacity' ><
 {1 \( _bo \to_hex {~_bo~} \)} 'asbytes' ><
 {1 \( _bo \from_hex {~_bo~} \)} 'astext' ><
 {2 \( _bo \byte_view {~_bo~} \)} 'viewbytes' ><

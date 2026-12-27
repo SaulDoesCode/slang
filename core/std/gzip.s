@@ -11,7 +11,6 @@ std/bytes.s.
 {Magic, DEFLATE, no flags, epoch timestamp, default speed, unknown OS.} //
 {1f8b08000000000000ff} 'gzip.header' ><
 {10 8 add}             'gzip.overhead' ><   {header plus CRC and length} //
-{16 1024 mul 1024 mul} 'bytecapacity' ><
 
 {1 frame :source@
     {~:source~} crc32   le32 :checksum@

@@ -26,13 +26,13 @@ std/text.s.
  {<li><a href="ch~_en~.xhtml">~_eheading~</a></li>} _etoc \l
  {<item id="ch~_en~" href="ch~_en~.xhtml" media-type="application/xhtml+xml"/>} _eitems \l
  {<itemref idref="ch~_en~"/>} _espine \l} when {} _ebody@ _eok \)} 'epubchapter' ><
-{_znames _eoldnames \lcopy _zlocal _eoldlocal \lcopy _zcentral _eoldcentral \lcopy
- {~_zerr~} _eolderr@ _zn~ _eoldn# _zoff~ _eoldoff# _zdirsize~ _eoldsize#
- _zcompress~ _eoldmode# zipnew} '_epush' ><
-{_eoldnames _znames \lcopy _eoldlocal _zlocal \lcopy _eoldcentral _zcentral \lcopy
+{zip.names _eoldnames \lcopy zip.records _eoldlocal \lcopy zip.directory _eoldcentral \lcopy
+ {~zip.failure~} _eolderr@ zip.entries~ _eoldn# zip.offset~ _eoldoff# zip.directorySize~ _eoldsize#
+ zip.compress~ _eoldmode# zipnew} '_epush' ><
+{_eoldnames zip.names \lcopy _eoldlocal zip.records \lcopy _eoldcentral zip.directory \lcopy
  _eoldnames \l- _eoldlocal \l- _eoldcentral \l-
- {~_eolderr~} _zerr@ _eoldn~ _zn# _eoldoff~ _zoff# _eoldsize~ _zdirsize#
- _eoldmode~ _zcompress#} '_epop' ><
+ {~_eolderr~} zip.failure@ _eoldn~ zip.entries# _eoldoff~ zip.offset# _eoldsize~ zip.directorySize#
+ _eoldmode~ zip.compress#} '_epop' ><
 {_echapters n~ _ech \[l] n~ inc _eindex#
  {EPUB/ch~_eindex~.xhtml}
  {~_ehead~<title>~_etitle~ — ~_eindex~</title></head><body>~_ech~</body></html>} ziptext} _eputchapter$

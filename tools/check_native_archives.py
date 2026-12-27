@@ -37,3 +37,26 @@ zipbytes archiveinfo >
         entries = json.loads(actual)["entries"]
         assert [e["name"] for e in entries] == [f"item{i}" for i in range(count)]
     print("strict native runtime ZIP loops passed")
+    source.write_text("""std/archive.s.
+name <_
+zipnew {docs/index} {first} ziptext
+{~name~} {second} ziptext
+ziperror > zipcount >
+{../bad} {later} ziptext ziperror >
+zipbytes {drop {published} >} {drop {blocked} >} if
+zipnew {ok} {reset} ziptext zipbytes {ok} archiveget astext >
+""")
+    check_call([s3, "native", source, "--strict", "-o", code])
+    check_call(["rustc", "--edition=2021", "-Awarnings", code, "-o", binary])
+    for name, error in [
+        ("docs/index", "duplicate-name"), ("docs", "path-conflict"),
+        ("docs/index/x", "path-conflict"), ("../escape", "invalid-name"),
+        ("docs/new", ""),
+    ]:
+        data = (name + "\n").encode()
+        count = 1 if error else 2
+        expected = f"\n {error}\n {count}\n {error or 'invalid-name'}\n blocked\n reset".encode()
+        for command in ([s3, "run", source], [binary]):
+            actual = check_output(command, input=data)
+            assert actual == expected, (command, name, actual, expected)
+    print("strict native ZIP failures, first diagnostic and recovery passed")
