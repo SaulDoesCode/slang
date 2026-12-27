@@ -600,6 +600,29 @@ pub(crate) fn parse_entry(src: &str, it: &mut Interner) -> Result<Code, String> 
     laws(parse_plain(src, it)?, it, true)
 }
 
+// One snapshot of scale * (argc % period) + offset. A zero period
+// marks a missing or overwritten binding. Verify both endpoints after
+// every operation, including intermediate results that later cancel.
+#[derive(Clone, Copy, Default)]
+struct Remainder {
+    period: usize,
+    scale: i32,
+    offset: i32,
+}
+
+impl Remainder {
+    fn combine(self, rhs: Self, op: Cmd) -> Option<Self> {
+        if self.period != rhs.period || !(1..=65536).contains(&self.period) {
+            return None;
+        }
+        let combine = if op == Cmd::Add { i32::checked_add } else { i32::checked_sub };
+        let scale = combine(self.scale, rhs.scale)?;
+        let offset = combine(self.offset, rhs.offset)?;
+        i32::try_from(i64::from(scale) * (self.period as i64 - 1) + i64::from(offset)).ok()?;
+        Some(Self { period: self.period, scale, offset })
+    }
+}
+
 // Guard results use the same mixed-radix order as exhaustive law checking.
 struct LawDomain {
     axes: Vec<(Sym, i32, usize)>,
@@ -607,10 +630,10 @@ struct LawDomain {
 }
 
 impl LawDomain {
-    fn admits(&self, argc: usize, inputs: &[(usize, i32)]) -> bool {
+    fn admits(&self, argc: usize, inputs: &[Remainder]) -> bool {
         let mut index = 0;
-        for (&(_, low, size), &(width, offset)) in self.axes.iter().zip(inputs) {
-            let digit = (argc % width) as i64 + offset as i64 - low as i64;
+        for (&(_, low, size), &Remainder { period, scale, offset }) in self.axes.iter().zip(inputs) {
+            let digit = (argc % period) as i64 * i64::from(scale) + offset as i64 - low as i64;
             if !(0..size as i64).contains(&digit) {
                 return false;
             }
@@ -631,11 +654,11 @@ struct LawFact {
 }
 
 impl LawFact {
-    fn covers(&self, inputs: &[(usize, i32)]) -> bool {
+    fn covers(&self, inputs: &[Remainder]) -> bool {
         // All axes use the same unchanged argc. A different checked region
         // may cover each tuple, but no tuple may borrow individual axes.
         let mut period = 1;
-        for &(width, _) in inputs {
+        for &Remainder { period: width, .. } in inputs {
             if !(1..=65536).contains(&width) {
                 return false;
             }
@@ -654,7 +677,7 @@ impl LawFact {
         // The admission bitmap is indexed in declaration order. Permute
         // the latest assignments once, leaving each guard's strides intact.
         let axes = &self.domains[0].axes;
-        let orders: Vec<Vec<(usize, i32)>> = self.domains.iter().map(|domain| {
+        let orders: Vec<Vec<Remainder>> = self.domains.iter().map(|domain| {
             domain.axes.iter().map(|axis| {
                 let i = axes.iter().position(|a| a.0 == axis.0).unwrap();
                 inputs[i]
@@ -668,36 +691,39 @@ impl LawFact {
         let mut at = self.at;
         // Each assignment snapshots its source. A later write to the source
         // cannot invalidate the copy. Zero shadows any previous proof.
-        let mut bindings: Vec<(Sym, (usize, i32))> = Vec::new();
-        let mut inputs = vec![(0, 0); self.domains[0].axes.len()];
+        let mut bindings: Vec<(Sym, Remainder)> = Vec::new();
+        let mut inputs = vec![Remainder::default(); self.domains[0].axes.len()];
         // Bound work per fact. Only cross complete assignments that leave
         // the argument line empty and cannot change argc or any script.
         for _ in 0..64 {
-            let (key, width, modulus) = match &ops[at..] {
+            let latest = |src: &Sym| bindings.iter().rev().find(|(name, _)| name == src)
+                .map(|(_, value)| *value).filter(|v| v.period != 0);
+            let (key, width, snapshot) = match &ops[at..] {
                 [Op::Push(_), Op::Cmd(Cmd::Comment), ..] => {
                     at += 2;
                     continue;
                 }
                 [Op::Lookup(S_ARGC), Op::Word(_, _, Some(m)), Op::Cmd(Cmd::Mod),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if m.fract() == 0. && *m >= 1. =>
-                    (*k, 5, (*m as usize, 0)),
+                    (*k, 5, Remainder { period: *m as usize, scale: 1, offset: 0 }),
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
-                    (*k, 2, (0, 0)),
+                    (*k, 2, Remainder::default()),
                 [Op::Lookup(src), Op::Word(_, _, Some(n)), Op::Cmd(op @ (Cmd::Add | Cmd::Sub)),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if n.fract() == 0. && n.abs() <= i32::MAX as f64 => {
-                    let Some(&(_, (period, offset))) = bindings.iter().rev().find(|(name, _)| name == src)
-                        else { return };
-                    if !(1..=65536).contains(&period) { return; }
-                    let delta = if *op == Cmd::Add { *n as i32 } else { -(*n as i32) };
-                    let Some(shift) = offset.checked_add(delta) else { return };
-                    if shift.checked_add(period as i32 - 1).is_none() { return; }
-                    (*k, 5, (period, shift))
+                    let Some(left) = latest(src) else { return };
+                    let right = Remainder { period: left.period, scale: 0, offset: *n as i32 };
+                    let Some(value) = left.combine(right, *op) else { return };
+                    (*k, 5, value)
+                }
+                [Op::Lookup(a), Op::Lookup(b), Op::Cmd(op @ (Cmd::Add | Cmd::Sub)),
+                 Op::Lookup(S_EQ), Op::SetNum(k), ..] => {
+                    let (Some(left), Some(right)) = (latest(a), latest(b)) else { return };
+                    let Some(value) = left.combine(right, *op) else { return };
+                    (*k, 5, value)
                 }
                 [Op::Lookup(src), Op::SetNum(k), ..] => {
-                    let Some(&(_, modulus)) = bindings.iter().rev().find(|(name, _)| name == src)
-                        else { return };
-                    if modulus.0 == 0 { return; }
-                    (*k, 2, modulus)
+                    let Some(value) = latest(src) else { return };
+                    (*k, 2, value)
                 }
                 [Op::Call(script), Op::Lookup(S_EQ), Op::Word(_, _, Some(limit)),
                  Op::Cmd(test), ..] if self.covers(&inputs) && *script == self.script
@@ -712,9 +738,9 @@ impl LawFact {
             if (key.0 as usize) < RESERVED.len() || it.is_local(key) {
                 return;
             }
-            bindings.push((key, modulus));
+            bindings.push((key, snapshot));
             if let Some(i) = self.domains[0].axes.iter().position(|axis| axis.0 == key) {
-                inputs[i] = modulus;
+                inputs[i] = snapshot;
             }
             at += width;
         }

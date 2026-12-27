@@ -1190,6 +1190,28 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     for delta in ["2 -", "1 +", "0.5 +", "2147483647 +"] {
         assert!(!build(&shifted.replace("raw~ 1 -", &format!("raw~ {delta}"))).status.success());
     }
+    let derived = include_str!("../../examples/law-derived.s");
+    let result = build(derived);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    for n in 0..12 {
+        let args = vec!["x"; n];
+        let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+        let got = Command::new(dir.join("image")).args(args).output().unwrap();
+        assert!(expected.status.success() && got.status.success());
+        assert_eq!(got.stdout, expected.stdout, "shared remainder, {n} arguments");
+    }
+    for invalid in [
+        derived.replace("x 1 11", "x 1 10"),
+        derived.replace("y 1 6", "y 1 5"),
+        derived.replace("raw~ shifted~", "8 shifted# raw~ shifted~"),
+        derived.replace("raw~ shifted~", "argc~ 5 % =~ raw# raw~ shifted~"),
+        derived.replace("x~ raw~ -", "x~ shifted~ -"),
+        derived.replace("raw~ shifted~", "raw~ 2147483642 + =~ big# big~ raw~ + =~ bad# raw~ shifted~"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     // Six and two share a factor. Odd/even mismatches are unreachable.
     let correlated = source.replace("x -1 5 y 0 5", "x -1 5 y 0 1")
         .replace("x~ y~ + =~ 8 <<", "x~ 2 % =~ y~ ==")
