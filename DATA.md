@@ -909,3 +909,9 @@ Each successful `inflatechunk` returns up to 65,535 bytes in hex. A successful e
 [The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The direct whole-value words still use the host inflater.
 
 Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. One local CLI run with 17 MiB of expanded data and a second rolling CRC took 168.49 ms for ZIP and 167.54 ms for gzip using stored DEFLATE blocks. Both input files exceeded 16 MiB. A small dynamic gzip file expanding to the same data took 4,160.82 ms. Per-symbol decoding and history access remain performance work.
+
+### Prepared search and adjacent bytes
+
+The full-scan fixture visited 1,032,224 bytes before all 64 patterns matched. It had 787,866 root misses, 241,541 failure transitions and 3,031 non-root edge matches. A non-root edge, even after following a failure link, requires the last two symbols to occur consecutively in some pattern. Each prepared host trie records these exact pairs in 8 KiB charged to the cache. An absent pair can go directly to the root table. Masked queries use consecutive XOR deltas. Every row is still validated before scanning.
+
+Run `cargo test --release -p s3-core --lib time_batch_components -- --ignored --nocapture` to reproduce the component measurements. In local before and after runs, the median decoded walk went from 3.434 to 2.350 ms and the full cached query from 4.781 to 3.485 ms. Early matches finished after 2,048 bytes and took 0.111 and 0.112 ms including validation. These are prepared first-match queries. The independent Slang streaming trie is unchanged.

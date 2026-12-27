@@ -799,12 +799,24 @@ struct PreparedBatch {
     nodes: Vec<SearchNode>,
     root: [usize; 256],
     widths: [usize; 64],
+    adjacent: Box<[u64; 1024]>,
 }
 
 impl PreparedBatch {
+    // Every non-root transition (including a suffix retry) needs an
+    // adjacent pair in some pattern. Otherwise only the root can match.
+    fn step(&self, state: usize, previous: u8, byte: u8) -> usize {
+        let pair = u16::from_be_bytes([previous, byte]) as usize;
+        if self.adjacent[pair >> 6] & (1u64 << (pair & 63)) == 0 {
+            self.root[byte as usize]
+        } else {
+            advance(&self.nodes, &self.root, state, byte)
+        }
+    }
+
     fn retained_bytes(&self) -> usize {
         use std::mem::{size_of, size_of_val};
-        size_of_val(self) + self.nodes.capacity() * size_of::<SearchNode>()
+        size_of_val(self) + size_of_val(&*self.adjacent) + self.nodes.capacity() * size_of::<SearchNode>()
             + self.patterns.capacity() * size_of::<String>()
             + self.patterns.iter().map(String::capacity).sum::<usize>()
     }
@@ -813,6 +825,7 @@ impl PreparedBatch {
 fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result<Box<PreparedBatch>, String> {
     let mut nodes = vec![SearchNode::default()];
     let mut widths = [0; 64];
+    let mut adjacent = Box::new([0u64; 1024]);
     let mut total = 0;
     for (id, pattern) in patterns.iter().enumerate() {
         total += pattern.len();
@@ -823,6 +836,10 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
         widths[id] = word.len();
         if masked {
             differences(&mut word);
+        }
+        for pair in word.windows(2) {
+            let index = u16::from_be_bytes([pair[0], pair[1]]) as usize;
+            adjacent[index >> 6] |= 1u64 << (index & 63);
         }
         let mut at = 0;
         for b in word {
@@ -846,7 +863,7 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
     let root = link_batch(&mut nodes);
     Ok(Box::new(PreparedBatch {
         patterns: patterns.iter().map(|p| p.to_string()).collect(),
-        masked, nodes, root, widths,
+        masked, nodes, root, widths, adjacent,
     }))
 }
 
@@ -909,7 +926,8 @@ impl BatchCache {
                 self.0[2] = None;
             }
         }
-        let PreparedBatch { nodes, root, widths, .. } = self.0[0].as_deref().unwrap();
+        let trie = self.0[0].as_deref().unwrap();
+        let PreparedBatch { nodes, widths, .. } = trie;
         let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
             let mut out = vec![-1.; batch.len() * count];
             for (row, offsets) in batch.iter().zip(out.chunks_exact_mut(count)) {
@@ -926,6 +944,7 @@ impl BatchCache {
                     }
                 }
                 let mut previous = 0;
+                let mut last_symbol = 0;
                 let mut state = 0;
                 for (pos, byte) in hex_octets(row).enumerate() {
                     if pending == 0 {
@@ -941,10 +960,8 @@ impl BatchCache {
                     } else {
                         byte
                     };
-                    state = advance(nodes, root, state, symbol);
-                    if state == 0 {
-                        continue;
-                    }
+                    state = trie.step(state, last_symbol, symbol);
+                    last_symbol = symbol;
                     let mut hits = nodes[state].hits & pending;
                     pending ^= hits;
                     while hits != 0 {
@@ -1719,6 +1736,24 @@ mod tests {
             let expected: Vec<_> = (0..64).map(|id| (id * stride) as f64).collect();
             let mut cache = BatchCache::default();
             let trie = prepare_batch(&patterns, false).unwrap();
+            // Profile outside timed sections up to the final match. A
+            // root retry after failure counts as a second edge probe.
+            let (mut state, mut seen) = (0, 0u64);
+            let (mut misses, mut retries, mut direct, mut visited) = (0, 0, 0, 0);
+            for &byte in &data {
+                visited += 1;
+                let mut probe = state;
+                while probe != 0 && child_for(&trie.nodes, probe, byte).is_none() {
+                    retries += 1;
+                    probe = trie.nodes[probe].fail as usize;
+                }
+                if probe != 0 { direct += 1; }
+                state = advance(&trie.nodes, &trie.root, state, byte);
+                if state == 0 { misses += 1; }
+                seen |= trie.nodes[state].hits;
+                if seen == u64::MAX { break; }
+            }
+            println!("early={early} bytes={visited} root_misses={misses} failures={retries} nonroot_edges={direct}");
             let mut times = [vec![], vec![], vec![], vec![]];
             for round in 0..16 {
                 for offset in 0..4 {
@@ -1733,8 +1768,10 @@ mod tests {
                         2 => {
                             let mut state = 0;
                             let mut seen = 0u64;
+                            let mut previous = 0;
                             for &byte in black_box(&data) {
-                                state = advance(&trie.nodes, &trie.root, state, byte);
+                                state = trie.step(state, previous, byte);
+                                previous = byte;
                                 seen |= trie.nodes[state].hits;
                                 if seen == u64::MAX { break; }
                             }
@@ -1910,6 +1947,25 @@ mod tests {
         }
         assert!(cache.0[2].is_none());
         assert!(cache.0[1].as_ref().unwrap().patterns[0].starts_with("bb"));
+    }
+
+    #[test]
+    fn adjacent_filter_preserves_every_suffix_retry() {
+        let patterns = ["00010001".into(), "01000102".into(), "0102".into(),
+                        "00".into(), "ff0001".into(), "0102".into()];
+        for masked in [false, true] {
+            let trie = prepare_batch(&patterns, masked).unwrap();
+            // A nonempty state's incoming edge is the previous symbol.
+            for (state, node) in trie.nodes.iter().enumerate() {
+                for byte in 0..=255 {
+                    assert_eq!(trie.step(state, node.byte, byte),
+                               advance(&trie.nodes, &trie.root, state, byte));
+                }
+            }
+            // Early hits must still validate the remainder of the row.
+            let rows = ["0001000102ff0001zz".into()];
+            assert!(find_many_rows(&rows, &patterns, masked).is_err());
+        }
     }
 
     #[test]
