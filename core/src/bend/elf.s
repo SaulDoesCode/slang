@@ -428,6 +428,20 @@
   {8b02ff02} advance@          {load the ordinal and increment its cell} //
   {894204488d7204} snapshot@   {copy eax to the next word and point rsi at it} //
   {~setup~~compareCells~~skipUpdate~~advance~~snapshot~} setup@ } picknext$
+{The enclosing count in r13 is positive. Use signed 64-bit arithmetic
+ through division and normalize a negative remainder into the row.} //
+{ stride~ 4294967296 % =~ value# le.
+  {584869c0~hex~} scaleCell@      {pop rax and multiply by the signed stride} //
+  {48630e4801c8} addCell@         {sign extend the second cell and add it} //
+  {~scaleCell~~addCell~} numerator@ } twoCells$
+{ fields pos~ stride [l] pos; twoCells.
+  {~setup~~numerator~50} setup@ } sumcell$
+{ rowlengthcode. fields pos~ stride [l] pos;
+  {486306} numerator@             {sign extend one signed cell to rax} //
+  {~stride~} single = twoCells.! //
+  {489949f7fd} divideCell@        {cqo and idiv r13} //
+  {4885d279034c01ea} normalize@  {add r13 to rdx only if negative} //
+  {~setup~~numerator~~divideCell~~normalize~52} setup@ } wrapindex$
 { fields pos~ kind [l] pos; rowbase.
   {~kind~} bounds = bounds.? //
   {~kind~} retain = retain.? //
@@ -450,10 +464,13 @@
   {On equality return the old ordinal, then increment its private cell.
    The false pointer in rsi stays live on a miss. The second word is a
    snapshot for the following store, independent of the counter.} //
+  {Each intermediate sum replaces the saved accumulator on the stack.} //
+  {~kind~} sumcell = sumcell.? //
+  {~kind~} wrapindex = wrapindex.? //
   {~kind~} picknext = picknext.? //
   {~kind~} pickeq = {~setup~5a585939c8480f44f2} setup@? //
   {~kind~} save = {~setup~48630650} setup@? //
-  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 seekrow 1 seekgroup 1 hold 1 picknext 1 pickeq 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
+  {bounds 1 retain 1 rowid 1 cell 1 capacity 1 checkrow 1 nextline 1 seed 1 copycolumn 1 point 1 seekrow 1 seekgroup 1 hold 1 sumcell 1 wrapindex 1 picknext 1 pickeq 1 save 1 begin 1 end 1} {~kind~} 0 ?) 0 == address.? //
   {~kind~} select = selectrow.? //
   {~kind~} store = storerow.? //
   {~kind~} fill = fillrow.? // } rowop$
@@ -605,6 +622,7 @@
 { row <_ {~row~} fields /l fields 0 op [l]
   {Acknowledge the row selection and diagnostic protocol before the image.
    Earlier assemblers silently ignore unknown operations.} //
+  {~op~} elf6 = {s3elf6} >? //
   {~op~} elf5 = {s3elf5} >? //
   {~op~} elf4 = {s3elf4} >? //
   {~op~} elf3 = {s3elf3} >? //

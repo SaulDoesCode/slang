@@ -7,6 +7,7 @@ pub(super) enum Address {
     Direct(u8, i32),
     Indirect(Rc<Read>),
     Search(Rc<GroupLookup>),
+    Wrapped(Rc<Read>, i32, Vec<Rc<Read>>, u8),
 }
 
 impl PartialEq for Address {
@@ -15,6 +16,9 @@ impl PartialEq for Address {
             (Self::Direct(a, b), Self::Direct(c, d)) => (a, b) == (c, d),
             (Self::Indirect(a), Self::Indirect(b)) => Rc::ptr_eq(a, b),
             (Self::Search(a), Self::Search(b)) => Rc::ptr_eq(a, b),
+            (Self::Wrapped(a, k, x, i), Self::Wrapped(b, m, y, j)) =>
+                i == j && k == m && Rc::ptr_eq(a, b) && x.len() == y.len()
+                    && x.iter().zip(y).all(|(left, right)| Rc::ptr_eq(left, right)),
             _ => false,
         }
     }
@@ -36,6 +40,7 @@ impl Address {
         match v {
             ReadCell(r) if r.numeric() => Ok(Self::Indirect(r.clone())),
             Group(g) => Ok(Self::Search(g.clone())),
+            CellRemainder(r, k, add, s) => Ok(Self::Wrapped(r.clone(), *k, add.clone(), *s)),
             LoopIndex(slot, delta) => Ok(Self::Direct(*slot, *delta)),
             Count => Ok(Self::Direct(16, -1)),
             Num(n) => Ok(Self::Direct(17, series::integer(*n)?)),
@@ -378,6 +383,7 @@ struct Plan {
     words: Vec<i32>,
     copies: Vec<String>,
     after_read: Option<usize>,
+    loop_bound: Option<(u8, i32)>,
     slots: usize,
     matrix_end: Option<usize>,
     ops: Vec<String>,
@@ -402,6 +408,29 @@ impl Plan {
     fn address(&mut self, index: &Address, depth: usize) -> R<(u8, i32)> {
         match index {
             Address::Direct(slot, delta) => Ok((*slot, *delta)),
+            Address::Wrapped(cell, stride, add, slot) => {
+                // The body can run only when its own trip count is nonzero.
+                // Slot seven may change at a streaming read, so exclude it.
+                if *slot >= 7 || self.loop_bound != Some((*slot, 0)) {
+                    return reject("index modulus must be the enclosing column length");
+                }
+                self.read(cell, depth + 1)?;
+                if add.is_empty() {
+                    self.ops.push(format!("wrapindex 0 c{slot} single"));
+                } else {
+                    self.ops.push("save 0".into());
+                    for (i, rhs) in add.iter().enumerate() {
+                        self.read(rhs, depth + 1)?;
+                        let factor = if i == 0 { *stride } else { 1 };
+                        self.ops.push(if i + 1 == add.len() {
+                            format!("wrapindex 0 c{slot} {factor}")
+                        } else {
+                            format!("sumcell 0 {factor}")
+                        });
+                    }
+                }
+                Ok((18, 0))
+            }
             Address::Search(g) => {
                 self.source(&Source::Lookup(g.clone()), depth + 1)?;
                 self.ops.push("save 0".into());
@@ -461,9 +490,11 @@ impl Plan {
                 let start = self.ops.len();
                 let (slot, delta) = self.address(&chain.count, depth)?;
                 self.ops.push(format!("begin 0 {slot} {delta}"));
+                let enclosing = self.loop_bound.replace((slot, delta));
                 self.write(&chain.save, siblings, &chain.siblings.extent(0), 1, depth + 1)?;
                 self.write(&chain.replace, heads, &chain.heads.extent(0), 1, depth + 1)?;
                 self.ops.push("end 0".into());
+                self.loop_bound = enclosing;
                 self.copies.extend(self.ops.drain(start..));
             }
             let source = if *head { &chain.heads } else { &chain.siblings };
@@ -568,6 +599,7 @@ impl Plan {
             Write::Repeat(count, current, body, reads_line) => {
                 let (slot, delta) = self.address(count, depth)?;
                 self.ops.push(format!("begin 0 {slot} {delta}"));
+                let enclosing = self.loop_bound.replace((slot, delta));
                 let prior = self.after_read;
                 if *reads_line {
                     self.ops.push("nextline 0".into());
@@ -577,6 +609,7 @@ impl Plan {
                 // the immutable input snapshot captured before the loop.
                 self.rows.insert(Rc::as_ptr(current), base);
                 self.write(body, base, len, width, depth + 1)?;
+                self.loop_bound = enclosing;
                 self.after_read = prior;
                 self.ops.push("end 0".into());
             }
