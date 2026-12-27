@@ -1808,6 +1808,46 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "measure rotating XOR working sets with --release --nocapture"]
+    fn time_batch_mixed_rotation() {
+        for large in [500, 520, 1024] {
+            let mut seed = 71u32;
+            let sets = [128, 256, large].map(|width| {
+                (0..64).map(|_| {
+                    let mut word = vec![0; width];
+                    for b in &mut word {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        *b = (seed >> 24) as u8;
+                    }
+                    std::borrow::Cow::Owned(hex(&word))
+                }).collect::<Vec<_>>()
+            });
+            let sizes = sets.each_ref().map(|s| prepare_batch(s, true).unwrap().retained_bytes());
+            let rows = sets.each_ref().map(|s| {
+                let data = decode_hex(&s.join(""));
+                vec![std::borrow::Cow::Owned(hex(&data.iter().map(|b| b ^ 42).collect::<Vec<_>>()))]
+            });
+            let mut cache = BatchCache::default();
+            let mut times = vec![];
+            for i in 0..36 {
+                let j = i % 3;
+                let start = Instant::now();
+                let hits = cache.search(&rows[j], &sets[j], true).unwrap();
+                if i >= 3 { times.push(start.elapsed().as_nanos()); }
+                let width = sets[j][0].len() / 2;
+                for (id, hit) in hits.iter().enumerate() {
+                    assert_eq!(*hit, (id * width) as f64);
+                }
+            }
+            times.sort_unstable();
+            let total = sizes.iter().sum::<usize>();
+            assert_eq!(cache.0[2].is_some(), total <= 2 << 20);
+            println!("mixed XOR width={large} bytes={total} slots={} median={} ns",
+                cache.0.iter().flatten().count(), times[16]);
+        }
+    }
+
+    #[test]
     fn batch_rotation_promotes_exact_keys_and_limits_large_sets() {
         let mut cache = BatchCache::default();
         for key in ["11", "22", "33", "11", "44"] {
