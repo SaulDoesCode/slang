@@ -494,6 +494,29 @@ These calls operate in memory. Allow room for the input, expanded bytes and two 
 
 Supported formats include single-disk ZIP with stored or DEFLATE entries and data descriptors, regular tar files and directories with ustar prefixes or common local pax path and timestamp records, and gzip-compressed tar. ZIP64, encryption, links and special files are outside this subset. Absolute paths, dot components, duplicate names and file/directory conflicts fail validation. Tar checksums cover headers only. Run `python3 tools/check_readers.py` after a release build for cross-format checks.
 
+### Reading ZIP members in windows
+
+```slang
+std/zip.s.
+{bundle.zip} zipopen {>} {> 1 <--} if
+{assets/terrain.raw} zipseek {>} {> 1 <--} if
+zipsize >
+16777216 4096 zippart {>} {> 1 <--} if
+```
+
+The Slang index uses exact file reads. It locates the end of a classic ZIP with 32 one-byte probes, checks the directory against the local headers and retains member metadata. Keep the file unchanged during use. The writer can remain active.
+
+| Word | Result |
+|---|---|
+| `path zipopen` | First UTF-8 name, or empty for an empty archive |
+| `zipnext` | Next name, or empty at the end |
+| `name zipseek` | Select by exact name. A miss clears the selection |
+| `zipsize` | Current uncompressed length |
+| `offset count zippart` | Exact hex slice of a stored member. A zero count reads nothing |
+| `zipread` | Read a complete small stored or DEFLATE member and verify its length and CRC |
+
+A failure returns a diagnostic with false status. Range reads check boundaries. They cannot verify the whole payload CRC. Use `archivefile` for whole-archive validation. Individual reads and `zipread` expansion are limited to 16 MiB. File offsets can exceed that limit. The index accepts single-disk files below 4,294,967,295 bytes with regular files in ascending local record order, flags zero or UTF-8, and no data descriptors. ZIP64, explicit directory entries and encrypted records are unsupported. The directory and cumulative pairwise name comparison budgets are each 16 MiB. The [cursor checks](tools/check_zip_cursor.py) exercise a 20 MiB stored file, compressed data, comments, unsafe paths, conflicts, checksums and corrupted headers.
+
 ### Reading a tar file in windows
 
 Use the [Slang cursor](core/std/tar.s) for uncompressed POSIX ustar archives of regular files. It reads one 512-byte header at a time and skips payloads by seeking. Keep the source file unchanged while reading. The cursor stores a path and offsets, and each read reopens that path.

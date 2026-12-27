@@ -86,5 +86,180 @@ std/entries.s.
     {{-} zipbytes publishbytes {drop} {zip.failure@} if} {drop} if
     zip.ready
  endframe} 'zipsave' ><
+
+{The index and writer have independent lifetimes. Only metadata is
+ retained. Reopen the same unchanged file for each payload window.} //
+{{~index.failure~} {} same} 'index.valid' ><
+{2 frame :count@ :start@
+    {~index.path~} {~:start~} {~:count~} readbytes
+ endframe} 'index.read' ><
+{2 frame :count@ :start@
+    {~index.record~} {~:start~} {~:count~} bytepart
+ endframe} 'index.field' ><
+{2 index.field levalue} 'index.short' ><
+{4 index.field levalue} 'index.long' ><
+{index.read {index.record@} {index.failure@} if} 'index.load' ><
+
+{Locate EOF using one exact byte per bit of a classic ZIP offset.
+ Only a short read indicates EOF. Preserve all other I/O failures.} //
+{index.valid not <-?
+ {~index.length~} {~index.bit~} add index.trial#
+ {~index.trial~} dec 1 index.read
+ {drop {~index.trial~} index.length#}
+ {dup {invalid read length} same {drop} {index.failure@} if} if
+ {~index.bit~} 2 div index.bit#} index.probe$
+
+{The final record contains the disk numbers, two counts, directory
+ extent and comment length. Reject a signature inside a filename.} //
+{4 index.long 0 ne {{multi-disk} index.failure@} when
+ 10 index.short index.entries#
+ 8 index.short {~index.entries~} ne {{entry-count} index.failure@} when
+ {~index.entries~} zip.entryLimit gt {{zip64} index.failure@} when
+ 16 index.long index.directory#
+ 12 index.long bytecapacity gt {{directory-too-large} index.failure@} when
+ 12 index.long {~index.directory~} add index.end#
+ {~index.end~} {~index.marker~} ne {{directory-offset} index.failure@} when
+ {~index.end~} zip.endRecord add 20 index.short add {~index.length~} ne
+ {{directory-size} index.failure@} when} 'index.footer' ><
+
+{{~index.length~} zip.endRecord sub index.final#
+ {~index.final~} zip.endRecord index.load
+ index.valid
+ {0 4 index.field 504b0506 same
+  {{~index.final~} index.marker# index.footer}
+  {{~index.length~} zip.nameLimit zip.endRecord add min index.tail#
+   {~index.length~} {~index.tail~} sub index.base#
+   {~index.base~} {~index.tail~} index.read
+   {reversebytes {06054b50} findbytes index.back#
+    {~index.back~} zip.endRecord 4 sub lt
+    {{missing-directory} index.failure@}
+    {{~index.length~} {~index.back~} sub 4 sub index.marker# {~index.marker~} zip.endRecord index.load
+     index.valid {index.footer} when} if}
+   {index.failure@} if} if} when} 'index.locate' ><
+
+{Local header fields start two bytes earlier than their central copies.
+ Compare flags, method, CRC, both sizes and the exact UTF-8 name.} //
+{{~index.local~} zip.localHeader index.load
+ index.valid
+ {0 4 index.field 504b0304 differ {{local-signature} index.failure@} when
+  6 4 index.field {~index.options~} differ {{local-options} index.failure@} when
+  14 12 index.field {~index.lengths~} differ {{local-sizes} index.failure@} when
+  26 index.short {~index.width~} ne {{local-name} index.failure@} when
+  {~index.local~} zip.localHeader add index.nameStart#
+  {~index.nameStart~} {~index.width~} add 28 index.short add index.payload#
+  {~index.payload~} {~index.packed~} add index.stop#
+  {~index.stop~} {~index.directory~} gt {{outside-archive} index.failure@} when} when
+ index.valid
+ {{~index.nameStart~} {~index.width~} index.read
+  {{~index.name~} differ {{local-name} index.failure@} when}
+  {index.failure@} if} when} 'index.agree' ><
+
+{index.valid not <-?
+ index.names n~ :prior [l]
+ {~:prior~} {~index.name~} entrycheck {drop} {index.failure@} if} index.compare$
+
+{{~index.position~} zip.directoryHeader add {~index.width~} index.read
+ {index.name@ {~index.name~} astext
+  {entryname {drop} {index.failure@} if} {drop {invalid-name} index.failure@} if}
+ {index.failure@} if
+ {Charge both names of each pair before comparing them.} //
+ {~index.work~} {~index.nameBytes~} add {~index.width~} {~index.used~} mul add index.work#
+ {~index.nameBytes~} {~index.width~} add index.nameBytes#
+ {~index.work~} bytecapacity gt {{name-work-limit} index.failure@} when
+ index.valid {{~index.used~} index.compare &&&} when} 'index.checkName' ><
+
+{0 4 index.field 504b0102 differ {{directory-signature} index.failure@} when
+ 34 index.short 0 ne {{multi-disk} index.failure@} when
+ 8 4 index.field index.options@
+ 5 1 index.field levalue 3 eq
+ {41 1 index.field levalue index.mode#
+  {~index.mode~} 16 ge {{~index.mode~} 128 {<<} check {~index.mode~} 144 {>>=} check add
+  0 gt {{unsupported-type} index.failure@} when} when} when
+ 8 index.short 2048 mod 0 ne {{unsupported-flags} index.failure@} when
+ 8 index.short 2048 gt {{unsupported-flags} index.failure@} when
+ 10 index.short index.method#
+ {~index.method~} 0 ne {{~index.method~} 8 ne {{unsupported-method} index.failure@} when} when
+ 16 12 index.field index.lengths@
+ 16 4 index.field index.crc@
+ 20 index.long index.packed# 24 index.long index.size#
+ {~index.method~} 0 eq {{~index.packed~} {~index.size~} ne {{stored-size} index.failure@} when} when
+ 28 index.short index.width#
+ {~index.width~} 0 eq {{invalid-name} index.failure@} when
+ {~index.position~} zip.directoryHeader add {~index.width~} add
+ 30 index.short add 32 index.short add index.next#
+ {~index.next~} {~index.end~} gt {{directory-size} index.failure@} when
+ 42 index.long index.local#
+ {~index.local~} zip.localHeader add {~index.directory~} gt {{outside-archive} index.failure@} when
+ {~index.local~} {~index.stop~} lt {{overlapping-records} index.failure@} when} 'index.central' ><
+
+{index.valid not <-?
+ {~index.position~} zip.directoryHeader index.load
+ index.valid {index.central} when
+ index.valid {index.checkName} when
+ index.valid {index.agree} when
+ index.valid
+ {{~index.name~} index.names l  {~index.payload~} index.offsets l
+  {~index.size~} index.sizes l     {~index.packed~} index.lengthList l
+  {~index.method~} index.methods l {~index.crc~} index.checks l
+  {~index.next~} index.position# index.used;} when} index.entry$
+
+{0 frame
+    index.valid
+    {{~index.cursor~} {~index.used~} lt
+     {index.names {~index.cursor~} index.selected [l]
+      index.offsets {~index.cursor~} index.start [l]
+      index.sizes {~index.cursor~} index.bytes [l]
+      index.lengthList {~index.cursor~} index.stored [l]
+      index.methods {~index.cursor~} index.encoding [l]
+      index.checks {~index.cursor~} index.expected [l]
+      {~index.selected~} astext}
+     {{} index.selected@ 0 index.bytes@ {} yes} if}
+    {{~index.failure~} no} if
+ endframe} 'index.select' ><
+
+{1 frame index.path@
+    {} index.failure@ {} index.selected@ 0 index.bytes@
+    index.names l- index.offsets l- index.sizes l-
+    index.lengthList l- index.methods l- index.checks l-
+    0 index.length# 2 31 pow index.bit# 32 index.probe &&&
+    index.valid {{~index.length~} 4294967295 eq {{zip64} index.failure@} when} when
+    index.valid {{~index.length~} zip.endRecord lt
+      {{missing-directory} index.failure@} {index.locate} if} when
+    0 index.work# 0 index.nameBytes# 0 index.stop# 0 index.used# 0 index.cursor#
+    index.valid {{~index.directory~} index.position# {~index.entries~} index.entry &&&} when
+    index.valid {{~index.position~} {~index.end~} ne {{directory-size} index.failure@} when} when
+    index.select
+ endframe} 'zipopen' ><
+{0 frame {~index.cursor~} {~index.used~} lt {index.cursor;} when index.select endframe} 'zipnext' ><
+{0 frame {~index.bytes~} endframe} 'zipsize' ><
+
+{index.names n~ :item [l]
+ {~:item~} {~index.wanted~} same {n~ index.cursor#} when} index.match$
+{1 frame asbytes index.wanted@
+    {~index.used~} index.cursor#
+    index.valid {{~index.used~} index.match &&&} when
+    index.select {dup {} same {drop {missing-member} no} {yes} if} when
+ endframe} 'zipseek' ><
+
+{0 frame
+    {~index.selected~} {} same {{no-current-member} no}
+    {{~index.stored~} 0 eq {{} yes} {{~index.start~} {~index.stored~} index.read} if
+     {{~index.encoding~} 8 eq {inflatebytes} {yes} if} when
+     {dup bytelen {~index.bytes~} eq
+      {dup crc32 le32 {~index.expected~} same {yes} {drop {bad-crc} no} if}
+      {drop {bad-size} no} if} when} if
+ endframe} 'zipread' ><
+
+{2 frame index.take@ index.from@
+    {~index.selected~} {} same {{no-current-member} no}
+    {{~index.encoding~} 0 ne {{compressed-member} no}
+     {{~index.from~} le32 drop {{~index.take~} le32 drop} when
+      {{~index.from~} {~index.take~} add {~index.bytes~} le
+       {{~index.take~} 0 eq {{} yes}
+        {{~index.start~} {~index.from~} add {~index.take~} index.read} if}
+       {{outside-member} no} if}
+      {{invalid-range} no} if} if} if
+ endframe} 'zippart' ><
+{call-zipopen} index.failure@ {} index.selected@ 0 index.bytes@ 0 index.used# 0 index.cursor#
 zipnew
 endframe
