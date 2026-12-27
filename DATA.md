@@ -144,6 +144,8 @@ Median microseconds per machine search over 31 calls after two warmups on one ho
 
 Each node stores its incoming byte, first child and next sibling. A direct root table resolves fallback transitions. With 64 patterns of 256 bytes and 16,375 nodes, estimated retained storage per set fell from 1,737,144 to 430,136 bytes. The estimate includes vector capacities and string buffers, excludes allocator overhead and temporary queues, and measures a single trie. Median failure-link construction took 164.6 µs for random patterns and 91.0 µs for a shared 240-byte suffix. This measures the prepared batch implementation separately from the streaming pattern words and route cache.
 
+The mixed XOR benchmark rotates 64-pattern sets of lengths 128, 256 and a third variable width. Each search checks every first offset in a masked concatenation. Prepared tries now release slack exceeding 25% of their live node count. At width 520, the three-set estimate fell from 2,290,856 to 1,515,032 bytes. All three fit again and the median of 33 searches fell from 365.7 to 48.8 microseconds on the test host. Width 1024 still retained two sets. Width 500 already fit and varied from 46.0 to 83.8 microseconds across runs. Use the batch command above to repeat the comparison.
+
 ## Multi-pattern search
 
 [std/flatsearch.s](core/std/flatsearch.s) implements an Aho–Corasick trie and failure links in Slang. It works with ordered workspace values, including current staged edits. Run `s3 run examples/flatsdb-search.s` for [a complete query](examples/flatsdb-search.s).

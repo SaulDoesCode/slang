@@ -838,6 +838,11 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
         }
         nodes[at].hits |= 1 << id;
     }
+    // A trie just beyond a growth boundary can reserve almost twice its
+    // live storage. Compact once before charging it to the rotation cache.
+    if nodes.capacity() > nodes.len() + nodes.len() / 4 {
+        nodes.shrink_to_fit();
+    }
     let root = link_batch(&mut nodes);
     Ok(Box::new(PreparedBatch {
         patterns: patterns.iter().map(|p| p.to_string()).collect(),
