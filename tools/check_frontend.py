@@ -58,3 +58,33 @@ with TemporaryDirectory() as directory:
     check_call([cli, "standalone", "--loops", program, "-o", image])
     for data in [b"-2147483648\n0\n", b"42\n-3\n", b"-19\n-2\n"]:
         assert check_output([image], input=data) == check_output([cli, "run", program], input=data)
+
+    # Rebuild the reader using its own executable. Compare the production
+    # refiner too, keeping every other compiler stage identical.
+    check_call([cli, "stages", "--operands", "-o", folder])
+    reader = folder / "operands"
+    assert "INTERP" not in check_output(["readelf", "-l", reader]).decode()
+    source = folder / "reader.s"
+    bend = root / "core/src/bend"
+    source.write_text((bend / "spans.s").read_text() + "\n" + (bend / "operands.s").read_text())
+    embedded = [cli, "standalone", "--loops"]
+    staged = [cli, "standalone", "--stages", folder, "--loops"]
+    check_call([*staged, source, "-o", image])
+    assert image.read_bytes() == reader.read_bytes()
+    check_call([*embedded, refiner, "-o", image])
+    expected = image.read_bytes()
+    samples = [[], []]
+    for trial in range(10):
+        for i in [trial % 2, 1 - trial % 2]:
+            start = perf_counter()
+            check_call([*(embedded, staged)[i], refiner, "-o", image])
+            if trial:
+                samples[i].append(1000 * (perf_counter() - start))
+            assert image.read_bytes() == expected
+    print("Identical reader and refiner. Refiner compilation, embedded / staged",
+          " / ".join(f"{median(values):.3f} ms" for values in samples))
+    for bad in ["{body", "1 :private#", "⟨x⟩private", "2147483648 >", "1 2 3 >", "args~ >"]:
+        source.write_text(bad)
+        for compiler in (embedded, staged):
+            status = run([*compiler, source, "-o", image], capture_output=True, timeout=10)
+            assert status.returncode != 0 and image.read_bytes() == expected, (bad, status)

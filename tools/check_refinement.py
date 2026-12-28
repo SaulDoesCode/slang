@@ -42,7 +42,10 @@ with TemporaryDirectory() as directory:
     stage = folder / "walk-refine"
     check_call([s3, "stages", "--refine", "-o", folder])
     native = folder / "loops"
-    build = [s3, "standalone", "--loops"]
+    build = [s3, "standalone"]
+    if "LOOP_STAGES" in os.environ:
+        build.extend(["--stages", os.environ["LOOP_STAGES"]])
+    build.append("--loops")
     check_call([*build, source, "-o", native])
     if "S3_BASELINE" in os.environ:
         expected = native.read_bytes()

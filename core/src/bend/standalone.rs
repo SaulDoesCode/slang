@@ -3,7 +3,7 @@
 mod fold;
 mod indexed;
 mod loops;
-pub use loops::build_loops;
+pub use loops::{build_loops, OPERANDS};
 mod series;
 pub(super) mod walk;
 use super::{
