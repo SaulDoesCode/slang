@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from subprocess import check_call, run
 from tempfile import TemporaryDirectory
+from time import perf_counter
 import zipfile
 import zlib
 
@@ -25,13 +26,20 @@ with TemporaryDirectory() as directory:
             check_call(["rustc", "--edition=2021", "-Awarnings", code, "-o", image])
             commands.append([image])
 
-        for payload in [b"", b"abc", bytes(range(256)) * 600]:
+        payloads = [b"", b"abc", bytes(range(256)) * 600]
+        if os.environ.get("LARGE"):
+            payloads.append(bytes(range(256)) * (17 * 4096))
+        for payload in payloads:
+            large = len(payload) > 16 * 1024 * 1024
+            level = 0 if large else 6
             path = folder / "data"
             if kind == "zip":
-                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=level) as z:
                     z.writestr("sample", payload)
             else:
-                path.write_bytes(gzip.compress(payload[:7]) + gzip.compress(payload[7:]))
+                path.write_bytes(gzip.compress(payload[:7]) + gzip.compress(payload[7:], compresslevel=level))
+            if large:
+                assert path.stat().st_size > 16 * 1024 * 1024
             for bad in [False, True]:
                 if bad:
                     data = bytearray(path.read_bytes())
@@ -42,7 +50,12 @@ with TemporaryDirectory() as directory:
                         data[data.index(b"PK\x01\x02") + 16] ^= 1
                     path.write_bytes(data)
                 for cmd in commands:
+                    start = perf_counter()
                     result = run(cmd, cwd=folder, input=b"data\n", capture_output=True, timeout=30)
+                    elapsed = 1000 * (perf_counter() - start)
+                    if large and not bad:
+                        mode = "interpreter" if cmd[0] == s3 else "strict native"
+                        print(kind, mode, f"17 MiB with CRC and launch {elapsed:.2f} ms", flush=True)
                     expected = "bad-crc" if bad else str(zlib.crc32(payload))
                     assert (result.returncode, result.stdout.strip()) == (int(bad), expected.encode()), (
                         kind, cmd, len(payload), result.returncode, result.stdout[:100], result.stderr[:100])
