@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory() as root:
     info = json.loads(evaluate("{large.zip} archivefile"))
     assert info["entries"][0]["size"] == len(payload)
     assert evaluate("{large.zip} {big} readmember crc32") == str(zlib.crc32(payload))
+    assert evaluate("{large.zip} zipopen drop zipread crc32") == str(zlib.crc32(payload))
     assert evaluate("{large.zip} {small} readmember astext") == "ok"
     assert evaluate("{large.gz} gunzipfile 16777216 6 bytepart astext") == "beyond"
     evaluate("{large.zip} 16777216 archivefilelimit", False)
@@ -39,6 +40,10 @@ with tempfile.TemporaryDirectory() as root:
         archive.writestr("small", b"ok")
     Path("compressed.gz").write_bytes(gzip.compress(payload[:-6]) + gzip.compress(payload[-6:]))
     assert evaluate("{compressed.zip} {big} readmember bytelen") == str(len(payload))
+    assert evaluate("{compressed.zip} zipopen drop 16777222 zipreadlimit crc32") == str(zlib.crc32(payload))
+    evaluate("{compressed.zip} zipopen drop 16777221 zipreadlimit", False)
+    for limit in ["0", "-1", "4294967296"]:
+        evaluate("{compressed.gz} " + limit + " gunzipfilelimit", False)
     assert evaluate("{compressed.gz} 16777222 gunzipfilelimit bytelen") == str(len(payload))
     evaluate("{compressed.gz} 16777221 gunzipfilelimit", False)
     evaluate("{compressed.zip} {big} 16777222 readmemberlimit", False)

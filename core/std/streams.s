@@ -3,6 +3,7 @@
 std/inflate.s.
 0 frame _streams.s~ 1 = endframe <-?
 0 frame 1 _streams.s#
+{64 1024 mul 1024 mul} 'archivebudget' ><
 {call-stream-open} inflate.error@
 {inflate.ok {{} yes} {{~inflate.error~} no} if} 'inflate.status' ><
 
@@ -28,16 +29,23 @@ std/inflate.s.
   16 gzip.has {gzip.skipString.} when
   2 gzip.has {gzip.checkHeader.} when
   inflate.at~ 8 add inflate.end~ gt {{truncated-gzip} inflate.stop} when } gzip.begin$
-{2 frame inflate.budget@ gzip.path@
-   {~gzip.path~} byteextent
-   {gzip.size@
-    {~gzip.path~} 0 gzip.size~ {~inflate.budget~} inflate.open
-    {gzip} inflate.mode@
-    gzip.size~ 4294967295 eq {{file-too-large} inflate.stop} when
-    inflate.ok {gzip.begin.} when}
-   {inflate.error@} if
+{A stream limits expansion. A whole-file read also limits the
+ compressed extent before the first header is read.} //
+{3 frame gzip.inputLimit@ inflate.budget@ gzip.path@
+   {Reset the decoder even if the extent probe fails. A failed
+    open must never expose the previous member's cursor or history.} //
+   {} gzip.problem@
+   {~gzip.path~} byteextent {gzip.size@} {gzip.problem@ 0 gzip.size@} if
+   {~gzip.path~} 0 {~gzip.size~} {~inflate.budget~} inflate.open
+   {gzip} inflate.mode@
+   {~gzip.problem~} {} differ {{~gzip.problem~} inflate.stop} when
+   {~gzip.size~} 4294967295 eq {{file-too-large} inflate.stop} when
+   {~gzip.size~} {~gzip.inputLimit~} gt {{archive input exceeds budget} inflate.stop} when
+   inflate.ok {gzip.begin.} when clear
    inflate.status
- endframe} 'gzipstream' ><
+ endframe} 'gzip.open' ><
+{4294967295 gzip.open} 'gzipstream' ><
+{dup gzip.open}        'gzip.fileopen' ><
 
 { inflate.align
   32 inflate.bits inflate.crc~ ne {{bad-crc} inflate.stop} when
@@ -48,25 +56,28 @@ std/inflate.s.
   inflate.written~ inflate.expectedSize~ ne {{bad-size} inflate.stop} when
   inflate.crc~ le32 {~inflate.expectedCRC~} differ {{bad-crc} inflate.stop} when } inflate.finishZip$
 
+{One pass advances a block, checks its trailer and prepares the
+ next member. Whole reads and single-window reads share the pass.} //
+{ {~inflate.mode~} {gzip} same {gzip.finish.} {inflate.finishZip.} if } inflate.finish$
+{ inflate.step. inflate.ok not <-? //
+  inflate.done~ 1 eq inflate.finish.? // } inflate.advance$
 { inflate.ok not <-? //
   inflate.done~ 1 eq <-? //
-  inflate.pullBlock drop inflate.ok not <-? //
-  inflate.done~ 1 eq
-   {{~inflate.mode~} {gzip} same {gzip.finish.} {inflate.finishZip.} if} when
+  inflate.advance.
   inflate.usedOut~ 0 gt <-? //
   inflate.next.. } inflate.next$
 {0 frame {} inflate.out@ inflate.next.
     inflate.ok {{~inflate.out~} yes} {{~inflate.error~} no} if
  endframe} 'inflatechunk' ><
 
-{Collect only verified output. Keep one list of windows until the final
- trailer passes. Joining once avoids copying the growing result at each pull.} //
-{ inflatechunk inflate.window@
-  inflate.ok not <-? //
-  {~inflate.window~} {} same <-? //
-  {~inflate.window~} inflate.windows l
+{Keep windows private until the last trailer passes. An empty
+ member can be followed by more data, so check the done flag.} //
+{ inflate.ok not <-? //
+  inflate.done~ 1 eq <-? //
+  inflate.advance.
+  inflate.usedOut~ 0 gt {~inflate.out~} inflate.windows l? //
   inflate.collect.. } inflate.collect$
-{0 frame inflate.windows l- inflate.collect.
+{0 frame inflate.windows l- inflate.collect. clear
     inflate.ok
       {inflate.windows inflate.joined {} l/ inflate.windows l- {~inflate.joined~} {} inflate.joined@ yes}
       {inflate.windows l- {~inflate.error~} no} if

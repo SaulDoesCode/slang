@@ -4,9 +4,13 @@ std/streams.s.
 0 frame 1 _gzip.s#
 
 {File budgets count bytes of input and expanded data separately.} //
-{64 1024 mul 1024 mul} 'archivebudget' ><
-{2 frame :bytes \fs_gunzip {~:bytes~} endframe} 'gunzipfilelimit' ><
-{archivebudget gunzipfilelimit}                 'gunzipfile' ><
+{2 frame :limit@ :path@
+    {~:limit~} le32 drop { {~:limit~} 0 gt } when
+    {~:path~} {~:limit~}
+    {gzip.fileopen {drop inflateall} when}
+    {drop drop {invalid archive budget} no} if
+ endframe} 'gunzipfilelimit' ><
+{archivebudget gunzipfilelimit} 'gunzipfile' ><
 
 {Magic, DEFLATE, no flags, epoch timestamp, default speed, unknown OS.} //
 {1f8b08000000000000ff} 'gzip.header' ><

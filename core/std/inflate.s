@@ -38,6 +38,8 @@ std/bytes.s.
 {0 inflate.have# 0 inflate.acc#} 'inflate.align' ><
 
 {Canonical codes. Order symbols by length then numeric value.
+ Read the entries as data. A bare lookup would ask the compiler to
+ consider the script definitions in scope for each decoded value.
  The literal and distance alphabets occupy consecutive slices.} //
 {16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15} inflate.order /l
 {3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258} inflate.lengths /l
@@ -47,30 +49,30 @@ std/bytes.s.
 {inflate.counts l- inflate.symbols l- 0 inflate.start#} 'inflate.clearTrees' ><
 { 0 inflate.frequencies l } inflate.zero$
 { inflate.codes n~ inflate.start~ add inflate.width [l]
-  inflate.width~ 0 eq <-? //
-  inflate.frequencies inflate.width~ inflate.freq [l]
-  inflate.freq~ inc inflate.frequencies inflate.width~ l=
+  {~inflate.width~} 0 eq <-? //
+  inflate.frequencies {~inflate.width~} inflate.freq [l]
+  {~inflate.freq~} inc inflate.frequencies {~inflate.width~} l=
   0 inflate.symbols l } inflate.count$
 { inflate.frequencies n~ inc inflate.freq [l]
-  inflate.freq~ inflate.counts l
-  inflate.next~ inflate.positions l
-  inflate.next~ inflate.freq~ add inflate.next#
-  inflate.free~ 2 mul inflate.freq~ sub inflate.free#
+  {~inflate.freq~} inflate.counts l
+  {~inflate.next~} inflate.positions l
+  {~inflate.next~} {~inflate.freq~} add inflate.next#
+  inflate.free~ 2 mul {~inflate.freq~} sub inflate.free#
   inflate.free~ 0 lt {{oversubscribed-tree} inflate.stop} when } inflate.level$
 { inflate.codes n~ inflate.start~ add inflate.width [l]
-  inflate.width~ 0 eq <-? //
-  inflate.positions inflate.width~ inflate.place [l]
-  n~ inflate.symbols inflate.place~ l=
-  inflate.place~ inc inflate.positions inflate.width~ l= } inflate.placeSymbol$
+  {~inflate.width~} 0 eq <-? //
+  inflate.positions {~inflate.width~} inflate.place [l]
+  n~ inflate.symbols {~inflate.place~} l=
+  {~inflate.place~} inc inflate.positions {~inflate.width~} l= } inflate.placeSymbol$
 {1 frame inflate.size#
     inflate.frequencies l- 16 inflate.zero &&&
     inflate.positions l- 0 inflate.positions l
-    inflate.symbols inflate.next #l inflate.next~ inflate.firstSymbol#
+    inflate.symbols inflate.next #l {~inflate.next~} inflate.firstSymbol#
     inflate.size~ inflate.count &&&
     1 inflate.free# 15 inflate.level &&&
     inflate.free~ 0 gt
       {inflate.complete~ 1 eq {{incomplete-tree} inflate.stop} when
-       inflate.frequencies 1 inflate.ones [l] inflate.next~ inflate.firstSymbol~ sub inflate.ones~ ne {{incomplete-tree} inflate.stop} when} when
+       inflate.frequencies 1 inflate.ones [l] {~inflate.next~} inflate.firstSymbol~ sub {~inflate.ones~} ne {{incomplete-tree} inflate.stop} when} when
     inflate.size~ inflate.placeSymbol &&&
  endframe} 'inflate.tree' ><
 
@@ -86,20 +88,20 @@ std/bytes.s.
   inflate.code~ 2 * =~ inflate.bit~ + =~ inflate.code#
   inflate.counts inflate.treeBase~ inflate.depth~ add inflate.freq [l]
   inflate.depth;
-  inflate.code~ inflate.freq~ << <-? //
-  inflate.code~ inflate.freq~ - =~ inflate.code#
-  inflate.index~ inflate.freq~ + =~ inflate.index#
+  inflate.code~ {~inflate.freq~} << <-? //
+  inflate.code~ {~inflate.freq~} - =~ inflate.code#
+  inflate.index~ {~inflate.freq~} + =~ inflate.index#
   inflate.descend.. } inflate.descend$
 { 0 inflate.depth# 0 inflate.code# 0 inflate.symbol#
   inflate.descend. inflate.ok not <-? //
   inflate.symbols inflate.index~ inflate.code~ add inflate.chosen [l]
-  inflate.chosen~ inflate.symbol# } inflate.decode$
+  {~inflate.chosen~} inflate.symbol# } inflate.decode$
 {0 inflate.treeBase# 0 inflate.index# inflate.decode.} 'inflate.literal' ><
-{15 inflate.treeBase# inflate.distanceStart~ inflate.index# inflate.decode.} 'inflate.distance' ><
+{15 inflate.treeBase# {~inflate.distanceStart~} inflate.index# inflate.decode.} 'inflate.distance' ><
 
-{ inflate.widthValue~ inflate.codes l } inflate.repeat$
+{ {~inflate.widthValue~} inflate.codes l } inflate.repeat$
 {2 frame inflate.widthValue@ inflate.amount@
-    inflate.amount~ inflate.repeat &&&
+    {~inflate.amount~} inflate.repeat &&&
  endframe} 'inflate.run' ><
 {inflate.clearTrees 0 inflate.complete#
  inflate.literalCount~ inflate.tree
@@ -110,19 +112,19 @@ std/bytes.s.
  32 5 inflate.run 288 inflate.literalCount# 32 inflate.distanceCount# inflate.pair} 'inflate.fixed' ><
 
 { inflate.order n~ inflate.entry [l]
-  3 inflate.bits inflate.codes inflate.entry~ l= } inflate.codeLength$
+  3 inflate.bits inflate.codes {~inflate.entry~} l= } inflate.codeLength$
 { inflate.ok not <-? //
   inflate.codes inflate.used #l
-  inflate.used~ inflate.required~ eq <-? //
+  {~inflate.used~} inflate.required~ eq <-? //
   inflate.literal inflate.ok not <-? //
   1 inflate.copies# inflate.symbol~ inflate.repeated#
   inflate.symbol~ 16 eq
-    {inflate.used~ 0 eq {{missing-previous-length} inflate.stop} when
-     inflate.codes -1 inflate.previous [l] inflate.previous~ inflate.repeated#
+    {{~inflate.used~} 0 eq {{missing-previous-length} inflate.stop} when
+     inflate.codes -1 inflate.previous [l] {~inflate.previous~} inflate.repeated#
      2 inflate.bits 3 add inflate.copies#} when
   inflate.symbol~ 17 eq {0 inflate.repeated# 3 inflate.bits 3 add inflate.copies#} when
   inflate.symbol~ 18 eq {0 inflate.repeated# 7 inflate.bits 11 add inflate.copies#} when
-  inflate.copies~ inflate.used~ add inflate.required~ gt {{long-repeat} inflate.stop} when
+  inflate.copies~ {~inflate.used~} add inflate.required~ gt {{long-repeat} inflate.stop} when
   inflate.ok not <-? //
   inflate.copies~ inflate.repeated~ inflate.run
   inflate.expand.. } inflate.expand$
@@ -136,7 +138,7 @@ std/bytes.s.
   inflate.codes l- inflate.literalCount~ inflate.distanceCount~ add inflate.required#
   inflate.expand. inflate.ok not <-? //
   inflate.codes 256 inflate.terminator [l]
-  inflate.terminator~ 0 eq {{missing-terminator} inflate.stop} when
+  {~inflate.terminator~} 0 eq {{missing-terminator} inflate.stop} when
   inflate.pair } inflate.dynamic$
 
 {A match may copy bytes it just produced. Double the known prefix
@@ -166,13 +168,13 @@ std/bytes.s.
   inflate.symbol~ 257 sub inflate.lengthCode#
   inflate.lengths inflate.lengthCode~ inflate.minimum [l]
   inflate.lengthBits inflate.lengthCode~ inflate.extra [l]
-  inflate.extra~ inflate.bits inflate.minimum~ add inflate.take#
+  {~inflate.extra~} inflate.bits {~inflate.minimum~} add inflate.take#
   inflate.distance
   inflate.symbol~ 29 gt {{reserved-distance} inflate.stop} when
   inflate.ok not <-? //
   inflate.distances inflate.symbol~ inflate.minimum [l]
   inflate.distanceBits inflate.symbol~ inflate.extra [l]
-  inflate.extra~ inflate.bits inflate.minimum~ add inflate.back#
+  {~inflate.extra~} inflate.bits {~inflate.minimum~} add inflate.back#
   inflate.kept~ inflate.usedOut~ add inflate.back~ sub inflate.from#
   inflate.from~ 0 lt {{invalid-distance} inflate.stop} when
   inflate.ok not <-? //
@@ -223,16 +225,18 @@ std/bytes.s.
   inflate.availableOut~ inflate.historySize min inflate.kept#
   {~inflate.history~~inflate.out~} inflate.availableOut~ inflate.kept~ sub
     inflate.kept~ bytepart inflate.history@ } inflate.checkpoint$
-{inflate.align 0 inflate.final# 0 inflate.active# 0 inflate.done#
+{inflate.align 0 inflate.final# 0 inflate.active# 0 inflate.done# 0 inflate.remaining# 0 inflate.kind#
  {} inflate.history@ 0 inflate.kept# 0 inflate.crc# 0 inflate.written#} 'inflate.member' ><
 {4 frame inflate.limit@ inflate.extent@ inflate.origin@ inflate.path@
    {} inflate.error@ 0 inflate.base# 0 inflate.available#
    {~inflate.limit~} le32 drop {{invalid-expansion-limit} inflate.stop} unless
-   {~inflate.limit~} inflate.left# inflate.origin~ inflate.at# inflate.at~ inflate.extent~ add inflate.end#
+   {~inflate.limit~} inflate.left# {~inflate.origin~} inflate.at# inflate.at~ {~inflate.extent~} add inflate.end#
    inflate.member
  endframe} 'inflate.open' ><
-{0 frame {} inflate.out@ 0 inflate.usedOut# inflate.pump.
-    inflate.ok {inflate.checkpoint.} when
+{ {} inflate.out@ 0 inflate.usedOut# inflate.pump.
+  inflate.ok not <-? //
+  inflate.checkpoint. } inflate.step$
+{0 frame inflate.step.
     inflate.ok {{~inflate.out~} yes} {{~inflate.error~} no} if
  endframe} 'inflate.pullBlock' ><
 endframe

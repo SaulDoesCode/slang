@@ -267,26 +267,20 @@ std/streams.s.
     index.select {dup {} same {drop {missing-member} no} {yes} if} when
  endframe} 'zipseek' ><
 
-{0 frame
-    {~index.selected~} {} same {{no-current-member} no}
-    {{~index.stored~} 0 eq {{} yes} {{~index.start~} {~index.stored~} index.read} if
-     {{~index.encoding~} 8 eq {inflatebytes} {yes} if} when
-     {dup bytelen {~index.bytes~} eq
-      {dup crc32 le32 {~index.expected~} same {yes} {drop {bad-crc} no} if}
-      {drop {bad-size} no} if} when} if
- endframe} 'zipread' ><
-
 {1 frame inflate.budget@
-    {~index.path~} index.start~ index.stored~ {~inflate.budget~} inflate.open
+    {~index.path~} {~index.start~} {~index.stored~} {~inflate.budget~} inflate.open
     {zip} inflate.mode@
     {~index.selected~} {} same {{no-current-member} inflate.stop} when
-    index.bytes~ inflate.left~ gt {{expansion-limit} inflate.stop} when
-    index.bytes~ inflate.left# index.bytes~ inflate.expectedSize#
+    {~index.bytes~} inflate.left~ gt {{expansion-limit} inflate.stop} when
+    {~index.bytes~} inflate.left# {~index.bytes~} inflate.expectedSize#
     {~index.expected~} inflate.expectedCRC@
-    index.encoding~ 0 eq
-      {1 inflate.active# 1 inflate.final# 0 inflate.kind# index.stored~ inflate.remaining#} when
+    {~index.encoding~} 0 eq
+      {1 inflate.active# 1 inflate.final# 0 inflate.kind# {~index.stored~} inflate.remaining#} when
     inflate.status
  endframe} 'zipstream' ><
+
+{zipstream {drop inflateall} when} 'zipreadlimit' ><
+{archivebudget zipreadlimit}       'zipread' ><
 
 {2 frame index.take@ index.from@
     {~index.selected~} {} same {{no-current-member} no}

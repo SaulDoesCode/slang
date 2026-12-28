@@ -506,7 +506,7 @@ std/all.s.
 | `hex archiveinfo` or `path archivefile` | JSON with `format` and an ordered `entries` array |
 | `hex name archiveget` or `path name readmember` | Named file as hex, including empty files |
 
-Each entry has a UTF-8 `name`, a `directory` flag, byte counts `size` and `packed`, and a `method` of `store` or `deflate`. For tar.gz these counts describe the inner tar. A failed operation clears `ow` and returns a diagnostic. Inspection and lookup verify the whole archive on each call. They never write member paths to disk. The hex-input readers keep the 16 MiB limit. File readers open the binary source directly. `archivefile`, `readmember` and `gunzipfile` allow 64 MiB each for input and cumulative expansion. To set another budget, pass the byte count last. The ZIP budget covers all members, even when looking up a single file. The gzip budget spans all concatenated members.
+Each entry has a UTF-8 `name`, a `directory` flag, byte counts `size` and `packed`, and a `method` of `store` or `deflate`. For tar.gz these counts describe the inner tar. A failed operation clears `ow` and returns a diagnostic. Inspection and lookup verify the whole archive on each call. They never write member paths to disk. The hex-input readers keep the 16 MiB limit. File readers open the binary source directly. `archivefile`, `readmember` and `gunzipfile` allow 64 MiB each for input and cumulative expansion. To set another budget, pass the byte count last. For `archivefile` and `readmember`, the ZIP budget covers all members, even when looking up a single file. The gzip budget spans all concatenated members.
 
 ```
 std/archive.s.
@@ -538,9 +538,10 @@ The Slang index uses exact file reads. It locates the end of a classic ZIP with 
 | `name zipseek` | Select by exact name. A miss clears the selection |
 | `zipsize` | Current uncompressed length |
 | `offset count zippart` | Exact hex slice of a stored member. A zero count reads nothing |
-| `zipread` | Read a complete small stored or DEFLATE member and verify its length and CRC |
+| `zipread` | Read the selected stored or DEFLATE member and verify its length and CRC. The default expansion limit is 64 MiB |
+| `bytes zipreadlimit` | Read the selected member with an explicit expansion limit |
 
-A failure returns a diagnostic with false status. Range reads check boundaries. They cannot verify the whole payload CRC. Use `archivefile` for whole-archive validation. Individual reads and `zipread` expansion are limited to 16 MiB. File offsets can exceed that limit. The index accepts single-disk files below 4,294,967,295 bytes with regular files in ascending local record order, and optional UTF-8 and data descriptor flags. For a ZIP created on a nonseekable stream, the cursor checks the CRC and both lengths following the payload against the central record, with or without the descriptor signature. ZIP64, explicit directory entries and encrypted records are unsupported. The directory and cumulative pairwise name comparison budgets are each 16 MiB. The [cursor checks](tools/check_zip_cursor.py) exercise a 20 MiB stored file, compressed data, comments, unsafe paths, conflicts, checksums and corrupted headers.
+A failure returns a diagnostic with false status. Range reads check boundaries. They cannot verify the whole payload CRC. Use `archivefile` for whole-archive validation. Each `zippart` slice is limited to 16 MiB. The whole-member words assemble verified windows and can exceed that size. File offsets can exceed that limit. The index accepts single-disk files below 4,294,967,295 bytes with regular files in ascending local record order, and optional UTF-8 and data descriptor flags. For a ZIP created on a nonseekable stream, the cursor checks the CRC and both lengths following the payload against the central record, with or without the descriptor signature. ZIP64, explicit directory entries and encrypted records are unsupported. The directory and cumulative pairwise name comparison budgets are each 16 MiB. The [cursor checks](tools/check_zip_cursor.py) exercise a 20 MiB stored file, compressed data, comments, unsafe paths, conflicts, checksums and corrupted headers.
 
 ### Reading a tar file in windows
 
@@ -906,7 +907,7 @@ std/archive.s.
 
 Each successful `inflatechunk` returns up to 65,535 bytes in hex. A successful empty window marks verified completion, including empty and concatenated members. A failure returns a diagnostic and clears the status. Earlier bytes are provisional until completion. Keep the file unchanged and wait for the final success before publishing output. The gzip trailer is checked for each member and the expansion allowance carries across member boundaries. Gzip files must be shorter than 4,294,967,295 bytes. Header CRC verification reads the optional header in one byte operation.
 
-[The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The direct whole-value words still use the host inflater.
+[The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The in-memory hex words `gunzip` and `inflatebytes`, whole-archive inspection and `readmember` still use the host inflater.
 
 Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. Two local release runs with 17 MiB of expanded data and a second rolling CRC took 144–176 ms for ZIP and 139–207 ms for gzip using stored DEFLATE blocks. Both input files exceeded 16 MiB. A small dynamic gzip file expanding to the same data took 2,283–2,734 ms.
 
@@ -925,7 +926,9 @@ std/archive.s.
 {bytelen >} {> 1 <--} if
 ```
 
-These examples use the Slang decoder in the interpreter. The existing `zipread` and `gunzipfile` words keep their host paths. Strict native specialization of the stream reader still stops at an input-dependent quotation.
+The public `zipread` and `gunzipfile` words now use the same Slang decoder and trailer checks as these examples. `zipreadlimit` budgets the selected member’s expansion. `gunzipfilelimit` checks both compressed length and total expansion against the supplied positive 32-bit byte limit. The stream openers limit expansion alone. Use a streaming reader for bounded memory. Whole reads retain the windows and allocate the joined hex result.
+
+Run `STRICT=1 python3 tools/check_whole_stream.py` to compare the interpreter and strict native compilation on independent ZIP and concatenated gzip fixtures. The tests cover empty payloads, short files, multiple windows and corrupt CRCs. Strict native emits Rust and requires rustc to build the test programs. Run `python3 tools/check_large_archives.py` for whole reads on both sides of the 16 MiB boundary, including exact limits and one-byte overruns.
 
 Run `python3 tools/bench_inflate.py` with a release CLI. Set `INFLATE` to an earlier decoder source for comparison. Each median includes launch over five runs. On this machine, 8,192 fixed symbols took 368.15 ms before and 124.20 ms after removing general field arithmetic from single-bit reads. For 8,192 matches wholly within the current output window, slicing just that window took 17.53 ms versus 685.53 ms with a temporary concatenation of the entire history. The complete 4 MiB dynamic gzip fixture with a second rolling checksum went from 836.98 ms to 565.21 ms. The separate 17 MiB dynamic check took 2,733.73 ms.
 
