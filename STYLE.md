@@ -76,3 +76,35 @@ See [the nested example](examples/private.s) and [the three execution modes](too
 ```
 
 A caller's own `layout` and `border` survive both calls. A private helper in final position resolves before the caller's locals are cleared. This convention uses the existing script definitions as exports. It copies the prelude into each body and provides no shared mutable module state, import filter or compile-time export list.
+
+### Selecting exports from another file
+
+[The scoped example](examples/scoped.s) imports [a table](examples/table.s) for one quotation. The caller already defines `rule`. The first import leaves it alone, the second shadows it, and the last line calls the original again.
+
+```slang
+std/modules.s.
+{ {outer rule} > } rule$
+
+{table.s} {heading}      { heading. rule. } using
+{table.s} {rule heading} { rule. heading. } using
+rule.
+```
+
+Put the public list before any work in the module. An empty request returns that list. A selected call passes the requested name on top of the arguments. Use `..` to pass a single operand. Each call gets a fresh frame. Both operations below use the same private helper in the same file.
+
+```slang
+⟨action border⟩private
+{heading rule} exports <-!
+action@
+0 frame
+  { {----------} > } border$
+  {~action~} {heading} same
+  border.?
+  {Name   Qty} >? //
+  border.
+endframe
+```
+
+[The library](core/std/modules.s) checks the public list and selection at run time, before running the quotation. Unknown exports, duplicate names and empty lists leave a diagnostic with false status. A successful call leaves the body's results and status. Names use ASCII letters, digits, underscores, periods and hyphens subject to the private declaration rules. Paths also allow slashes. Use trusted Slang files and quotations. A module executes to advertise its names, so importing a file grants it the same access as calling it directly.
+
+Only the selected forwarding scripts are local to the quotation. The implementation stays in the module file. A separate nested quotation needs its own import. This works in the CLI interpreter and Studio with a reader. Dynamic imports require source evaluation and cannot run in a freestanding executable. Run `python3 tools/check_modules.py` and `node studio/web/test/library.mjs` to check both environments.

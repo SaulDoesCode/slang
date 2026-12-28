@@ -27,6 +27,30 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(table.runText('{ {outer} > } border$ {outer layout} layout@ table.s. table.heading. table.rule. border. {~layout~} >', 1000000), 'done', file)
   assert.equal(output, '\n ----------\n Name   Qty\n ----------\n ----------\n outer\n outer layout', file)
   output = ''
+  const files = { ...LIB, 'table.s': read('examples/table.s'), 'bad.s': '{rule rule} exports <-! {unexpected} >' }
+  const scope = new Rt({ lib: files, write: text => { output += text } })
+  assert.equal(scope.runText(read('examples/scoped.s'), 1000000), 'done', file)
+  const heading = '\n ----------\n Name   Qty\n ----------'
+  assert.equal(output, heading + '\n outer rule\n ----------' + heading + '\n outer rule\n outer border', file)
+  for (const [path, names, message] of [
+    ['bad.s', 'rule', 'duplicate module name'],
+    ['table.s', 'rule rule', 'duplicate module name'],
+    ['table.s', 'head', 'unknown export'],
+    ['table.s', 'border', 'unknown export'],
+    ['table.s', '', 'empty module list'],
+    ['table.s', 'rule$', 'invalid module name'],
+    ['table.s.. > ', 'rule', 'invalid module name']
+  ]) {
+    output = ''
+    const bad = new Rt({ lib: files, write: text => { output += text } })
+    assert.equal(bad.runText(`std/modules.s. sentinel {${path}} {${names}} { {unexpected} > } using >!`, 1000000), 'done', file)
+    assert.equal(output, '\n sentinel ' + message, file)
+  }
+  output = ''
+  const nested = new Rt({ lib: files, write: text => { output += text } })
+  assert.equal(nested.runText('std/modules.s. {table.s} {rule} {{table.s} {heading} {heading.} using rule.} using', 1000000), 'done', file)
+  assert.equal(output, heading + '\n ----------', file)
+  output = ''
   const rolling = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(rolling.runText('std/bytes.s. {31323334} crc32 seed@ {3536373839} seed~ crc32extend >', 1000000), 'done', file)
   assert.equal(output, '\n 3421780262', file)

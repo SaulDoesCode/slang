@@ -2010,16 +2010,19 @@ std/bytes.s.
 
 {Read the transmitted code most significant bit first, subtracting
  the symbols at each shorter length before descending a level.} //
-{ inflate.ok not <-? //
-  inflate.depth~ 15 eq {{invalid-code} inflate.stop} when
+{ inflate.depth~ 15 == {{invalid-code} inflate.stop} when
+  inflate.have~ 0 == inflate.pull.? //
   inflate.ok not <-? //
-  1 inflate.bits inflate.bit#
-  inflate.code~ 2 mul inflate.bit~ add inflate.code#
+  {A single code bit needs no variable-width field or power operation.} //
+  inflate.acc~ 2 % =~ inflate.bit#
+  inflate.acc~ inflate.bit~ - =~ 2 / =~ inflate.acc#
+  inflate.have:
+  inflate.code~ 2 * =~ inflate.bit~ + =~ inflate.code#
   inflate.counts inflate.treeBase~ inflate.depth~ add inflate.freq [l]
   inflate.depth;
-  inflate.code~ inflate.freq~ lt <-? //
-  inflate.code~ inflate.freq~ sub inflate.code#
-  inflate.index~ inflate.freq~ add inflate.index#
+  inflate.code~ inflate.freq~ << <-? //
+  inflate.code~ inflate.freq~ - =~ inflate.code#
+  inflate.index~ inflate.freq~ + =~ inflate.index#
   inflate.descend.. } inflate.descend$
 { 0 inflate.depth# 0 inflate.code# 0 inflate.symbol#
   inflate.descend. inflate.ok not <-? //
@@ -2081,6 +2084,17 @@ std/bytes.s.
   {~inflate.out~~inflate.piece~} inflate.out@
   inflate.usedOut~ inflate.take~ add inflate.usedOut#
   inflate.left~ inflate.take~ sub inflate.left# } inflate.append$
+{Most matches point into the current output. Read that slice directly.
+ A match crossing a checkpoint needs only the tail of the history and
+ the beginning of the current window. Overlap is handled by grow.} //
+{ {~inflate.out~} inflate.usedOut~ inflate.back~ sub inflate.known~ bytepart inflate.piece@ } inflate.local$
+{ {~inflate.history~} inflate.from~ inflate.known~ bytepart inflate.piece@ } inflate.prior$
+{ inflate.back~ inflate.usedOut~ le inflate.local.? <-? //
+  inflate.kept~ inflate.from~ sub inflate.tail#
+  inflate.known~ inflate.tail~ le inflate.prior.? <-? //
+  {~inflate.history~} inflate.from~ inflate.tail~ bytepart inflate.prefix@
+  {~inflate.out~} 0 inflate.known~ inflate.tail~ sub bytepart inflate.suffix@
+  {~inflate.prefix~~inflate.suffix~} inflate.piece@ } inflate.copy$
 { inflate.symbol~ 285 gt {{reserved-length} inflate.stop} when
   inflate.ok not <-? //
   inflate.symbol~ 257 sub inflate.lengthCode#
@@ -2097,7 +2111,7 @@ std/bytes.s.
   inflate.from~ 0 lt {{invalid-distance} inflate.stop} when
   inflate.ok not <-? //
   inflate.take~ inflate.back~ min inflate.known#
-  {~inflate.history~~inflate.out~} inflate.from~ inflate.known~ bytepart inflate.piece@
+  inflate.copy.
   inflate.known~ inflate.take~ lt
     {inflate.grow. {~inflate.piece~} 0 inflate.take~ bytepart inflate.piece@} when
   inflate.append. } inflate.match$
@@ -2397,6 +2411,79 @@ std/core.s.
 {dualize eq 1 0 drop? nip!} 'coincide' ><
 
 \\)
+`,"std/modules.s":`{std/modules.s  A file advertises its public calls on an empty request.
+ The caller installs only the names it selects, for one quotation.} //
+std/text.s.
+0 frame modules.loaded~ 1 = endframe <-?
+0 frame 1 modules.loaded#
+
+{2 frame squish :public@ :request@
+    {~:request~} {} same
+    {~:public~} {~:request~}
+    {drop no}
+    {:name@ :public@
+     { ~:public~ } { ~:name~ } has
+     {~:name~} {unknown export} drop? nip!} if
+ endframe} 'exports' ><
+
+{Check each token before it can enter a script. Paths also allow a slash.
+ The private declaration checks reserved names and active spellings.} //
+{module.letters n~ :letter [l]
+ {~module.alphabet~} {~:letter~} has
+ {invalid module name} module.error@! //} module.letter$
+
+{2 frame module.alphabet@ :name@ {~:name~} {} same
+    {invalid module name} module.error@? //
+    {~:name~} module.letters {} /l  module.letters :length #l
+    :length~ module.letter &&&
+ endframe} 'module.check' ><
+
+{ {~module.error~} {} differ <-?
+ module.names n~ :word [l]
+ {~:word~} {~module.symbols~} module.check
+ { ~module.seen~ } { ~:word~ } has
+ {duplicate module name} module.error@? //
+ {~module.seen~ ~:word~} module.seen@} module.name$
+
+{1 frame {} module.seen@ :names@ {~:names~} {} same
+    {empty module list} module.error@? //
+    {~:names~} module.names /l  module.names :count #l  :count~ module.name &&&
+ endframe} 'module.list' ><
+
+{ {~module.error~} {} differ <-?
+ module.names n~ :word [l]
+ { ~module.public~ } { ~:word~ } has
+ {unknown export} module.error@! //
+ {~:word~} quote { ~module.path~..} cat quote { ~:word~$} cat module.bindings l} module.bind$
+
+{1 frame module.path@
+    {} {~module.path~..} call squish dup module.list
+    {~module.error~} {} same {yes} {drop {~module.error~} no} if
+ endframe} 'module.open' ><
+
+{3 frame :body@ squish :selection@ module.public@
+    {~:selection~} module.list
+    module.bindings l-  module.names :count #l  :count~ module.bind &&&
+    module.bindings :definitions l/
+    {~module.error~} {} same
+    {\u27E8~:selection~\u27E9private 0 frame ~:definitions~ endframe ~:body~} {~module.error~} drop? nip!
+ endframe} 'module.select' ><
+
+{1 frame :path@
+    {} module.error@
+    {abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.} module.symbols@
+    {~:path~} {~module.symbols~/} module.check
+    {~module.error~} {} same
+    {~:path~} {module.open} {drop {~module.error~} no} if
+ endframe} 'module.file' ><
+
+{3 frame :body@ :selection@ :path@
+    {~:path~} module.file
+    {~:selection~} {~:body~} {module.select} {drop drop no} if
+ endframe} 'module.link' ><
+
+{module.link call?} 'using' ><
+endframe
 `,"std/money.s":`{std/money.s  Signed minor units for one currency with two decimal places.
  Supply quoted decimal text at the boundary. Errors propagate as money-error.
  Limit magnitude to 15 minor digits so even a sum of two inputs stays exact.} //
@@ -2908,6 +2995,19 @@ std/inflate.s.
 {0 frame {} inflate.out@ inflate.next.
     inflate.ok {{~inflate.out~} yes} {{~inflate.error~} no} if
  endframe} 'inflatechunk' ><
+
+{Collect only verified output. Keep one list of windows until the final
+ trailer passes. Joining once avoids copying the growing result at each pull.} //
+{ inflatechunk inflate.window@
+  inflate.ok not <-? //
+  {~inflate.window~} {} same <-? //
+  {~inflate.window~} inflate.windows l
+  inflate.collect.. } inflate.collect$
+{0 frame inflate.windows l- inflate.collect.
+    inflate.ok
+      {inflate.windows inflate.joined {} l/ inflate.windows l- {~inflate.joined~} {} inflate.joined@ yes}
+      {inflate.windows l- {~inflate.error~} no} if
+ endframe} 'inflateall' ><
 endframe
 `,"std/sys.s":`{std/sys.s  System queries preserve the line and append one number.
  Compare monotonic readings only by subtraction. Its origin is platform specific.} //
