@@ -90,21 +90,22 @@ std/modules.s.
 rule.
 ```
 
-Put the public list before any work in the module. An empty request returns that list. A selected call passes the requested name on top of the arguments. Use `..` to pass a single operand. Each call gets a fresh frame. Both operations below use the same private helper in the same file.
+Declare the export names followed by a quotation and `module`. The import captures the quotation once. Listing the exports leaves its body untouched. Each selected call receives its name on top of the arguments in a fresh frame. Both operations below share a private helper.
 
 ```slang
-⟨action border⟩private
-{heading rule} exports <-!
-action@
-0 frame
-  { {----------} > } border$
-  {~action~} {heading} same
-  border.?
-  {Name   Qty} >? //
-  border.
-endframe
+{heading rule}
+{ ⟨action border⟩private
+  action@
+  0 frame
+    { {----------} > } border$
+    {~action~} {heading} same
+    border.?
+    {Name   Qty} >? //
+    border.
+  endframe
+} module
 ```
 
-[The library](core/std/modules.s) checks the public list and selection, before running the quotation. Unknown exports, duplicate names and empty lists leave a diagnostic with false status. A successful call leaves the body's results and status. Names use ASCII letters, digits, underscores, periods and hyphens subject to the private declaration rules. Paths also allow slashes. Use trusted Slang files and quotations. A module executes to advertise its names, so importing a file grants it the same access as calling it directly.
+[The library](core/std/modules.s) checks the public list and selection before running the quotation. Unknown exports, duplicate names and empty lists leave a diagnostic with false status. A successful call leaves the body's results and status. Names use ASCII letters, digits, underscores, periods and hyphens subject to the private declaration rules. Paths also allow slashes. Use trusted Slang files and quotations. Keep the file declarative. Any code outside the quotation still runs on import. The earlier `exports <-!` protocol is supported for files that use it.
 
-Only the selected forwarding scripts are local to the quotation. The implementation stays in the module file. A separate nested quotation needs its own import. The CLI interpreter and Studio use a reader. With literal paths and selections, the compiler can resolve the same imports during the build. The standalone program can then run without the module source. Strict native retains its normal source checks at startup. Dynamic imports require source evaluation and cannot run in a freestanding executable. Run `python3 tools/check_modules.py` and `node studio/web/test/library.mjs` to check these modes.
+Only the selected forwarding scripts are local to the quotation. The selected bindings capture the declared body. A separate nested quotation needs its own import. The CLI interpreter and Studio use a reader. With literal paths and selections, the compiler can resolve the same imports during the build. The standalone program can then run without the module source. Strict native retains its normal source checks at startup. Dynamic imports require source evaluation and cannot run in a freestanding executable. Run `python3 tools/check_modules.py` and `node studio/web/test/library.mjs` to check these modes.

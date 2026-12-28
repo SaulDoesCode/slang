@@ -36,6 +36,10 @@ with TemporaryDirectory() as folder:
     ]:
         check(f"std/modules.s. sentinel {{{path}}} {{{names}}} {{ {{unexpected}} > }} using >!",
               ["sentinel " + error])
+    (here / "quiet.s").write_text("{emit} {drop {called} >} module")
+    check("std/modules.s. {quiet.s} {emit} {{unused} >} using", ["unused"])
+    check("std/modules.s. {quiet.s} {emit} {emit. emit.} using", ["called", "called"])
+    check("std/modules.s. {quiet.s} {other} {emit.} using >!", ["unknown export"])
     print("Scoped imports, nested calls, isolation and module diagnostics passed")
 
 
@@ -60,6 +64,7 @@ with TemporaryDirectory() as folder:
         result = run([s3, "standalone", source, "-o", elf], cwd=here, capture_output=True)
         assert result.returncode and dependency.encode() in result.stderr, result.stderr
 
+    compiled("std/modules.s. {quiet.s} {emit} {{unused} >} using", "quiet.s", [[]])
     compiled((root / "examples/scoped.s").read_text(), "table.s", [[]])
     (here / "count.s").write_text("{many} exports <-! drop argc~ 1 >> {many} >? // {few} >! //")
     compiled("std/modules.s. {count.s} {many} {many.} using", "count.s", [[], ["x"], ["x", "y"]])

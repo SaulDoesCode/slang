@@ -1,10 +1,11 @@
-⟨action border⟩private
-{heading rule} exports <-!
-action@
-0 frame
-  { {----------} > } border$
-  {~action~} {heading} same
-  border.?
-  {Name   Qty} >? //
-  border.
-endframe
+{heading rule}
+{ ⟨action border⟩private
+  action@
+  0 frame
+    { {----------} > } border$
+    {~action~} {heading} same
+    border.?
+    {Name   Qty} >? //
+    border.
+  endframe
+} module

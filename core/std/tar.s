@@ -21,10 +21,10 @@ std/gzip.s.
 {2 frame tar.width@ tar.quotient# {} tar.digits@ {~tar.width~} tar.prepend &&&
  {~tar.digits~} asbytes endframe} 'tar.encode' ><
 {tar.histogram tar.index~ tar.byte [l] tar.index; tar.histogram tar.index~ tar.frequency [l] tar.index;
- tar.byte~ tar.frequency~ mul tar.sum~ add tar.sum#} tar.accumulate$
+ {~tar.byte~} {~tar.frequency~} mul tar.sum~ add tar.sum#} tar.accumulate$
 {1 frame bytehist tar.pairs@
  {~tar.pairs~} tar.histogram /l tar.histogram tar.cells #l 0 tar.index# 0 tar.sum#
- tar.cells~ 2 div tar.accumulate &&& tar.sum~ endframe} 'tar.checksum' ><
+ {~tar.cells~} 2 div tar.accumulate &&& tar.sum~ endframe} 'tar.checksum' ><
 {A slash can separate the prefix and leaf only if both fields fit.
  Search from the first byte that leaves at most 100 bytes after it.} //
 {tar.nameLength~ tar.nameWidth sub dec tar.firstSlash#
@@ -153,7 +153,7 @@ std/gzip.s.
     tar.valid {{~tar.current~} yes} {{~tar.failure~} no} if
  endframe} 'tarnext' ><
 
-{1 frame tar.path@ 0 tar.position# {} tar.failure@
+{1 frame tar.path@ 0 tar.position# 0 tar.payload# {} tar.failure@
     {} tar.block padbytes tar.zero@ tarnext
  endframe} 'taropen' ><
 {0 frame tar.length~ endframe} 'tarsize' ><

@@ -508,6 +508,10 @@ std/all.s.
 
 Each entry has a UTF-8 `name`, a `directory` flag, byte counts `size` and `packed`, and a `method` of `store` or `deflate`. For tar.gz these counts describe the inner tar. A failed operation clears `ow` and returns a diagnostic. Inspection and lookup verify the whole archive on each call. They never write member paths to disk. The hex-input readers keep the 16 MiB limit. File readers open the binary source directly. `archivefile`, `readmember` and `gunzipfile` allow 64 MiB each for input and cumulative expansion. To set another budget, pass the byte count last. For `archivefile` and `readmember`, the ZIP budget covers all members, even when looking up a single file. The gzip budget spans all concatenated members.
 
+[File lookup](core/std/archive.s) walks regular classic ZIP and ustar files in Slang. It drains skipped ZIP members through the same decoder, checks each CRC, and withholds the requested bytes until the final entry passes. For tar, it checks header sums, conflicting paths, padding and all trailing blocks. Tar has no payload CRC. Inspection keeps metadata and lookup retains only the selected file's windows. A complete returned member still occupies memory as hex.
+
+The extended host reader handles tar.gz, explicit directories, PAX headers, wider budgets, some ZIP layouts outside the cursor profile and calls made with a live cursor. A failed payload check ends the operation. Run `STRICT=1 python3 tools/check_archive_lookup.py` to compare the public words with Python fixtures and check corruption after a selected file in the interpreter and strict native programs.
+
 ```
 std/archive.s.
 {photos.zip} 268435456 archivefilelimit >
@@ -907,7 +911,7 @@ std/archive.s.
 
 Each successful `inflatechunk` returns up to 65,535 bytes in hex. A successful empty window marks verified completion, including empty and concatenated members. A failure returns a diagnostic and clears the status. Earlier bytes are provisional until completion. Keep the file unchanged and wait for the final success before publishing output. The gzip trailer is checked for each member and the expansion allowance carries across member boundaries. Gzip files must be shorter than 4,294,967,295 bytes. Header CRC verification reads the optional header in one byte operation.
 
-[The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The in-memory hex words `gunzip` and `inflatebytes`, whole-archive inspection and `readmember` still use the host inflater.
+[The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The in-memory hex words `gunzip`, `inflatebytes`, `archiveinfo` and `archiveget` still use the host inflater.
 
 Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. Two local release runs with 17 MiB of expanded data and a second rolling CRC took 144–176 ms for ZIP and 139–207 ms for gzip using stored DEFLATE blocks. Both input files exceeded 16 MiB. A small dynamic gzip file expanding to the same data took 2,283–2,734 ms.
 

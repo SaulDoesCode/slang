@@ -13,6 +13,12 @@ std/text.s.
      {~:name~} {unknown export} drop? nip!} if
  endframe} 'exports' ><
 
+{A declarative module presents a literal export list and a delayed
+ implementation. Discovery only captures the quotation. A selected
+ call receives its own action and frame.} //
+{module.implementation@ 1 module.declared@ exports
+ {{~module.implementation~} call} when} 'module' ><
+
 {Check each token before it can enter a script. Paths also allow a slash.
  The private declaration checks reserved names and active spellings.} //
 {module.letters n~ :letter [l]
@@ -41,9 +47,13 @@ std/text.s.
  module.names n~ :word [l]
  { ~module.public~ } { ~:word~ } has
  {unknown export} module.error@! //
- {~:word~} quote { ~module.path~..} cat quote { ~:word~$} cat module.bindings l} module.bind$
+ {~:word~} quote
+ module.declared~ 1 eq
+   {{ } cat {~module.implementation~} quote cat { call} cat}
+   {{ ~module.path~..} cat} if
+ quote { ~:word~$} cat module.bindings l} module.bind$
 
-{1 frame module.path@
+{1 frame module.path@ 0 module.declared@ {} module.implementation@
     {} {~module.path~..} call squish dup module.list
     {~module.error~} {} same {yes} {drop {~module.error~} no} if
  endframe} 'module.open' ><
@@ -67,6 +77,7 @@ std/text.s.
 {3 frame :body@ :selection@ :path@
     {~:path~} module.file
     {~:selection~} {~:body~} {module.select} {drop drop no} if
+    0 frame {} module.implementation@ endframe
  endframe} 'module.link' ><
 
 {module.link call?} 'using' ><
