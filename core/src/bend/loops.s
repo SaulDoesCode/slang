@@ -32,7 +32,8 @@
  slot, so only the subsequent successful read establishes that fact.} //
 { {~known~ ~argument~ 1} known@ } remember$
 { {80bd~initialized~00} emit {bad} equal remember. } checkslot$
-{ {~kind~} literal = literal.? <-? //
+{ {~kind~} loaded = advance.? <-? //
+  {~kind~} literal = literal.? <-? //
   {load} expect slot.
   {~known~} {~argument~} 0 ?) 0 == checkslot.? //
   {8b85~address~} emit advance. } operand$
@@ -40,7 +41,12 @@
 { {~slots~} {~argument~} {~storage~} ?) {~storage~} = reject.! //
   {~slots~ ~argument~ ~storage~} slots@ slot. } destination$
 { {8985~address~c685~initialized~01} emit } save$
-{ {store} expect {numeric} storage@ destination. save. remember. advance. } storevalue$
+{A store leaves its value in eax. Reuse it only for an immediate
+ read of the same scalar, before any other instruction can run.} //
+{ {~kind~} load != <-? //
+  argument~ saved~ == {loaded} kind@? // 0 0 == } reuse$
+{ {store} expect {numeric} storage@ destination. save. remember.
+  argument~ saved# advance. reuse. } storevalue$
 { {numeric} storage@ destination.
   {ff85~address~} emit overflow. {c685~initialized~01} emit remember. advance. } increment$
 { {0f80} emit {bad} rel } overflow$
@@ -90,9 +96,18 @@
 { {4189c0} emit array.
   {~kind~} {l} = append.? <-? //
   index. {l=} expect {730845898484~base~} emit advance. } writelist$
+{A successful read forwards eax to its immediate consumer. On a miss
+ the old slot is still live. Check and reload it only on that path.} //
+{ {read.miss~position~} atleast
+  {418b8484~base~} emit save. {read.done~position~} jump
+  {read.miss~position~} mark
+  {~known~} {~argument~} 0 ?) 0 == checkslot.? //
+  {8b85~address~} emit
+  {read.done~position~} mark 0 0 == } forwardread$
 { index. {name} expect {memory} storage@ destination.
-  {7315418b8484~base~} emit save.
-  advance. {[l]} expect advance. } readlist$
+  argument~ saved# advance. {[l]} expect advance. reuse.
+  {~kind~} loaded = forwardread.? <-? //
+  {7315418b8484~base~} emit save. 0 0 == } readlist$
 { argument~ pending~ == reject.! //
   pending~ {line} recordrole.
   inputline. } consumeline$
@@ -113,9 +128,20 @@
 {Read an entire signed row into a reusable list. r8d counts cells.
  The first byte after a separator can also be the end of the row.
  getbyte preserves the count even across a read syscall.} //
+{A single digit and a space can be consumed together if both
+ bytes are buffered. Leave the cursor untouched on any mismatch,
+ including a digit immediately before refill or the final newline.} //
+{ {498d47014c39f0} emit {slow~position~} atleast  {r15+1 at or beyond r14} //
+  {410fb60783e83083f809} emit {slow~position~} above
+  {41807f0120} emit {slow~position~} unequal
+  {4181f800000800} emit {bad} atleast
+  {4983c702} emit                                {advance over the pair} //
+  {43898484~base~41ffc0} emit
+  {cell~position~} jump
+  {slow~position~} mark } shortcell$
 { array. {/l} expect
   {4531c0} emit                            {xor r8d,r8d} //
-  {cell~position~} mark
+  {cell~position~} mark shortcell.
   {getbyte} invoke {80fa0a} emit {endrow~position~} equal
   {4181f800000800} emit {bad} atleast     {524288 cells} //
   {signed.first} invoke

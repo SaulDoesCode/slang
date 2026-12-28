@@ -1,0 +1,55 @@
+"""Time the same graph through progressive parts of the Slang refiner."""
+import os
+from pathlib import Path
+from statistics import median
+from subprocess import check_call, check_output
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+root = Path(__file__).resolve().parents[1]
+cli = Path(os.environ.get("S3", root / "target/release/s3")).resolve()
+baseline = Path(os.environ.get("S3_BASELINE", cli)).resolve()
+source = root / "examples/standalone-refine.s"
+before = Path(os.environ.get("REFINE_BASELINE", source)).read_text()
+after = source.read_text()
+
+
+def graph(width, chain):
+    count = 2048
+    weights = [int(i % 1024 == 1023) if chain else i % 2 for i in range(count)]
+    rows = ["refine", str(width), " ".join(["0"] * count), " ".join(map(str, weights))]
+    rows += [(str(min(i + 1, i | 1023) if chain else 0) + " ") * width for i in range(count)]
+    return ("\n".join(rows) + "\n").encode()
+
+
+def variants(program):
+    prefix = program.split("1048576 budget#")[0]
+    yield "read", prefix + "cells~ >"
+    yield "project", prefix + "1 initial# partition. 0 cursor# project. cursor~ >"
+    yield "full", program
+
+
+with TemporaryDirectory() as directory:
+    folder = Path(directory)
+    check_call([cli, "stages", "--refine", "-o", folder])
+    for (label, old), (_, new) in zip(variants(before), variants(after)):
+        images = []
+        for i, (compiler, text) in enumerate([(baseline, old), (cli, new)]):
+            path = folder / f"variant{i}.s"
+            path.write_text(text)
+            images.append(folder / f"image{i}")
+            check_call([compiler, "standalone", "--loops", path, "-o", images[-1]])
+        for width, chain in [(8, True), (256, False)]:
+            data = graph(width, chain)
+            expected = (check_output([folder / "walk-refine"], input=data) if label == "full"
+                        else f"\n {2048 * width}".encode())
+            samples = [[], []]
+            for trial in range(10):
+                for index in [trial % 2, 1 - trial % 2]:
+                    start = perf_counter()
+                    output = check_output([images[index]], input=data, timeout=5)
+                    elapsed = (perf_counter() - start) * 1000
+                    assert output == expected, (label, width, output[:40])
+                    if trial:
+                        samples[index].append(elapsed)
+            print(f"{label} width {width} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")

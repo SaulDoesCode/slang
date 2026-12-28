@@ -33,13 +33,16 @@
   state; snapshot.. } snapshot$
 
 {Reduce signed weights before multiplication. Every hash collision
- reaches the full equality check. Only representatives enter the chain.} //
+ reaches the full equality check. Only representatives enter the chain.
+ Each projected ID is smaller than the state count. The weighted sum
+ is bounded by width times the cell count, at most 256 times 524288.
+ Take one remainder per row after adding the prior class contribution.} //
 { column~ width~ == <-? //
   start~ column~ + =~ cursor#
   projected cursor~ part [l]
-  bucket~ 257 * =~ mixed#
-  mixed~ part~ + =~ mixed#
-  mixed~ states~ % =~ bucket#
+  column~ 1 + =~ factor#
+  factor~ part~ * =~ term#
+  mixed~ term~ + =~ mixed#
   column; hashrow.. } hashrow$
 { initial~ 0 == <-? //
   lefts probe~ otherleft [l]
@@ -75,9 +78,10 @@
   mixed~ second~ + =~ mixed#
   mixed~ states~ % =~ bucket# } weightkey$
 { prior state~ label [l]
-  label~ bucket#
+  label~ 257 * =~ mixed#
   state~ width~ * =~ start#
-  0 column# hashrow. } rowkey$
+  0 column# hashrow.
+  mixed~ states~ % =~ bucket# } rowkey$
 { head~ older state~ l=
   state~ heads bucket~ l=
   groups~ labels state~ l=

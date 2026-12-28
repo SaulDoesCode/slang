@@ -91,6 +91,9 @@ with TemporaryDirectory() as directory:
     for program in [
         "1 row l -2 row l -7 row -1 l= row 0 a [l] row -1 b [l] a~ b~ * =~ product# product~ >",
         "3 row l row 0 old [l] row l- row 0 old [l] old~ >",
+        "42 row l row 0 old [l] row 8 old [l] old~ 1 + =~ plus# plus~ >",
+        "1 first# 2 second# first~ > second~ >",
+        "1 row l 42 row l row -1 x [l] x~ row l row 2 y [l] y~ >",
         "2 row l 9 row 1 l= row 0 x [l] row -2 x [l] x~ >",
         "a <_ a~ > a~ 13 % =~ result# result~ >",
         "{ i~ 5 >>= <-? // i~ > i; step.. } step$ 0 i# step.",
@@ -111,6 +114,18 @@ line <_ {~line~} values /l values count #l count~ >""")
     for tag in ["ok", "okextra", "o", "x", ""]:
         data = lines([tag, "-7 2 10 ", ""])
         assert check_output([binary], input=data) == check_output([s3, "run", sample], input=data)
+    # Place a digit, separator, sign or final newline on either side
+    # of the 4 KiB refill. The final row can also end at EOF.
+    sample.write_text("line <_ {~line~} row /l row count #l count~ > row -1 v [l] v~ >")
+    check_call([*build, sample, "-o", binary])
+    for prefix in ["", "10 "]:
+        for last in ["7 ", "-2147483648", "42", "9"]:
+            for newline in ["", "\n"]:
+                data = (prefix + "1 " * 2047 + last + newline).encode()
+                assert check_output([binary], input=data) == check_output([s3, "run", sample], input=data)
+    for data in [b"1 " * 524289, b"3 X ", b"9 2147483648 ", b"9 - "]:
+        result = run([binary], input=data, capture_output=True, timeout=3)
+        assert result.returncode == 2, data[:10]
     for program, status, output in [
         ("0 row l row 1 x [l] x~ >", 2, None),
         ("{ 1 x# } unused$ x~ >", 2, None),

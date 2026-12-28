@@ -724,3 +724,18 @@ Use `line <_ {~line~} row /l row count #l` for space-delimited signed rows. Use 
 ### Distinct scan diagnostics
 
 [The resume example](examples/byte-resume.s) uses the success flag of `byte_hist` to validate the hex line before scanning from byte two. Its two failure scripts print different messages and exit with 64 for malformed hex or 65 for a short decoded line. Starting exactly at the end succeeds. The compiler can eliminate an unused histogram because the live reader already checks its byte domain. It preserves both source branches, including weighted totals, and requires the `elf7` response from external assemblers. The separate diagnostics currently support constant messages and byte-sized exit codes. The input reader reserves cursor 4,294,967,295 for a failed decode.
+
+### Timing general native loops
+
+The Slang emitter forwards immediate scalar results and successful indexed reads in the result register. Misses reload the old destination with its initialization check. The row reader consumes a buffered digit and space together, falling back to the signed parser at buffer edges, signs, larger numbers and line endings. The refiner now computes one remainder per row. Its weighted sum fits a signed word under the existing graph limits. Equality still compares every ordered successor.
+
+For an end-to-end comparison save the release CLI and `examples/standalone-refine.s` from `fc9ddd1` and set `S3_BASELINE` and `REFINE_BASELINE` to those paths. Run `python3 tools/bench_refinement.py`. Each row is a separate executable and includes startup and I/O. The middle measurement includes input, the initial weight partition and one projection. The complete output must match the independent specialized helper. Nine alternating trials after warmup gave these local medians.
+
+| 2,048 states | Earlier (ms) | Current (ms) |
+| --- | ---: | ---: |
+| Read 256 columns | 9.56 | 6.24 |
+| Read and project 256 columns | 15.56 | 9.34 |
+| Complete 256 columns | 21.75 | 16.86 |
+| Complete 8 columns through exact fallback | 21.31 | 18.37 |
+
+A second run gave 20.77 and 16.04 ms for the wide graph and 16.36 and 15.63 ms for fallback. Short reads varied enough that the overall fallback gain needs more sampling. The specialized default remains faster.
