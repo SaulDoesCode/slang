@@ -134,7 +134,9 @@ line <_ {~line~} values /l values count #l count~ >""")
                     "{ later. } early$ { 5 > } later$ early.",
                     "{ 1 2 << again.? // } again$ again.",
                     "{ 1 > } a$ { a.. } b$ b.", "{ spin.. 1 > } spin$ spin.",
-                    "1 2 + =~ x# x~ >_", "1 2 / =~ x# x~ >"]:
+                    "1 2 + =~ x# x~ >_", "x@ l-", "local: l-", "name{value} l-",
+                    "1 :local#", "1 name# {oops} late$", "broken {tag", "x <_ {~x~~x~} a /l",
+                    "2147483648 >", "-2147483649 >", "1 2 / =~ x# x~ >"]:
         sample.write_text(program)
         result = run([*build, sample, "-o", binary], capture_output=True, timeout=3)
         assert result.returncode != 0 and last == binary.read_bytes(), program

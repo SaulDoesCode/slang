@@ -37,11 +37,12 @@ line <_ {~line~} chars /l chars length #l
 { {unclosed quote} > 2 <-- } unquote$
 { {unclosed angle} > 2 <-- } unangle$
 { pos; angle. suffix. } named$
+{ start~ pos~ > } span$
 { pos~ start# 0 ended# 0 depth#
   ch~ 10216 == 1 namedflag#? //
   namedflag~ 1 == named.? //
   namedflag~ 0 == word.? //
-  start~ pos~ > } token$
+  span. } token$
 { pos~ length~ >>= <-? //
   peek. 0 namedflag#
   space~ 1 == pos;? //
