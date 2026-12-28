@@ -18,12 +18,9 @@ fn read_operands(src: &str) -> Result<VecDeque<String>, String> {
     };
     let reader = llvm::Stage {
         name: "operands",
-        source: concat!(include_str!("../scan.s"), "\n", include_str!("../operands.s")),
+        source: concat!(include_str!("../spans.s"), "\n", include_str!("../operands.s")),
     };
     let input = VecDeque::from([
-        // The scanner's first (empty) scope installs its definitions.
-        // The reader collects spans for the real scopes in lists.
-        String::new(),
         crate::data::hex(src.as_bytes()),
         bytes,
         vocabulary(CMD_WORDS, "1"),

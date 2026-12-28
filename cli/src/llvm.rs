@@ -34,6 +34,9 @@ fn compile_object(ir: &str, object: &str) {
 
 fn walk_helper(dir: &str, mode: &str) {
     let image = match mode {
+        "scan" => s3_core::bend::standalone::build_loops(
+            s3_core::bend::llvm::STAGES[0].source, None,
+        ),
         "refine-loops" => s3_core::bend::standalone::build_loops(
             include_str!("../../examples/standalone-refine.s"), None,
         ),
@@ -43,7 +46,7 @@ fn walk_helper(dir: &str, mode: &str) {
         _ => unreachable!(),
     }.unwrap_or_else(|e| die(&e));
     let mode = mode.strip_suffix("-loops").unwrap_or(mode);
-    let out = format!("{dir}/walk-{mode}");
+    let out = if mode == "scan" { format!("{dir}/scan") } else { format!("{dir}/walk-{mode}") };
     super::publish_image(&out, &image);
     eprintln!("s3 stages: built {out}");
 }
@@ -54,7 +57,7 @@ pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
     if let [mode, flag, dir] = args {
-        if matches!(mode.as_str(), "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
+        if matches!(mode.as_str(), "--scan" | "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
             fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
             walk_helper(dir, &mode[2..]);
             return;
@@ -78,6 +81,10 @@ pub fn bootstrap(args: &[String]) {
     }
     let rustc = env::var_os("S3_RUSTC").unwrap_or_else(|| "rustc".into());
     for stage in s3_core::bend::llvm::STAGES.into_iter().chain([s3_core::bend::llvm::WALK, s3_core::bend::llvm::ELF]) {
+        if native_walk && stage.name == "scan" {
+            walk_helper(dir, "scan");
+            continue;
+        }
         if native_walk && stage.name == "walk" {
             continue;
         }

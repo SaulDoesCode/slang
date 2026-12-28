@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   s3 native file.s [-o bin|out.rs] [--strict] [--report]
                                           compile the specialized program with Rust
   s3 stages -o directory                  build the six s compiler stages
+  s3 stages --scan -o directory           install the freestanding source scanner
   s3 stages --refine-loops -o directory   install the ordinary Slang walk-refine stage
   s3 stages --refine -o directory         build freestanding weighted state refinement
   s3 stages --plan -o directory           build the freestanding sparse fallback planner

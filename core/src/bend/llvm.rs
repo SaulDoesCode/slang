@@ -178,7 +178,7 @@ pub struct Stage {
 }
 const SCAN: Stage = Stage {
     name: "scan",
-    source: include_str!("scan.s"),
+    source: concat!(include_str!("spans.s"), "\n", include_str!("scan-output.s")),
 };
 const BLOCKS: Stage = Stage {
     name: "blocks",

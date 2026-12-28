@@ -1,4 +1,4 @@
-{Read the loop profile from scan.s spans. This pass scans UTF-8 bytes.
+{Read the loop profile from spans.s. This pass scans UTF-8 bytes.
  Its punctuation is ASCII. No source token is evaluated as code.
  Collect one scope at a time, interning the outer names before bodies.} //
 {ASCII byte values are the scanner alphabet. A slot holds a dword
@@ -9,7 +9,8 @@
 source <_ line <_ {~line~} chars /l
 commands <_ symbols <_ initial.slot <_ initial.slot~ next.slot#
 { starts l- ends l- scan. starts count #l 0 cursor# } collect$
-{ start~ starts l pos~ ends l } span$
+{ nextspan. start~ length~ == <-? //
+  start~ starts l pos~ ends l scan.. } scan$
 { {unsupported loop operand at byte ~left~} > 2 <-- } invalid$
 { {~source~} left~ width~ bytes byte_slice invalid.! // } slice$
 { starts cursor~ left [l] ends cursor~ right [l]

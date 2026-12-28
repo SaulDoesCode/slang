@@ -72,7 +72,19 @@
   argument~ 0 == {39c8~inverse~01c3} emit? //
   argument~ 0 >> {39c8~inverse~05} emit? {body~argument~} invoke? //
   advance. {//} expect advance. } compare$
+{Two integers on one line. Keep the second in r8d across decimal
+ conversion. Each signed value needs up to eleven characters.} //
+{ {488d95e0ff5f004939d5} emit {bad} above
+  {4189c885c0} emit {first.negative~position~} negative
+  {number} invoke {second~position~} jump
+  {first.negative~position~} mark
+  {6641c745000a2041c645022d4983c503f7d8} emit {digits} invoke
+  {second~position~} mark
+  {41c645002049ffc54489c085c0} emit {0f89} emit {positive~position~} rel
+  {41c645002d49ffc5f7d8} emit
+  {positive~position~} mark {digits} invoke advance. 0 0 == } printpair$
 { pair.
+  {~kind~} {>} = printpair.? <-? //
   {+ 1 - 1 * 1 % 1} {~kind~} 0 ?) 1 == calculate.? <-? //
   compare. } binary$
 
@@ -212,7 +224,7 @@
 {} roles@ {} scripts@ 0 current#
 {} known@ {} slots@ {} lists@ 0 list.count# 0 position#
 total.tokens <_ advance. compile.
-{publish} jump
+{31db} emit  {Normal exit uses status zero even with no output.} //
 {publish.status} mark
   {488db5000030004c89ea4829f2} emit  {stdout buffer and byte count} //
   {flush} nonzero
