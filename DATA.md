@@ -968,3 +968,14 @@ Run `cargo test --offline --release -p s3-core --lib time_skewed_batches -- --ig
 | Uniform control | 12,681 | yes | 1.599 | 1.663 |
 
 The cutoff moved from 16,384 to 12,288 based on complete queries. Gains varied with the distribution. At 15,218 pairs the uniform unmasked control was slightly faster with the filter (1.726 versus 1.749 ms). At 15,075 pairs the low-byte skew took 2.527 versus 2.958 ms in favor of direct search. The cutoff applies to prepared host queries only.
+
+#### Alternating prepared sets and streaming matches
+
+Run `python3 tools/bench_flats_alternating.py` after building the release CLI. The Slang fixture alternates two sets of four patterns across eight rows of about 8 KiB each. Each pattern occurs once per row. This makes all streaming hits comparable to the first offsets in the matrix. Before timing, the fixture checks every key, pattern ID and offset against an independent search. Each reported median covers nine groups of ten queries with the database already populated.
+
+| Matches | Alternating matrices | Alternating stream with rebuild | Same streaming trie reused |
+| --- | ---: | ---: | ---: |
+| Early | 0.10 ms | 2.20 ms | 2.00 ms |
+| Late | 0.40 ms | 2.10 ms | 1.90 ms |
+
+The matrix can stop once every first offset is known. The stream must continue to the end and materialize triples. A repeat under compiler load raised the streaming times to 2.50–4.90 ms with the two matrix medians unchanged. These figures include result formation and are specific to a single occurrence per pattern. Use the streaming API to enumerate overlapping or repeated hits.
