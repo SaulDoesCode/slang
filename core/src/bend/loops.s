@@ -90,11 +90,6 @@
   {41c645002049ffc54489c085c0} emit {0f89} emit {positive~position~} rel
   {41c645002d49ffc5f7d8} emit
   {positive~position~} mark {digits} invoke advance. 0 0 == } printpair$
-{ pair.
-  {~kind~} {>} = printpair.? <-? //
-  {+ 1 - 1 * 1 % 1} {~kind~} 0 ?) 1 == calculate.? <-? //
-  compare. } binary$
-
 {Allocate list indices in order of first use.} //
 { list.count~ 32 == reject.? //
   list.count~ list.id#
@@ -206,6 +201,31 @@
   {488d9570ff5f004939d5} emit {bad} above
   width~ putbyte &&& advance. {>} expect advance. } printtext$
 
+{Constant runs use the ordinary list append syntax. After pair,
+ r8d and ecx still contain the first two values. Reserve the whole
+ range before the first write. The remaining stores use immediates.} //
+{ {~kind~} literal != <-? //
+  argument~ extras l advance. literals.. } literals$
+{ n~ 4 * =~ list.start~ + =~ 8 + =~ dword offset@
+  extras n~ extra [l] extra~ dword bits@
+  {41c78484~offset~~bits~} emit } putextra$
+{ constant.pair~ 1 == reject.! //
+  extras l- literals. array. {l} expect resize.
+  extras extra.count #l extra.count~ 2 + =~ run.length#
+  524288 run.length~ - =~ dword limit@
+  list.id~ 2097152 * =~ list.start# list.start~ 4 + =~ dword second@
+  {8b85~length.slot~3d~limit~} emit {bad} above
+  {45898484~base~41898c84~second~} emit
+  extra.count~ putextra &&&
+  run.length~ dword amount@ {8185~length.slot~~amount~} emit
+  advance. } batch$
+{ {~kind~} literal != 0 constant.pair#? //
+  pair.
+  {~kind~} {>} = printpair.? <-? //
+  {name 1 literal 1} {~kind~} 0 ?) 1 == batch.? <-? //
+  {+ 1 - 1 * 1 % 1} {~kind~} 0 ?) 1 == calculate.? <-? //
+  compare. } binary$
+
 {Each number needs at most 13 bytes including the line prefix and sign.} //
 { {488d95f0ff5f004939d5} emit {bad} above
   {85c0} emit {negative~position~} negative {number} invoke
@@ -213,7 +233,8 @@
   {negative~position~} mark
   {6641c745000a2041c645022d4983c503f7d8} emit {digits} invoke
   {printed~position~} mark advance. } printnumber$
-{ operand.
+{ 0 constant.pair# {~kind~} literal = 1 constant.pair#? //
+  operand.
   {~kind~} store = storevalue.? <-? //
   {~kind~} name = writelist.? <-? //
   {~kind~} {>} = printnumber.? <-? //

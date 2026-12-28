@@ -102,6 +102,9 @@ with TemporaryDirectory() as directory:
     sample = folder / "sample.s"
     binary = folder / "sample"
     for program in [
+        "65 66 67 row l -1 0 row l row 0 first [l] row -2 last [l] first~ last~ >",
+        "0 pad l -2147483648 42 2147483647 row l row 0 x [l] row -1 y [l] x~ y~ >",
+        "{ i~ 3 == <-? // 1 2 3 row l i; again.. } again$ 0 i# again. row length #l length~ >",
         "1 row l -2 row l -7 row -1 l= row 0 a [l] row -1 b [l] a~ b~ * =~ product# product~ >",
         "3 row l row 0 old [l] row l- row 0 old [l] old~ >",
         "42 row l row 0 old [l] row 8 old [l] old~ 1 + =~ plus# plus~ >",
@@ -166,6 +169,13 @@ line <_ {~line~} values /l values count #l count~ >""")
     for data in [b"1 " * 524289, b"3 X ", b"9 2147483648 ", b"9 - "]:
         result = run([binary], input=data, capture_output=True, timeout=3)
         assert result.returncode == 2, data[:10]
+    sample.write_text("line <_ {~line~} row /l 1 2 3 row l row count #l count~ >")
+    check_call([*build, sample, "-o", binary])
+    for cells in [524285, 524286]:
+        result = run([binary], input=b"0 " * cells + b"\n", capture_output=True, timeout=4)
+        assert result.returncode == (0 if cells == 524285 else 2)
+        if not result.returncode:
+            assert int(result.stdout) == 524288
     for program, status, output in [
         ("0 row l row 1 x [l] x~ >", 2, None),
         ("{ 1 x# } unused$ x~ >", 2, None),
@@ -180,7 +190,7 @@ line <_ {~line~} values /l values count #l count~ >""")
         result = run([binary], capture_output=True, timeout=2)
         assert result.returncode == status and (output is None or output == result.stdout), program
     last = binary.read_bytes()
-    for program in ["unknown.", "x <_ 1 x#", "1 0 / =~ x#", "1 2 + x#", "args~ >",
+    for program in ["1 2 row l=", "1 2 3 row l-", "unknown.", "x <_ 1 x#", "1 0 / =~ x#", "1 2 + x#", "args~ >",
                     "1 1 == <-? //", "1 2", "{ loop. } loop$ loop.", "{hi} ~", "line <_ {~line~} row /l line~ >",
                     "x <_ x~ ~", "{ 1 > } a$ { 2 > } a$ a.", "1.5 >",
                     "1 x# x <_ {~x~} row /l", "x <_ {~other~} row /l",
