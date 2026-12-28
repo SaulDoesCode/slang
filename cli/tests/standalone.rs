@@ -1249,6 +1249,34 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     ] {
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
+    let product = include_str!("../../examples/law-product.s");
+    for program in [
+        product.to_string(),
+        product.replace("centered~ fast~", "fast~ centered~"),
+        product.replace("centered~ fast~", "fast~ fast~"),
+    ] {
+        let result = build(&program);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        for n in 0..12 {
+            let args = vec!["x"; n];
+            let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+            let got = Command::new(dir.join("image")).args(args).output().unwrap();
+            assert!(expected.status.success() && got.status.success());
+            assert_eq!(got.stdout, expected.stdout, "product with {n} arguments");
+        }
+    }
+    for invalid in [
+        product.replace("x -4 9", "x -4 8"),
+        product.replace("x -4 9", "x -3 9"),
+        product.replace("6 %", "5 %"),
+        product.replace("centered~ fast~", "3 fast# centered~ fast~"),
+        product.replace("centered~ fast~", "argc~ 65521 % =~ wide# wide~ fast~"),
+        product.replace("centered~ fast~", "fast~ 500000000 * =~ big# big~ fast~ * =~ temp# temp~ 0 * =~ wipe# centered~ fast~"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     let scaled = include_str!("../../examples/law-scaled.s");
     for program in [
         scaled.to_string(),

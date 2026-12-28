@@ -652,8 +652,15 @@ impl Remainder {
 
     fn combine(self, rhs: Self, op: Cmd) -> Option<Self> {
         let period = joint_period(self.period, rhs.period)?;
-        let combine = if op == Cmd::Add { i32::checked_add } else { i32::checked_sub };
-        if self.period != rhs.period || self.cycle.is_some() || rhs.cycle.is_some() {
+        let combine = match op {
+            Cmd::Add => i32::checked_add,
+            Cmd::Sub => i32::checked_sub,
+            Cmd::Mul => i32::checked_mul,
+            _ => return None,
+        };
+        // A product can have an interior extremum even when both
+        // operands are affine over the same period.
+        if op == Cmd::Mul || self.period != rhs.period || self.cycle.is_some() || rhs.cycle.is_some() {
             let values = (0..period).map(|n| combine(self.at(n), rhs.at(n)))
                 .collect::<Option<Vec<_>>>()?;
             return Some(Self { period, cycle: Some(values.into()), ..Self::default() });
@@ -754,7 +761,7 @@ impl LawFact {
                     let Some(value) = left.combine(right, *op) else { return };
                     (*k, 5, value)
                 }
-                [Op::Lookup(a), Op::Lookup(b), Op::Cmd(op @ (Cmd::Add | Cmd::Sub)),
+                [Op::Lookup(a), Op::Lookup(b), Op::Cmd(op @ (Cmd::Add | Cmd::Sub | Cmd::Mul)),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] => {
                     let (Some(left), Some(right)) = (latest(a), latest(b)) else { return };
                     let Some(value) = left.combine(right, *op) else { return };
