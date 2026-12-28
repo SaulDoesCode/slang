@@ -149,6 +149,7 @@ mod tests {
     fn slang_operands_match_seed() {
         for source in [
             include_str!("../../../../examples/standalone-refine.s"),
+            "' 42 > ' emit$ emit. 'λ ~name~' >",
             "{ nested { notes } } // { {λ} > } title$ title. -2147483648 low# low~ >",
             "x <_ {~x~} row /l row size #l row -1 last [l] last~ >",
             "{ i~ 2 == <-? // i; step.. } step$ 0 i# step.",

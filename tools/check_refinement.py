@@ -92,6 +92,8 @@ with TemporaryDirectory() as directory:
         "1 row l -2 row l -7 row -1 l= row 0 a [l] row -1 b [l] a~ b~ * =~ product# product~ >",
         "3 row l row 0 old [l] row l- row 0 old [l] old~ >",
         "42 row l row 0 old [l] row 8 old [l] old~ 1 + =~ plus# plus~ >",
+        "'λ ~name~' >",
+        "' 42 > ' emit$ emit.",
         "1 first# 2 second# first~ > second~ >",
         "1 row l 42 row l row -1 x [l] x~ row l row 2 y [l] y~ >",
         "2 row l 9 row 1 l= row 0 x [l] row -2 x [l] x~ >",
@@ -151,6 +153,7 @@ line <_ {~line~} values /l values count #l count~ >""")
                     "{ 1 > } a$ { a.. } b$ b.", "{ spin.. 1 > } spin$ spin.",
                     "1 2 + =~ x# x~ >_", "x@ l-", "local: l-", "name{value} l-",
                     "1 :local#", "1 name# {oops} late$", "broken {tag", "x <_ {~x~~x~} a /l",
+                    "{ 1 a~~# a~~ > } show$ show.", "{ '~value~' > } show$ show.",
                     "2147483648 >", "-2147483649 >", "1 2 / =~ x# x~ >"]:
         sample.write_text(program)
         result = run([*build, sample, "-o", binary], capture_output=True, timeout=3)
