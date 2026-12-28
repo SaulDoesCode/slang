@@ -76,6 +76,8 @@ enum Value {
     InputLine(u8),
     InputInteger(u8),
     InputFields(u8),
+    HexReply,
+    HexValid,
     LeReply(u8, u32),
     LeBytes(u8, u32),
     UintReply(Rc<Series>),
@@ -260,6 +262,7 @@ impl Path<'_> {
                 let vs = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
                 match (op, vs.as_slice()) {
                     (P::VT | P::VText | P::VOf, [InputLine(i)]) => Ok(InputLine(*i)),
+                    (P::FxOk, [HexReply]) => Ok(HexValid),
                     (P::FxOk, [LeReply(i, limit)]) => Ok(Self::decimal_ok(*i, *limit)),
                     (P::FxVal, [LeReply(i, limit)]) => Ok(LeBytes(*i, *limit)),
                     (P::VOf | P::VText, [x @ LeBytes(..)]) => Ok(x.clone()),
@@ -657,7 +660,13 @@ impl Path<'_> {
                         self.vars.insert(*id, Series::choose(&xs, j, n, &a, &b)?);
                         continue;
                     }
-                    let arm = if self.decide(&cond)? { t } else { e };
+                    let arm = if matches!(cond, HexValid) {
+                        if !self.output.is_empty() || self.printed.is_some() || !self.system.reads.is_empty() {
+                            return reject("validate the input before effects");
+                        }
+                        self.scan.invalid_hex(e)?;
+                        t
+                    } else if self.decide(&cond)? { t } else { e };
                     let vals = match self.block(arm)? {
                         Ok(v) => v,
                         Err(exit) => return Ok(Err(exit)),
@@ -672,6 +681,9 @@ impl Path<'_> {
                 Stmt::Fx("data", Ex::App(P::Pack, args), Ex::Str(word), id) => {
                     let args = args.iter().map(|x| self.expr(x)).collect::<R<Vec<_>>>()?;
                     let reply = match (word.as_ref(), args.as_slice()) {
+                        // Only the status can escape. The live reader checks
+                        // the same digits, parity and 16 MiB input bound.
+                        ("byte_hist", [InputLine(0)]) if self.scan.lines == 1 => HexReply,
                         ("byte_le", [InputLine(i), Text(size)]) if matches!(size.as_str(), "1" | "2") => {
                             self.scan.use_line(*i)?;
                             LeReply(*i, if size == "1" { 256 } else { 65536 })
@@ -1043,7 +1055,9 @@ pub fn build_refine() -> Result<Vec<u8>, String> {
 fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     // Old external assemblers silently treated unknown scan modes as
     // unchecked scans. Require an explicit response for extended programs.
-    if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "sumcell" || w == "wrapindex")) {
+    if rows.iter().any(|row| row.split_ascii_whitespace().nth(9) == Some("scanerrors")) {
+        rows.push_front("elf7".into());
+    } else if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "sumcell" || w == "wrapindex")) {
         rows.push_front("elf6".into());
     } else if rows.iter().any(|row| row.split_ascii_whitespace().any(|w| w == "picknext")) {
         rows.push_front("elf5".into());
@@ -1062,6 +1076,7 @@ fn assemble(mut rows: VecDeque<String>, stages: Option<&std::path::Path>) -> Res
 
 fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<String>) -> Result<Vec<u8>, String> {
     let protocol = match rows.get(1).map(String::as_str) {
+        Some("elf7") => Some("s3elf7"),
         Some("elf6") => Some("s3elf6"),
         Some("elf5") => Some("s3elf5"),
         Some("elf4") => Some("s3elf4"),
@@ -1099,4 +1114,20 @@ fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<Str
         return Err("ELF stage length mismatch".into());
     }
     Ok(bytes)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn distinct_scan_errors_require_a_new_assembler() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = std::env::temp_dir().join(format!("s3-elf7-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let exe = dir.join("elf");
+    fs::write(&exe, "#!/bin/sh\nwhile read -r line; do :; done\necho s3elf6\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    let src = include_str!("../../../examples/byte-resume.s");
+    let rows = lower(src, None, false, false).unwrap();
+    let result = assemble(rows, Some(&dir));
+    fs::remove_dir_all(dir).unwrap();
+    assert!(result.unwrap_err().contains("incompatible ELF stage"));
 }

@@ -560,6 +560,16 @@
   exitsize~ value# le.
   {0641bcffffffff} invalid@
   {4539cc0f86~hex~~finish~} limitcheck@ } handler$
+{The input decoder reserves -1 in r12d for malformed hex. Test this
+ before the unsigned bound check. Both exits are source-level leaves.} //
+{ fields 10 offsetword [l] offsetword~ 0 >> 1 weighted#? //
+  {0641bcffffffff} invalid@
+  fields 11 rcword [l] fields 12 length [l] fields 15 payload [l]
+  exitcode. exitsize~ value# le.
+  {4183fcff0f85~hex~~finish~} malformedcheck@
+  fields 13 rcword [l] fields 14 length [l] fields 16 payload [l]
+  exitcode. exitsize~ value# le.
+  {~malformedcheck~4539cc0f86~hex~~finish~} limitcheck@ } scanerrors$
 {Byte scan. See tools/llvm/walk.S for register allocation and branch spans.
  The call skips the class map, packed rows and input, leaving their address.} //
 { fields 8 payload [l] {~payload~} chars #s chars~ 2 / =~ value# le.
@@ -584,6 +594,7 @@
   {034531c9} invalid@ {} limitcheck@ 0 weighted#
   fieldcount~ 11 == 1 weighted#? //
   {handle 1 failcode 1 failmsg 1} {~tallymode~} 0 ?) 1 == handler.? //
+  {~tallymode~} scanerrors = scanerrors.? //
   {~tallymode~} checked = {0cbf01000000b83c0000000f05} invalid@? {4539cc760cbf01000000b83c0000000f05} limitcheck@? //
   {walk_input.S validates one hex line before exposing its decoded bytes.} //
   {41b9~arg5~4c8dbb~arg7~} inputcode@
@@ -622,6 +633,7 @@
 { row <_ {~row~} fields /l fields 0 op [l]
   {Acknowledge the row selection and diagnostic protocol before the image.
    Earlier assemblers silently ignore unknown operations.} //
+  {~op~} elf7 = {s3elf7} >? //
   {~op~} elf6 = {s3elf6} >? //
   {~op~} elf5 = {s3elf5} >? //
   {~op~} elf4 = {s3elf4} >? //

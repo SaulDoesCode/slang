@@ -173,10 +173,30 @@ pub(super) struct Scan {
     fields: std::cell::Cell<bool>,
     repeat: bool,
     tally: Option<OnFailure>,
+    malformed: Option<(u8, Rc<str>)>,
     weights: Option<usize>,
     totals: Option<(u8, u8)>,
 }
 impl Scan {
+    pub(super) fn invalid_hex(&mut self, failure: &Block) -> R<()> {
+        if self.data.is_some() || self.malformed.is_some() || self.lines != 1 {
+            return reject("expected a single input validation before scanning");
+        }
+        let text = match failure.stmts.as_slice() {
+            [] => Rc::from(""),
+            [Stmt::Write(Str(text))] if text.len() <= 4096 => text.clone(),
+            _ => return reject("expected a constant invalid-hex diagnostic"),
+        };
+        let End::Exit(N(code)) = failure.end else {
+            return reject("expected an invalid-hex exit");
+        };
+        if code != code as u8 as f64 {
+            return reject("invalid hex exit status");
+        }
+        self.malformed = Some((code as u8, text));
+        Ok(())
+    }
+
     pub(super) fn read(&mut self) -> R<u8> {
         if self.streaming.get() {
             return reject("cannot read ahead of a streaming loop");
@@ -339,6 +359,13 @@ impl Scan {
         if self.fields.get() {
             return Some(format!("fields {}", self.lines));
         }
+        if let Some((bad_code, bad_text)) = &self.malformed {
+            let OnFailure::Exit(short_code, short_text) = self.tally.as_ref()? else { return None };
+            let payload = |s: &str| if s.is_empty() { "-".to_owned() } else { hex(s.as_bytes()) };
+            return Some(format!("{} scanerrors {} {bad_code} {} {short_code} {} {} {}",
+                self.row()?, self.weights.unwrap_or(0), bad_text.len(), short_text.len(),
+                payload(bad_text), payload(short_text)));
+        }
         let mode = match self.tally.as_ref()? {
             OnFailure::Continue => "count",
             OnFailure::Capture(..) => return None,
@@ -372,6 +399,10 @@ impl Scan {
     }
 
     pub(super) fn finish(&self) -> R<Option<String>> {
+        if self.malformed.is_some() && (self.start.0 == u32::MAX as usize
+            || !matches!(self.tally, Some(OnFailure::Exit(..)))) {
+            return reject("separate hex diagnostics require a checked scan and a distinct cursor");
+        }
         if self.tally.is_some() || self.fields.get() {
             return Ok(self.totals.map(|(i, j)| format!("duet {i} {j}")));
         }

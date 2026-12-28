@@ -861,6 +861,22 @@ fn counted_walk_reuses_one_read_and_feeds_numeric_code() {
     compare(&diagnostic.replace("input <_", "argc~ 256 % =~ 3 * =~ 17 + =~ status# input <_")
         .replace("64 <--", "status~ <--"));
     compare(&diagnostic);
+    let resume = include_str!("../../examples/byte-resume.s");
+    compare(resume);
+    compare(&resume.replace("invalid hex", &"λ".repeat(150)).replace("{short input} > ", ""));
+    compare(&resume.replace("{invalid hex} > ", "").replace("65 <--", "0 <--"));
+    let (preflight, _) = resume.split_once("2 pos#").unwrap();
+    let (_, guards) = preflight.split_once("input <_").unwrap();
+    compare(&score.replace("input <_", &format!("input <_{guards}"))
+        .replace("0 pos#", "2 pos#").replace("1 <--!", "outside.!"));
+    for invalid in [
+        resume.replace("2 pos#", "4294967295 pos#"),
+        resume.replace("64 <--", "argc~ <--"),
+        resume.replace("histogram byte_hist", "histogram byte_hist histogram~ >"),
+        resume.replace("outside.! //", "//"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     compare(&diagnostic.replace("malformed λ", &"x".repeat(150)));
     for expr in [
         "hits~ score~ * =~ >",
