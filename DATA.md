@@ -916,6 +916,21 @@ The full-scan fixture visited 1,032,224 bytes before all 64 patterns matched. It
 
 Run `cargo test --release -p s3-core --lib time_batch_components -- --ignored --nocapture` to reproduce the component measurements. In local before and after runs, the median decoded walk went from 3.434 to 2.350 ms and the full cached query from 4.781 to 3.485 ms. Early matches finished after 2,048 bytes and took 0.111 and 0.112 ms including validation. These are prepared first-match queries. The independent Slang streaming trie is unchanged.
 
+The host selects one walk for the entire prepared batch. With at least 16,384 distinct pairs, it skips the filter. When a repeated byte has no direct edge and a suffix retry leads back to the same node, the trie records that transition during preparation. This avoids rechecking all siblings on every byte.
+
+Run `cargo test --release -p s3-core --lib time_pair_filter -- --ignored --nocapture` for nine alternating measurements after warmup. The medians below time the walk over decoded symbols and include a checksum of visited states. Preparation, hex validation and result construction are outside this measurement.
+
+| Input | Plain walk (ms) | Pair filter (ms) |
+| --- | ---: | ---: |
+| 1 MiB, sparse pairs | 3.954 | 2.145 |
+| Same data in 32-byte rows | 3.571 | 1.579 |
+| About one quarter of possible pairs | 3.036 | 4.070 |
+| About half | 3.091 | 5.632 |
+| Nearly all | 3.451 | 3.973 |
+| 64 KiB of zeros, 64 patterns sharing 31 zeros | 0.053 | 0.082 |
+
+Before caching repeated transitions, the last case took 7.872 and 8.596 ms respectively. The density threshold is a measured heuristic. It does not depend on the input rows or change how they are validated.
+
 #### Collecting verified windows
 
 `inflateall` consumes the remaining windows of the current stream. It joins them once after the final validation and discards the list on failure. Call it immediately after opening for a complete result. Streaming with `inflatechunk` uses less memory when a whole value is unnecessary.

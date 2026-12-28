@@ -765,6 +765,7 @@ struct SearchNode {
     sibling: u32,
     fail: u32,
     byte: u8,
+    repeats: bool,
     hits: u64,
 }
 
@@ -779,8 +780,12 @@ fn child_for(nodes: &[SearchNode], parent: usize, byte: u8) -> Option<usize> {
     None
 }
 
+#[inline]
 fn advance(nodes: &[SearchNode], root: &[usize; 256], mut state: usize, byte: u8) -> usize {
     while state != 0 {
+        if nodes[state].repeats && nodes[state].byte == byte {
+            return state;
+        }
         if let Some(next) = child_for(nodes, state, byte) {
             return next;
         }
@@ -800,6 +805,7 @@ struct PreparedBatch {
     root: [usize; 256],
     widths: [usize; 64],
     adjacent: Box<[u64; 1024]>,
+    filter_pairs: bool,
 }
 
 impl PreparedBatch {
@@ -860,10 +866,15 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
     if nodes.capacity() > nodes.len() + nodes.len() / 4 {
         nodes.shrink_to_fit();
     }
+    // The plain walk wins from quarter coverage in the release benchmark.
+    // Small sets cannot reach the threshold even without duplicates.
+    const DENSE: u32 = (1 << 16) / 4;
+    let filter_pairs = total / 2 < DENSE as usize
+        || adjacent.iter().map(|word| word.count_ones()).sum::<u32>() < DENSE;
     let root = link_batch(&mut nodes);
     Ok(Box::new(PreparedBatch {
         patterns: patterns.iter().map(|p| p.to_string()).collect(),
-        masked, nodes, root, widths, adjacent,
+        masked, nodes, root, widths, adjacent, filter_pairs,
     }))
 }
 
@@ -877,6 +888,12 @@ fn link_batch(nodes: &mut [SearchNode]) -> [usize; 256] {
         child = nodes[child].sibling as usize;
     }
     while let Some(parent) = queue.pop_front() {
+        // A repeated byte can return to this prefix through its suffix.
+        // Cache that self-loop once, particularly for wide sibling lists.
+        let byte = nodes[parent].byte;
+        let suffix = nodes[parent].fail as usize;
+        nodes[parent].repeats = child_for(nodes, suffix, byte) == Some(parent)
+            && child_for(nodes, parent, byte).is_none();
         let mut child = nodes[parent].first as usize;
         while child != 0 {
             let suffix = advance(nodes, &root, nodes[parent].fail as usize, nodes[child].byte);
@@ -927,7 +944,21 @@ impl BatchCache {
             }
         }
         let trie = self.0[0].as_deref().unwrap();
-        let PreparedBatch { nodes, widths, .. } = trie;
+        if trie.filter_pairs {
+            trie.search_rows::<true>(rows)
+        } else {
+            trie.search_rows::<false>(rows)
+        }
+    }
+}
+
+impl PreparedBatch {
+    fn search_rows<const FILTER: bool>(
+        &self,
+        rows: &[std::borrow::Cow<'_, str>],
+    ) -> Result<Vec<f64>, String> {
+        let count = self.patterns.len();
+        let Self { nodes, widths, .. } = self;
         let scan = |batch: &[std::borrow::Cow<'_, str>]| -> Result<Vec<f64>, String> {
             let mut out = vec![-1.; batch.len() * count];
             for (row, offsets) in batch.iter().zip(out.chunks_exact_mut(count)) {
@@ -950,7 +981,7 @@ impl BatchCache {
                     if pending == 0 {
                         break;
                     }
-                    let symbol = if masked {
+                    let symbol = if self.masked {
                         let delta = byte ^ previous;
                         previous = byte;
                         if pos == 0 {
@@ -960,7 +991,11 @@ impl BatchCache {
                     } else {
                         byte
                     };
-                    state = trie.step(state, last_symbol, symbol);
+                    state = if FILTER {
+                        self.step(state, last_symbol, symbol)
+                    } else {
+                        advance(nodes, &self.root, state, symbol)
+                    };
                     last_symbol = symbol;
                     let mut hits = nodes[state].hits & pending;
                     pending ^= hits;
@@ -1947,6 +1982,101 @@ mod tests {
         }
         assert!(cache.0[2].is_none());
         assert!(cache.0[1].as_ref().unwrap().patterns[0].starts_with("bb"));
+    }
+
+    fn all_pairs() -> Vec<u8> {
+        // One occurrence of every adjacent pair, apart from cut points.
+        let mut pairs = Vec::new();
+        for a in 0..=255u8 {
+            pairs.push(a);
+            for b in (u16::from(a) + 1)..=255 {
+                pairs.extend([a, b as u8]);
+            }
+        }
+        pairs
+    }
+
+    #[test]
+    fn dense_pairs_and_repeated_prefixes_match_independent_searches() {
+        let pairs = all_pairs();
+        let rows = ["00000000000102ff".into(), hex(&pairs).into()];
+        for keys in [
+            vec![hex(&pairs[..32768]).into(), "0102".into(), "02".into(), "0102".into()],
+            vec!["000001".into(), "000002".into(), "000003".into(), "0000".into()],
+        ] {
+            let trie = prepare_batch(&keys, false).unwrap();
+            assert_eq!(trie.filter_pairs, keys[0].len() < 32768);
+            let actual = find_many_rows(&rows, &keys, false).unwrap();
+            for (id, key) in keys.iter().enumerate() {
+                for (row, offset) in find_rows(&rows, key, false).unwrap().iter().enumerate() {
+                    assert_eq!(actual[row * keys.len() + id], *offset);
+                }
+            }
+            assert!(find_many_rows(&["0000010203zz".into()], &keys, false).is_err());
+        }
+    }
+
+    // Compare both dispatch paths over identical decoded symbols. The
+    // checksum includes intermediate states to expose suffix mistakes.
+    #[test]
+    #[ignore = "measure with --release --nocapture"]
+    fn time_pair_filter() {
+        use std::hint::black_box;
+        fn walk<const FILTER: bool>(trie: &PreparedBatch, data: &[u8], width: usize) -> u64 {
+            let mut total = 0u64;
+            for row in data.chunks(width) {
+                let (mut state, mut previous) = (0, 0);
+                for &symbol in row {
+                    state = if FILTER {
+                        trie.step(state, previous, symbol)
+                    } else {
+                        advance(&trie.nodes, &trie.root, state, symbol)
+                    };
+                    previous = symbol;
+                    total += state as u64;
+                }
+            }
+            total
+        }
+        let pairs = all_pairs();
+        let mut seed = 731u32;
+        let data: Vec<_> = (0..1 << 20).map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        }).collect();
+        let repeated = vec![0; 1 << 16];
+        let shared: Vec<_> = (1..=64).map(|b| format!("{}{b:02x}", "00".repeat(31)).into()).collect();
+        let sparse: Vec<_> = data[..2048].chunks(32).map(|p| hex(p).into()).collect();
+        let quarter: Vec<_> = pairs[..16640].chunks(260).map(|p| hex(p).into()).collect();
+        let dense: Vec<_> = pairs.chunks(1024).map(|p| hex(p).into()).collect();
+        let half: Vec<_> = pairs[..32768].chunks(512).map(|p| hex(p).into()).collect();
+        for (label, keys, input, width) in [
+            ("sparse", &sparse, &data, data.len()),
+            ("short", &sparse, &data, 32),
+            ("quarter", &quarter, &data, data.len()),
+            ("half", &half, &data, data.len()),
+            ("dense", &dense, &data, data.len()),
+            ("shared", &shared, &repeated, repeated.len()),
+        ] {
+            let trie = prepare_batch(keys, false).unwrap();
+            let expected = walk::<false>(&trie, input, width);
+            let mut times = [vec![], vec![]];
+            for round in 0..10 {
+                for i in [round % 2, 1 - round % 2] {
+                    let start = Instant::now();
+                    let result = if i == 1 {
+                        walk::<true>(black_box(&trie), black_box(input), width)
+                    } else {
+                        walk::<false>(black_box(&trie), black_box(input), width)
+                    };
+                    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+                    assert_eq!(result, expected);
+                    if round > 0 { times[i].push(elapsed); }
+                }
+            }
+            for t in &mut times { t.sort_by(f64::total_cmp); }
+            println!("{label} plain {:.3} ms filtered {:.3} ms", times[0][4], times[1][4]);
+        }
     }
 
     #[test]
