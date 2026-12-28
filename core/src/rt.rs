@@ -633,6 +633,23 @@ impl Remainder {
         }
     }
 
+    fn scaled(mut self, factor: i32) -> Option<Self> {
+        if let Some(values) = self.cycle.take() {
+            self.cycle = Some(values.iter().map(|v| v.checked_mul(factor))
+                .collect::<Option<Vec<_>>>()?.into());
+        } else {
+            self.scale = self.scale.checked_mul(factor)?;
+            self.offset = self.offset.checked_mul(factor)?;
+            self.check_endpoint()?;
+        }
+        Some(self)
+    }
+
+    fn check_endpoint(&self) -> Option<i32> {
+        let last = joint_period(self.period, 1)? as i64 - 1;
+        i32::try_from(i64::from(self.scale) * last + i64::from(self.offset)).ok()
+    }
+
     fn combine(self, rhs: Self, op: Cmd) -> Option<Self> {
         let period = joint_period(self.period, rhs.period)?;
         let combine = if op == Cmd::Add { i32::checked_add } else { i32::checked_sub };
@@ -643,8 +660,9 @@ impl Remainder {
         }
         let scale = combine(self.scale, rhs.scale)?;
         let offset = combine(self.offset, rhs.offset)?;
-        i32::try_from(i64::from(scale) * (period as i64 - 1) + i64::from(offset)).ok()?;
-        Some(Self { period, scale, offset, cycle: None })
+        let result = Self { period, scale, offset, cycle: None };
+        result.check_endpoint()?;
+        Some(result)
     }
 }
 
@@ -722,6 +740,13 @@ impl LawFact {
                     (*k, 5, Remainder { period: *m as usize, scale: 1, offset: 0, cycle: None }),
                 [Op::Word(_, _, Some(n)), Op::SetNum(k), ..] if n.is_finite() =>
                     (*k, 2, Remainder::default()),
+                [Op::Lookup(src), Op::Word(_, _, Some(n)), Op::Cmd(Cmd::Mul),
+                 Op::Lookup(S_EQ), Op::SetNum(k), ..]
+                | [Op::Word(_, _, Some(n)), Op::Lookup(src), Op::Cmd(Cmd::Mul),
+                   Op::Lookup(S_EQ), Op::SetNum(k), ..] if *n == *n as i32 as f64 => {
+                    let Some(value) = latest(src).and_then(|v| v.scaled(*n as i32)) else { return };
+                    (*k, 5, value)
+                }
                 [Op::Lookup(src), Op::Word(_, _, Some(n)), Op::Cmd(op @ (Cmd::Add | Cmd::Sub)),
                  Op::Lookup(S_EQ), Op::SetNum(k), ..] if n.fract() == 0. && n.abs() <= i32::MAX as f64 => {
                     let Some(left) = latest(src) else { return };

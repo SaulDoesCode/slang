@@ -1233,6 +1233,35 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     ] {
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
+    let scaled = include_str!("../../examples/law-scaled.s");
+    for program in [
+        scaled.to_string(),
+        scaled.replace("sample~ -3 *", "-3 sample~ *"),
+        scaled.replace("sample~ -3 *", "slow~ -3 *"),
+        scaled.replace("sample~ -3 *", "fast~ 0 *"),
+    ] {
+        let built = build(&program);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        for n in 0..12 {
+            let args = vec!["x"; n];
+            let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+            let got = Command::new(dir.join("image")).args(args).output().unwrap();
+            assert!(expected.status.success() && got.status.success());
+            assert_eq!(got.stdout, expected.stdout, "scaled inputs, {n} arguments");
+        }
+    }
+    for invalid in [
+        scaled.replace("x -24", "x -23"),
+        scaled.replace("-3 *", "-2 *"),
+        scaled.replace("-3 *", "-0.5 *"),
+        scaled.replace("sample~ -3 *", "argc~ 10 % =~ sample# sample~ -3 *"),
+        scaled.replace("sample~ -3 *", "sample~ 268435456 * =~ big# big~ 0 *"),
+        scaled.replace("sample~ -3 *", "slow~ -429496730 * =~ big# big~ 0 *"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+    }
     // Six and two share a factor. Odd/even mismatches are unreachable.
     let correlated = source.replace("x -1 5 y 0 5", "x -1 5 y 0 1")
         .replace("x~ y~ + =~ 8 <<", "x~ 2 % =~ y~ ==")
