@@ -2,12 +2,14 @@
 //! Only integer operands and interned IDs cross the boundary. In particular,
 //! input text cannot inject labels, instructions or executable source.
 use super::{link, llvm, VecDeque};
-use crate::rt::{parse_plain, Cmd as Instruction, Interner, Op, Sym, RESERVED, S_EQ};
+use crate::rt::{parse_plain, Cmd as Instruction, Interner, Op, Part, Sym, RESERVED, S_EQ};
 use std::collections::HashSet;
 
 struct Tokens {
     names: Interner,
     scripts: HashSet<Sym>,
+    lines: HashSet<Sym>,
+    scalars: HashSet<Sym>,
     rows: VecDeque<String>,
 }
 
@@ -42,10 +44,27 @@ impl Tokens {
                     ops = rest;
                     continue;
                 }
+                [Word(_, name, None), Cmd(Instruction::ReadIn), Interp(parts), rest @ ..]
+                    if matches!(parts.as_slice(), [Part::V(id)] if id == name) =>
+                {
+                    // A line consumed directly by a split or a literal test
+                    // has no scalar representation. Reject escaping aliases.
+                    definitions = false;
+                    self.lines.insert(*name);
+                    self.rows.push_back(format!("line {}", self.slot(*name)?));
+                    ops = rest;
+                    continue;
+                }
                 _ => {}
             }
             definitions = false;
+            match &ops[0] {
+                Word(_, id, None) | Lookup(id) | SetNum(id) | Inc(id) => { self.scalars.insert(*id); }
+                _ => {}
+            }
             let row = match &ops[0] {
+                Push(v) if (1..=128).contains(&v.text().len()) =>
+                    format!("text {}", crate::data::hex(v.text().as_bytes())),
                 Word(_, _, Some(n)) if *n == *n as i32 as f64 => {
                     format!("literal {}", *n as i32 as u32)
                 }
@@ -83,6 +102,9 @@ impl Tokens {
                             | Instruction::LPush
                             | Instruction::LGet
                             | Instruction::LSet
+                            | Instruction::Split
+                            | Instruction::LLen
+                            | Instruction::Eq
                             | Instruction::LDel
                     ) =>
                 {
@@ -109,9 +131,14 @@ pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8
     let mut tokens = Tokens {
         names: Interner::new(),
         scripts: HashSet::new(),
+        lines: HashSet::new(),
+        scalars: HashSet::new(),
         rows: VecDeque::new(),
     };
     tokens.body(src, None)?;
+    if !tokens.lines.is_disjoint(&tokens.scalars) {
+        return Err("a consumed input line cannot be used as a scalar".into());
+    }
     tokens.rows.push_front(tokens.rows.len().to_string());
     tokens.rows.push_back("0".into());
     let stage = llvm::Stage {

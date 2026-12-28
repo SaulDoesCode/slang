@@ -34,11 +34,15 @@ fn compile_object(ir: &str, object: &str) {
 
 fn walk_helper(dir: &str, mode: &str) {
     let image = match mode {
+        "refine-loops" => s3_core::bend::standalone::build_loops(
+            include_str!("../../examples/standalone-refine.s"), None,
+        ),
         "refine" => s3_core::bend::standalone::build_refine(),
         "plan" => s3_core::bend::standalone::build_plan(),
         "unit" | "weighted" => s3_core::bend::standalone::build_cells(mode == "weighted"),
         _ => unreachable!(),
     }.unwrap_or_else(|e| die(&e));
+    let mode = mode.strip_suffix("-loops").unwrap_or(mode);
     let out = format!("{dir}/walk-{mode}");
     super::publish_image(&out, &image);
     eprintln!("s3 stages: built {out}");
@@ -50,7 +54,7 @@ pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
     if let [mode, flag, dir] = args {
-        if matches!(mode.as_str(), "--unit" | "--weighted" | "--plan" | "--refine") && flag == "-o" {
+        if matches!(mode.as_str(), "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
             fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
             walk_helper(dir, &mode[2..]);
             return;

@@ -1,16 +1,16 @@
-{Refine weighted states in first-seen order. Input is one signed integer
- per line. Read width, state count, then two weights and a row of successor
- indices for each state. Each round reads an immutable set of labels.} //
-{ 2 <-- } invalid$
+{Read the walk protocol. The two signed weight columns determine the
+ number of states. Successor rows may end with a trailing space.} //
+{ {invalid fallback graph} > 2 <-- } invalid$
 { column~ width~ == <-? //
-  target <_
+  targets column~ target [l]
   target~ 0 << invalid.? //
   target~ states~ >>= invalid.? //
   target~ edges l
   column; readedges.. } readedges$
 { state~ states~ == <-? //
-  left <_ right <_
-  left~ lefts l right~ rights l
+  row <_ {~row~} targets /l
+  targets size #l
+  size~ width~ == invalid.! //
   -1 heads l -1 older l 0 labels l 0 prior l
   0 column# readedges.
   state; readstates.. } readstates$
@@ -108,13 +108,19 @@
   labels state~ label [l] label~ >
   state; report.. } report$
 
-width <_ states <_
+protocol <_ {~protocol~} {refine} = invalid.! //
+width <_
 width~ 1 << invalid.? //
 width~ 256 >> invalid.? //
+leftline <_ {~leftline~} lefts /l
+lefts states #l
 states~ 1 << invalid.? //
 states~ 32768 >> invalid.? //
 states~ width~ * =~ cells#
 cells~ 524288 >> invalid.? //
+rightline <_ {~rightline~} rights /l
+rights size #l
+size~ states~ == invalid.! //
 0 state# readstates.
 1048576 budget#
 1 initial# partition.

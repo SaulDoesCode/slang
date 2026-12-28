@@ -20,21 +20,20 @@ def lines(values):
 def compare(weights, edges, benchmark=False):
     width = len(edges[0])
     columns = [" ".join(map(str, column)) for column in zip(*weights)]
-    rows = [" ".join(map(str, row)) for row in edges]
+    rows = [" ".join(map(str, row)) + " " for row in edges]
     request = lines(["refine", width, *columns, *rows])
-    data = lines([width, len(weights), *(v for pair, row in zip(weights, edges) for v in (*pair, *row))])
     expected = check_output([stage], input=request, timeout=5)
-    assert check_output([native], input=data, timeout=5) == expected
+    assert check_output([native], input=request, timeout=5) == expected
     if benchmark:
-        for image, payload in [(stage, request), (native, data)]:
+        for image in (stage, native):
             times = []
             for _ in range(9):
                 start = perf_counter()
-                assert check_output([image], input=payload, timeout=5) == expected
+                assert check_output([image], input=request, timeout=5) == expected
                 times.append(1000 * (perf_counter() - start))
             print(f"{len(weights)} x {width} {image.name} {median(times):.3f} ms")
         return list(map(int, expected.split()))
-    actual = check_output([s3, "run", source], input=data, timeout=15)
+    actual = check_output([s3, "run", source], input=request, timeout=15)
     assert actual == expected, (weights, edges, actual, expected)
 
 
@@ -45,6 +44,9 @@ with TemporaryDirectory() as directory:
     native = folder / "loops"
     build = [s3, "standalone", "--loops"]
     check_call([*build, source, "-o", native])
+    installed = folder / "ordinary"
+    check_call([s3, "stages", "--refine-loops", "-o", installed])
+    assert (installed / "walk-refine").read_bytes() == native.read_bytes()
     compare([(0, 0)], [[0]])
     compare([(-2147483648, 2147483647), (0, 0), (0, 0)], [[2], [0], [1]])
     compare([(0, 0), (0, 0), (-1, 1)], [[1, 2], [2, 0], [2, 2]])
@@ -63,9 +65,13 @@ with TemporaryDirectory() as directory:
     # At the exact cell limit the prior class still participates.
     assert compare([(0, i % 2) for i in range(2048)],
                    [[0] * 256 for _ in range(2048)], True) == [0, 1] * 1024
-    for data in ([0, 1], [257, 1], [256, 2049], [1, 1, 2, 3, 1],
-                 [1, 1, 0, 0, -1], [1, 1, 2147483648, 0, 0], [1, 1, 0]):
-        assert run([native], input=lines(data), capture_output=True, timeout=2).returncode == 2
+    for data in ["wrong\n1\n0\n0\n0", "refine\n0", "refine\n257",
+                 "refine\n256\n" + "0 " * 2049, "refine\n1\n1 2\n0",
+                 "refine\n1\n1\n0\n-1", "refine\n1\n2147483648\n0\n0",
+                 "refine\n2\n0\n0\n0", "refine\n1\n0\n0\n0 1"]:
+        for image in (native, stage):
+            error = run([image], input=data.encode(), capture_output=True, timeout=2)
+            assert (error.returncode, error.stdout) == (2, b"\n invalid fallback graph"), (image, error)
 
     sample = folder / "sample.s"
     binary = folder / "sample"
@@ -82,7 +88,19 @@ with TemporaryDirectory() as directory:
         data = lines([-2147483648])
         assert check_output([binary], input=data, timeout=2) == check_output([s3, "run", sample], input=data), program
 
+    # An unrelated protocol exercises a short tag, mismatch recovery,
+    # repeated reads, row replacement and an empty final list.
+    sample.write_text("""{ {wrong tag} > } mismatch$
+tag <_ {~tag~} {ok} = mismatch.! //
+line <_ {~line~} values /l values count #l count~ > count~ >
+line <_ {~line~} values /l values count #l count~ >""")
+    check_call([*build, sample, "-o", binary])
+    for tag in ["ok", "okextra", "o", "x", ""]:
+        data = lines([tag, "-7 2 10 ", ""])
+        assert check_output([binary], input=data) == check_output([s3, "run", sample], input=data)
     for program, status, output in [
+        ("0 row l row 1 x [l] x~ >", 2, None),
+        ("{ 1 x# } unused$ x~ >", 2, None),
         ("42 > 7 <--", 7, b"\n 42"),
         ("2 <--", 2, b""),
         ("2147483647 1 + =~ x# x~ >", 2, None),
@@ -95,7 +113,7 @@ with TemporaryDirectory() as directory:
         assert result.returncode == status and (output is None or output == result.stdout), program
     last = binary.read_bytes()
     for program in ["unknown.", "x <_ 1 x#", "1 0 / =~ x#", "1 2 + x#", "args~ >",
-                    "1 1 == <-? //", "1 2", "{ loop. } loop$ loop.", "{hi} >",
+                    "1 1 == <-? //", "1 2", "{ loop. } loop$ loop.", "{hi} ~", "line <_ {~line~} row /l line~ >",
                     "x <_ x~ ~", "{ 1 > } a$ { 2 > } a$ a.", "1.5 >"]:
         sample.write_text(program)
         result = run([*build, sample, "-o", binary], capture_output=True, timeout=3)

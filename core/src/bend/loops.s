@@ -12,17 +12,22 @@
   token <_ position; {~token~} fields /l
   fields 0 kind [l] fields 1 argument [l] 0 0 == } advance$
 { expected@ {~expected~} {~kind~} = reject.! // } 'expect' ><
+{Slots are never unset. A checked read or unconditional store dominates
+ later reads in this body. A failed indexed read can preserve an empty
+ slot, so only the subsequent successful read establishes that fact.} //
+{ {~known~ ~argument~ 1} known@ } remember$
+{ {80bd~initialized~00} emit {bad} equal remember. } checkslot$
 { {~kind~} literal = literal.? <-? //
   {load} expect slot.
-  {80bd~initialized~00} emit {bad} equal
+  {~known~} {~argument~} 0 ?) 0 == checkslot.? //
   {8b85~address~} emit advance. } operand$
 { argument~ dword bits@ {b8~bits~} emit advance. } literal$
 { {~slots~} {~argument~} {~storage~} ?) {~storage~} = reject.! //
   {~slots~ ~argument~ ~storage~} slots@ slot. } destination$
 { {8985~address~c685~initialized~01} emit } save$
-{ {store} expect {numeric} storage@ destination. save. advance. } storevalue$
+{ {store} expect {numeric} storage@ destination. save. remember. advance. } storevalue$
 { {numeric} storage@ destination.
-  {ff85~address~} emit overflow. {c685~initialized~01} emit advance. } increment$
+  {ff85~address~} emit overflow. {c685~initialized~01} emit remember. advance. } increment$
 { {0f80} emit {bad} rel } overflow$
 
 {The second operand goes in ecx. The first survives in r8d.} //
@@ -70,13 +75,53 @@
   {7315418b8484~base~} emit save.
   advance. {[l]} expect advance. } readlist$
 { {memory} storage@ destination.
-  {signed} invoke {newline} invoke save. advance. } readinput$
+  {signed} invoke {newline} invoke save. remember. advance. } readinput$
 { {~argument~} pending@ advance.
   {~kind~} {<_} = {~pending~} argument@? readinput.? <-? //
   {~kind~} following@ {~argument~} lookahead@ {name} kind@ {~pending~} argument@
   locate. {~following~} kind@ {~lookahead~} argument@
   {~kind~} {l-} = clearlist.? <-? //
+  {~kind~} name = listlength.? <-? //
   readlist. } named$
+
+{Read an entire signed row into a reusable list. r8d counts cells.
+ The first byte after a separator can also be the end of the row.
+ getbyte preserves the count even across a read syscall.} //
+{ array. {/l} expect
+  {4531c0} emit                            {xor r8d,r8d} //
+  {cell~position~} mark
+  {getbyte} invoke {80fa0a} emit {endrow~position~} equal
+  {4181f800000800} emit {bad} atleast     {524288 cells} //
+  {signed.first} invoke
+  {43898484~base~41ffc0} emit             {store eax then increment r8d} //
+  {80fa20} emit {cell~position~} equal
+  {newline} invoke
+  {endrow~position~} mark
+  {448985~length.slot~} emit advance. } readrow$
+{ {numeric} storage@ destination.
+  {8b85~length.slot~} emit save.
+  advance. {#l} expect advance. } listlength$
+
+{Exact line tests consume the remaining bytes after a mismatch. Both
+ branches join the normal conditional call and return machinery.} //
+{ {~argument~} n~ 1 octet byte_slice reject.! //
+  {getbyte} invoke {80fa~octet~} emit {miss~position~} unequal } testbyte$
+{ {~argument~} width byte_len reject.! // width~ testbyte &&&
+  {getbyte} invoke {80fa0a} emit {miss~position~} unequal
+  {b801000000} emit {tested~position~} jump
+  {discard~position~} mark {getbyte} invoke
+  {miss~position~} mark {80fa0a} emit {discard~position~} unequal
+  {31c0} emit
+  {tested~position~} mark {b901000000} emit
+  advance. {=} expect {==} kind@ compare. } testline$
+{ advance. {~kind~} text = testline.? <-? //
+  readrow. } inputline$
+{ {~argument~} n~ 1 octet byte_slice reject.! //
+  {41c64500~octet~49ffc5} emit } putbyte$
+{ {0a20~argument~} argument@
+  {~argument~} width byte_len reject.! //
+  {488d9570ff5f004939d5} emit {bad} above
+  width~ putbyte &&& advance. {>} expect advance. } printtext$
 
 {Each number needs at most 13 bytes including the line prefix and sign.} //
 { {488d95f0ff5f004939d5} emit {bad} above
@@ -92,9 +137,11 @@
   {~kind~} {<--} = {89c3} emit? {publish.status} jump? advance.? <-? //
   binary. } expression$
 { {skip~argument~} jump {body~argument~} mark
-  {~argument~} current@ advance. } beginbody$
-{ {c3} emit {skip~current~} mark advance. } endbody$
-{ {~kind~} begin = beginbody.? <-? //
+  {} known@ {~argument~} current@ advance. } beginbody$
+{ {c3} emit {skip~current~} mark {} known@ advance. } endbody$
+{ {~kind~} line = inputline.? <-? //
+  {~kind~} text = printtext.? <-? //
+  {~kind~} begin = beginbody.? <-? //
   {~kind~} end = endbody.? <-? //
   {~kind~} call = {body~argument~} invoke? advance.? <-? //
   {~kind~} tail = {body~argument~} jump? advance.? <-? //
@@ -107,7 +154,7 @@
 {mmap 32 lists of two MiB each.} //
 {b80900000031ffbe00000004ba0300000041ba2200000049c7c0ffffffff4531c90f054885c0} emit
 {ioerror} negative {4989c4} emit
-{} slots@ {} lists@ 0 list.count# 0 position#
+{} known@ {} slots@ {} lists@ 0 list.count# 0 position#
 total.tokens <_ advance. compile.
 {publish} jump
 {publish.status} mark

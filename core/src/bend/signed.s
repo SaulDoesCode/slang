@@ -1,9 +1,10 @@
 {Parse signed 32-bit deltas. Check each prefix in 64 bits, allowing} //
 {magnitude 2147483648 only for a negative value.} //
 {signed} mark
+  {getbyte} invoke
+{signed.first} mark
   {4531d2} emit                 {xor r10d,r10d} //
   {31c9} emit                   {xor ecx,ecx} //
-  {getbyte} invoke
   {80fa2d} emit                 {cmp dl,45} //
   {first} unequal
   {41ffc2} emit                 {inc r10d} //

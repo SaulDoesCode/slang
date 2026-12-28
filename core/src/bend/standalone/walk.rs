@@ -992,6 +992,29 @@ mod tests {
         assert_eq!(&bytes[256..], &[1, 128, 0, 0, 3, 0, 4, 0, 5, 128, 5, 128]);
     }
 
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    #[test]
+    fn ordinary_refiner_packs_production_walk_tables() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("s3-loops-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("walk-refine");
+        let source = include_str!("../../../../examples/standalone-refine.s");
+        fs::write(&path, super::super::build_loops(source, None).unwrap()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut bytes = vec![0; 256];
+        for target in [0x8002u16, 0x8003, 0, 1, 5, 6, 0x8007, 0x8007] {
+            bytes.extend(target.to_le_bytes());
+        }
+        let mut end = bytes.len();
+        bytes.extend([0xfa, 0xce]);
+        let pairs = [[0, 0], [0, 0], [1, -2], [1, -2], [0, 0], [0, 0], [0, 0], [1, 3]];
+        let result = super::compact_weights(&mut bytes, 1, &mut end, &pairs, Some(&dir));
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(result.unwrap(), [0, 0, 1, 1, 2, 3, 4, 5]);
+        assert_eq!(&bytes[256..], &[1, 128, 0, 0, 3, 0, 4, 0, 5, 128, 5, 128, 0xfa, 0xce]);
+    }
+
     #[test]
     fn reject_invalid_stage_partitions() {
         let pairs = [[0, 0], [0, 0], [1, -2]];
