@@ -102,3 +102,7 @@ Not yet:
 ## s3 native
 
 `s3 native file.s -o out` writes the same residue as Rust and builds it with rustc. Numbers are f64, texts Arc<str>, lists Arc<Vec> moved on their last use and changed in place, lists of numbers Arc<Vec<f64>>. A function calling itself last is a loop; scripts calling each other last fold into one loop at build time. A fold over the residue (shared with the Bend writer) keeps only the parameters a function reads, the outputs a caller reads and the statements whose values are read, and passes V parameters read only as numbers or text unboxed. A worker message that does effects runs on its own thread from `<t` to `>t`; one that does none folds away. All 30 corpus cases, the input programs and the blodra walks match the machine. Bend matches 27: std_math and tail differ in F32, and rs_tcp needs a second thread, which Bend's IO does not have.
+
+### Disjoint product guards
+
+[The product regions example](examples/law-product-regions.s) uses the existing joint-period checker. The reachable products are −4, −3, −1, 0, 1, 3, 4 and 9. Separate declarations omit the gaps and the middle one swaps the order of the axes. A copy of the product remains valid when its source changes. A write to the copy invalidates it. The CLI test `entry_proofs_require_joint` compares all twelve argument counts and removes an interior value or changes the guard while keeping the outside bounds intact.

@@ -1250,7 +1250,9 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
     let product = include_str!("../../examples/law-product.s");
+    let regions = include_str!("../../examples/law-product-regions.s");
     for program in [
+        regions.to_string(),
         product.to_string(),
         product.replace("centered~ fast~", "fast~ centered~"),
         product.replace("centered~ fast~", "fast~ fast~"),
@@ -1268,6 +1270,13 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
         }
     }
     for invalid in [
+        // The missing point is internal to the total range. A guard
+        // may also miss a reachable pair despite covering its x value.
+        regions.replace("x 3 4", "x 3 3"),
+        regions.replace("y 0 3 x 3 4", "y 0 1 x 3 4"),
+        regions.replace("y~ 3 ==", "y~ 1 =="),
+        regions.replace("product~ x#", "1 product# product~ x#"),
+        regions.replace("0 product#", "0 x#"),
         product.replace("x -4 9", "x -4 8"),
         product.replace("x -4 9", "x -3 9"),
         product.replace("6 %", "5 %"),
