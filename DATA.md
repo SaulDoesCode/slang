@@ -935,7 +935,7 @@ The full-scan fixture visited 1,032,224 bytes before all 64 patterns matched. It
 
 Run `cargo test --release -p s3-core --lib time_batch_components -- --ignored --nocapture` to reproduce the component measurements. In local before and after runs, the median decoded walk went from 3.434 to 2.350 ms and the full cached query from 4.781 to 3.485 ms. Early matches finished after 2,048 bytes and took 0.111 and 0.112 ms including validation. These are prepared first-match queries. The independent Slang streaming trie is unchanged.
 
-The host selects one walk for the entire prepared batch. With at least 16,384 distinct pairs, it skips the filter. When a repeated byte has no direct edge and a suffix retry leads back to the same node, the trie records that transition during preparation. This avoids rechecking all siblings on every byte.
+The host selects one walk for the entire prepared batch. With at least 12,288 distinct pairs, it skips the filter. When a repeated byte has no direct edge and a suffix retry leads back to the same node, the trie records that transition during preparation. This avoids rechecking all siblings on every byte.
 
 Run `cargo test --release -p s3-core --lib time_pair_filter -- --ignored --nocapture` for nine alternating measurements after warmup. The medians below time the walk over decoded symbols and include a checksum of visited states. Preparation, hex validation and result construction are outside this measurement.
 
@@ -949,3 +949,19 @@ Run `cargo test --release -p s3-core --lib time_pair_filter -- --ignored --nocap
 | 64 KiB of zeros, 64 patterns sharing 31 zeros | 0.053 | 0.082 |
 
 Before caching repeated transitions, the last case took 7.872 and 8.596 ms respectively. The density threshold is a measured heuristic. It does not depend on the input rows or change how they are validated.
+
+
+#### Complete cached queries near the cutoff
+
+Run `cargo test --offline --release -p s3-core --lib time_skewed_batches -- --ignored --nocapture`. Each trial reuses the same prepared plan, toggling the walk in alternating order. The reported median covers nine queries for each walk. Each query compares the cache key, validates the hex input and builds a matrix of 512 first offsets. The check compares all entries with independent single-pattern searches. Eight rows supply 262,144 symbols. Masked trials encode the same symbols as adjacent XOR differences. One pattern comes from the first row at offset 137.
+
+| Distribution of 80% of symbols | Distinct pairs | Masked | Direct (ms) | Filter (ms) |
+| --- | ---: | --- | ---: | ---: |
+| 0–7 | 12,552 | no | 2.689 | 3.155 |
+| 0–7 | 12,552 | yes | 2.723 | 3.127 |
+| 224–231 | 12,662 | no | 1.868 | 2.336 |
+| 224–231 | 12,662 | yes | 1.847 | 2.427 |
+| Uniform control | 12,681 | no | 2.256 | 2.729 |
+| Uniform control | 12,681 | yes | 1.599 | 1.663 |
+
+The cutoff moved from 16,384 to 12,288 based on complete queries. Gains varied with the distribution. At 15,218 pairs the uniform unmasked control was slightly faster with the filter (1.726 versus 1.749 ms). At 15,075 pairs the low-byte skew took 2.527 versus 2.958 ms in favor of direct search. The cutoff applies to prepared host queries only.

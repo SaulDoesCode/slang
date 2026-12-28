@@ -866,9 +866,10 @@ fn prepare_batch(patterns: &[std::borrow::Cow<'_, str>], masked: bool) -> Result
     if nodes.capacity() > nodes.len() + nodes.len() / 4 {
         nodes.shrink_to_fit();
     }
-    // The plain walk wins from quarter coverage in the release benchmark.
+    // Full cached queries favor the plain walk by three-sixteenths
+    // coverage on uniform and skewed inputs (time_skewed_batches).
     // Small sets cannot reach the threshold even without duplicates.
-    const DENSE: u32 = (1 << 16) / 4;
+    const DENSE: u32 = 12 * 1024;
     let filter_pairs = total / 2 < DENSE as usize
         || adjacent.iter().map(|word| word.count_ones()).sum::<u32>() < DENSE;
     let root = link_batch(&mut nodes);
@@ -2013,6 +2014,71 @@ mod tests {
                 }
             }
             assert!(find_many_rows(&["0000010203zz".into()], &keys, false).is_err());
+        }
+    }
+
+    // Compare complete queries on the same warm plan, including hex
+    // validation, cache-key comparison and first-offset materialization.
+    #[test]
+    #[ignore = "measure with --release --nocapture"]
+    fn time_skewed_batches() {
+        use std::borrow::Cow;
+        fn encode(symbols: &[u8], masked: bool) -> Cow<'static, str> {
+            if !masked {
+                return hex(symbols).into();
+            }
+            // Make the XOR differences exactly the unmasked test stream.
+            let mut input = vec![0u8];
+            for symbol in symbols {
+                input.push(input.last().unwrap() ^ symbol);
+            }
+            hex(&input).into()
+        }
+        let pairs = all_pairs();
+        let mut seed = 731u32;
+        for bias in [Some(0u8), Some(224), None] {
+            let data: Vec<u8> = (0..8 * 32768).map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let byte = (seed >> 24) as u8;
+                match bias {
+                    Some(base) if i % 5 != 0 => base + (byte & 7),
+                    _ => byte,
+                }
+            }).collect();
+            for masked in [false, true] {
+                let rows: Vec<_> = data.chunks_exact(32768).map(|r| encode(r, masked)).collect();
+                for width in [32, 128, 192, 200, 224, 240, 272] {
+                    let mut keys: Vec<_> = pairs.chunks_exact(width).take(64)
+                        .map(|p| encode(p, masked)).collect();
+                    keys[0] = encode(&data[137..137 + width], masked);
+                    let mut cache = BatchCache::default();
+                    let expected = cache.search(&rows, &keys, masked).unwrap();
+                    assert_eq!(expected[0], 137.0);
+                    for (id, key) in keys.iter().enumerate() {
+                        for (row, offset) in find_rows(&rows, key, masked).unwrap().iter().enumerate() {
+                            assert_eq!(expected[row * keys.len() + id], *offset);
+                        }
+                    }
+                    let plan = cache.0[0].as_ref().unwrap();
+                    let count: u32 = plan.adjacent.iter().map(|bits| bits.count_ones()).sum();
+                    assert_eq!(plan.filter_pairs, count < 12288);
+                    let mut times = [vec![], vec![]];
+                    for trial in 0..9 {
+                        for i in [trial % 2, 1 - trial % 2] {
+                            cache.0[0].as_mut().unwrap().filter_pairs = i == 1;
+                            let start = Instant::now();
+                            let result = cache.search(&rows, &keys, masked).unwrap();
+                            times[i].push(start.elapsed());
+                            assert_eq!(result, expected);
+                        }
+                    }
+                    let [direct, filter] = times.map(|mut samples| {
+                        samples.sort();
+                        samples[4].as_secs_f64() * 1000.0
+                    });
+                    eprintln!("bias={bias:?} masked={masked} pairs={count} direct={direct:.3} ms filter={filter:.3} ms");
+                }
+            }
         }
     }
 
