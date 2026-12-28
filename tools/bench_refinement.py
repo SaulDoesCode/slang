@@ -59,3 +59,27 @@ with TemporaryDirectory() as directory:
                     if trial:
                         samples[index].append(elapsed)
             print(f"{label} width {width} alternate={distinct} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
+
+    # Separate the cost of indexed access from graph construction.
+    # Each trial checks the final value, including the no-op writes on misses.
+    for index, expected in [("0", 7), ("-1", 7 - 3_000_000), ("i~", 7)]:
+        program = folder / "update.s"
+        program.write_text("""{ i~ 3000000 == <-? //
+  row INDEX x [l]
+  x~ INDEX + =~ changed#
+  changed~ row INDEX l=
+  i; update.. } update$
+7 row l 0 i# update. row 0 value [l] value~ >""".replace("INDEX", index))
+        images = [folder / "old", folder / "new"]
+        for compiler, image in zip([baseline, cli], images):
+            check_call([compiler, "standalone", "--loops", program, "-o", image])
+        samples = [[], []]
+        for trial in range(16):
+            for i in [trial % 2, 1 - trial % 2]:
+                start = perf_counter()
+                result = check_output([images[i]], timeout=5)
+                elapsed = (perf_counter() - start) * 1000
+                assert int(result) == expected, (index, result)
+                if trial:
+                    samples[i].append(elapsed)
+        print(f"index {index} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")

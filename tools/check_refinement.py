@@ -119,6 +119,31 @@ with TemporaryDirectory() as directory:
         data = lines([-2147483648])
         assert check_output([binary], input=data, timeout=2) == check_output([s3, "run", sample], input=data), program
 
+    # Keep one list length across the back edge only when it is stable.
+    # Probe the emitted comparison as well as the observable behavior.
+    pinned = bytes.fromhex("85c00f89030000004401c84439c8")
+    for setup, body, expected_checks in [
+        ("", "row i~ x [l] x~ > i~ row -1 l=", 2),
+        ("", "row i~ x [l] x~ other l row -1 y [l] y~ >", 0),
+        ("", "row i~ x [l] x~ other l row -1 y [l] y~ > i~ row 0 l=", 3),
+        ("", "i~ row -1 l= row -1 x [l] x~ >", 2),
+        ("", "row i~ x [l] x~ >", 0),
+        ("", "row i~ x [l] x~ > 77 row l 33 row -1 l= row -1 y [l] y~ >", 0),
+        ("", "row -1 x [l] x~ row 0 l= x~ > row l-", 0),
+        ("", "row i~ x [l] x~ > line <_ {~line~} row /l x~ row -1 l= row -1 y [l] y~ >", 0),
+        ("", "line <_ {~line~} row /l row -1 x [l] x~ row 0 l= x~ >", 0),
+        ("{ row l- 88 row l } change$", "row -1 x [l] x~ > change. x~ row -1 l= row -1 y [l] y~ >", 0),
+        ("{ row l- } change$", "row i~ x [l] x~ row -1 l= x~ > i~ 0 == change.? //", 0),
+    ]:
+        program = (setup + " { i~ 3 == <-? // " + body + " i; step.. } step$ "
+                   "11 row l 22 row l -2 i# step. 33 row l -1 i# 0 1 == step.? // 0 1 == step.! //")
+        sample.write_text(program)
+        check_call([*build, sample, "-o", binary])
+        assert binary.read_bytes().count(pinned) == expected_checks, program
+        data = lines(["4 5", "7", "8 9 10"] * 3)
+        actual = check_output([binary], input=data, timeout=3)
+        assert actual == check_output([s3, "run", sample], input=data, timeout=3), (program, actual)
+
     # An unrelated protocol exercises a short tag, mismatch recovery,
     # repeated reads, row replacement and an empty final list.
     sample.write_text("""{ {wrong tag} > } mismatch$

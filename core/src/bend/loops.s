@@ -19,7 +19,14 @@
 { {// 1 <_ 1 > 1 <-- 1 + 1 - 1 * 1 % 1 << 1 <<= 1 >> 1 >>= 1 == 1 l 1 [l] 1 l= 1 /l 1 #l 1 = 1 l- 1}
   {~argument~} 0 ?) 1 == reject.! //
   {~argument~} kind@ 0 argument# } command$
-{ {~scripts~} {~argument~} 0 ?) 1 == reject.! // } callable$
+{A callee can both replace a list and use r9d for its own loop.} //
+{ -2 bound.list# } forgetbound$
+{ forgetbound. {~scripts~} {~argument~} 0 ?) 1 == reject.! //
+  {~bounds~} {~argument~} none ?) preload@
+  {A conditional call skips five bytes plus an optional seven-byte load.} //
+  {0c} skip.call@ {~preload~} none = {05} skip.call@? {} preload@? // } callable$
+{ callable. {~skip.call~} {0c} = {~preload~} emit? //
+  {body~argument~} invoke advance. } callbody$
 {A completed statement returns true so its caller can return using <-?.} //
 { position~ total.tokens~ == {done} kind@? <-? //
   token <_ position; {~token~} fields /l
@@ -70,7 +77,7 @@
   argument~ 0 == returning.? //
   argument~ 0 >> callable.? //
   argument~ 0 == {39c8~inverse~01c3} emit? //
-  argument~ 0 >> {39c8~inverse~05} emit? {body~argument~} invoke? //
+  argument~ 0 >> {39c8~inverse~~skip.call~~preload~} emit? {body~argument~} invoke? //
   advance. {//} expect advance. } compare$
 {Two integers on one line. Keep the second in r8d across decimal
  conversion. Each signed value needs up to eleven characters.} //
@@ -99,12 +106,24 @@
   list.id~ 2097152 * =~ dword base@
 } locate$
 { locate. advance. } array$
-{ {c785~length.slot~00000000} emit advance. } clearlist$
-{ {8b85~length.slot~3d00000800} emit {bad} atleast
+{Track one length per body. A negative candidate is either still open
+ (-1) or unavailable (-2). A write to an existing cell keeps the length.
+ A resize before choosing a candidate conservatively closes the search.} //
+{ bound.list~ -1 == forgetbound.? //
+  bound.list~ list.id~ == forgetbound.? // } resize$
+{ resize. {c785~length.slot~00000000} emit advance. } clearlist$
+{ resize. {8b85~length.slot~3d00000800} emit {bad} atleast
   {45898484~base~ff85~length.slot~} emit advance. } append$
 {Signed indices count back from the end. Out-of-bounds access
  preserves the previous value, as in [l] and l=.} //
-{ operand. {8b8d~length.slot~85c0790201c839c8} emit } index$
+{ list.id~ bound.list# {~length.slot~} bound.slot@ } choosebound$
+{ pieces site #l site~ bound.sites l
+  {~kind~} name = 1 bound.read#? //
+  {~kind~} {l=} = 1 bound.write#? // } rememberindex$
+{ operand.
+  bound.list~ -1 == choosebound.? //
+  bound.list~ list.id~ == rememberindex.? //
+  {8b8d~length.slot~85c0790201c839c8} emit } index$
 { {4189c0} emit array.
   {~kind~} {l} = append.? <-? //
   index. {l=} expect {730845898484~base~} emit advance. } writelist$
@@ -151,7 +170,7 @@
   {43898484~base~41ffc0} emit
   {cell~position~} jump
   {slow~position~} mark } shortcell$
-{ array. {/l} expect
+{ array. resize. {/l} expect
   {4531c0} emit                            {xor r8d,r8d} //
   {cell~position~} mark shortcell.
   {getbyte} invoke {80fa0a} emit {endrow~position~} equal
@@ -202,15 +221,30 @@
   binary. } expression$
 { {~scripts~} {~argument~} 0 ?) 1 == reject.? //
   {skip~argument~} jump {body~argument~} mark
+  -1 bound.list# 0 bound.read# 0 bound.write# bound.sites l-
   {} known@ {~argument~} current@ advance. } beginbody$
-{ {c3} emit {skip~current~} mark
+{ forgetbound. {c3} emit {skip~current~} mark
   {~scripts~ ~current~ 1} scripts@ 0 current# {} known@ advance. } endbody$
+{The original index check occupies fourteen bytes. A near jns keeps
+ the replacement the same width, so all existing relocations stand.
+ test eax,eax / jns positive / add eax,r9d / positive: cmp eax,r9d} //
+{ bound.sites n~ site [l] {85c00f89030000004401c84439c8} pieces site~ l= } bindindex$
+{Limit the preload to read-modify-write loops. Moving a length
+ out of short read-only comparisons slowed complete refinement.} //
+{ bound.read~ 0 == <-? //
+  bound.write~ 0 == <-? //
+  bound.sites count #l count~ bindindex &&&
+  {All calls follow the definition. Load r9d at each call site and
+   keep the self tail a direct jump to the first instruction.} //
+  {~bounds~ ~current~ 448b8d~bound.slot~} bounds@ } hoistbound$
 { argument~ current~ == reject.! //
-  {body~current~} jump advance. {end} expect 0 0 == } selftail$
+  {body~current~} jump
+  bound.list~ 0 >>= hoistbound.? //
+  advance. {end} expect 0 0 == } selftail$
 { {~kind~} text = printtext.? <-? //
   {~kind~} begin = beginbody.? <-? //
   {~kind~} end = endbody.? <-? //
-  {~kind~} call = callable.? {body~argument~} invoke? advance.? <-? //
+  {~kind~} call = callbody.? <-? //
   {~kind~} tail = selftail.? <-? //
   {~kind~} inc = increment.? <-? //
   {~kind~} name = named.? <-? //
@@ -221,7 +255,7 @@
 {mmap 32 lists of two MiB each.} //
 {b80900000031ffbe00000004ba0300000041ba2200000049c7c0ffffffff4531c90f054885c0} emit
 {ioerror} negative {4989c4} emit
-{} roles@ {} scripts@ 0 current#
+{} roles@ {} scripts@ {} bounds@ 0 current# forgetbound.
 {} known@ {} slots@ {} lists@ 0 list.count# 0 position#
 total.tokens <_ advance. compile.
 {31db} emit  {Normal exit uses status zero even with no output.} //
