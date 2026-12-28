@@ -1,15 +1,11 @@
 //! Feed the existing scanner's typed tokens to the Slang loop assembler.
-//! Only integer operands and interned IDs cross the boundary. In particular,
-//! input text cannot inject labels, instructions or executable source.
+//! Send fixed opcode spellings, integers, interned IDs and hex literals.
+//! Input text cannot inject labels, instructions or executable source.
 use super::{link, llvm, VecDeque};
 use crate::rt::{parse_plain, Cmd as Instruction, Interner, Op, Part, Sym, RESERVED, S_EQ};
-use std::collections::HashSet;
 
 struct Tokens {
     names: Interner,
-    scripts: HashSet<Sym>,
-    lines: HashSet<Sym>,
-    scalars: HashSet<Sym>,
     rows: VecDeque<String>,
 }
 
@@ -21,11 +17,10 @@ impl Tokens {
         Ok(s.0)
     }
 
-    fn body(&mut self, src: &str, script: Option<Sym>) -> Result<(), String> {
+    fn body(&mut self, src: &str, mut definitions: bool) -> Result<(), String> {
         use Op::*;
         let code = parse_plain(src, &mut self.names)?;
         let mut ops = code.ops.as_slice();
-        let mut definitions = script.is_none();
         while !ops.is_empty() {
             match ops {
                 [Push(_), Cmd(Instruction::Comment), rest @ ..] => {
@@ -34,34 +29,15 @@ impl Tokens {
                 }
                 [Push(body), Def(id), rest @ ..] if definitions => {
                     let label = self.slot(*id)?;
-                    if self.scripts.contains(id) {
-                        return Err("duplicate loop script".into());
-                    }
                     self.rows.push_back(format!("begin {label}"));
-                    self.body(&body.text(), Some(*id))?;
+                    self.body(&body.text(), false)?;
                     self.rows.push_back("end 0".into());
-                    self.scripts.insert(*id);
-                    ops = rest;
-                    continue;
-                }
-                [Word(_, name, None), Cmd(Instruction::ReadIn), Interp(parts), rest @ ..]
-                    if matches!(parts.as_slice(), [Part::V(id)] if id == name) =>
-                {
-                    // A line consumed directly by a split or a literal test
-                    // has no scalar representation. Reject escaping aliases.
-                    definitions = false;
-                    self.lines.insert(*name);
-                    self.rows.push_back(format!("line {}", self.slot(*name)?));
                     ops = rest;
                     continue;
                 }
                 _ => {}
             }
             definitions = false;
-            match &ops[0] {
-                Word(_, id, None) | Lookup(id) | SetNum(id) | Inc(id) => { self.scalars.insert(*id); }
-                _ => {}
-            }
             let row = match &ops[0] {
                 Push(v) if (1..=128).contains(&v.text().len()) =>
                     format!("text {}", crate::data::hex(v.text().as_bytes())),
@@ -73,43 +49,21 @@ impl Tokens {
                 Lookup(s) => format!("load {}", self.slot(*s)?),
                 SetNum(s) => format!("store {}", self.slot(*s)?),
                 Inc(s) => format!("inc {}", self.slot(*s)?),
-                Call(s) if self.scripts.contains(s) => format!("call {}", s.0),
-                CallPass(s) if Some(*s) == script && ops.len() == 1 => format!("tail {}", s.0),
+                Interp(parts) => match parts.as_slice() {
+                    [Part::V(id)] => format!("interpolate {}", self.slot(*id)?),
+                    _ => return Err("unsupported loop interpolation".into()),
+                },
+                Call(s) => format!("call {}", self.slot(*s)?),
+                CallPass(s) => format!("tail {}", self.slot(*s)?),
                 Cond(sense, action) => {
                     let label = match &**action {
-                        Call(s) if self.scripts.contains(s) => s.0,
-                        Cmd(Instruction::Ret) if script.is_some() => 0,
+                        Call(s) => self.slot(*s)?,
+                        Cmd(Instruction::Ret) => 0,
                         _ => return Err("unsupported conditional loop action".into()),
                     };
                     format!("{} {label}", if *sense { "yes" } else { "no" })
                 }
-                Cmd(c)
-                    if matches!(
-                        c,
-                        Instruction::Comment
-                            | Instruction::ReadIn
-                            | Instruction::Print
-                            | Instruction::Exit
-                            | Instruction::Add
-                            | Instruction::Sub
-                            | Instruction::Mul
-                            | Instruction::Mod
-                            | Instruction::Lt
-                            | Instruction::Le
-                            | Instruction::Gt
-                            | Instruction::Ge
-                            | Instruction::NumEq
-                            | Instruction::LPush
-                            | Instruction::LGet
-                            | Instruction::LSet
-                            | Instruction::Split
-                            | Instruction::LLen
-                            | Instruction::Eq
-                            | Instruction::LDel
-                    ) =>
-                {
-                    format!("{} 0", c.word())
-                }
+                Cmd(c) => format!("command {}", c.word()),
                 _ => {
                     return Err(format!(
                         "unsupported loop instruction at {}",
@@ -130,15 +84,9 @@ pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8
     }
     let mut tokens = Tokens {
         names: Interner::new(),
-        scripts: HashSet::new(),
-        lines: HashSet::new(),
-        scalars: HashSet::new(),
         rows: VecDeque::new(),
     };
-    tokens.body(src, None)?;
-    if !tokens.lines.is_disjoint(&tokens.scalars) {
-        return Err("a consumed input line cannot be used as a scalar".into());
-    }
+    tokens.body(src, true)?;
     tokens.rows.push_front(tokens.rows.len().to_string());
     tokens.rows.push_back("0".into());
     let stage = llvm::Stage {

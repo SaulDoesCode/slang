@@ -44,6 +44,19 @@ with TemporaryDirectory() as directory:
     native = folder / "loops"
     build = [s3, "standalone", "--loops"]
     check_call([*build, source, "-o", native])
+    if "S3_BASELINE" in os.environ:
+        expected = native.read_bytes()
+        samples = [[], []]
+        compilers = [os.environ["S3_BASELINE"], s3]
+        for trial in range(10):
+            for index in [trial % 2, 1 - trial % 2]:
+                start = perf_counter()
+                check_call([compilers[index], "standalone", "--loops", source, "-o", native])
+                elapsed = (perf_counter() - start) * 1000
+                assert native.read_bytes() == expected, compilers[index]
+                if trial:
+                    samples[index].append(elapsed)
+        print(f"Identical refinement code, build {median(samples[0]):.3f} and {median(samples[1]):.3f} ms")
     installed = folder / "ordinary"
     check_call([s3, "stages", "--refine-loops", "-o", installed])
     assert (installed / "walk-refine").read_bytes() == native.read_bytes()
@@ -114,7 +127,14 @@ line <_ {~line~} values /l values count #l count~ >""")
     last = binary.read_bytes()
     for program in ["unknown.", "x <_ 1 x#", "1 0 / =~ x#", "1 2 + x#", "args~ >",
                     "1 1 == <-? //", "1 2", "{ loop. } loop$ loop.", "{hi} ~", "line <_ {~line~} row /l line~ >",
-                    "x <_ x~ ~", "{ 1 > } a$ { 2 > } a$ a.", "1.5 >"]:
+                    "x <_ x~ ~", "{ 1 > } a$ { 2 > } a$ a.", "1.5 >",
+                    "1 x# x <_ {~x~} row /l", "x <_ {~other~} row /l",
+                    "{ line <_ {~line~} row /l } read$ read. line;",
+                    "row <_ {~row~} row /l", "1 2 << undefined.? //",
+                    "{ later. } early$ { 5 > } later$ early.",
+                    "{ 1 2 << again.? // } again$ again.",
+                    "{ 1 > } a$ { a.. } b$ b.", "{ spin.. 1 > } spin$ spin.",
+                    "1 2 + =~ x# x~ >_", "1 2 / =~ x# x~ >"]:
         sample.write_text(program)
         result = run([*build, sample, "-o", binary], capture_output=True, timeout=3)
         assert result.returncode != 0 and last == binary.read_bytes(), program

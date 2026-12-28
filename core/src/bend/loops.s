@@ -5,12 +5,27 @@
 {unsupported numeric loop near token} diagnostic@
 { {~diagnostic~ ~position~ (~kind~)} > 2 <-- } reject$
 { 4 immediate byte_le reject.! // {~immediate~} } 'dword' ><
-{ argument~ 4 * =~ dword address@
+{A line consumed by a split or tag test never occupies a scalar slot.
+ Check both use orders, including aliases in another script.} //
+{ :role@ :id@
+  {~roles~} {~:id~} absent ?) :previous@
+  {~:previous~} absent = {~roles~ ~:id~ ~:role~} roles@? <-? //
+  {~:previous~} {~:role~} = reject.! // } recordrole$
+{ argument~ {scalar} recordrole.
+  argument~ 4 * =~ dword address@
   argument~ 65536 + =~ dword initialized@ } slot$
+{Only recognized command spellings become tokens. A script cannot
+ enter the call table until its entire body has been compiled.} //
+{ {// 1 <_ 1 > 1 <-- 1 + 1 - 1 * 1 % 1 << 1 <<= 1 >> 1 >>= 1 == 1 l 1 [l] 1 l= 1 /l 1 #l 1 = 1 l- 1}
+  {~argument~} 0 ?) 1 == reject.! //
+  {~argument~} kind@ 0 argument# } command$
+{ {~scripts~} {~argument~} 0 ?) 1 == reject.! // } callable$
 {A completed statement returns true so its caller can return using <-?.} //
 { position~ total.tokens~ == {done} kind@? <-? //
   token <_ position; {~token~} fields /l
-  fields 0 kind [l] fields 1 argument [l] 0 0 == } advance$
+  fields 0 kind [l] fields 1 argument [l]
+  {~kind~} command = command.? //
+  0 0 == } advance$
 { expected@ {~expected~} {~kind~} = reject.! // } 'expect' ><
 {Slots are never unset. A checked read or unconditional store dominates
  later reads in this body. A failed indexed read can preserve an empty
@@ -39,12 +54,15 @@
   {~instruction~} none != {~instruction~} emit? overflow.? //
   advance. {result} expect advance. storevalue. } calculate$
 
+{ current~ 0 == reject.? // } returning$
 {Compare eax with ecx. Skip a call or return on the inverse predicate.} //
 { {== 75 << 7d >> 7e <<= 7f >>= 7c} {~kind~} none ?) inverse@
   {== 74 << 7c >> 7f <<= 7e >>= 7d} {~kind~} none ?) direct@
   {~inverse~} none = reject.? //
   advance. {yes 1 no 1} {~kind~} 0 ?) 1 == reject.! //
   {~kind~} no = {~direct~} inverse@? //
+  argument~ 0 == returning.? //
+  argument~ 0 >> callable.? //
   argument~ 0 == {39c8~inverse~01c3} emit? //
   argument~ 0 >> {39c8~inverse~05} emit? {body~argument~} invoke? //
   advance. {//} expect advance. } compare$
@@ -56,7 +74,8 @@
 { list.count~ 32 == reject.? //
   list.count~ list.id#
   {~lists~ ~argument~ ~list.id~} lists@ list.count; } allocate$
-{ {name} expect {~lists~} {~argument~} -1 ?) list.id#
+{ {name} expect argument~ {scalar} recordrole.
+  {~lists~} {~argument~} -1 ?) list.id#
   list.id~ 0 << allocate.? //
   list.id~ 4 * =~ 81920 + =~ dword length.slot@
   list.id~ 2097152 * =~ dword base@
@@ -74,10 +93,17 @@
 { index. {name} expect {memory} storage@ destination.
   {7315418b8484~base~} emit save.
   advance. {[l]} expect advance. } readlist$
-{ {memory} storage@ destination.
-  {signed} invoke {newline} invoke save. remember. advance. } readinput$
+{ argument~ pending~ == reject.! //
+  pending~ {line} recordrole.
+  inputline. } consumeline$
+{ advance.
+  {~kind~} interpolate = consumeline.? <-? //
+  {~argument~} :next@ {~pending~} argument@
+  {memory} storage@ destination.
+  {signed} invoke {newline} invoke save. remember.
+  {~:next~} argument@ 0 0 == } readinput$
 { {~argument~} pending@ advance.
-  {~kind~} {<_} = {~pending~} argument@? readinput.? <-? //
+  {~kind~} {<_} = readinput.? <-? //
   {~kind~} following@ {~argument~} lookahead@ {name} kind@ {~pending~} argument@
   locate. {~following~} kind@ {~lookahead~} argument@
   {~kind~} {l-} = clearlist.? <-? //
@@ -136,15 +162,18 @@
   {~kind~} {>} = printnumber.? <-? //
   {~kind~} {<--} = {89c3} emit? {publish.status} jump? advance.? <-? //
   binary. } expression$
-{ {skip~argument~} jump {body~argument~} mark
+{ {~scripts~} {~argument~} 0 ?) 1 == reject.? //
+  {skip~argument~} jump {body~argument~} mark
   {} known@ {~argument~} current@ advance. } beginbody$
-{ {c3} emit {skip~current~} mark {} known@ advance. } endbody$
-{ {~kind~} line = inputline.? <-? //
-  {~kind~} text = printtext.? <-? //
+{ {c3} emit {skip~current~} mark
+  {~scripts~ ~current~ 1} scripts@ 0 current# {} known@ advance. } endbody$
+{ argument~ current~ == reject.! //
+  {body~current~} jump advance. {end} expect 0 0 == } selftail$
+{ {~kind~} text = printtext.? <-? //
   {~kind~} begin = beginbody.? <-? //
   {~kind~} end = endbody.? <-? //
-  {~kind~} call = {body~argument~} invoke? advance.? <-? //
-  {~kind~} tail = {body~argument~} jump? advance.? <-? //
+  {~kind~} call = callable.? {body~argument~} invoke? advance.? <-? //
+  {~kind~} tail = selftail.? <-? //
   {~kind~} inc = increment.? <-? //
   {~kind~} name = named.? <-? //
   expression. } statement$
@@ -154,6 +183,7 @@
 {mmap 32 lists of two MiB each.} //
 {b80900000031ffbe00000004ba0300000041ba2200000049c7c0ffffffff4531c90f054885c0} emit
 {ioerror} negative {4989c4} emit
+{} roles@ {} scripts@ 0 current#
 {} known@ {} slots@ {} lists@ 0 list.count# 0 position#
 total.tokens <_ advance. compile.
 {publish} jump
