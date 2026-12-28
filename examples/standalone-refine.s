@@ -17,11 +17,11 @@
 
 {The previous label stays separate from the projected edges. This leaves
  room for a full 256-column table. On the last pass use raw indices.} //
-{ cursor~ cells~ == <-? //
+{ cursor~ liveCells~ == <-? //
   edges cursor~ destination [l]
   destination~ projected l
   cursor; copyedges.. } copyedges$
-{ cursor~ cells~ == <-? //
+{ cursor~ liveCells~ == <-? //
   edges cursor~ destination [l]
   labels destination~ label [l]
   label~ projected l
@@ -99,6 +99,42 @@
 { 0 state# snapshot.
   0 groups# 0 state# classify. } partition$
 { projected l- 0 cursor# copyedges. partition. } exact$
+{When every state has the same target in two consecutive columns,
+ the second column adds no information to any later partition.
+ Compare actual targets, including the last state. A projected label
+ alone can still split. Keep the original cell count for the budget.} //
+{ check~ cells~ >>= <-? //
+  check~ 1 - =~ neighbor#
+  edges check~ rightTarget [l]
+  edges neighbor~ leftTarget [l]
+  rightTarget~ leftTarget~ == <-! //
+  check~ width~ + =~ check#
+  sameColumn.. } sameColumn$
+{ column~ retained l kept; } keep$
+{ column~ width~ == <-? //
+  column~ check# sameColumn.
+  check~ cells~ << keep.? //
+  column; columns.. } columns$
+{ column~ kept~ == <-? //
+  retained column~ original [l]
+  base~ original~ + =~ source#
+  edges source~ nextTarget [l]
+  nextTarget~ edges liveCells~ l=
+  liveCells; column; moveRow.. } moveRow$
+{ base~ cells~ == <-? //
+  0 column# moveRow.
+  base~ width~ + =~ base# compact.. } compact$
+{ considered~ 1 == <-? //
+  1 considered#
+  width~ 1 == <-? //
+  {Amortize the comparison and copy over at least four possible passes.} //
+  cells~ 4 * =~ minimum#
+  budget~ minimum~ << <-? //
+  0 retained l 1 kept# 1 column# columns.
+  kept~ width~ == <-? //
+  0 liveCells# 0 base# compact.
+  kept~ width# } prune$
+
 { groups~ 1 == <-? //
   groups~ states~ == <-? //
   groups~ before#
@@ -107,13 +143,13 @@
   budget~ cells~ - =~ budget#
   budget~ cells~ << exact.? //
   budget~ cells~ << <-? //
-  refine.. } refine$
+  prune. refine.. } refine$
 { state~ states~ == <-? //
   labels state~ label [l] label~ >
   state; report.. } report$
 
 protocol <_ {~protocol~} {refine} = invalid.! //
-width <_
+inputWidth <_ inputWidth~ width#
 width~ 1 << invalid.? //
 width~ 256 >> invalid.? //
 leftline <_ {~leftline~} lefts /l
@@ -126,6 +162,7 @@ rightline <_ {~rightline~} rights /l
 rights size #l
 size~ states~ == invalid.! //
 0 state# readstates.
+cells~ liveCells# 0 considered#
 1048576 budget#
 1 initial# partition.
 0 initial# refine.

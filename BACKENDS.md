@@ -751,3 +751,9 @@ Run `python3 tools/check_modules.py` after building the release CLI. The [scoped
 The check compares both compiled modes with the interpreter, including a module that branches on the argument count. Removing the source after compilation leaves the standalone ELF usable. Strict native checks its recorded inputs at startup and diagnoses the missing file. A new standalone build also diagnoses the missing source.
 
 When the current line has a runtime length, the specializer can still compile condition negation. The instruction drops the entire current line, reverses the condition and preserves the enclosing frame. Run the CLI report test `strict_negation` to compare that behavior with the interpreter.
+
+### Repeated transition columns
+
+The ordinary Slang refiner compares neighboring columns once after the first split if at least four passes remain in the cell budget. It removes a column only if every raw successor equals its left neighbor. Equal labels alone can diverge on a future round. Compaction writes in ascending order behind the read cursor. The original cell count still determines the round budget and exact fallback.
+
+Run `tools/bench_refinement.py` as above with a baseline from `80b6ae4`. Over 2,048 states and eight repeated columns, the complete chain took 15.31 ms before and 5.55 ms after. Alternating distinct neighbors took 14.48 and 14.87 ms. The wide one-pass control took 12.38 and 12.92 ms. The default helper remains unchanged.

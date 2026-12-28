@@ -72,6 +72,16 @@ with TemporaryDirectory() as directory:
     for width in (1, 2, 5, 8):
         compare([(rng.choice([-32, 32]), rng.randrange(3)) for _ in range(32)],
                 [[rng.randrange(32) for _ in range(width)] for _ in range(32)])
+    # Repeated columns flank a distinct column. Changing only the last
+    # target must prevent compaction, even when first-round labels agree.
+    for split in [False, True]:
+        weights = [(0, int(i == 0)) for i in range(24)]
+        rows = []
+        for i in range(len(weights)):
+            destination = max(0, i - 1)
+            tail = 1 if split and i == 23 else destination
+            rows.append([destination, destination, 0, 0, destination, tail])
+        compare(weights, rows)
     print("Signed weights, bucket collisions, ordered edges and recursive classes agree")
 
     # The 65th pass uses raw successors. Each twin must become distinct.

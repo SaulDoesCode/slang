@@ -14,11 +14,17 @@ before = Path(os.environ.get("REFINE_BASELINE", source)).read_text()
 after = source.read_text()
 
 
-def graph(width, chain):
+def graph(width, chain, distinct=False):
     count = 2048
     weights = [int(i % 1024 == 1023) if chain else i % 2 for i in range(count)]
     rows = ["refine", str(width), " ".join(["0"] * count), " ".join(map(str, weights))]
-    rows += [(str(min(i + 1, i | 1023) if chain else 0) + " ") * width for i in range(count)]
+    for i in range(count):
+        target = min(i + 1, i | 1023) if chain else 0
+        if distinct:
+            row = [target, i] * (width // 2)
+            rows.append(" ".join(map(str, row)) + " ")
+        else:
+            rows.append((str(target) + " ") * width)
     return ("\n".join(rows) + "\n").encode()
 
 
@@ -39,8 +45,8 @@ with TemporaryDirectory() as directory:
             path.write_text(text)
             images.append(folder / f"image{i}")
             check_call([compiler, "standalone", "--loops", path, "-o", images[-1]])
-        for width, chain in [(8, True), (256, False)]:
-            data = graph(width, chain)
+        for width, chain, distinct in [(8, True, False), (8, True, True), (256, False, False)]:
+            data = graph(width, chain, distinct)
             expected = (check_output([folder / "walk-refine"], input=data) if label == "full"
                         else f"\n {2048 * width}".encode())
             samples = [[], []]
@@ -52,4 +58,4 @@ with TemporaryDirectory() as directory:
                     assert output == expected, (label, width, output[:40])
                     if trial:
                         samples[index].append(elapsed)
-            print(f"{label} width {width} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
+            print(f"{label} width {width} alternate={distinct} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
