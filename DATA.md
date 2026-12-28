@@ -915,3 +915,22 @@ Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. One lo
 The full-scan fixture visited 1,032,224 bytes before all 64 patterns matched. It had 787,866 root misses, 241,541 failure transitions and 3,031 non-root edge matches. A non-root edge, even after following a failure link, requires the last two symbols to occur consecutively in some pattern. Each prepared host trie records these exact pairs in 8 KiB charged to the cache. An absent pair can go directly to the root table. Masked queries use consecutive XOR deltas. Every row is still validated before scanning.
 
 Run `cargo test --release -p s3-core --lib time_batch_components -- --ignored --nocapture` to reproduce the component measurements. In local before and after runs, the median decoded walk went from 3.434 to 2.350 ms and the full cached query from 4.781 to 3.485 ms. Early matches finished after 2,048 bytes and took 0.111 and 0.112 ms including validation. These are prepared first-match queries. The independent Slang streaming trie is unchanged.
+
+#### Collecting verified windows
+
+`inflateall` consumes the remaining windows of the current stream. It joins them once after the final validation and discards the list on failure. Call it immediately after opening for a complete result. Streaming with `inflatechunk` uses less memory when a whole value is unnecessary.
+
+```slang
+std/archive.s.
+{render.gz} 67108864 gzipstream {drop inflateall} when
+{crc32 >} {> 1 <--} if
+
+{book.zip} zipopen {drop {chapter.xhtml} zipseek} when
+{drop 67108864 zipstream} when
+{drop inflateall} when
+{bytelen >} {> 1 <--} if
+```
+
+These examples use the Slang decoder in the interpreter. The existing `zipread` and `gunzipfile` words keep their host paths. Strict native specialization of the stream reader still stops at an input-dependent quotation.
+
+Run `python3 tools/bench_inflate.py` with a release CLI. Set `INFLATE` to an earlier decoder source for comparison. Each median includes launch over five runs. On this machine, 8,192 fixed symbols took 368.15 ms before and 124.20 ms after removing general field arithmetic from single-bit reads. For 8,192 matches wholly within the current output window, slicing just that window took 17.53 ms versus 685.53 ms with a temporary concatenation of the entire history. The complete 4 MiB dynamic gzip fixture with a second rolling checksum went from 836.98 ms to 565.21 ms. The separate 17 MiB dynamic check took 2,733.73 ms.

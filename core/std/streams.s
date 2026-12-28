@@ -58,4 +58,17 @@ std/inflate.s.
 {0 frame {} inflate.out@ inflate.next.
     inflate.ok {{~inflate.out~} yes} {{~inflate.error~} no} if
  endframe} 'inflatechunk' ><
+
+{Collect only verified output. Keep one list of windows until the final
+ trailer passes. Joining once avoids copying the growing result at each pull.} //
+{ inflatechunk inflate.window@
+  inflate.ok not <-? //
+  {~inflate.window~} {} same <-? //
+  {~inflate.window~} inflate.windows l
+  inflate.collect.. } inflate.collect$
+{0 frame inflate.windows l- inflate.collect.
+    inflate.ok
+      {inflate.windows inflate.joined {} l/ inflate.windows l- {~inflate.joined~} {} inflate.joined@ yes}
+      {inflate.windows l- {~inflate.error~} no} if
+ endframe} 'inflateall' ><
 endframe

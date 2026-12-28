@@ -76,16 +76,19 @@ std/bytes.s.
 
 {Read the transmitted code most significant bit first, subtracting
  the symbols at each shorter length before descending a level.} //
-{ inflate.ok not <-? //
-  inflate.depth~ 15 eq {{invalid-code} inflate.stop} when
+{ inflate.depth~ 15 == {{invalid-code} inflate.stop} when
+  inflate.have~ 0 == inflate.pull.? //
   inflate.ok not <-? //
-  1 inflate.bits inflate.bit#
-  inflate.code~ 2 mul inflate.bit~ add inflate.code#
+  {A single code bit needs no variable-width field or power operation.} //
+  inflate.acc~ 2 % =~ inflate.bit#
+  inflate.acc~ inflate.bit~ - =~ 2 / =~ inflate.acc#
+  inflate.have:
+  inflate.code~ 2 * =~ inflate.bit~ + =~ inflate.code#
   inflate.counts inflate.treeBase~ inflate.depth~ add inflate.freq [l]
   inflate.depth;
-  inflate.code~ inflate.freq~ lt <-? //
-  inflate.code~ inflate.freq~ sub inflate.code#
-  inflate.index~ inflate.freq~ add inflate.index#
+  inflate.code~ inflate.freq~ << <-? //
+  inflate.code~ inflate.freq~ - =~ inflate.code#
+  inflate.index~ inflate.freq~ + =~ inflate.index#
   inflate.descend.. } inflate.descend$
 { 0 inflate.depth# 0 inflate.code# 0 inflate.symbol#
   inflate.descend. inflate.ok not <-? //
@@ -147,6 +150,17 @@ std/bytes.s.
   {~inflate.out~~inflate.piece~} inflate.out@
   inflate.usedOut~ inflate.take~ add inflate.usedOut#
   inflate.left~ inflate.take~ sub inflate.left# } inflate.append$
+{Most matches point into the current output. Read that slice directly.
+ A match crossing a checkpoint needs only the tail of the history and
+ the beginning of the current window. Overlap is handled by grow.} //
+{ {~inflate.out~} inflate.usedOut~ inflate.back~ sub inflate.known~ bytepart inflate.piece@ } inflate.local$
+{ {~inflate.history~} inflate.from~ inflate.known~ bytepart inflate.piece@ } inflate.prior$
+{ inflate.back~ inflate.usedOut~ le inflate.local.? <-? //
+  inflate.kept~ inflate.from~ sub inflate.tail#
+  inflate.known~ inflate.tail~ le inflate.prior.? <-? //
+  {~inflate.history~} inflate.from~ inflate.tail~ bytepart inflate.prefix@
+  {~inflate.out~} 0 inflate.known~ inflate.tail~ sub bytepart inflate.suffix@
+  {~inflate.prefix~~inflate.suffix~} inflate.piece@ } inflate.copy$
 { inflate.symbol~ 285 gt {{reserved-length} inflate.stop} when
   inflate.ok not <-? //
   inflate.symbol~ 257 sub inflate.lengthCode#
@@ -163,7 +177,7 @@ std/bytes.s.
   inflate.from~ 0 lt {{invalid-distance} inflate.stop} when
   inflate.ok not <-? //
   inflate.take~ inflate.back~ min inflate.known#
-  {~inflate.history~~inflate.out~} inflate.from~ inflate.known~ bytepart inflate.piece@
+  inflate.copy.
   inflate.known~ inflate.take~ lt
     {inflate.grow. {~inflate.piece~} 0 inflate.take~ bytepart inflate.piece@} when
   inflate.append. } inflate.match$

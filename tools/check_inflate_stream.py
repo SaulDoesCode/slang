@@ -72,6 +72,25 @@ next.
 {{drop > next. {{end ~checksum~}} >}} {{ {{error}} > > }} if
 """)
 
+    def whole(opener, limit):
+        word = "gzipstream" if opener == "{input.gz}" else "zipstream"
+        return run(f"""std/archive.s.
+{{sentinel}} {opener} {limit} {word} {{drop inflateall}} when
+{{crc32 >}} {{drop {{failure}} >}} if
+""")
+
+    # Exercise all three sources for a match, including the split at a
+    # checkpoint and overlapping repetitions from the newest window.
+    assert run("""std/inflate.s.
+{01020304} inflate.history@ 4 inflate.kept#
+{05060708} inflate.out@ 4 inflate.usedOut#
+{ inflate.kept~ inflate.usedOut~ add inflate.back~ sub inflate.from#
+  inflate.copy. {~inflate.piece~} > } copy$
+2 inflate.known# 7 inflate.back# copy.
+4 inflate.known# 5 inflate.back# copy.
+3 inflate.known# 3 inflate.back# copy.
+""") == ["0203", "04050607", "060708"]
+
     gz = root / "input.gz"
     payload = b"window boundaries" * 3800
     # All optional gzip fields and a header CRC. Empty members must
@@ -82,6 +101,8 @@ next.
     combined = gzip.compress(b"") + member + gzip.compress(b"") + gzip.compress(b"end")
     gz.write_bytes(combined)
     size = len(payload) + 3
+    assert whole("{input.gz}", size) == ["sentinel", str(zlib.crc32(payload + b"end"))]
+    assert whole("{input.gz}", size-1) == ["sentinel", "failure"]
     got = windows("{input.gz}", size)
     assert got[0] == "sentinel" and got[-2] == "end", got[-3:]
     assert bytes.fromhex("".join(got[1:-2])) == payload + b"end"
@@ -101,12 +122,16 @@ next.
         output.writestr("compressed", payload, zipfile.ZIP_DEFLATED)
     for name in ("stored", "compressed"):
         opener = "{input.zip} zipopen drop {" + name + "} zipseek drop"
+        assert whole(opener, len(payload)) == ["sentinel", str(zlib.crc32(payload))]
         assert windows(opener, len(payload), True) == ["sentinel", "end", str(zlib.crc32(payload))]
         assert "error" in windows(opener, len(payload)-1, True)
     damaged = bytearray(archive.read_bytes())
     damaged[30 + len("stored")] ^= 1
     archive.write_bytes(damaged)
     assert "error" in windows("{input.zip} zipopen drop", size, True)
+    assert whole("{input.zip} zipopen drop", size) == ["sentinel", "failure"]
+    gz.write_bytes(gzip.compress(b""))
+    assert whole("{input.gz}", 0) == ["sentinel", "0"]
     print("ZIP and concatenated gzip, header flags, CRCs, sizes and empty members passed")
 
     if os.environ.get("LARGE"):
@@ -117,6 +142,7 @@ next.
             output.writestr("large", data)
         for path, opener in [(archive, "{input.zip} zipopen drop"), (gz, "{input.gz}")]:
             assert path.stat().st_size > 16 * 1024**2
+            assert whole(opener, len(data)) == ["sentinel", str(zlib.crc32(data))]
             start = perf_counter()
             assert windows(opener, len(data), True) == ["sentinel", "end", str(zlib.crc32(data))]
             print(path.suffix, "17 MiB including launch and second CRC", round((perf_counter()-start)*1000, 2), "ms")
