@@ -194,6 +194,22 @@ fn strict_native_predicts_scripts_above_a_runtime_sized_line() {
 }
 
 #[test]
+fn strict_negation_discards_the_dynamic_line_only() {
+    let dir = work("runtime-negation");
+    let path = dir.join("negate.s");
+    let bin = dir.join(format!("negate{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&path, r"a b c argc~ \( 0 \( argc~ 2 == \) \!! {different} >? // {same} >! // \) >").unwrap();
+    report(cli().args(["native", "--strict"]).arg(&path).arg("-o").arg(&bin), true);
+    for n in 0..=3 {
+        let args = vec!["x"; n];
+        let expected = cli().arg("run").arg(&path).args(&args).output().unwrap();
+        let got = Command::new(&bin).args(&args).output().unwrap();
+        assert!(got.status.success() && expected.status.success());
+        assert_eq!(got.stdout, expected.stdout);
+    }
+}
+
+#[test]
 fn strict_native_round_trips_variable_record_lengths() {
     let dir = work("var14");
     let path = dir.join("length.s");

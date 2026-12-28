@@ -1,7 +1,7 @@
 """Run scoped file imports through the release CLI with only the embedded library."""
 import os
 from pathlib import Path
-from subprocess import check_output
+from subprocess import check_call, check_output, run
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
@@ -37,3 +37,30 @@ with TemporaryDirectory() as folder:
         check(f"std/modules.s. sentinel {{{path}}} {{{names}}} {{ {{unexpected}} > }} using >!",
               ["sentinel " + error])
     print("Scoped imports, nested calls, isolation and module diagnostics passed")
+
+
+    def compiled(program, dependency, inputs):
+        source = here / "program.s"
+        source.write_text(program)
+        reference = [check_output([s3, "run", source, *args], cwd=here) for args in inputs]
+        elf, native, code = (here / name for name in ["standalone", "native", "reader.rs"])
+        check_call([s3, "standalone", source, "-o", elf], cwd=here)
+        check_call([s3, "native", "--strict", source, "-o", code], cwd=here)
+        check_call(["rustc", "--edition=2021", "-Awarnings", code, "-o", native])
+        for image in [elf, native]:
+            for args, expected in zip(inputs, reference):
+                assert check_output([image, *args], cwd=here) == expected
+        # Standalone embeds the module. Native retains the normal startup
+        # dependency check, and a new compiler invocation reads the file again.
+        (here / dependency).rename(here / (dependency + ".saved"))
+        for args, expected in zip(inputs, reference):
+            assert check_output([elf, *args], cwd=here) == expected
+        result = run([native], cwd=here, capture_output=True)
+        assert result.returncode and dependency.encode() in result.stderr, result.stderr
+        result = run([s3, "standalone", source, "-o", elf], cwd=here, capture_output=True)
+        assert result.returncode and dependency.encode() in result.stderr, result.stderr
+
+    compiled((root / "examples/scoped.s").read_text(), "table.s", [[]])
+    (here / "count.s").write_text("{many} exports <-! drop argc~ 1 >> {many} >? // {few} >! //")
+    compiled("std/modules.s. {count.s} {many} {many.} using", "count.s", [[], ["x"], ["x", "y"]])
+    print("Literal imports retain live arguments, standalone isolation and native file checks")

@@ -739,3 +739,11 @@ For an end-to-end comparison save the release CLI and `examples/standalone-refin
 | Complete 8 columns through exact fallback | 21.31 | 18.37 |
 
 A second run gave 20.77 and 16.04 ms for the wide graph and 16.36 and 15.63 ms for fallback. Short reads varied enough that the overall fallback gain needs more sampling. The specialized default remains faster.
+
+## Scoped imports and literal files
+
+Run `python3 tools/check_modules.py` after building the release CLI. The [scoped example](examples/scoped.s) uses the ordinary [Slang selection code](core/std/modules.s). With literal file paths and export names, specialization executes the selection during compilation. The compiler caches each parsed file by its path spelling for one build. A local script binding takes precedence over a cached file. The cache holds code only. Arguments, local helpers and results belong to each call.
+
+The check compares both compiled modes with the interpreter, including a module that branches on the argument count. Removing the source after compilation leaves the standalone ELF usable. Strict native checks its recorded inputs at startup and diagnoses the missing file. A new standalone build also diagnoses the missing source.
+
+When the current line has a runtime length, the specializer can still compile condition negation. The instruction drops the entire current line, reverses the condition and preserves the enclosing frame. Run the CLI report test `strict_negation` to compare that behavior with the interpreter.

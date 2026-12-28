@@ -337,6 +337,7 @@ pub struct Pe {
     pub(super) small_maps: SmallMaps,
     pub it: Interner,
     units: FxMap<String, Rc<Code>>,
+    files: FxMap<Sym, Rc<Code>>,
     pub(super) scanner: Option<std::path::PathBuf>,
     pub(super) scan_error: Option<String>,
     pub tys: Vec<Ty>,
@@ -447,6 +448,7 @@ impl Pe {
             small_maps: SmallMaps::Default,
             it: Interner::new(),
             units: FxMap::default(),
+            files: FxMap::default(),
             scanner: None,
             scan_error: None,
             tys: Vec::new(),
@@ -869,9 +871,19 @@ impl Pe {
         if let Some(s) = st.scripts.get(&k) {
             return Ok(s.clone());
         }
+        // A module advertises its exports, then runs once per selected
+        // call. Reuse its parsed file within this build. A newly bound
+        // script still wins and each invocation gets its own frame.
+        if let Some(code) = self.files.get(&k.0) {
+            return Ok((code.clone(), UNBOUND));
+        }
         let name = self.it.name(k.0).to_string();
         match self.file_src(&name) {
-            Some(src) => Ok((self.code_of(&src)?, UNBOUND)),
+            Some(src) => {
+                let code = self.code_of(&src)?;
+                self.files.insert(k.0, code.clone());
+                Ok((code, UNBOUND))
+            }
             None => self.no(&format!("{}.: no script or file named '{}'", name, name)),
         }
     }
@@ -2261,6 +2273,8 @@ impl Pe {
         if let Some(lv) = st.low {
             match c {
                 Depth | Open1 | Close1 | Ret | Exit => {}
+                // Negation reads only the condition and discards the entire line.
+                Not => st.low = None,
                 // Eval consumes only the last operand. Its script can still
                 // be predicted when the line below it has a runtime length.
                 Eval if !st.args.is_empty() => {}
