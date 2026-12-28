@@ -908,7 +908,26 @@ Each successful `inflatechunk` returns up to 65,535 bytes in hex. A successful e
 
 [The Slang decoder](core/std/inflate.s) implements stored, fixed and dynamic blocks, canonical Huffman codes, overlapping matches and a 32 KiB history. It reads 512-byte compressed windows and copies stored runs directly. [The wrappers](core/std/streams.s) retain state between pulls. File reads, byte slices and `hex previous crc32extend` use existing host byte operations and the shared CRC table. The direct whole-value words still use the host inflater.
 
-Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. One local CLI run with 17 MiB of expanded data and a second rolling CRC took 168.49 ms for ZIP and 167.54 ms for gzip using stored DEFLATE blocks. Both input files exceeded 16 MiB. A small dynamic gzip file expanding to the same data took 4,160.82 ms. Per-symbol decoding and history access remain performance work.
+Run `LARGE=1 S3=target/release/s3 python3 tools/check_inflate_stream.py`. Two local release runs with 17 MiB of expanded data and a second rolling CRC took 144–176 ms for ZIP and 139–207 ms for gzip using stored DEFLATE blocks. Both input files exceeded 16 MiB. A small dynamic gzip file expanding to the same data took 2,283–2,734 ms.
+
+#### Collecting verified windows
+
+`inflateall` consumes the remaining windows of the current stream. It joins them once after the final validation and discards the list on failure. Call it immediately after opening for a complete result. Streaming with `inflatechunk` uses less memory when a whole value is unnecessary.
+
+```slang
+std/archive.s.
+{render.gz} 67108864 gzipstream {drop inflateall} when
+{crc32 >} {> 1 <--} if
+
+{book.zip} zipopen {drop {chapter.xhtml} zipseek} when
+{drop 67108864 zipstream} when
+{drop inflateall} when
+{bytelen >} {> 1 <--} if
+```
+
+These examples use the Slang decoder in the interpreter. The existing `zipread` and `gunzipfile` words keep their host paths. Strict native specialization of the stream reader still stops at an input-dependent quotation.
+
+Run `python3 tools/bench_inflate.py` with a release CLI. Set `INFLATE` to an earlier decoder source for comparison. Each median includes launch over five runs. On this machine, 8,192 fixed symbols took 368.15 ms before and 124.20 ms after removing general field arithmetic from single-bit reads. For 8,192 matches wholly within the current output window, slicing just that window took 17.53 ms versus 685.53 ms with a temporary concatenation of the entire history. The complete 4 MiB dynamic gzip fixture with a second rolling checksum went from 836.98 ms to 565.21 ms. The separate 17 MiB dynamic check took 2,733.73 ms.
 
 ### Prepared search and adjacent bytes
 
@@ -930,22 +949,3 @@ Run `cargo test --release -p s3-core --lib time_pair_filter -- --ignored --nocap
 | 64 KiB of zeros, 64 patterns sharing 31 zeros | 0.053 | 0.082 |
 
 Before caching repeated transitions, the last case took 7.872 and 8.596 ms respectively. The density threshold is a measured heuristic. It does not depend on the input rows or change how they are validated.
-
-#### Collecting verified windows
-
-`inflateall` consumes the remaining windows of the current stream. It joins them once after the final validation and discards the list on failure. Call it immediately after opening for a complete result. Streaming with `inflatechunk` uses less memory when a whole value is unnecessary.
-
-```slang
-std/archive.s.
-{render.gz} 67108864 gzipstream {drop inflateall} when
-{crc32 >} {> 1 <--} if
-
-{book.zip} zipopen {drop {chapter.xhtml} zipseek} when
-{drop 67108864 zipstream} when
-{drop inflateall} when
-{bytelen >} {> 1 <--} if
-```
-
-These examples use the Slang decoder in the interpreter. The existing `zipread` and `gunzipfile` words keep their host paths. Strict native specialization of the stream reader still stops at an input-dependent quotation.
-
-Run `python3 tools/bench_inflate.py` with a release CLI. Set `INFLATE` to an earlier decoder source for comparison. Each median includes launch over five runs. On this machine, 8,192 fixed symbols took 368.15 ms before and 124.20 ms after removing general field arithmetic from single-bit reads. For 8,192 matches wholly within the current output window, slicing just that window took 17.53 ms versus 685.53 ms with a temporary concatenation of the entire history. The complete 4 MiB dynamic gzip fixture with a second rolling checksum went from 836.98 ms to 565.21 ms. The separate 17 MiB dynamic check took 2,733.73 ms.
