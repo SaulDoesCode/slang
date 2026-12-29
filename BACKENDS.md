@@ -745,10 +745,35 @@ target/front/table
 
 - The [scope reader](core/src/bend/scopes.s) maps private names and explicit locals to fresh slots. Each call resets its locals, including self tail calls. A leading `⟨count label⟩private` can declare a number and a nested helper. The caller's own bindings survive. Calls must resolve to completed scripts, with a final self tail call allowed. [The private example](examples/private.s) also uses a conditional increment and a numeric suffix in text.
 - Start a module program with `std/modules.s.` after any brace comments. Use `{table.s} {heading rule} {heading. rule.} using`. The [import reader](core/src/bend/imports.s) shares [declaration parsing](core/src/bend/module-spans.s) with the [graph checker](tools/check-imports.s). It reads a file once, checks every selection, and detects paths already on the active import chain. It compiles every selected implementation, even if the body never calls it.
-- An imported file consists of `{exports} {implementation} module`. Consume the selected name with `drop` or a declared private `action@`. Literal `{~action~} {heading} same` tests can guard text output and helper calls. The reader accepts a surrounding `0 frame` and `endframe` after consuming the action. General argument frames, generated paths, legacy imports and arbitrary module initialization remain outside this profile.
+- An imported file consists of `{exports} {implementation} module`. Consume the selected name with `drop` or a declared private `action@`. Literal `{~action~} {heading} same` tests can guard text output and helper calls. The reader accepts an empty frame or a [numeric argument frame](#numeric-calls-in-slangc) after consuming the action. Generated paths, legacy imports and arbitrary module initialization remain outside this profile.
 - Use relative ASCII paths ending in `.s`. Letters, digits, periods, underscores, hyphens and slash separators are allowed. Leading `./` is stripped. Empty components, interior `.`, parent components, symlinks and paths over 4,095 bytes are rejected. Nesting is limited to 64 compiler frames. Source, vocabulary and imported bytes share a 524,288-cell input list. The compiled program needs no module loader.
 
-[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Local source-to-ELF medians across eleven launches including pipes were 0.909 ms for the scoped table program with its module, 1.313 ms for the refiner and 8.370 ms for the compiler itself.
+[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Eleven-run source-to-ELF medians including launch and pipes were 0.985 ms for the frame example, 0.620 ms for the scoped module example, 1.809 ms for the refiner and 7.692 ms for the compiler.
+
+### Numeric calls in slangc
+
+[The frame example](examples/frames.s) defines a word with a private helper. Input `17` prints `17 24`. The caller keeps its value while the word subtracts five and its helper doubles the difference.
+
+```sh
+target/front/slangc < examples/frames.s > target/front/frames.new &&
+    chmod +x target/front/frames.new && mv target/front/frames.new target/front/frames
+printf '17\n' | target/front/frames
+```
+
+Start with `std/core.s.` or `std/modules.s.`. The direct reader recognizes the frame conventions of those preludes. It does not compile the entire library yet.
+
+```slang
+std/core.s.
+{ 1 frame :value@ :value~ 3 * =~ endframe } 'triple' ><
+{ 2 frame :right@ :left@ :left~ :right~ - =~ endframe } difference$
+9 4 difference. triple >
+```
+
+Each positive frame starts with a literal argument count and an immediate binding for every argument. Bind from right to left. A pop with `@` takes the last argument. Use `#` only for the last remaining number. A memory binding takes precedence over a numeric binding of the same name, so this profile rejects mixing the two stores. End the frame with one numeric result, such as a literal, a lookup, a call result or the arithmetic result `=~`.
+
+A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. The direct compiler rejects that form for unary frames. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
+
+The reader inserts argument stores at the operand sites. Each compiled frame has its own incoming slots and one return slot. Calls must resolve in definition order. This keeps the slots disjoint across live calls. Parameterized recursion, early returns from a numeric frame, dynamic word replacement, arbitrary values left below a call and multiple results still require more general frame handling.
 
 ### Diagnostic compiler stages
 
@@ -807,7 +832,7 @@ When the current line has a runtime length, the specializer can still compile co
 
 ### Repeated transition columns
 
-After a split with at least four passes left in the original budget, the refiner uses the first and last target to select one candidate column. It removes a column only after comparing all raw targets. A collision can leave redundancy, but cannot merge distinct transitions. The retained columns stay in source order. When only one remains, the state index addresses its cell directly. At widths of 64 or more, compare successor classes directly. The first two distinct rows of each previous class are its representatives. Tentative group IDs stay separate from the old labels. If a third variant appears in any class, discard the tentative IDs and let the hashed pass process the original partition. A completed split consumes the original cell count once. A stable pass ends refinement.
+After a split with at least four passes left in the original budget, the refiner uses the first and last target to select one candidate column. It removes a column only after comparing all raw targets. A collision can leave redundancy, but cannot merge distinct transitions. The retained columns stay in source order. When only one remains, the state index addresses its cell directly. At widths of 64 or more, compare successor classes directly. Up to three distinct rows of each previous class serve as representatives. Tentative group IDs stay separate from the old labels. If a fourth variant appears in any class, discard the tentative IDs and let the hashed pass process the original partition. A completed split consumes the original cell count once. A stable pass ends refinement.
 
 Run `git show 8576e95:examples/standalone-refine.s > target/prior-columns.s` then `REFINE_BASELINE=target/prior-columns.s python3 tools/bench_refinement.py`. Both sources use the current release CLI. The following figures are the medians of three runs, each using nine alternating complete executions after warmup. Every result matched the specialized stage.
 
@@ -826,13 +851,13 @@ A separate comparison rotates each executable through all three timing positions
 | Late split | 33.642 | 27.765 | 19.182 |
 | Stable | 21.880 | 19.456 | 16.266 |
 
-One late-split run regressed from 33.74 to 36.99 ms. The specialized helper remains the default. The checks also interleave classes with a third variant to exercise recovery after tentative IDs have already been assigned.
+One late-split run regressed from 33.74 to 36.99 ms. The specialized helper remains the default. The checks also interleave classes with a fourth variant to exercise recovery after tentative IDs have already been assigned.
 
 ### Final wide splits
 
 The buffered row reader handles one through four digits followed by a space. It advances the input cursor only after checking every digit and the delimiter. Longer values, negative numbers and refills take the existing checked path.
 
-When fewer than two rounds remain, the Slang refiner tests the first and last columns of a wide graph for unique destinations. If either column is injective, every raw row differs. Only an actual split forces the final comparison and permits assigning a distinct ID to each state. A stable partition keeps its IDs. Duplicate destinations in both columns leave the full comparison in place. The regression cases include a last-row duplicate and a permutation that stabilizes on the second round.
+When fewer than two rounds remain, the Slang refiner tests the first and last columns of a wide graph for unique destinations. If either column is injective, every raw row differs. Only an actual split forces the final comparison and permits assigning a distinct ID to each state. A stable partition keeps its IDs. Duplicate destinations in both columns lead to the [sampled comparison](#changing-wide-tables). The regression cases include a last-row duplicate and a permutation that stabilizes on the second round.
 
 Build the release CLI at `0366144` as `target/pre-source` and store that revision's refiner as `target/prior-wide.s`. Run `S3_BASELINE=target/pre-source REFINE_BASELINE=target/prior-wide.s python3 tools/bench_refinement.py`. Two runs of the 2,048 × 256 comparison gave the following medians in milliseconds. Each run rotates the three executables across nine timed trials after warmup and checks all class IDs.
 
@@ -842,7 +867,31 @@ Build the release CLI at `0366144` as `target/pre-source` and store that revisio
 | Late split | 29.744 / 28.733 | 16.158 / 12.538 | 17.466 / 17.941 |
 | Stable permutation | 15.287 / 16.264 | 9.578 / 9.299 | 13.131 / 15.339 |
 
-Reading distinct columns alone fell from 12.778 to 7.904 ms in the second run. Results on repeated columns varied. The full 256-column repeated case went from 7.179 to 8.044 ms in one run and from 7.741 to 7.325 ms in the other. Keep the specialized default while measuring changing rows without a unique endpoint column.
+Reading distinct columns alone fell from 12.778 to 7.904 ms in the second run. Results on repeated columns varied. The full 256-column repeated case went from 7.179 to 8.044 ms in one run and from 7.741 to 7.325 ms in the other. The following comparison includes changing rows without a unique endpoint column.
+
+### Changing wide tables
+
+The final pass starts only after a real split. Equal prior classes and equal raw transitions imply equal projected transitions. This lets the refiner compare raw rows directly from the old partition. If neither endpoint is injective, the prior class and three sampled destinations choose a bucket. Sharing an ID still requires a match on the prior class and every destination. A fourth distinct candidate in one bucket discards the tentative IDs and runs the full hash comparison.
+
+```sh
+git show 7f872cd:examples/standalone-refine.s > target/prior.s
+REFINE_BASELINE=target/prior.s python3 tools/bench_refinement.py
+cargo test --offline -p s3-core --lib ordinary_refiner
+```
+
+The changing graphs use 2,048 states, 256 columns and pairs of identical rows. Two interior edits create three variants in an old class. The collision case makes all sampled destinations equal. [The production test](core/src/bend/standalone/walk.rs) checks each stage against the expected IDs, packed offset, all 262,144 remapped transitions including stop bits, the 256-byte class map and the trailing input.
+
+Nine-run medians in milliseconds include input and output. The benchmark rotates the execution order and checks every result. All three columns measure Slang implementations.
+
+| Graph | Slang at 7f872cd | Updated Slang | Specialized stage |
+| --- | ---: | ---: | ---: |
+| Duplicate endpoints | 46.874 | 31.533 | 41.319 |
+| Identical sampled destinations | 45.484 | 28.151 | 32.272 |
+| Early split | 51.220 | 71.464 | 78.415 |
+| Late split | 49.411 | 58.185 | 84.328 |
+| Stable permutation | 18.284 | 18.498 | 23.420 |
+
+The changing cases improved in this run. Early and late splits took longer than the previous revision. The specialized stage remains the default. Use `s3 stages --refine-loops` for the ordinary Slang program.
 
 ### Stable list lengths in numeric loops
 

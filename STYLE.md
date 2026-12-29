@@ -57,6 +57,19 @@ Use this form for several local names. A single `:count` still works. The two sp
 
 See [the nested example](examples/private.s) and [the three execution modes](tools/check_private.py). These are frame locals. See the module pattern below for sharing private helpers.
 
+### Passing numbers to a script or word
+
+Declare the frame size before binding its arguments. Pop from right to left. Use a separate numeric binding for a value you plan to update. A value popped with `@` keeps lookup precedence over a later `#` with the same spelling.
+
+```slang
+std/core.s.
+{ 1 frame :value@ :value~ 3 * =~ endframe } 'triple' ><
+{ 2 frame :right@ :left@ :left~ :right~ - =~ endframe } difference$
+9 4 difference. triple >
+```
+
+This prints 15. With a single argument, use two dots to pass it to a script. A single dot treats it as a repeat count. A named word such as `triple` takes its arguments directly. See [the nested example](examples/frames.s) and [the direct compiler's current limits](BACKENDS.md#numeric-calls-in-slangc).
+
 ### Sharing a private helper between exports
 
 [The table module](examples/private-module.s) exports `table.heading.` and `table.rule.` with ordinary script definitions. The file starts by making its shared prelude local. Both exports interpolate that prelude when the module loads. Each call then binds a fresh private `border` script. Only interpolate trusted source you wrote.
