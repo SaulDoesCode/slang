@@ -127,7 +127,7 @@
   cursor; parameterIndex; bindInputs.. } bindInputs$
 { coreEnabled~ 0 == <-? //
   cursor~ 2 + =~ closingAt# closingAt~ count~ >>= <-? //
-  cursor; fetch. frameStart~ keyword# 5 wordSize# tokenIs.
+  cursor; fetch. frameStart~ keyword# frameWidthBytes~ wordSize# tokenIs.
   cursor~ 1 - =~ cursor# matchedWord~ 1 == <-! //
   fetch. first~ zero~ << badFrame.? //
   first~ nine~ >> badFrame.? //
@@ -136,7 +136,7 @@
   argument~ count~ >> badFrame.? //
   argument~ arity#
   cursor~ 2 + =~ firstBody# count~ 1 - =~ count# count~ cursor#
-  fetch. endFrameStart~ keyword# 8 wordSize# tokenIs.
+  fetch. endFrameStart~ keyword# endWidthBytes~ wordSize# tokenIs.
   matchedWord~ 1 == badFrame.! //
   firstBody~ cursor# arity~ 0 == <-? //
   nextSlot~ inputBase# 0 parameterIndex# reserveInputs.
@@ -228,7 +228,7 @@
  word spelling. A word and a dotted script can share a spelling.} //
 { declared~ 1 - =~ declared# limits declared~ storedWord [l] storedWord~ boundWord#
   declared~ 1 - =~ declared# limits declared~ callResult [l]
-  declared~ 1 - =~ declared# limits declared~ callArity [l]
+  declared~ 1 - =~ declared# limits declared~ storedArity [l] storedArity~ callArity#
   declared~ 1 - =~ declared# limits declared~ callInputs [l]
   declared~ 1 - =~ declared# limits declared~ outputOnly [l]
   declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
@@ -242,8 +242,8 @@
   boundWord~ argument~ == <-? //
   0 boundWord# } findWord$
 { tokenIs. matchedWord~ 1 == badFrame.? // } reserveWord$
-{ frameStart~ keyword# 5 wordSize# reserveWord.
-  endFrameStart~ keyword# 8 wordSize# reserveWord.
+{ frameStart~ keyword# frameWidthBytes~ wordSize# reserveWord.
+  endFrameStart~ keyword# endWidthBytes~ wordSize# reserveWord.
   modulesEnabled~ 0 == <-? //
   usingStart~ keyword# 5 wordSize# reserveWord.
   moduleStart~ keyword# 6 wordSize# reserveWord.
@@ -293,30 +293,50 @@
   quotedToken. } quoteOperand$
 { argument~ 0 == <-? //
   limits declared #l checkCall. } requireScript$
-{The operand chain runs backward from the call. Insert a store
- after each argument in place. The last value on the line feeds
- the first pop, and evaluation keeps its original order.} //
-{ storeRecord~ lastRecord# } newestStore$
-{ storeRecord~ bodies followingOperand~ l= } earlierStore$
-{ operandIndex~ callArity~ == <-? //
-  operandRecord~ 0 << badFrame.? //
-  kinds operandRecord~ valueKind [l] numericValue.
-  kinds storeRecord #l storeTag~ kinds l
-  callInputs~ operandIndex~ + =~ destinationSlot#
-  destinationSlot~ arguments l operandRecord~ bodies l recordCount;
-  operandIndex~ 0 == newestStore.? //
-  operandIndex~ 0 >> earlierStore.? //
-  operandRecord~ followingOperand#
-  bodies operandRecord~ previousOperand [l] previousOperand~ operandRecord#
-  operandIndex; passValues.. } passValues$
+{The expression records point backward. Take the pending numeric
+ values off the tail, top first. A completed arithmetic expression
+ needs a destination before another call can consume its result.
+ The file buffer is free between import reads.} //
+{ fresh. storeTag~ kind# assigned~ argument# saveRecord.
+  loadTag~ fileBytes l assigned~ fileBytes l } captureResult$
+{ bodies lastRecord~ priorRecord [l] priorRecord~ lastRecord#
+  recordCount~ 1 - =~ recordCount# } unlinkValue$
+{ arguments lastRecord~ pendingValue [l]
+  pendingKind~ fileBytes l pendingValue~ fileBytes l
+  unlinkValue. 1 moreValues# } takeValue$
+{ lastRecord~ 0 << <-? //
+  kinds lastRecord~ pendingKind [l]
+  pendingKind~ resultTag~ == captureResult.? //
+  pendingKind~ resultTag~ == <-? //
+  pendingKind~ literalTag~ == takeValue.? //
+  pendingKind~ loadTag~ == takeValue.? //
+  moreValues~ 0 == <-? //
+  0 moreValues# collectValues.. } collectValues$
+{ fileBytes pairAt~ pairKind [l]
+  pairAt~ 1 + =~ valueAt# fileBytes valueAt~ pairValue [l]
+  pairKind~ kind# pairValue~ argument# saveRecord. } emitPair$
+{ pairAt~ inputCells~ == <-? //
+  pairAt~ 2 - =~ pairAt#
+  emitPair. fresh. storeTag~ kind# assigned~ argument# saveRecord.
+  loadTag~ fileBytes pairAt~ l= assigned~ fileBytes valueAt~ l=
+  savePrefix.. } savePrefix$
+{ fileBytes l- 0 moreValues# collectValues. fileBytes lineCells #l
+  callArity~ 2 * =~ inputCells#
+  lineCells~ inputCells~ << badFrame.? //
+  lineCells~ pairAt# savePrefix. } takeInputs$
+{ pairAt~ inputCells~ == <-? //
+  pairAt~ 2 - =~ pairAt# emitPair. restorePrefix.. } restorePrefix$
+{ lineCells~ pairAt# restorePrefix. } restoreLine$
+{ pairAt~ 0 == <-? //
+  pairAt~ 2 - =~ pairAt# emitPair.
+  incoming~ 1 - =~ incoming# storeTag~ kind# incoming~ argument# saveRecord.
+  passValues.. } passValues$
 { kind~ tailTag~ == badFrame.! // } requirePass$
 { callArity~ 1 == requirePass.? //
-  0 operandIndex# lastRecord~ operandRecord# passValues.
-  callTag~ kind# saveRecord.
-  loadTag~ kind# callResult~ argument# } numericCall$
-{ hasWords~ 0 == <-? //
-  findWord. boundWord~ 0 == <-? //
-  completedScript~ argument# tailTag~ kind# numericCall. } callWord$
+  argument~ invoked# takeInputs.
+  callInputs~ callArity~ + =~ incoming# passValues.
+  callTag~ kind# invoked~ argument# saveRecord.
+  restoreLine. loadTag~ kind# callResult~ argument# } numericCall$
 { kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$
@@ -329,9 +349,3 @@
 { argument~ 0 == checkSelf.? //
   argument~ 0 == <-? //
   requireScript. callArity~ 0 >> badFrame.? // } guardedScript$
-{ kind~ actionKind#
-  actionKind~ nameTag~ == callWord.? //
-  actionKind~ tailTag~ == directCall.? //
-  actionKind~ callTag~ == directCall.? //
-  actionKind~ yesTag~ == guardedScript.? //
-  actionKind~ noTag~ == guardedScript.? // } checkAction$

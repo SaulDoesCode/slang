@@ -22,14 +22,14 @@
  path is at index six.} //
 { 19 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
-  programStart~ pos# sourceLength~ length# 0 nested#
+  sourceLength~ programEnd# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
   62 greaterByte#
   chars sameStart #l 115 97 109 101 chars l
-  chars frameStart #l 102 114 97 109 101 chars l
-  chars endFrameStart #l 101 110 100 102 114 97 109 101 chars l
   chars dropStart #l 100 114 111 112 chars l
   chars privateStart #l 112 114 105 118 97 116 101 chars l
+  coreEnabled~ 1 == readCore.? //
+  programStart~ pos# programEnd~ length#
   openScope. walkScopes. } scopedSource$
 { 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
 { 1 modulesEnabled# enableCore. } enableModules$

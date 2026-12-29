@@ -1,0 +1,85 @@
+{Index literal word declarations from the installed standard library.
+ Slot zero marks a source span. Ordinary words have positive slots.
+ The frame aliases are taken from the two escaped delimiters.} //
+{ {unsupported core definition} > 2 <-- } badCore$
+{ definitionLeft~ frameStart# definitionSize~ frameWidthBytes# } openingAlias$
+{ definitionLeft~ endFrameStart# definitionSize~ endWidthBytes# } closingAlias$
+{ bodyEnd~ bodyStart~ - =~ bodySize#
+  bodySize~ 2 == <-! //
+  chars bodyStart~ aliasEscape [l] aliasEscape~ escape~ == <-! //
+  bodyStart~ 1 + =~ aliasAt# chars aliasAt~ delimiter [l]
+  delimiter~ 40 == openingAlias.? //
+  delimiter~ 41 == closingAlias.? // } frameAlias$
+{ last~ apostrophe~ == badCore.! //
+  left; right~ 1 - =~ right# left~ definitionLeft# intern. width~ definitionSize#
+  nextspan. start~ left# pos~ right# bounds.
+  width~ 2 == badCore.! //
+  first~ greaterByte~ == badCore.! //
+  last~ less~ == badCore.! //
+  0 0 limits l bodyStart~ limits l 0 limits l bodyEnd~ limits l argument~ limits l
+  frameAlias. } indexWord$
+{ nextspan. start~ length~ == <-? //
+  start~ left# pos~ right# bounds.
+  first~ apostrophe~ == indexWord.? //
+  start~ 1 + =~ bodyStart# pos~ 1 - =~ bodyEnd#
+  indexCore.. } indexCore$
+{ chars coreStart #l fileBytes fileLength #l
+  0 fileAt# appendFile. chars coreEnd #l
+  0 frameWidthBytes# 0 endWidthBytes#
+  0 explicitLocal# coreStart~ pos# coreEnd~ length# indexCore.
+  frameWidthBytes~ 0 == badCore.? //
+  endWidthBytes~ 0 == badCore.? //
+  1 hasWords# fileBytes l- } readCore$
+
+{Read a frame containing an optional literal, a named arithmetic
+ destination, an escaped built-in and a lookup of the same name.} //
+{ nextspan. start~ length~ == badCore.? //
+  start~ left# pos~ right# bounds. } coreToken$
+{ width~ 2 == badCore.! //
+  first~ escape~ == badCore.! // } escaped$
+{ 1 supported# } supportedOp$
+{ escaped. left; bounds. 1 wantCommand# find.
+  code~ -1 << badCore.! //
+  -2 code~ - =~ coreCommand#
+  coreCommand~ commandBase~ + =~ operationId#
+  0 supported#
+  operationId~ addOp~ == supportedOp.? //
+  operationId~ subtractOp~ == supportedOp.? //
+  operationId~ multiplyOp~ == supportedOp.? //
+  operationId~ remainderOp~ == supportedOp.? //
+  supported~ 0 == badCore.? // } coreOperator$
+{ 0 kind# classify. kind~ literalTag~ == badCore.! //
+  argument~ constantInput# coreToken. } coreConstant$
+{ callInputs~ pos# callResult~ length#
+  coreToken. width~ 1 == badCore.! //
+  first~ zero~ - =~ callArity#
+  callArity~ 1 << badCore.? //
+  callArity~ 2 >> badCore.? //
+  coreToken. escaped. last~ 40 == badCore.! //
+  coreToken. callArity~ 1 == coreConstant.? //
+  0 explicitLocal# intern. argument~ arithmeticSlot#
+  coreToken. coreOperator.
+  coreToken. last~ tilde~ == badCore.! //
+  stem. argument~ arithmeticSlot~ == badCore.! //
+  coreToken. escaped. last~ 41 == badCore.! //
+  nextspan. start~ length~ == badCore.! // } arithmeticBody$
+{ literalTag~ kind# constantInput~ argument# saveRecord. } addConstant$
+{ 2 pairAt# emitPair. } emitFirst$
+{ arithmeticBody. takeInputs.
+  callArity~ 2 == emitFirst.? //
+  0 pairAt# emitPair. callArity~ 1 == addConstant.? //
+  commandTag~ kind# coreCommand~ argument# saveRecord.
+  resultTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# arithmeticSlot~ argument# saveRecord.
+  restoreLine. loadTag~ kind# arithmeticSlot~ argument# } coreCall$
+{ hasWords~ 0 == <-? //
+  findWord. boundWord~ 0 == <-? //
+  completedScript~ 0 == coreCall.? //
+  completedScript~ 0 == <-? //
+  completedScript~ argument# tailTag~ kind# numericCall. } callWord$
+{ kind~ actionKind#
+  actionKind~ nameTag~ == callWord.? //
+  actionKind~ tailTag~ == directCall.? //
+  actionKind~ callTag~ == directCall.? //
+  actionKind~ yesTag~ == guardedScript.? //
+  actionKind~ noTag~ == guardedScript.? // } checkAction$

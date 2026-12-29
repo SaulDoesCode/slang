@@ -120,6 +120,39 @@ with TemporaryDirectory() as temp:
     ]:
         execute(compiler, (core + bad).encode(), 2)
 
+    for body in [
+        "9 4 sub 2 3 mul add > _R~ >",
+        "8 _R# _R~ 7 3 sub add >",
+        "10 7 3 sub add >",
+        "-17 5 mod inc neg dec >",
+        "4 1 _sub 2 _mul _inc >",
+        word + "9 3 2 add triple sub >",
+        "{1 frame :x@ :x~ 2 mul 3 add endframe} step$ 7 step.. step.. >",
+    ]:
+        compare_program((core + body).encode())
+    for data in [b"-42\n", b"0\n", b"1234\n"]:
+        compare_program((root / "examples/core-arithmetic.s").read_bytes(), data)
+    for bad in ["1 add >", "1 0 div >", "5 2 pow >", "1 2 unknown >"]:
+        execute(compiler, (core + bad).encode(), 2)
+    for invalid in ["2147483647 inc >", "-2147483648 neg >", "7 0 mod >"]:
+        install(app, execute(compiler, (core + invalid).encode()))
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+
+    # Change one instruction in a private copy of the library. The
+    # rebuilt compiler must follow the body even with the spelling intact.
+    def packed(data):
+        return b"".join(b" ".join(str(n).encode() for n in data[i:i+32]) + b" fileBytes l\n"
+                        for i in range(0, len(data), 32))
+
+    library = (root / "core/std/core.s").read_bytes()
+    changed = library.replace(b"_R \\+ _R~", b"_R \\- _R~", 1)
+    assert changed != library and source.count(packed(library)) == 1
+    alternate = work / "alternate"
+    install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
+    install(app, execute(alternate, b"std/core.s. 9 4 add >"))
+    assert execute(app, b"").split() == [b"5"]
+    print("Core source selection, escaped operations and preserved arguments passed")
+
     # Compile actual declarations from disk and run with all module
     # files removed. Repeat through each generation before removal.
     (work / "table.s").write_bytes((root / "examples/table.s").read_bytes())

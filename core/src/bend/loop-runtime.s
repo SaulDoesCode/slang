@@ -23,6 +23,8 @@
   reserve. label~ divideLabel#
   reserve. label~ decimalLabel#
   reserve. label~ badLabel#
+  reserve. label~ numericFailure#
+  reserve. label~ writeLabel#
   reserve. label~ fileFailure#
   reserve. label~ messageLabel#
   reserve. label~ flushLabel#
@@ -180,6 +182,15 @@
   decimalLabel~ target# unequal.
   195 image l  {ret} //
   {Reject malformed input before publishing any table bytes.} //
+  numericFailure~ target# mark.
+  reserve. label~ numericMessage# numericMessage~ target# invoke.
+  {integer overflow or invalid divisor followed by LF} //
+  105 110 116 101 103 101 114 32 111 118 101 114 102 108 111 119 32 image l
+  111 114 32 105 110 118 97 108 105 100 32 100 105 118 105 115 111 114 10 image l
+  numericMessage~ target# mark.
+  94 186 36 0 0 0 image l  {pop rsi and load the diagnostic length} //
+  187 2 0 0 0 137 223 image l  {exit status and stderr descriptor} //
+  writeLabel~ target# jump.
   fileFailure~ target# mark.
   reserve. label~ fileMessage# fileMessage~ target# invoke.
   {missing or unsafe file followed by LF} //
@@ -197,15 +208,16 @@
   flushLabel~ target# mark.
   191 1 0 0 0 image l  {mov edi,1} //
   binaryOutput~ 1 == errorToStderr.? //
+  writeLabel~ target# mark.
   184 1 0 0 0 image l  {mov eax,1} //
   15 5 image l  {syscall} //
   72 131 248 252 image l  {cmp rax,-4} //
-  flushLabel~ target# equal.
+  writeLabel~ target# equal.
   72 133 192 image l  {test rax,rax} //
   ioerrorLabel~ target# nonpositive.
   72 1 198 image l  {add rsi,rax} //
   72 41 194 image l  {sub rdx,rax} //
-  flushLabel~ target# unequal.
+  writeLabel~ target# unequal.
   137 223 image l  {mov edi,ebx} //
   exitLabel~ target# jump.
   ioerrorLabel~ target# mark.

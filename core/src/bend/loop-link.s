@@ -42,7 +42,7 @@
 { 15 131 image l relative. } atLeast$
 { 15 134 image l relative. } atMost$
 { 15 142 image l relative. } nonpositive$
-{ 15 128 image l badLabel~ target# relative. } overflow$
+{ 15 128 image l numericFailure~ target# relative. } overflow$
 { ref~ refs~ == <-? //
   sites ref~ site [l] targets ref~ reference [l]
   labels reference~ address [l] address~ 0 << reject.? //

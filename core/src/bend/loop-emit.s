@@ -162,7 +162,7 @@
 { 1 200 image l overflow. } plus$
 { 41 200 image l overflow. } minus$
 { 15 175 193 image l overflow. } multiply$
-{ 133 201 image l badLabel~ target# nonpositive.
+{ 133 201 image l numericFailure~ target# nonpositive.
   153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
 { kind~ addOp~ == plus.? //
   kind~ subtractOp~ == minus.? //

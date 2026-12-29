@@ -66,6 +66,7 @@ pub fn compiler_source() -> String {
         include_str!("../utf8.s"),
         include_str!("../scopes.s"),
         include_str!("../imports.s"),
+        include_str!("../core-words.s"),
         include_str!("../slangc.s"),
     ).to_owned();
     writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
@@ -75,6 +76,14 @@ pub fn compiler_source() -> String {
             write!(source, "{cell} ").unwrap();
         }
         source.push_str("chars l\n");
+    }
+    // Package the unmodified library alongside the vocabulary. Slang
+    // discovers the declarations and interprets their operand forms.
+    for row in include_bytes!("../../../std/core.s").chunks(32) {
+        for byte in row {
+            write!(source, "{byte} ").unwrap();
+        }
+        source.push_str("fileBytes l\n");
     }
     source.push_str("assemble.\n");
     source
