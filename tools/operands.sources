@@ -1,0 +1,4 @@
+core/src/bend/spans.s
+core/src/bend/operands.s
+core/src/bend/operand-output.s
+!

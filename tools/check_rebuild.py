@@ -28,10 +28,36 @@ def install(name, image):
     return path
 
 
+def stage_rows(source):
+    """Encode the public diagnostic protocol independently of the seed CLI."""
+    reserved, selected, *commands = (work / "core/src/bend/vocabulary.txt").read_bytes().splitlines()
+    words = b" ".join(commands).split()
+    names = reserved.split()
+    vocabulary = []
+    for name in names:
+        vocabulary.extend([-1, len(name), *name])
+    for index, word in enumerate(words):
+        vocabulary.extend([-2 - index, len(word), *word])
+    header = " ".join(str(words.index(word)) for word in selected.split()).encode()
+    row = " ".join(map(str, [*source, *vocabulary])).encode()
+    return header + b"\n", b"%d\n%d\n%s\n" % (len(source), len(names), row)
+
+
+def check_stages(stages, source, compiler):
+    spans = execute(stages["scan"], b"97 32 123 945 32 128640 125 32 98\n")
+    assert spans.split() == b"0 1 2 7 8 9".split()
+    _, operands = stage_rows(b"17 >")
+    assert execute(stages["operands"], operands).split() == b"2 17 3 0".split()
+    header, rows = stage_rows(source)
+    image = bytes(map(int, execute(stages["loops"], header + rows).split()))
+    assert image == execute(compiler, source), "staged and direct compiler rebuilds differ"
+
+
 with TemporaryDirectory() as tmp:
     work = Path(tmp)
+    stage_names = ("scan", "operands", "loops")
     manifests = [(root / "tools" / (name + ".sources")).read_bytes()
-                 for name in ("compiler", "imports")]
+                 for name in ("compiler", "imports", *stage_names)]
     for manifest in manifests:
         for line in manifest.decode().splitlines():
             if line.startswith("!"):
@@ -51,24 +77,29 @@ with TemporaryDirectory() as tmp:
     for generation in range(3 if matching else 4):
         start = perf_counter()
         package = install("package", execute(compiler, builder))
-        source, checker = (execute(package, data) for data in manifests)
+        source, checker, *diagnostics = (execute(package, data) for data in manifests)
         compiler = install("slangc", execute(compiler, source))
         graph = install("check-imports", execute(compiler, checker))
+        stages = {name: install(name, execute(compiler, raw))
+                  for name, raw in zip(stage_names, diagnostics)}
         elapsed = 1000 * (perf_counter() - start)
+        check_stages(stages, source, compiler)
         assert execute(graph, b"table.s\n").split() == [b"1", b"modules", b"checked"]
         app = install("app", execute(compiler, program))
         output = execute(app, b"")
         assert b"Name" in output
         state = (source, checker, package.read_bytes(), compiler.read_bytes(),
-                 graph.read_bytes(), app.read_bytes(), output)
+                 graph.read_bytes(), app.read_bytes(), output,
+                 *diagnostics, *(path.read_bytes() for path in stages.values()))
         if previous is not None and (matching or generation >= 2):
             assert state == previous
         previous = state
-        print(f"Rebuilt package, compiler and checker {generation+1} in {elapsed:.3f} ms")
+        print(f"Rebuilt builder, compiler, checker and three diagnostic stages, generation {generation+1} in {elapsed:.3f} ms")
     if matching:
         assert compiler.read_bytes() == seed.read_bytes()
         assert source == seed.with_suffix(".s").read_bytes()
-    for bad in [b"", b"!assemble.", b"missing.s", manifests[0] + b"extra.s",
+    for bad in [b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
+                manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:
         execute(package, bad, fail=True)
     vocab = work / "core/src/bend/vocabulary.txt"

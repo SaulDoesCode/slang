@@ -1,7 +1,8 @@
 {Build a complete compiler source from a manifest on stdin.
  Each line names one file beneath the working directory. Copy Slang
  verbatim, index the vocabulary after @, pack library bytes after +
- and finish with the entry call after !. Publish only at the end.} //
+ and finish with the entry call after !. A lone ! closes an
+ unmodified source list. Publish only at the end.} //
 { {invalid source package} > 2 <-- } malformed$
 { 10 newline# 32 blank# 33 entryMark# 43 libraryMark# 64 vocabularyMark#
   48 digitZero# 45 negativeMark# 32 rowWidth# } settings$
@@ -109,8 +110,12 @@
   copySource. } includePart$
 { cursor~ lineEnd~ == <-? //
   manifest cursor~ entryByte [l] entryByte~ source l cursor; copyEntry.. } copyEntry$
-{ haveTable~ 1 == malformed.! //
-  cursor; cursor~ lineEnd~ == malformed.? //
+{ haveTable~ 0 == malformed.! //
+  source size #l size~ 0 == malformed.? //
+  1 complete# } plainSource$
+{ cursor; cursor~ lineEnd~ == plainSource.? //
+  complete~ 1 == <-? //
+  haveTable~ 1 == malformed.! //
   copyEntry. newline~ source l 1 complete# } entry$
 { lineEnd~ extent~ == <-? //
   manifest lineEnd~ lineByte [l] lineByte~ newline~ == <-? //

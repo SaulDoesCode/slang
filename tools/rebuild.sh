@@ -8,21 +8,42 @@ mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "$dir/.rebuild.XXXXXX")
-trap 'rm -f "$work/package" "$work/slangc.s" "$work/slangc" "$work/check.s" "$work/check-imports"; rmdir "$work"' EXIT
+stages="check-imports"
+if [ "${3-}" != --imports-only ]; then
+    stages="$stages scan operands loops"
+fi
+cleanup() {
+    for tool in $stages package slangc; do
+        rm -f "$work/$tool" "$work/$tool.s"
+    done
+    rmdir "$work"
+}
+trap cleanup EXIT
+
+build() {
+    "$work/package" < "tools/$1.sources" > "$work/$2.s"
+    "$seed" < "$work/$2.s" > "$work/$2"
+    chmod +x "$work/$2"
+}
 
 "$seed" < tools/package.s > "$work/package"
 chmod +x "$work/package"
 if [ "${3-}" != --imports-only ]; then
-    "$work/package" < tools/compiler.sources > "$work/slangc.s"
-    "$seed" < "$work/slangc.s" > "$work/slangc"
-    chmod +x "$work/slangc"
+    build compiler slangc
     seed="$work/slangc"
 fi
-"$work/package" < tools/imports.sources > "$work/check.s"
-"$seed" < "$work/check.s" > "$work/check-imports"
-chmod +x "$work/check-imports"
+for stage in $stages; do
+    case "$stage" in
+        check-imports) build imports "$stage" ;;
+        *) build "$stage" "$stage" ;;
+    esac
+done
+
+# All sources have compiled before any installed file changes.
 if [ -f "$work/slangc.s" ]; then
     mv "$work/slangc.s" "$dir/slangc.s"
     mv "$work/slangc" "$dir/slangc"
 fi
-mv "$work/check-imports" "$dir/check-imports"
+for stage in $stages; do
+    mv "$work/$stage" "$dir/$stage"
+done
