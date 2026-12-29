@@ -230,7 +230,30 @@ with TemporaryDirectory() as temp:
     for body in ["2147483647 inc 0 mul >", "1073741824 2 mul 1 mod >"]:
         install(app, execute(compiler, (core + body).encode()))
         execute(app, b"", 2)
-    print("Derived divisor guards, snapshots, intermediate overflow and invalidation passed")
+    branch = (root / "examples/branch-divisor.s").read_bytes()
+    assert divisor_guard not in execute(compiler, branch)
+    for value in [-2147483648, -4, 0, 2, 3, 4, 5, 2147483647]:
+        compare_program(branch, f"{value}\n".encode())
+    for expression in ["10 x~ 7 mod sub", "x~ 2 max 9 min dec", "x~ abs inc",
+                       "1 x~ max", "x~ 7 mod 2 mul 2 add 1 sub"]:
+        raw = (core + "x <_ " + expression + " width# x~ width~ mod >").encode()
+        assert divisor_guard not in execute(compiler, raw), expression
+        for value in [-17, -1, 0, 1, 7, 13]:
+            compare_program(raw, f"{value}\n".encode())
+    for expression, value in [
+        ("6 x~ 7 mod sub", -1), ("x~ 0 max", -1), ("x~ 1 min", 0),
+        ("x~ abs", 0), ("x~ 2 max 2 sub", 1), ("x~ -2147483648 sub", -2147483648),
+        ("x~ 1 max width# 0 width@ 9", 3),
+    ]:
+        raw = (core + "x <_ " + expression + " width# x~ width~ mod >").encode()
+        image = execute(compiler, raw)
+        assert image.count(divisor_guard) == 1, expression
+        install(app, image)
+        execute(app, f"{value}\n".encode(), 2)
+    for expression in ["2147483647 -1 sub", "-2147483648 1 sub", "-2147483648 abs"]:
+        install(app, execute(compiler, (core + expression + " 1 max >").encode()))
+        execute(app, b"", 2)
+    print("Interval joins, snapshots, intermediate overflow and invalidation passed")
 
     # Compile actual declarations from disk and run with all module
     # files removed. Repeat through each generation before removal.

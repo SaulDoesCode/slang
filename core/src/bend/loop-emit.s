@@ -4,7 +4,7 @@
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 2097152 listBytes#
-  0 unknownSign# 1 nonnegative# 2 positiveSign# 4 roleFields#
+  -2147483648 leastInteger# 2147483647 greatestInteger# 5 roleFields#
   3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
 
@@ -34,23 +34,27 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
-  0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
   grow. } symbolCheck$
-{Each row holds the slot role, the generation of its last proof
- and the proven sign. A call or script boundary starts a generation.
- Writes invalidate their own row even on conditional paths.} //
-{ generation; } forgetSigns$
+{Use inclusive bounds for successful executions. Every call and
+ script boundary starts a generation. Conditional writes also
+ invalidate the affected slot. Mixed bindings have no single range.} //
+{ generation; } forgetRanges$
+{ leastInteger~ lower# greatestInteger~ upper# 0 operandSlot# } unrestricted$
 { symbol~ roleFields~ * =~ roleAt#
-  roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ signAt# roleAt~ 3 + =~ bankAt# } roleRow$
-{ 0 roles generationAt~ l= } forgetSign$
+  roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ lowerAt#
+  roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# } roleRow$
+{ 0 roles generationAt~ l= } forgetRange$
 { generation~ roles generationAt~ l=
-  operandSign~ roles signAt~ l= } saveSign$
-{ roles generationAt~ provenAt [l]
+  lower~ roles lowerAt~ l= upper~ roles upperAt~ l= } saveRange$
+{ symbol~ operandSlot#
+  roles generationAt~ provenAt [l]
   provenAt~ generation~ == <-! //
-  roles signAt~ provenSign [l] provenSign~ operandSign# } readSign$
+  roles lowerAt~ provenLow [l] roles upperAt~ provenHigh [l]
+  provenLow~ lower# provenHigh~ upper# } readRange$
 { roles roleAt~ priorRole [l]
   priorRole~ 0 == <-? //
   priorRole~ role~ == reject.! // } checkRole$
@@ -65,7 +69,7 @@
   stores symbol~ priorStore [l]
   priorStore~ 0 <<= <-? //
   priorStore~ storage~ == reject.! // } checkStore$
-{ slot. forgetSign. checkStore. storage~ stores symbol~ l= } destination$
+{ slot. forgetRange. checkStore. storage~ stores symbol~ l= } destination$
 { bindingEpoch~ known symbol~ l= } remember$
 { displacement~ value# dword. } emitSlot$
 { flag~ value# dword. } emitFlag$
@@ -145,25 +149,22 @@
   kind~ precedingKind# arg~ precedingValue# scanWriters.. } scanWriters$
 { 0 precedingKind# scanWriters. 0 posCell# } planBanks$
 { arg~ symbol# slot. reload. } load$
-{ nonnegative~ operandSign# } atLeastZero$
-{ positiveSign~ operandSign# } aboveZero$
 { 184 image l arg~ value# dword.
-  arg~ 0 >>= atLeastZero.? //
-  arg~ 0 >> aboveZero.? // } emitLiteral$
-{ unknownSign~ operandSign#
+  arg~ lower# arg~ upper# } emitLiteral$
+{ unrestricted.
   kind~ literalTag~ == emitLiteral.? //
   kind~ literalTag~ == <-? //
-  kind~ forwardedTag~ == readSign.? //
+  kind~ forwardedTag~ == readRange.? //
   kind~ forwardedTag~ == <-? //
   kind~ loadTag~ == reject.! //
-  load. readSign. } emitOperand$
+  load. readRange. } emitOperand$
 { emitOperand. advance. } operand$
 { forwardedTag~ kind# } forward$
 { kind~ loadTag~ == <-! //
   arg~ symbol~ == forward.? // } reuse$
 { kind~ storeTag~ == reject.! //
   arg~ symbol# destination.
-  banks~ mixedStore~ == saveSign.! //
+  banks~ mixedStore~ == saveRange.! //
   save. remember. advance.
   banks~ mixedStore~ == reuse.! // } storeAs$
 { numericStore~ storage# storeAs. } storeValue$
@@ -176,7 +177,7 @@
   arg~ symbol# numericStore~ storage# destination.
   139 133 image l emitSlot.
   kind~ popTag~ == bindMemory.? //
-  unknownSign~ operandSign# advance. storeAs. } bindParameter$
+  unrestricted. advance. storeAs. } bindParameter$
 { arg~ symbol# numericStore~ storage# destination.
   255 133 image l emitSlot. overflow. setFlag. remember. advance. } increment$
 
@@ -184,7 +185,7 @@
  holding a cached length survives an arbitrary call.} //
 { -2 boundList# } forgetBound$
 { 68 139 141 image l preload~ value# dword. } loadBound$
-{ forgetSigns. forgetBound. arg~ symbol# symbolCheck.
+{ forgetRanges. forgetBound. arg~ symbol# symbolCheck.
   scripts symbol~ callee [l] callee~ 0 << reject.? //
   bounds symbol~ preload [l] } callable$
 { preload~ 0 >>= loadBound.? //
@@ -217,20 +218,67 @@
   19 255 133 image l emitSlot. overflow. setFlag. } guardedIncrement$
 { arg~ 0 == guardedReturn.? //
   arg~ 0 >> guardedCall.? // } guardedAction$
+{Keep the comparison inputs separate from temporary values emitted
+ inside an arm. Each edge gets its own refinements. Only the hull of
+ the two returned intervals survives the join.} //
+{ symbol~ 0 == <-? //
+  lower~ upper~ >> <-? //
+  slot. banks~ mixedStore~ == saveRange.! // } refineSlot$
+{ ceiling~ leastInteger~ == <-? //
+  floor~ greatestInteger~ == <-? //
+  ceiling~ 1 - =~ ceiling# floor; } strictBounds$
+{ ceiling~ highA# } capLeft$
+{ floor~ lowB# } raiseRight$
+{ ceiling~ highB# } capRight$
+{ floor~ lowA# } raiseLeft$
+{ highB~ ceiling# lowA~ floor#
+  strictEdge~ 1 == strictBounds.? //
+  highA~ ceiling~ >> capLeft.? //
+  lowB~ floor~ << raiseRight.? // } lessEdge$
+{ highA~ ceiling# lowB~ floor#
+  strictEdge~ 1 == strictBounds.? //
+  highB~ ceiling~ >> capRight.? //
+  lowA~ floor~ << raiseLeft.? // } greaterEdge$
+{ 1 strictEdge# } strictComparison$
+{ testLowA~ lowA# testHighA~ highA#
+  testLowB~ lowB# testHighB~ highB#
+  {Signed x86 conditions JL, JG, JLE and JGE.} //
+  0 strictEdge#
+  edge~ 124 == strictComparison.? //
+  edge~ 127 == strictComparison.? //
+  edge~ 124 == lessEdge.? //
+  edge~ 126 == lessEdge.? //
+  edge~ 127 == greaterEdge.? //
+  edge~ 125 == greaterEdge.? //
+  testSlotA~ symbol# lowA~ lower# highA~ upper# refineSlot.
+  testSlotB~ symbol# lowB~ lower# highB~ upper# refineSlot. } refineEdge$
+{ arg~ joinSlot~ == reject.! //
+  joinSlot~ symbol# slot. unrestricted. readRange. } edgeResult$
+{ firstLow~ lower# } includeLow$
+{ firstHigh~ upper# } includeHigh$
 {A comparison selects exactly one arm. Use a near conditional
  displacement because a dependency can expand into many records.
  Both arms must supply the same result slots before the join.} //
 { branchState~ 0 == reject.! //
-  1 branchState# forgetBound.
+  1 branchState# forgetBound. arg~ joinSlot#
+  leftSlot~ testSlotA# leftLow~ testLowA# leftHigh~ testHighA#
+  operandSlot~ testSlotB# lower~ testLowB# upper~ testHighB#
+  inverse~ falseEdge# direct~ edge# refineEdge.
   reserve. label~ alternative#
   57 200 15 image l inverse~ 16 + =~ nearCondition#
   nearCondition~ image l alternative~ target# relative. advance. } branch$
 { branchState~ 1 == reject.! //
-  2 branchState# bindingEpoch; forgetSigns. forgetBound.
+  edgeResult. lower~ firstLow# upper~ firstHigh#
+  2 branchState# bindingEpoch; forgetRanges. forgetBound.
+  falseEdge~ edge# refineEdge.
   reserve. label~ merge# merge~ target# jump.
   alternative~ target# mark. advance. } alternativeBody$
 { branchState~ 2 == reject.! //
-  0 branchState# bindingEpoch; forgetSigns. forgetBound.
+  edgeResult.
+  0 branchState# bindingEpoch; forgetRanges. forgetBound.
+  firstLow~ lower~ << includeLow.? //
+  firstHigh~ upper~ >> includeHigh.? //
+  saveRange. remember.
   merge~ target# mark. advance. } joinBody$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
@@ -251,27 +299,60 @@
   conditionalStore~ 1 == guardedIncrement.? //
   conditionalStore~ 0 == guardedAction.? //
   advance. commentOp~ expected# consume. } comparison$
-{A successful checked sum of two nonnegative values is positive
- if either input is positive. A product needs both. Preserve every
- overflow check, including when a later operation masks the result.} //
-{ leftSign~ nonnegative~ << <-? //
-  rightSign~ nonnegative~ << <-? //
-  atLeastZero.
-  leftSign~ positiveSign~ == aboveZero.? //
-  rightSign~ positiveSign~ == aboveZero.? // } sumSign$
-{ leftSign~ nonnegative~ << <-? //
-  rightSign~ nonnegative~ << <-? //
-  atLeastZero.
-  leftSign~ positiveSign~ == <-! //
-  rightSign~ positiveSign~ == aboveZero.? // } productSign$
-{ 1 200 image l overflow. sumSign. } plus$
-{ 41 200 image l overflow. } minus$
-{ 15 175 193 image l overflow. productSign. } multiply$
+{Clamp the mathematical endpoints before evaluating them in
+ the compiler. The emitted operation still checks every overflow.
+ A bound describes only results that reach the next instruction.} //
+{ greatestInteger~ endpoint# 1 clipped# } clipHigh$
+{ leastInteger~ endpoint# 1 clipped# } clipLow$
+{ greatestInteger~ rhs~ - =~ threshold#
+  lhs~ threshold~ >> clipHigh.? // } addingPositive$
+{ leastInteger~ rhs~ - =~ threshold#
+  lhs~ threshold~ << clipLow.? // } addingNegative$
+{ 0 clipped# rhs~ 0 >> addingPositive.? //
+  rhs~ 0 << addingNegative.? //
+  clipped~ 1 == <-? //
+  lhs~ rhs~ + =~ endpoint# } sumEndpoint$
+{ leastInteger~ rhs~ + =~ threshold#
+  lhs~ threshold~ << clipLow.? // } subtractingPositive$
+{ greatestInteger~ rhs~ + =~ threshold#
+  lhs~ threshold~ >> clipHigh.? // } subtractingNegative$
+{ 0 clipped# rhs~ 0 >> subtractingPositive.? //
+  rhs~ 0 << subtractingNegative.? //
+  clipped~ 1 == <-? //
+  lhs~ rhs~ - =~ endpoint# } differenceEndpoint$
+{ 1 200 image l overflow.
+  leftLow~ lhs# rightLow~ rhs# sumEndpoint. endpoint~ lower#
+  leftHigh~ lhs# rightHigh~ rhs# sumEndpoint. endpoint~ upper# } plus$
+{ 41 200 image l overflow.
+  leftLow~ lhs# rightHigh~ rhs# differenceEndpoint. endpoint~ lower#
+  leftHigh~ lhs# rightLow~ rhs# differenceEndpoint. endpoint~ upper# } minus$
+{ rightLow~ -1 == <-! //
+  0 lhs# leftHigh~ rhs# differenceEndpoint. endpoint~ lower#
+  leftLow~ rhs# differenceEndpoint. endpoint~ upper# } negateRange$
+{ leftLow~ 0 == <-? //
+  rightLow~ 0 == <-? //
+  1 lower# } largeProduct$
+{ leftLow~ 0 << <-? //
+  rightLow~ 0 << <-? //
+  0 lower#
+  {46340 is the largest integer whose square fits a signed word.
+   For larger factors keep a weaker positive lower bound.} //
+  leftHigh~ 46340 >> largeProduct.? //
+  rightHigh~ 46340 >> largeProduct.? //
+  leftHigh~ 46340 >> <-? //
+  rightHigh~ 46340 >> <-? //
+  leftLow~ rightLow~ * =~ lower#
+  leftHigh~ rightHigh~ * =~ upper# } productRange$
+{ 15 175 193 image l overflow.
+  rightHigh~ -1 == negateRange.? //
+  rightHigh~ -1 == <-? //
+  productRange. } multiply$
 { 133 201 image l numericFailure~ target# nonpositive. } checkDivisor$
-{ rightSign~ positiveSign~ == checkDivisor.! //
-  atLeastZero.
+{ rightHigh~ 1 - =~ upper# } remainderBound$
+{ rightLow~ 0 <<= checkDivisor.? //
+  0 lower# rightHigh~ 0 >> remainderBound.? //
   153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
-{ operandSign~ rightSign# unknownSign~ operandSign#
+{ lower~ rightLow# upper~ rightHigh# unrestricted.
   kind~ addOp~ == plus.? //
   kind~ subtractOp~ == minus.? //
   kind~ multiplyOp~ == multiply.? //
@@ -496,7 +577,7 @@
 {Dispatch once per expression. Further literals after a pair
  belong to a constant list append.} //
 { 0 constantPair# } dynamic$
-{ operandSign~ leftSign#
+{ lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot#
   65 137 192 image l kind~ literalTag~ == dynamic.! //
   operand. 137 193 68 137 192 image l
   kind~ operation#
@@ -557,14 +638,14 @@
   reserve. label~ after# after~ target# jump.
   reserve. label~ body# body~ target# mark.
   -1 boundList# 0 boundRead# 0 boundWrite# indexes l-
-  bindingEpoch; forgetSigns. arg~ current# advance. } beginBody$
+  bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
-  bindingEpoch; forgetSigns. body~ scripts current~ l= 0 current# advance. } endBody$
+  bindingEpoch; forgetRanges. body~ scripts current~ l= 0 current# advance. } endBody$
 {Private slots belong to one script. Calls are acyclic and a
  self tail jump comes back here, so no two frames share a live slot.} //
 { 198 133 image l memoryFlag. 0 image l } clearMemory$
-{ arg~ symbol# slot. forgetSign.
+{ arg~ symbol# slot. forgetRange.
   banks~ mixedStore~ == clearMemory.? //
   -2 stores symbol~ l=
   199 133 image l emitSlot. space32.
