@@ -31,6 +31,21 @@ history = """
 if " } inflate.copy$" not in decoder:
     history = history.replace("inflate.copy.",
         "{~inflate.history~~inflate.out~} inflate.from~ inflate.known~ bytepart inflate.piece@")
+# Move a 256-byte match so the first half comes from history.
+crossing = history.replace("256 inflate.back# 36608", "4224 inflate.back# 32640")
+checksum = """
+{} 32768 padbytes block@ 0 checksum#
+{ {~block~} checksum~ crc32extend checksum# } sample$
+128 sample &&&
+checksum~ >
+"""
+hex_roundtrip = """
+{} 32768 padbytes block@ 0 total#
+{ {~block~} astext asbytes {~block~} differ 1 <--? //
+  total~ 32768 add total# } sample$
+128 sample &&&
+total~ >
+"""
 stream = """
 std/gzip.s.
 0 checksum#
@@ -47,6 +62,9 @@ with TemporaryDirectory() as directory:
     (root / "input.gz").write_bytes(gzip.compress(data, compresslevel=6, mtime=0))
     for name, body, expected in [("8192 fixed symbols", symbols, 7168),
                                  ("8192 local matches", history, 256),
+                                 ("8192 crossing matches", crossing, 256),
+                                 ("4 MiB incremental CRC", checksum, zlib.crc32(bytes(len(data)))),
+                                 ("4 MiB hex round trip", hex_roundtrip, len(data)),
                                  ("4 MiB dynamic gzip", stream, zlib.crc32(data))]:
         path = root / "sample.s"
         path.write_text(decoder + "\n" + body)

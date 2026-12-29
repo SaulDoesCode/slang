@@ -122,49 +122,118 @@ std/gzip.s.
     {~:field~} 0 :end~ :end~ 0 lt {drop drop} {bytepart} if
  endframe} 'tar.trim' ><
 
+{A local PAX header describes just the following entry. Record
+ lengths include their decimal prefix, one space and the final LF.
+ Parse lengths in bytes and decode text only after slicing.} //
+{65535} 'tar.paxLimit' ><
+{{invalid-pax} tar.failure@} 'tar.badPax' ><
+{tar.valid not <-?
+ {~tar.record~} n~ 1 bytepart levalue tar.paxDigit#
+ {~tar.paxDigit~} 48 lt {tar.badPax} when
+ {~tar.paxDigit~} 57 gt {tar.badPax} when
+ tar.valid {{~tar.recordSize~} 10 mul {~tar.paxDigit~} add 48 sub tar.recordSize#} when} tar.decimal$
+
+{ {~tar.key~} {path} same {1 tar.hasPath# {~tar.valueBytes~} tar.override@} when
+  {~tar.key~} {path} same <-? //
+  {~tar.key~} {mtime} same <-? //
+  {~tar.key~} {atime} same <-? //
+  {~tar.key~} {ctime} same <-? //
+  {~tar.key~} {uid} same <-? //
+  {~tar.key~} {gid} same <-? //
+  {~tar.key~} {uname} same <-? //
+  {~tar.key~} {gname} same <-? //
+  tar.badPax } tar.attribute$
+{ tar.valid not <-?
+  {~tar.consumed~} {~tar.length~} eq <-? //
+  {~tar.length~} {~tar.consumed~} sub tar.available#
+  {~tar.pax~} {~tar.consumed~} {~tar.available~} 6 min bytepart tar.record@
+  {~tar.record~} 20 findbytes tar.digitsCount#
+  {~tar.digitsCount~} 1 lt {tar.badPax} when
+  tar.valid not <-?
+  0 tar.recordSize# {~tar.digitsCount~} tar.decimal &&&
+  {~tar.recordSize~} {~tar.digitsCount~} 4 add lt {tar.badPax} when
+  {~tar.recordSize~} {~tar.available~} gt {tar.badPax} when
+  tar.valid not <-?
+  {~tar.consumed~} {~tar.digitsCount~} add inc tar.keyStart#
+  {~tar.consumed~} {~tar.recordSize~} add tar.consumed#
+  {~tar.pax~} {~tar.consumed~} dec 1 bytepart 0a differ {tar.badPax} when
+  {~tar.consumed~} {~tar.keyStart~} sub dec tar.pairSize#
+  {~tar.pax~} {~tar.keyStart~} {~tar.pairSize~} bytepart tar.pair@
+  {~tar.pair~} 3d findbytes tar.separator#
+  {~tar.separator~} 1 lt {tar.badPax} when
+  tar.valid not <-?
+  {~tar.pair~} 0 {~tar.separator~} bytepart astext {tar.key@} {drop tar.badPax} if
+  {~tar.pair~} {~tar.separator~} inc {~tar.pairSize~} {~tar.separator~} sub dec bytepart tar.valueBytes@
+  {~tar.valueBytes~} astext {drop} {drop tar.badPax} if
+  tar.valid {tar.attribute.} when
+  tar.records.. } tar.records$
+{ {~tar.length~} tar.paxLimit gt {{unsupported-tar} tar.failure@} when
+  tar.valid not <-?
+  {~tar.length~} 0 gt
+    {{~tar.path~} {~tar.payload~} {~tar.length~} readbytes
+      {tar.pax@ 0 tar.consumed# tar.records.} {tar.failure@} if} when
+  tar.valid not <-?
+  {~tar.payload~} {~tar.length~} add tar.paxPaddingStart#
+  {~tar.position~} {~tar.paxPaddingStart~} sub tar.paxPadding#
+  {~tar.paxPadding~} 0 gt
+    {{~tar.path~} {~tar.paxPaddingStart~} {~tar.paxPadding~} readbytes
+      {{} {~tar.paxPadding~} padbytes differ {tar.badPax} when} {tar.failure@} if} when } tar.extended$
+
 {345 tar.prefixWidth tar.field tar.trim :prefix@
  0 tar.nameWidth tar.field tar.trim :leaf@
  {~:prefix~} {~:leaf~} {~:prefix~} {} same
  {nip} {:leaf@ :prefix@ {~:prefix~2f~:leaf~}} if
- astext {dup entryname {drop} {tar.failure@ drop} if}
- {drop {invalid-name} tar.failure@} if
- tar.valid {tar.current@} when} 'tar.filename' ><
+ astext {asbytes} {drop {invalid-name} tar.failure@ {}} if
+ {~tar.hasPath~} 1 eq {drop {~tar.override~}} when
+ {~tar.folder~} entry.validate
+   {tar.nameBytes@ {~tar.folder~} 1 eq
+      {{~tar.nameBytes~2f}} {{~tar.nameBytes~}} if astext tar.current@}
+   {tar.failure@} if} 'tar.filename' ><
 
 {257 8 tar.field tar.signature differ {{unsupported-tar} tar.failure@} when
- 156 1 tar.field :type@
- {~:type~} 30 differ {{~tar.header~} 156 1 bytepart 00 differ
- {{unsupported-type} tar.failure@} when} when
+ 156 1 tar.field tar.type@
  tar.valid {124 12 tar.field tar.octal tar.length#} when
- tar.valid {tar.filename} when
- tar.valid {tar.payload~ tar.length~ tar.round add tar.position#} when} 'tar.regular' ><
-
-{{~tar.path~} tar.payload~ tar.block readbytes
+ tar.valid {{~tar.payload~} {~tar.length~} tar.round add tar.position#} when} 'tar.metadata' ><
+{ 0 tar.folder# {~tar.type~} 35 same {1 tar.folder#} when
+  {~tar.folder~} 1 eq
+    {{~tar.length~} 0 ne {{invalid member size} tar.failure@} when}
+    {{~tar.type~} 30 differ {{~tar.type~} 00 differ
+      {{unsupported-type} tar.failure@} when} when} if
+  tar.valid {tar.filename} when } tar.member$
+{{~tar.path~} {~tar.payload~} tar.block readbytes
  {{~tar.zero~} differ {{missing-end-block} tar.failure@} when}
  {tar.failure@} if} 'tar.end' ><
-
+{ {~tar.path~} {~tar.position~} tar.block readbytes
+    {tar.header@ {~tar.position~} tar.block add tar.payload#
+     0 tar.atEnd# {~tar.header~} {~tar.zero~} same {1 tar.atEnd#} when
+     {~tar.atEnd~} 0 eq {tar.verify tar.valid {tar.metadata} when} when}
+    {tar.failure@} if } tar.nextHeader$
+{ tar.valid not <-?
+  0 tar.hasPath# tar.nextHeader.
+  tar.valid not <-?
+  {~tar.atEnd~} 1 eq {tar.end} when
+  {~tar.atEnd~} 1 eq <-? //
+  {~tar.type~} 78 same
+    {tar.extended. tar.valid {tar.nextHeader.} when
+     tar.valid {{~tar.atEnd~} 1 eq {tar.badPax} when} when} when
+  tar.valid {tar.member.} when } tar.select$
 {0 frame
-    {} tar.current@ 0 tar.length#
-    tar.valid
-    {{~tar.path~} tar.position~ tar.block readbytes
-     {tar.header@ tar.position~ tar.block add tar.payload#
-      {~tar.header~} {~tar.zero~} same
-      {tar.end} {tar.verify tar.valid {tar.regular} when} if}
-     {tar.failure@} if} when
+    {} tar.current@ 0 tar.length# tar.select.
     tar.valid {{~tar.current~} yes} {{~tar.failure~} no} if
  endframe} 'tarnext' ><
 
 {1 frame tar.path@ 0 tar.position# 0 tar.payload# {} tar.failure@
     {} tar.block padbytes tar.zero@ tarnext
  endframe} 'taropen' ><
-{0 frame tar.length~ endframe} 'tarsize' ><
+{0 frame {~tar.length~} endframe} 'tarsize' ><
 
 {Never pass a zero count to readbytes. Its zero means read to EOF.} //
 {2 frame tar.count@ tar.start@
     {~tar.current~} {} differ
     {{~tar.start~} le32 drop { {~tar.count~} le32 drop } when
-     {{~tar.start~} {~tar.count~} add tar.length~ le
+     {{~tar.start~} {~tar.count~} add {~tar.length~} le
       {{~tar.count~} 0 eq {{} yes}
-       {{~tar.path~} tar.payload~ {~tar.start~} add {~tar.count~} readbytes} if}
+       {{~tar.path~} {~tar.payload~} {~tar.start~} add {~tar.count~} readbytes} if}
       {{outside-member} no} if}
      {{invalid-range} no} if}
     {{no-current-member} no} if

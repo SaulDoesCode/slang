@@ -181,8 +181,9 @@ std/streams.s.
  {~:prior~} {~index.name~} entrycheck {drop} {index.failure@} if} index.compare$
 
 {{~index.position~} zip.directoryHeader add {~index.width~} index.read
- {index.name@ {~index.name~} astext
-  {entryname {drop} {index.failure@} if} {drop {invalid-name} index.failure@} if}
+ {index.name@ 0 index.folder# {~index.name~} entry.directory {1 index.folder#} when
+  {~index.folder~} 1 eq {{~index.size~} 0 ne {{invalid member size} index.failure@} when} when
+  {~index.name~} {~index.folder~} entry.validate {drop} {index.failure@} if}
  {index.failure@} if
  {Charge both names of each pair before comparing them.} //
  {~index.work~} {~index.nameBytes~} add {~index.width~} {~index.used~} mul add index.work#
@@ -195,8 +196,12 @@ std/streams.s.
  8 4 index.field index.options@
  5 1 index.field levalue 3 eq
  {41 1 index.field levalue index.mode#
-  {~index.mode~} 16 ge {{~index.mode~} 128 {<<} check {~index.mode~} 144 {>>=} check add
-  0 gt {{unsupported-type} index.failure@} when} when} when
+  {Unix file types are the upper four bits. Accept an unspecified
+   type, a directory or a regular file.} //
+  {~index.mode~} 16 mod index.permissions#
+  {~index.mode~} {~index.permissions~} sub index.type#
+  {~index.type~} 0 ne {{~index.type~} 64 ne {{~index.type~} 128 ne
+    {{unsupported-type} index.failure@} when} when} when} when
  {Allow the UTF-8 flag and the data descriptor flag independently.} //
  8 index.short 2048 mod index.flags#
  8 index.short 4096 ge {{unsupported-flags} index.failure@} when
