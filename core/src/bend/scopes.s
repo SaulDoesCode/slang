@@ -380,12 +380,18 @@
 {A single value before a dotted call is a repeat count. The pass
  form never repeats. A frame that requires inputs cannot consume
  the same value as both its argument and its repeat count.} //
+{A literal zero never performs the interpreter's second lookup.
+ A nonzero or unknown local count cannot be linked safely.} //
+{ fileBytes 0 countKind [l] countKind~ literalTag~ == badFrame.! //
+  fileBytes 1 repetitions [l] repetitions~ 0 == badFrame.! //
+  0 kind# } emptyRepeat$
 { assigned~ resolvedLocal# argument~ repeatedScript# readLine.
   lineCells~ 0 == <-? //
   lineCells~ 2 == badFrame.! //
   {The interpreter resolves repeated names again outside the
    private scope. Do not turn a failed lookup into a local call.} //
-  resolvedLocal~ 0 >> badFrame.? //
+  resolvedLocal~ 0 >> emptyRepeat.? //
+  resolvedLocal~ 0 >> <-? //
   0 pairAt# emitPair. repeatTag~ kind# repeatedScript~ argument# } repeatCall$
 { kind~ callTag~ == repeatCall.? //
   finalCall. } procedureCall$

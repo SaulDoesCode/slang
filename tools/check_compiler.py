@@ -586,6 +586,21 @@ with TemporaryDirectory() as temp:
         compare_program(imports(body))
     compare_program(b"{intro} // " + imports("input <_ {num.s} {scale} {scale.} using result~ >"), b"-42\n")
 
+    # Zero skips the second lookup. Positive private repetitions
+    # fail even when a global script shares the same spelling.
+    for prefix, suffix in [
+        ("std/core.s. {22 >} tick$ { ⟨tick⟩private {11 >} tick$ ".encode(), b" tick. } go$ go. 6 >"),
+        (imports("{leaf.s} {emit} {"), b" emit.} using 6 >"),
+    ]:
+        compare_program(prefix + b"0" + suffix)
+        for count in (b"1", b"2"):
+            raw = prefix + count + suffix
+            example.write_bytes(raw)
+            failure = run([cli, "run", example], capture_output=True, cwd=work, timeout=5)
+            assert failure.returncode and b"no script or file named" in failure.stderr
+            execute(compiler, raw, 2)
+        execute(compiler, prefix + b"count <_ count~" + suffix, 2)
+
     module("pairing.s", "{neighbors} {drop 1 frame :x@ :x~ dup inc endframe} module")
     compare_program(imports("{pairing.s} {neighbors} {7 neighbors.. add >} using"))
     module("math.s", "{difference} {drop 2 frame :y@ :x@ :x~ :y~ - =~ endframe} module")
