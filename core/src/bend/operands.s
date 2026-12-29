@@ -66,8 +66,10 @@
   character~ apostrophe~ == invalid.? //
   character~ 226 == angleCheck.? //
   index; checkName.. } checkName$
+{ scoped~ 0 == invalid.? //
+  1 explicitLocal# left; bounds. first~ colon~ == invalid.? // } localPrefix$
 { bounds.
-  first~ colon~ == invalid.? //
+  first~ colon~ == localPrefix.? //
   first~ escape~ == invalid.? //
   left~ index# checkName.
   0 wantCommand# find.
@@ -127,9 +129,18 @@
 { callTag~ kind# shorten.
   last~ dot~ == tailCall.? //
   intern. } dotted$
+{ incNoTag~ kind# } unlessIncrement$
+{ incYesTag~ kind# } thenIncrement$
+{ scoped~ 0 == invalid.? //
+  kind~ noTag~ == unlessIncrement.? //
+  kind~ yesTag~ == thenIncrement.? //
+  stem. } conditionalIncrement$
 { shorten.
   width~ 2 == returnCheck.? //
   returning~ 1 == <-? //
+  last~ semicolon~ == conditionalIncrement.? //
+  kind~ incYesTag~ == <-? //
+  kind~ incNoTag~ == <-? //
   last~ dot~ == invalid.! //
   stem. last~ dot~ == invalid.? // } conditional$
 { 0 returning# 0 argument#
@@ -239,7 +250,8 @@
 
 {Record tags for the numeric stage protocol. Text encodes its
  width in the tag and its source offset in the second field.} //
-{ 1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
+{ 0 scoped# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag#
+  1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#
   12 beginTag# 13 endTag#      14 interpolateTag#  16 textTag#
@@ -252,10 +264,11 @@
   16384 slotLimit# 128 literalLimit#
   257 bucketCount# 0 bucket# initialize. } prepareOperands$
 { firstSlot~ nextSlot# chars extent #l
-  sourceLength~ position# vocabulary.
-  0 pos# sourceLength~ length# 0 nested# 0 started#
+  sourceLength~ position# vocabulary. } loadVocabulary$
+{ 0 pos# sourceLength~ length# 0 nested# 0 started#
   collect. readscope.
-  kinds total #l 0 item# 0 body# 1 nested# emitrows. } parseSource$
+  kinds total #l 0 item# 0 body# 1 nested# emitrows. } ordinarySource$
+{ loadVocabulary. ordinarySource. } parseSource$
 { prepareOperands.
   inputLength <_ reservedCount <_
   inputLength~ sourceLength# reservedCount~ firstSlot#

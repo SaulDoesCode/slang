@@ -51,6 +51,33 @@ with TemporaryDirectory() as temp:
         if data is not None:
             assert execute(app, data) == check_output([cli, "run", example], input=data)
 
+    def compare_program(raw, data=b""):
+        example.write_bytes(raw)
+        expected = check_output([cli, "run", example], input=data, cwd=work, timeout=5)
+        install(app, execute(compiler, raw))
+        assert execute(app, data) == expected, raw
+
+    compare_program((root / "examples/private.s").read_bytes())
+    for program in [
+        "{ ⟨tally⟩private tally; tally~ > } step$ step. step.",
+        "{ :i; :i~ i~ > } next$ 8 i# next. next. i~ >",
+        "{ ⟨first second⟩private 4 first# first~ 5 + =~ second# :second~ > } pair$ pair.",
+        "{ ⟨number⟩private -2147483648 number# {result ~number~} > } show$ show.",
+        "{ ⟨x⟩private 7 x# 1 1 == x;! // x~ > } test$ test.",
+        "{ ⟨temp⟩private temp; temp~ > turn; turn~ 3 == <-? // step.. } step$ 0 turn# step.",
+        "⟨tally⟩private 12 tally# tally~ > {tally} >",
+    ]:
+        compare_program(program.encode())
+    for invalid in [
+        "missing~ >", "{ never~ > } print$ print.", "⟨⟩private 1 >",
+        "⟨item item⟩private 1 >", "⟨argc⟩private 1 >", "⟨:x⟩private 1 >",
+        "⟨x⟩private ⟨y⟩private 1 >", "1 x# ⟨x⟩private x~ >",
+        "{ ⟨x⟩private x~ > } test$ 4 x# test.",
+        "{ ⟨helper⟩private { 1 > } helper$ helper. } test$ test. helper.",
+        "{ ⟨x⟩private later. } early$ { 1 > } later$ early.",
+    ]:
+        execute(compiler, invalid.encode(), 2)
+
     for raw in [b"{", b"missing.", b"2147483648 >", b" " * 524289,
                 b"{\x80}", b"{\xc0\x81}", b"{\xed\xa0\x80}", b"{\xf4\x90\x80\x80}", b"\xe1"]:
         execute(compiler, raw, 2)

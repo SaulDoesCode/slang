@@ -61,7 +61,7 @@ fn commands() -> String {
 
 pub fn compiler_source() -> String {
     use std::fmt::Write;
-    let mut source = compiler!("../slangc.s").to_owned();
+    let mut source = concat!(compiler!("../scopes.s"), include_str!("../slangc.s")).to_owned();
     writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
     writeln!(source, "{} commands l", commands()).unwrap();
     for row in vocabulary().chunks(32) {

@@ -43,15 +43,22 @@
 { scalarRole~ role# recordRole.
   symbol~ 4 * =~ displacement#
   symbol~ flagsBase~ + =~ flag# } slot$
+{A negative store records either a pending global read or a
+ private slot awaiting its first assignment.} //
 { stores symbol~ priorStore [l]
-  priorStore~ 0 == <-? //
+  priorStore~ 0 <<= <-? //
   priorStore~ storage~ == reject.! // } checkStore$
 { slot. checkStore. storage~ stores symbol~ l= } destination$
 { current~ known symbol~ l= } remember$
 { displacement~ value# dword. } emitSlot$
 { flag~ value# dword. } emitFlag$
 { 128 189 image l emitFlag. 0 image l badLabel~ target# equal. remember. } checkSlot$
-{ known symbol~ scope [l] scope~ current~ == checkSlot.! //
+{ {unresolved name} > 2 <-- } unresolved$
+{ -1 stores symbol~ l= } markNeeded$
+{ stores symbol~ writer [l]
+  writer~ -2 == unresolved.? //
+  writer~ 0 == markNeeded.? // } requireWriter$
+{ requireWriter. known symbol~ scope [l] scope~ current~ == checkSlot.! //
   139 133 image l emitSlot. } reload$
 { 198 133 image l emitFlag. 1 image l } setFlag$
 { 137 133 image l emitSlot. setFlag. } save$
@@ -72,6 +79,8 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
+  rawTag~ suffixTag~ >> reject.? //
+  rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
 { kind~ expected~ == reject.! // advance. } consume$
@@ -114,6 +123,14 @@
 { 127 inverse# 126 direct# } isAtMost$
 { 124 inverse# 125 direct# } isAtLeast$
 { direct~ inverse# yesTag~ kind# } invertSense$
+{ 1 conditionalStore# yesTag~ kind# } ifIncrement$
+{ 1 conditionalStore# noTag~ kind# } unlessStore$
+{ arg~ symbol# numericStore~ storage# destination.
+  {Skip the increment, overflow check and flag store on a miss.
+   No initialization fact escapes a conditional write.} //
+  19 255 133 image l emitSlot. overflow. setFlag. } guardedIncrement$
+{ arg~ 0 == guardedReturn.? //
+  arg~ 0 >> guardedCall.? // } guardedAction$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
   kind~ lessOp~ == isLess.? //
@@ -122,11 +139,14 @@
   kind~ atLeastOp~ == isAtLeast.? //
   inverse~ 0 == reject.? //
   advance.
+  0 conditionalStore#
+  kind~ incYesTag~ == ifIncrement.? //
+  kind~ incNoTag~ == unlessStore.? //
   kind~ noTag~ == invertSense.? //
   kind~ yesTag~ == reject.! //
   57 200 image l inverse~ image l
-  arg~ 0 == guardedReturn.? //
-  arg~ 0 >> guardedCall.? //
+  conditionalStore~ 1 == guardedIncrement.? //
+  conditionalStore~ 0 == guardedAction.? //
   advance. commentOp~ expected# consume. } comparison$
 { 1 200 image l overflow. } plus$
 { 41 200 image l overflow. } minus$
@@ -300,9 +320,14 @@
 { 65 198 69 0 image l octet~ image l 73 255 197 image l } putByte$
 { textAt~ textEnd~ == <-? //
   nextByte. character~ octet# putByte. putText.. } putText$
+{ load. reserve. label~ suffixDigits#
+  133 192 15 137 image l suffixDigits~ target# relative.
+  45 octet# putByte. 247 216 image l
+  suffixDigits~ target# mark. digitsLabel~ target# invoke. advance. } printSuffix$
 { 72 141 149 112 255 95 0 73 57 213 image l badLabel~ target# above.
   10 octet# putByte. 32 octet# putByte. arg~ textAt# putText.
-  advance. printOp~ expected# consume. } printText$
+  advance. kind~ suffixTag~ == printSuffix.? //
+  printOp~ expected# consume. } printText$
 { reserve. label~ firstNegative# reserve. label~ printed#
   133 192 image l firstNegative~ target# negative.
   numberLabel~ target# invoke. printed~ target# jump.
@@ -382,7 +407,15 @@
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
   body~ scripts current~ l= 0 current# advance. } endBody$
+{Private slots belong to one script. Calls are acyclic and a
+ self tail jump comes back here, so no two frames share a live slot.} //
+{ arg~ symbol# slot.
+  -2 stores symbol~ l=
+  199 133 image l emitSlot. space32.
+  198 133 image l emitFlag. 0 image l advance. } freshSlot$
 { kind~ statementTag#
+  statementTag~ freshTag~ == freshSlot.? //
+  statementTag~ freshTag~ == <-? //
   statementTag~ textTag~ == printText.? //
   statementTag~ textTag~ == <-? //
   statementTag~ beginTag~ == beginBody.? //
@@ -400,6 +433,10 @@
 { kind~ 0 == <-? //
   statement. compile.. } compile$
 
+{ writerIndex~ slotCount~ == <-? //
+  stores writerIndex~ written [l]
+  written~ -1 == unresolved.? //
+  writerIndex; checkWriters.. } checkWriters$
 { tape extentCells #l
 header. prelude.
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
