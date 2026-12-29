@@ -1286,6 +1286,32 @@ argc~ 5 % =~ y# 7 other# argc~ 4 % =~ x# area. =~ 13 << {fits} >? // {overflow} 
     ] {
         assert!(!build(&invalid).status.success(), "{invalid}");
     }
+    let interval = include_str!("../../examples/law-interval.s");
+    // At argc 11 the product is 15. The last safe stride leaves
+    // enough room for the end of the interval as well as its start.
+    for program in [interval.to_owned(), interval.replace("4096", "143165575")] {
+        let built = build(&program);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        for n in 0..12 {
+            let args = vec!["x"; n];
+            let expected = run(&dir, &[&["run", "main.s"][..], &args].concat());
+            let got = Command::new(dir.join("image")).args(args).output().unwrap();
+            assert!(expected.status.success() && got.status.success());
+            assert_eq!(got.stdout, expected.stdout, "chained interval with {n} arguments");
+        }
+    }
+    for invalid in [
+        interval.replace("4096", "143165576"), // start fits, stop overflows
+        interval.replace("4096", "143165577"), // start already overflows
+        interval.replace("width 0 15", "width 0 14"),
+        interval.replace("stop~ start~", "1 start# stop~ start~"),
+        interval.replace("0 cells#", "0 column#"),
+    ] {
+        assert!(!build(&invalid).status.success(), "{invalid}");
+        assert_eq!(bytes, fs::read(dir.join("image")).unwrap());
+    }
     let scaled = include_str!("../../examples/law-scaled.s");
     for program in [
         scaled.to_string(),
