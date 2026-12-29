@@ -12,7 +12,7 @@
   opcode~ commands commandIndex~ l=
   commandIndex; tagCommands.. } tagCommands$
 { commands commandCount #l
-  commandCount~ 22 == reject.! //
+  commandCount~ 23 == reject.! //
   0 commandIndex# tagCommands.
   commands 0 commentOp [l]     commands 1 inputOp [l]
   commands 2 printOp [l]       commands 3 exitOp [l]
@@ -25,6 +25,7 @@
   commands 16 splitOp [l]      commands 17 lengthOp [l]
   commands 18 sameOp [l]       commands 19 clearOp [l]
   commands 20 byteInputOp [l]  commands 21 byteOutputOp [l]
+  commands 22 byteLoadOp [l]
   } mapCommands$
 { line <_ {~line~} commands /l mapCommands. } readCommands$
 
@@ -290,7 +291,7 @@
 
 {Reserve the entire output range before copying. A malformed cell
  takes the failure path without publishing a prefix of the image.} //
-{ 1 binaryOutput# reserve. label~ copyMore# reserve. label~ copyDone#
+{ reserve. label~ copyMore# reserve. label~ copyDone#
   139 141 image l lengthAddress.     {mov ecx,length} //
   73 141 84 13 0 image l             {lea rdx,[r13+rcx]} //
   72 141 133 0 0 96 0 image l        {lea rax,[rbp+0x600000]} //
@@ -301,8 +302,34 @@
   61 255 0 0 0 image l badLabel~ target# above.
   65 136 69 0 73 255 197 image l     {mov [r13],al / inc r13} //
   65 255 192 image l copyMore~ target# jump.
-  copyDone~ target# mark. advance. } writeBytes$
+  copyDone~ target# mark. } packBytes$
+{ 1 binaryOutput# packBytes. advance. } writeBytes$
+
+{Read a file relative to the working directory. The path occupies
+ one page after the file buffer. The next page holds open_how.
+ BENEATH and NO_SYMLINKS apply to the entire path lookup.} //
+{ 129 189 image l lengthAddress. 255 15 0 0 image l
+  badLabel~ target# above.
+  65 85 image l                      {save output cursor} //
+  76 141 173 0 16 32 0 image l       {lea r13,[rbp+0x201000]} //
+  packBytes. 65 198 69 0 0 image l   {terminate the path} //
+  65 93 image l                      {restore output cursor} //
+  184 181 1 0 0 image l              {openat2} //
+  191 156 255 255 255 image l        {AT_FDCWD} //
+  72 141 181 0 16 32 0 image l       {path} //
+  72 141 149 0 32 32 0 image l       {open_how, initially zero} //
+  199 2 0 8 0 0 image l              {O_RDONLY and O_NONBLOCK} //
+  199 66 16 12 0 0 0 image l         {resolve flags} //
+  65 186 24 0 0 0 15 5 image l       {sizeof open_how, syscall} //
+  72 133 192 image l fileFailure~ target# negative.
+  137 195 65 86 65 87 image l        {set fd, save stdin bounds} //
+  69 49 255 69 49 246 image l        {force a file refill} //
+  readBytes.
+  65 95 65 94 137 223 image l        {restore stdin, mov edi,ebx} //
+  184 3 0 0 0 15 5 49 219 image l } loadBytes$  {close and select stdin} //
 { pending~ symbol# locate. kind~ listKind#
+  listKind~ byteLoadOp~ == loadBytes.? //
+  listKind~ byteLoadOp~ == <-? //
   listKind~ byteInputOp~ == readBytes.? //
   listKind~ byteInputOp~ == <-? //
   listKind~ byteOutputOp~ == writeBytes.? //

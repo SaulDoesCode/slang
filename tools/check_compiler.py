@@ -87,6 +87,18 @@ with TemporaryDirectory() as temp:
     execute(app, b"x" * 524289, 2)
     install(app, execute(compiler, b"line <_ {~line~} numbers /l row byte_stdin row byte_stdout"))
     assert execute(app, b"7 8\n\x00\xff") == b"\x00\xff"
+    # Open through the freestanding reader while a decimal row still
+    # has unread input buffered. A file refill must leave stdin intact.
+    (work / "unit.s").write_bytes(bytes(range(256)) * 30)
+    (work / "link.s").symlink_to(work / "unit.s")
+    for filename in ["unit.s", "missing.s", "link.s", "../unit.s", str(work / "unit.s")]:
+        path = " ".join(str(b) for b in filename.encode())
+        program = f"value <_ {path} data l data byte_load data byte_stdout rest byte_stdin rest byte_stdout"
+        install(app, execute(compiler, program.encode()))
+        if filename == "unit.s":
+            assert execute(app, b"42\nrest") == (work / filename).read_bytes() + b"rest"
+        else:
+            execute(app, b"42\nrest", 2)
     for invalid in [b"-1", b"256"]:
         install(app, execute(compiler, b"7 " + invalid + b" row l row byte_stdout"))
         execute(app, b"", 2)

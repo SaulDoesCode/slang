@@ -2,18 +2,15 @@
  and its literal using clauses without running any imported source.} //
 std/path.s.
 ../core/src/bend/spans.s.
+../core/src/bend/module-spans.s.
 
 { {~file~} {~problem~} > 2 <-- } fail$
-{ {expected literal module declaration} problem@ fail. } malformed$
 { {expected literal import} problem@ fail. } dynamicImport$
 { {~source~} n~ 1 bytepart levalue chars l } addByte$
-{ {~source~} start~ pos~ start~ sub bytepart astext token@ } spelling$
 { chars start~ openingByte [l]
   openingByte~ 123 ne dynamicImport.? //
   start~ inc inner# pos~ dec boundary#
   {~source~} inner~ boundary~ inner~ sub bytepart astext literal@ } quotation$
-{ nextspan. start~ length~ eq malformed.? //
-  quotation. } required$
 
 {Save a range for each using body. Skip ordinary text literals,
  including text that looks like an import.} //
@@ -27,7 +24,7 @@ std/path.s.
   -1 relative# previous. schedule.
   resume~ pos# savedStart~ start# } dependency$
 { nextspan. start~ length~ eq <-? //
-  spelling. {~token~} {using} same dependency.? //
+  usingWord. matchedWord~ 1 eq dependency.? //
   start~ begins l pos~ stops l
   scanImports.. } scanImports$
 { starts pending #l pending~ 0 eq <-? //
@@ -40,10 +37,9 @@ std/path.s.
 { {~file~} 0 0 readbytes {source@} {problem@ fail.} if
   {~source~} astext {drop} {problem@ fail.} if
   chars l- {~source~} bytelen length# length~ addByte &&&
-  0 pos# required. {~literal~} public@
-  required. schedule.
-  nextspan. spelling. {~token~} {module} differ malformed.? //
-  nextspan. start~ length~ ne malformed.? //
+  importWords. 0 pos# moduleSpans.
+  {~source~} exportsFrom~ exportsTo~ exportsFrom~ sub bytepart astext public@
+  implementationFrom~ inner# implementationTo~ boundary# schedule.
   scanBodies. } declaration$
 
 {A leave marker stays below the pending children of a module.

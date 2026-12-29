@@ -23,12 +23,14 @@
   reserve. label~ divideLabel#
   reserve. label~ decimalLabel#
   reserve. label~ badLabel#
+  reserve. label~ fileFailure#
   reserve. label~ messageLabel#
   reserve. label~ flushLabel#
   reserve. label~ ioerrorLabel#
   reserve. label~ exitLabel# } runtimeLabels$
 
 { runtimeLabels. 0 binaryOutput#
+  49 219 image l  {ebx holds the input descriptor, initially stdin} //
   184 9 0 0 0 image l  {mov eax,9} //
   49 255 image l  {xor edi,edi} //
   190 0 16 96 0 image l  {mov esi,0x601000} //
@@ -124,8 +126,10 @@
   81 image l  {push rcx} //
   refillLabel~ target# mark.
   49 192 image l  {xor eax,eax} //
-  49 255 image l  {xor edi,edi} //
-  72 141 181 0 0 96 0 image l  {lea rsi,[rbp+0x600000]} //
+  137 223 image l  {mov edi,ebx} //
+  72 141 181 0 0 96 0 image l  {stdin refill buffer} //
+  133 219 116 7 image l  {test ebx,ebx / jz past file buffer selection} //
+  72 141 181 0 0 32 0 image l  {file refill buffer at rbp+0x200000} //
   186 0 16 0 0 image l  {mov edx,4096} //
   15 5 image l  {syscall} //
   72 131 248 252 image l  {cmp rax,-4} //
@@ -176,6 +180,13 @@
   decimalLabel~ target# unequal.
   195 image l  {ret} //
   {Reject malformed input before publishing any table bytes.} //
+  fileFailure~ target# mark.
+  reserve. label~ fileMessage# fileMessage~ target# invoke.
+  {missing or unsafe file followed by LF} //
+  109 105 115 115 105 110 103 32 111 114 32 117 110 115 97 102 101 32 102 105 108 101 10 image l
+  fileMessage~ target# mark.
+  94 186 23 0 0 0 187 2 0 0 0 image l
+  flushLabel~ target# jump.
   badLabel~ target# mark.
   messageLabel~ target# invoke.
   10 32 105 110 118 97 108 105 100 32 102 97 108 108 98 97 99 107 32 103 114 97 112 104 image l  {.ascii "\n invalid fallback graph"} //

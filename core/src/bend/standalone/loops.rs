@@ -30,9 +30,9 @@ pub const EMITTER: llvm::Stage = llvm::Stage {
     source: compiler!("../loops.s"),
 };
 
-// The last two commands belong only to the freestanding loop profile.
+// The last three commands belong only to the freestanding loop profile.
 fn words() -> impl Iterator<Item = &'static str> {
-    CMD_WORDS.iter().copied().chain(["byte_stdin", "byte_stdout"])
+    CMD_WORDS.iter().copied().chain(["byte_stdin", "byte_stdout", "byte_load"])
 }
 
 fn vocabulary() -> Vec<i32> {
@@ -55,13 +55,18 @@ fn commands() -> String {
     [
         "//", "<_", ">", "<--", "+", "-", "*", "%", "<<", "<<=",
         ">>", ">>=", "==", "l", "[l]", "l=", "/l", "#l", "=", "l-",
-        "byte_stdin", "byte_stdout",
+        "byte_stdin", "byte_stdout", "byte_load",
     ].map(|word| words().position(|w| w == word).unwrap().to_string()).join(" ")
 }
 
 pub fn compiler_source() -> String {
     use std::fmt::Write;
-    let mut source = concat!(compiler!("../scopes.s"), include_str!("../slangc.s")).to_owned();
+    let mut source = concat!(
+        compiler!("../module-spans.s"),
+        include_str!("../utf8.s"),
+        include_str!("../scopes.s"),
+        include_str!("../slangc.s"),
+    ).to_owned();
     writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
     writeln!(source, "{} commands l", commands()).unwrap();
     for row in vocabulary().chunks(32) {
