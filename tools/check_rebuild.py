@@ -120,6 +120,17 @@ with TemporaryDirectory() as tmp:
     quoted = (root / "examples/quoted-branches.s").read_bytes()
     assert execute(scoped, quoted) == execute(compiler, quoted)
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
+    # Exhaust every byte value, especially 100 through 109 and
+    # 200 through 209, where the middle digit must remain a zero.
+    (work / "bytes.s").write_bytes(bytes(range(256)))
+    prefix = b"@core/src/bend/vocabulary.txt\n"
+    end = b"!assemble."
+    table = execute(package, prefix + end)
+    rows = b"".join(b" ".join(str(i).encode() for i in range(start, start + 32))
+                    + b" fileBytes l\n" for start in range(0, 256, 32))
+    for builder_image in (package, scoped_builder):
+        packed = execute(builder_image, prefix + b"+bytes.s\n" + end)
+        assert packed == table.removesuffix(b"assemble.\n") + rows + b"assemble.\n"
     for bad in [b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
                 manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:

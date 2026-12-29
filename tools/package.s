@@ -7,21 +7,23 @@
 { 10 newline# 32 blank# 33 entryMark# 38 groupMark# 43 libraryMark# 64 vocabularyMark#
   48 digitZero# 45 negativeMark# 32 rowWidth# } settings$
 
-{The largest cell is one byte. A command code has a leading minus.
- Each cell ends in one space, including the last cell of a row.} //
-{ digitValue~ digitZero~ + =~ ascii# ascii~ source l } digitOut$
-{ magnitude~ scale~ << <-? //
-  magnitude~ scale~ - =~ magnitude# digitValue; dividePlace.. } dividePlace$
-{ 0 digitValue# dividePlace. digitOut. } placeOut$
-{ 100 scale# placeOut. 1 tensNeeded# } hundredsOut$
-{ 10 scale# placeOut. 0 tensNeeded# } tensOut$
-{ negativeMark~ source l 0 cell~ - =~ magnitude# } negativeOut$
-{ cell~ magnitude# cell~ 0 << negativeOut.? //
-  magnitude~ 255 >> malformed.? //
-  0 tensNeeded# magnitude~ 100 >>= hundredsOut.? //
-  magnitude~ 10 >>= tensOut.? //
-  tensNeeded~ 1 == tensOut.? //
-  magnitude~ digitValue# digitOut. blank~ source l } decimal$
+{Write a signed byte as decimal followed by one space. Use the
+ original magnitude to decide whether to keep a zero tens digit.
+ Only the remainder, place and current digit cross helper calls.} //
+{ ⟨ascii⟩private
+  digit~ digitZero~ + =~ ascii# ascii~ source l } emitDigit$
+{ remainder~ place~ << <-? //
+  remainder~ place~ - =~ remainder# digit; dividePlace.. } dividePlace$
+{ 0 digit# dividePlace. emitDigit. } emitPlace$
+{ 100 place# emitPlace. } hundreds$
+{  10 place# emitPlace. } tens$
+{ negativeMark~ source l 0 cell~ - =~ remainder# } emitSign$
+{ ⟨magnitude⟩private
+  cell~ remainder# cell~ 0 << emitSign.? //
+  remainder~ magnitude# magnitude~ 255 >> malformed.? //
+  magnitude~ 100 >>= hundreds.? //
+  magnitude~  10 >>= tens.? //
+  remainder~ digit# emitDigit. blank~ source l } decimal$
 
 {Slang row endings: firstSlot#, commands l, chars l and fileBytes l.} //
 { 102 105 114 115 116 83 108 111 116 35 10 source l } endReserved$
@@ -42,9 +44,10 @@
 { offsets reservedEnd #l } saveReserved$
 { offsets opsEnd #l } saveOps$
 { lineNumber; } nextLine$
-{ spellingFrom~ fileAt~ == <-? //
-  spellingFrom~ offsets l fileAt~ spellingFrom~ - =~ spellingSize#
-  spellingSize~ widths l } saveWord$
+{ ⟨width⟩private
+  spellingFrom~ fileAt~ == <-? //
+  spellingFrom~ offsets l fileAt~ spellingFrom~ - =~ width#
+  width~ widths l } saveWord$
 { lineNumber~ 0 == saveReserved.? //
   lineNumber~ 1 == saveOps.? //
   nextLine. } closeLine$
@@ -54,7 +57,8 @@
   contents fileAt~ character [l]
   character~ blank~ <<= separate.? //
   fileAt; scanWords.. } scanWords$
-{ compared~ wantedSize~ == <-? //
+{ ⟨leftAt rightAt⟩private
+  compared~ wantedSize~ == <-? //
   wantedFrom~ compared~ + =~ leftAt# contents leftAt~ leftByte [l]
   otherFrom~ compared~ + =~ rightAt# contents rightAt~ rightByte [l]
   leftByte~ rightByte~ == <-! //
@@ -115,7 +119,8 @@
   firstByte~ libraryMark~ == malformed.? //
   firstByte~ vocabularyMark~ == malformed.? //
   readPart. copySource. cursor; groupFiles.. } groupFiles$
-{ cursor~ outerCursor# extent~ outerExtent#
+{ ⟨outerCursor outerExtent⟩private
+  cursor~ outerCursor# extent~ outerExtent#
   manifest cursor #l appendGroup. manifest extent #l groupFiles.
   outerCursor~ cursor# outerExtent~ extent# } includeGroup$
 { cursor; } skipMark$
