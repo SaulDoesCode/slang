@@ -189,6 +189,48 @@ with TemporaryDirectory() as temp:
     # its spelling but must produce the result of its new body.
     math = work / "std" / "math.s"
     math.parent.mkdir()
+    line = work / "std" / "line.s"
+    definitions = (root / "core/std/line.s").read_bytes()
+    stats = (root / "examples/list-stats.s").read_bytes()
+    execute(compiler, stats, 2)
+    line.write_bytes(definitions)
+    for sample in (b"2 3 7\n", b"-4 -3 -8\n", b"-5 0 8 8\n", b"7\n"):
+        compare_program(stats, sample)
+    for body in [
+        "row lsum > row lproduct > row lmin > row lmax >",
+        "1 2 row l row lsum row lproduct add >",
+        "1 2 row l row lsum > 5 row 0 l= row lsum > row l- row lsum >",
+        "2 3 row l {1 frame :x@ :x~ row lsum add endframe} 'scale' >< 7 scale >",
+        "-2147483648 2147483647 row l row lmin > row lmax > row lsum >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    for word in ("lsum", "lproduct", "lmin", "lmax"):
+        for init in ("row l-", "1 row l", "2 3 row l"):
+            compare_program(f"std/line.s. {init} {{1 frame :x@ row {word} endframe}} "
+                            f"'calc' >< 1 2 lt 7 calc? inc! >".encode())
+    for terms in [b"2147483647 1 row l row lsum >", b"46341 46341 row l row lproduct >"]:
+        install(app, execute(compiler, b"std/line.s. " + terms))
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    compare_program(b"std/line.s. 2 3 row l {1 frame :x@ :x~ abs row lsum add endframe} "
+                    b"'calc' >< 1 2 lt 7 calc? inc! >")
+    install(app, execute(compiler, b"std/line.s. row byte_stdin row lsum >"))
+    assert int(execute(app, bytes([1]) * 524288)) == 524288
+    assert execute(app, bytes([1]) * 524289, 2) == b"list capacity exceeded\n"
+    # The source determines both the arithmetic and the initial value.
+    fold = b"std/line.s. 3 5 row l row lsum >"
+    for old, new in [(b"n~ _litem", b"0 _litem"), (b"_lsum \\&&&", b"missing \\&&&"),
+                     (b"\\+ =~ _lacc#", b"\\+ =~ wrong#"), (b"\\[l]", b"\\l=")]:
+        changed = definitions.replace(old, new)
+        assert changed != definitions
+        line.write_bytes(changed)
+        execute(compiler, fold, 2)
+    line.write_bytes(definitions.replace(b"\\+ =~ _lacc#", b"\\* =~ _lacc#")
+                     .replace(b"0 _lacc#", b"2 _lacc#"))
+    install(app, execute(compiler, fold))
+    line.unlink()
+    assert int(execute(app, b"")) == 30
+    print("Source list folds, guard effects, empty lists, overflow and altered helpers passed")
+
     library_math = (root / "core/std/math.s").read_bytes()
     distance = (root / "examples/bounded-distance.s").read_bytes()
     execute(compiler, distance, 2)

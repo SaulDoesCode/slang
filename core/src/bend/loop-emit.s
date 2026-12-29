@@ -123,7 +123,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ liveUnlessTag~ >> reject.? //
+  rawTag~ iteratorExitTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -352,6 +352,12 @@
   15 image l setCondition~ image l 133 image l conditionOffset~ value# dword. } saveCondition$
 { 128 189 image l conditionOffset~ value# dword. 0 image l
   0 leftSlot# 0 operandSlot# isEqual. branch. } liveUnless$
+{The counted iterator's own exit test is invisible to Slang.
+ Only comparisons in the supplied loop body can replace ow.} //
+{ yesTag~ kind# } iteratorExit$
+{ kind~ conditionKind# conditionKind~ iteratorExitTag~ == iteratorExit.? //
+  conditionKind~ iteratorExitTag~ == <-? //
+  trackCondition~ 1 == saveCondition.? // } recordCondition$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
   kind~ lessOp~ == isLess.? //
@@ -359,8 +365,8 @@
   kind~ atMostOp~ == isAtMost.? //
   kind~ atLeastOp~ == isAtLeast.? //
   inverse~ 0 == reject.? //
-  57 200 image l trackCondition~ 1 == saveCondition.? //
-  advance.
+  57 200 image l advance.
+  recordCondition.
   kind~ guardKind# guardKind~ branchTag~ == branch.? //
   guardKind~ branchTag~ == <-? //
   0 conditionalStore#
@@ -536,7 +542,7 @@
 { boundList~ -1 == forgetBound.? //
   boundList~ arrayId~ == forgetBound.? // } resize$
 { resize. 199 133 image l lengthAddress. space32. advance. } clearList$
-{ resize. 139 133 image l lengthAddress. 61 0 0 8 0 image l badLabel~ target# atLeast.
+{ resize. 139 133 image l lengthAddress. 61 0 0 8 0 image l listFailure~ target# atLeast.
   69 137 132 132 image l baseAddress. 255 133 image l lengthAddress. advance. } append$
 { arrayId~ boundList# lengthOffset~ boundSlot# } chooseBound$
 { 1 boundRead# } trackRead$
@@ -584,7 +590,7 @@
   65 137 192 image l extras l- literals. array. appendOp~ expected# consume. resize.
   extras extraCount #l extraCount~ 2 + =~ runLength#
   139 133 image l lengthAddress. 61 image l capacity~ runLength~ - =~ value# dword.
-  badLabel~ target# above.
+  listFailure~ target# above.
   69 137 132 132 image l baseAddress. 65 137 140 132 image l arrayBase~ 4 + =~ value# dword.
   0 extraIndex# putExtra.
   129 133 image l lengthAddress. runLength~ value# dword. } batch$
@@ -592,7 +598,7 @@
 {Keep the input cursor unchanged until a space terminates a short
  decimal. Signs, longer numbers and refills use the checked parser.} //
 { 67 137 132 132 image l baseAddress. 65 255 192 image l } storeCell$
-{ 65 129 248 0 0 8 0 image l badLabel~ target# atLeast. } checkCapacity$
+{ 65 129 248 0 0 8 0 image l listFailure~ target# atLeast. } checkCapacity$
 { 65 15 182 79 image l digitOffset~ image l   {movzx ecx,byte [r15+offset]} //
   131 249 32 image l accepted~ target# equal.
   131 233 48 131 249 9 image l slow~ target# above.
@@ -944,17 +950,25 @@
   stores writerIndex~ written [l]
   written~ -1 == unresolved.? //
   writerIndex; checkWriters.. } checkWriters$
-{ reserve. label~ unboundLabel# } bindingErrorLabel$
+{ reserve. label~ unboundLabel# reserve. label~ listFailure# } scopedErrors$
 { unboundLabel~ target# mark.
   reserve. label~ bindingMessage# bindingMessage~ target# invoke.
   {uninitialized binding followed by LF} //
   117 110 105 110 105 116 105 97 108 105 122 101 100 32 98 105 110 100 105 110 103 10 image l
   bindingMessage~ target# mark.
-  94 186 22 0 0 0 187 2 0 0 0 137 223 image l
+  94 186 22 0 0 0 image l
+  reserve. label~ reportError# reportError~ target# jump.
+  listFailure~ target# mark.
+  reserve. label~ listMessage# listMessage~ target# invoke.
+  {list capacity exceeded followed by LF} //
+  108 105 115 116 32 99 97 112 97 99 105 116 121 32 101 120 99 101 101 100 101 100 10 image l
+  listMessage~ target# mark.
+  94 186 23 0 0 0 image l
+  reportError~ target# mark. 187 2 0 0 0 137 223 image l
   writeLabel~ target# jump. } bindingFailure$
 { tape extentCells #l
 header. prelude.
-badLabel~ unboundLabel# scoped~ 1 == bindingErrorLabel.? //
+badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l

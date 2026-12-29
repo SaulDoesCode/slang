@@ -71,10 +71,12 @@
   chars dropStart #l 100 114 111 112 chars l
   chars privateStart #l 112 114 105 118 97 116 101 chars l
   coreEnabled~ 1 == readCore.? //
+  lineEnabled~ 1 == readLineLibrary.? //
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
   openScope. walkScopes. checkSelectors. } scopedSource$
 { 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
+{ 1 lineEnabled# keyword~ linePath# enableCore. } enableLine$
 { 1 mathEnabled# keyword~ mathPath# enableCore. } enableMath$
 { 1 modulesEnabled# enableCore. } enableModules$
 { nextspan. pos~ start~ - =~ markerWidth#
@@ -91,7 +93,7 @@
   leadingComment~ 0 == restorePrelude.? //
   leadingComment~ 0 == <-? //
   preludeToken.. } preludeToken$
-{ loadVocabulary. 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled#
+{ loadVocabulary. 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
   importWords.
   {The standard library prelude selects static using clauses.} //
   chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l
@@ -101,6 +103,8 @@
   keyword~ coreMarker# 11 wordSize# keywordMatch. matchedWord~ 1 == enableCore.? //
   chars keyword #l 115 116 100 47 109 97 116 104 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
+  chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
+  11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
   0 inspectAt# inspectSource.
   scoped~ 0 == ordinarySource.? //
   scoped~ 1 == scopedSource.? // } readProgram$

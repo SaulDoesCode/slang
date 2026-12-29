@@ -11,6 +11,8 @@
   delimiter~ 40 == openingAlias.? //
   delimiter~ 41 == closingAlias.? // } frameAlias$
 { findWord. boundWord~ 0 == badCore.! // } uniqueDefinition$
+{ 0 0 limits l bodyStart~ limits l sourceArity~ limits l
+  bodyEnd~ limits l 0 limits l argument~ limits l } indexSource$
 { last~ apostrophe~ == badCore.! //
   left; right~ 1 - =~ right# left~ definitionLeft# intern. width~ definitionSize#
   nextspan. start~ left# pos~ right# bounds.
@@ -18,8 +20,7 @@
   first~ greaterByte~ == badCore.! //
   last~ less~ == badCore.! //
   indexingLibrary~ 1 == uniqueDefinition.? //
-  0 0 limits l bodyStart~ limits l sourceArity~ limits l bodyEnd~ limits l 0 limits l argument~ limits l
-  frameAlias. } indexWord$
+  indexSource. frameAlias. } indexWord$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds.
   first~ apostrophe~ == indexWord.? //
@@ -51,10 +52,11 @@
   keyword~ 1 + =~ nextHeader# headerFrom~ keyword#
   coreToken. tokenIs. matchedWord~ 1 == badCore.! //
   nextHeader~ keyword# checkHeader.. } checkHeader$
+{ listFrame~ sourceArity# } lineFrame$
 { first~ escape~ == <-! //
   last~ 40 == <-! //
   width~ 2 == <-! //
-  0 sourceArity# } escapedFrame$
+  0 sourceArity# lineEnabled~ 1 == lineFrame.? // } escapedFrame$
 { start~ left# pos~ right# bounds. escapedFrame. } inspectFrame$
 { compoundArity~ sourceArity# pos~ afterDefinition# length~ libraryEnd#
   bodyStart~ pos# bodyEnd~ length# nextspan. nextspan.
@@ -62,7 +64,11 @@
   afterDefinition~ pos# libraryEnd~ length#
   coreToken. first~ apostrophe~ == badCore.! //
   indexWord. } libraryDefinition$
-{ afterBodyToken~ pos# libraryDefinition. } beginDefinition$
+{ lineEnabled~ 0 == badCore.? //
+  stem. uniqueDefinition. listHelper~ sourceArity# indexSource. } indexHelper$
+{ last~ definitionSuffix# definitionSuffix~ dollar~ == indexHelper.? //
+  definitionSuffix~ dollar~ == <-? //
+  afterBodyToken~ pos# libraryDefinition. } beginDefinition$
 { escaped. last~ 41 == badCore.! //
   nextspan. start~ length~ == badCore.! // } closeLibrary$
 { coreToken. first~ libraryLead#
@@ -74,17 +80,27 @@
   width~ 2 == commentCheck.? //
   comment~ 0 == beginDefinition.? //
   libraryWords.. } libraryWords$
-{ mathPath~ left# left~ 10 + =~ right# fileName. loadFile.
+{ libraryPath~ left# left~ 10 + =~ right# fileName. loadFile.
   required. coreToken. width~ 2 == badCore.! //
   0 comment# commentCheck. comment~ 1 == badCore.! //
-  {Guard and import from std/math.s, with a single space between tokens.} //
-  32 blankByte# chars keyword #l
+  32 blankByte# chars keyword #l } libraryHeader$
+{ chars headerEnd #l checkHeader.
+  1 indexingLibrary# libraryWords. fileBytes l- } readDefinitions$
+{ linePath~ libraryPath# libraryHeader.
+  {0 \( _line.s~ 1 \= \) <-?} //
+  48 32 92 40 32 95 108 105 110 101 46 115 126 32 49 32 92 61 32 92 41 32 60 45 63 chars l
+  {0 \( 1 _line.s# 0 _lv# std/core.s.} //
+  32 48 32 92 40 32 49 32 95 108 105 110 101 46 115 35 32 48 32 95 108 118 35 32 115 116 100 47 99 111 114 101 46 115 46 chars l
+  readDefinitions.
+  {The counted iterator \&&& and its ordinal n~.} //
+  chars iteratorStart #l 92 38 38 38 chars l
+  chars ordinalStart #l 110 126 chars l } readLineLibrary$
+{ mathPath~ libraryPath# libraryHeader.
   {0 \( _math.s~ 1 \= \) <-?} //
   48 32 92 40 32 95 109 97 116 104 46 115 126 32 49 32 92 61 32 92 41 32 60 45 63 chars l
   {0 \( 1 _math.s# std/line.s.} //
   32 48 32 92 40 32 49 32 95 109 97 116 104 46 115 35 32 115 116 100 47 108 105 110 101 46 115 46 chars l
-  chars headerEnd #l checkHeader.
-  1 indexingLibrary# libraryWords. fileBytes l- } readMath$
+  readDefinitions. } readMath$
 { 1 supported# } supportedOp$
 { first~ escape~ == badCore.! //
   left; bounds. 1 wantCommand# find.
@@ -306,8 +322,7 @@
   0 falseFrom# 0 falseTo# nextSelector. 0 doubleQuote#
   first~ openBrace~ == pairOfQuotes.? //
   doubleQuote~ 1 == twoQuotes.? //
-  doubleQuote~ 0 == oneQuote.? //
-  } readQuotes$
+  doubleQuote~ 0 == oneQuote.? // } readQuotes$
 { width~ 5 << readQuotes.? //
   quotedChoice~ 1 == <-? //
   left~ 1 + =~ innerByte# chars innerByte~ firstInside [l]
@@ -450,10 +465,115 @@
   coreLead~ escape~ == <-? //
   last~ bodySuffix# bodySuffix~ atSign~ == conditionalBody.? //
   bodySuffix~ atSign~ == coreArithmetic.! // } coreCall$
+{A list reduction binds a literal list name, measures that list,
+ then visits its elements by ordinal. Follow the frame's actual
+ iterator and helper. Reject any extra work in either body.} //
+{ coreToken. bindingValue. argument~ sourceName~ == badCore.! // } listSource$
+{ coreToken. last~ tilde~ == badCore.! // stem.
+  argument~ accumulatorName~ == badCore.! // } accumulatorRead$
+{ coreToken. last~ pound~ == badCore.! // stem.
+  argument~ accumulatorName~ == badCore.! // } accumulatorWrite$
+{ coreToken. bindingValue. argument~ itemName~ == badCore.! // } itemRead$
+{ coreToken. ordinalStart~ keyword# 2 wordSize# tokenIs.
+  matchedWord~ 1 == badCore.! // } ordinalRead$
+{ coreToken. readOperator. operationId~ expected~ == badCore.! // } listOperation$
+{ coreToken. 0 kind# classify. kind~ literalTag~ == badCore.! //
+  argument~ 0 == badCore.! // } requireZero$
+{ itemRead. coreToken. last~ question~ == badCore.! //
+  shorten. last~ pound~ == badCore.! // stem.
+  argument~ accumulatorName~ == badCore.! //
+  commentOp~ expected# listOperation. } guardedItem$
+{ itemRead. accumulatorRead. coreToken. readOperator.
+  0 supported# operationId~ lessOp~ == supportedOp.? //
+  operationId~ greaterOp~ == supportedOp.? //
+  supported~ 0 == badCore.? //
+  coreCommand~ reductionCommand# guardedItem.
+  ordinalRead. requireZero. equalOp~ expected# listOperation. guardedItem. } extremumStep$
+{ accumulatorRead. itemRead. coreToken. coreOperator. coreCommand~ reductionCommand#
+  coreToken. 0 kind# classify. kind~ resultTag~ == badCore.! //
+  accumulatorWrite. } arithmeticStep$
+{ helperFrom~ pos# helperTo~ length# listSource. ordinalRead.
+  coreToken. intern. argument~ itemName# itemName~ indexes l
+  itemName~ sourceName~ == badCore.? //
+  itemName~ accumulatorName~ == badCore.? //
+  itemName~ lengthName~ == badCore.? //
+  readOp~ expected# listOperation.
+  pos~ updateStart# coreToken. first~ updateLead# updateStart~ pos#
+  updateLead~ openBrace~ == extremumStep.? //
+  updateLead~ openBrace~ == arithmeticStep.! //
+  nextspan. start~ length~ == badCore.! // } reductionStep$
+{ coreFrame. callArity~ 1 == badCore.! //
+  last~ atSign~ == badCore.! // stem.
+  argument~ sourceName# sourceName~ indexes l
+  coreToken. 0 kind# classify. kind~ literalTag~ == badCore.! //
+  argument~ identityValue#
+  coreToken. last~ pound~ == badCore.! // stem.
+  argument~ accumulatorName# accumulatorName~ indexes l
+  accumulatorName~ sourceName~ == badCore.? //
+  listSource. coreToken. intern. argument~ lengthName# lengthName~ indexes l
+  lengthName~ sourceName~ == badCore.? //
+  lengthName~ accumulatorName~ == badCore.? //
+  lengthOp~ expected# listOperation.
+  coreToken. last~ tilde~ == badCore.! // stem. argument~ lengthName~ == badCore.! //
+  coreToken. intern. findWord. boundWord~ 0 == badCore.? //
+  callArity~ listHelper~ == badCore.! //
+  callInputs~ helperFrom# callResult~ helperTo#
+  coreToken. iteratorStart~ keyword# 4 wordSize# tokenIs.
+  matchedWord~ 1 == badCore.! //
+  accumulatorRead. coreToken. escaped. last~ 41 == badCore.! //
+  nextspan. start~ length~ == badCore.! //
+  reductionStep. } reductionFrame$
+
+{Lower the checked iterator to ordinary loop records. The same
+ array reader, overflow checks and linker serve handwritten loops.
+ The first element wins either extremum regardless of its sign.} //
+{ commandTag~ tape l op~ commandBase~ - =~ rawOp# rawOp~ tape l } loopCommand$
+{ storeTag~ tape l foldTotal~ tape l } storeTotal$
+{ branchTag~ tape l foldTotal~ tape l
+  loadTag~ tape l foldItem~ tape l storeTotal.
+  alternativeTag~ tape l foldTotal~ tape l
+  loadTag~ tape l foldTotal~ tape l storeTotal.
+  joinTag~ tape l foldTotal~ tape l } selectItem$
+{ loadTag~ tape l foldItem~ tape l loadTag~ tape l foldTotal~ tape l
+  commandTag~ tape l reductionCommand~ tape l selectItem.
+  loadTag~ tape l foldIndex~ tape l literalTag~ tape l 0 tape l
+  equalOp~ op# loopCommand. selectItem. } chooseExtremum$
+{ loadTag~ tape l foldTotal~ tape l loadTag~ tape l foldItem~ tape l
+  commandTag~ tape l reductionCommand~ tape l
+  resultTag~ tape l 0 tape l storeTotal. } combineItem$
+{ fresh. assigned~ foldLoop# fresh. assigned~ foldIndex#
+  fresh. assigned~ foldLength# fresh. assigned~ foldItem# fresh. assigned~ foldTotal#
+  beginTag~ tape l foldLoop~ tape l
+  loadTag~ tape l foldIndex~ tape l loadTag~ tape l foldLength~ tape l
+  equalOp~ op# loopCommand. iteratorExitTag~ tape l 0 tape l commentOp~ op# loopCommand.
+  nameTag~ tape l foldList~ tape l loadTag~ tape l foldIndex~ tape l
+  nameTag~ tape l foldItem~ tape l readOp~ op# loopCommand.
+  updateLead~ openBrace~ == chooseExtremum.? //
+  updateLead~ openBrace~ == combineItem.! //
+  incrementTag~ tape l foldIndex~ tape l tailTag~ tape l foldLoop~ tape l
+  endTag~ tape l 0 tape l } reductionLoop$
+{ pendingArms~ 0 >> badFrame.? //
+  lastRecord~ 0 << badFrame.? //
+  kinds lastRecord~ listArgument [l] listArgument~ nameTag~ == badFrame.! //
+  arguments lastRecord~ listNumber [l] listNumber~ foldList# unlinkValue.
+  reductionFrame. reductionLoop.
+  0 callArity# takeInputs.
+  literalTag~ kind# identityValue~ argument# saveRecord.
+  storeTag~ kind# foldTotal~ argument# saveRecord.
+  literalTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# foldIndex~ argument# saveRecord.
+  nameTag~ kind# foldList~ argument# saveRecord.
+  nameTag~ kind# foldLength~ argument# saveRecord.
+  commandTag~ kind# lengthOp~ commandBase~ - =~ argument# saveRecord.
+  callTag~ kind# foldLoop~ argument# saveRecord.
+  restoreLine. loadTag~ kind# foldTotal~ argument# } reduceList$
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
   callArity~ compoundArity~ == expandWord.? //
   kind~ 0 == <-? //
+  callArity~ listHelper~ == badCore.? //
+  callArity~ listFrame~ == reduceList.? //
+  kind~ loadTag~ == <-? //
   completedScript~ wordTarget# wordTarget~ 0 == coreCall.? //
   wordTarget~ 0 >> invokeWord.? // } callWord$
 { kind~ actionKind#
