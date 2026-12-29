@@ -76,7 +76,7 @@
 { bindingEpoch~ known symbol~ l= } remember$
 { displacement~ value# dword. } emitSlot$
 { flag~ value# dword. } emitFlag$
-{ 128 189 image l emitFlag. 0 image l badLabel~ target# equal. remember. } checkSlot$
+{ 128 189 image l emitFlag. 0 image l unboundLabel~ target# equal. remember. } checkSlot$
 { {unresolved name} > 2 <-- } unresolved$
 { -1 stores symbol~ l= } markNeeded$
 { stores symbol~ writer [l]
@@ -158,7 +158,32 @@
   kind~ lengthOp~ == noteLength.? //
   kind~ precedingKind# arg~ precedingValue# scanWriters.. } scanWriters$
 { 0 precedingKind# scanWriters. 0 posCell# } planBanks$
-{ arg~ symbol# slot. reload. } load$
+{A straight numeric loop can use r8d through r11d, esi and edi.
+ The arithmetic emitter keeps eax, ecx and edx as scratch. The
+ retired literal buffer maps register numbers to scalar slots.} //
+{ registerIndex~ registerCount~ == <-? //
+  extras registerIndex~ resident [l]
+  resident~ symbol~ == <-? //
+  registerIndex; searchRegister.. } searchRegister$
+{ 0 registerIndex# searchRegister. } locateRegister$
+{ registerIndex~ 2 + =~ registerCode# } legacyRegister$
+{ registerIndex~ registerCode#
+  registerIndex~ 4 >>= legacyRegister.? //
+  registerCode~ 8 * =~ registerField# } encodeRegister$
+{ locateRegister. registerIndex~ registerCount~ == reject.? //
+  encodeRegister. } assignedRegister$
+{ registerIndex~ 4 << <-! //
+  68 image l } extendField$
+{ registerIndex~ 4 << <-! //
+  65 image l } extendBase$
+{ assignedRegister. extendField. 137 image l
+  registerField~ accumulator~ + =~ moveCode# moveCode~ image l } readRegister$
+{ assignedRegister. extendBase. registerCode~ 192 + =~ destinationCode# } registerTarget$
+{ registerTarget. 137 image l destinationCode~ image l } writeRegister$
+{ 192 accumulator# readRegister. } firstRegister$
+{ 193 accumulator# readRegister. } secondRegister$
+{ arg~ symbol# slot. registerLoop~ 1 == firstRegister.? //
+  registerLoop~ 0 == reload.? // } load$
 { 184 image l arg~ value# dword.
   arg~ lower# arg~ upper# } emitLiteral$
 { unrestricted.
@@ -175,7 +200,9 @@
 { kind~ storeTag~ == reject.! //
   arg~ symbol# destination.
   banks~ mixedStore~ == saveRange.! //
-  writeBank. ensureFlag. remember. advance.
+  registerLoop~ 1 == writeRegister.? //
+  registerLoop~ 0 == writeBank.? //
+  ensureFlag. remember. advance.
   banks~ mixedStore~ == reuse.! // } storeAs$
 { numericStore~ storage# storeAs. } storeValue$
 {Every direct caller writes the incoming slots before entry.
@@ -188,8 +215,12 @@
   139 133 image l emitSlot.
   kind~ popTag~ == bindMemory.? //
   unrestricted. advance. storeAs. } bindParameter$
+{ registerTarget. 255 image l destinationCode~ image l } incrementRegister$
+{ 255 133 image l emitSlot. } incrementSlot$
 { arg~ symbol# numericStore~ storage# destination.
-  255 133 image l emitSlot. overflow. ensureFlag. remember. advance. } increment$
+  registerLoop~ 1 == incrementRegister.? //
+  registerLoop~ 0 == incrementSlot.? //
+  overflow. ensureFlag. remember. advance. } increment$
 
 {A script is callable only after its last instruction. No register
  holding a cached length survives an arbitrary call.} //
@@ -689,6 +720,8 @@
 { 185 image l arg~ value# dword. arg~ lower# arg~ upper# } secondLiteral$
 { kind~ loadTag~ == reject.! //
   dynamic. arg~ symbol# slot. checkRead. readRange.
+  registerLoop~ 1 == secondRegister.? //
+  registerLoop~ 1 == <-? //
   139 141 image l emitSlot.
   banks~ mixedStore~ == secondMemory.? // } secondLoad$
 { unrestricted.
@@ -756,17 +789,92 @@
   boundWrite~ 0 == <-? //
   indexes indexCount #l 0 indexCursor# bindIndexes.
   boundSlot~ bounds current~ l= } hoist$
+{Leave the original header and first pass intact. Reaching the
+ self call proves every scalar used in straight-line arithmetic
+ has been initialized. No presence check moves before a zero-trip
+ return or an earlier failure. Reject calls, other exits, indirect
+ storage and mixed bindings from the register pass.} //
+{ 0 eligible# } declineLoop$
+{ arg~ symbol# slot.
+  banks~ mixedStore~ == declineLoop.? //
+  locateRegister. registerIndex~ registerCount~ << <-? //
+  registerCount~ 6 == declineLoop.? //
+  eligible~ 0 == <-? //
+  symbol~ extras l registerCount; } planRegister$
+{ 1 scalarStep# } plainStep$
+{ planRegister. plainStep. } scalarAccess$
+{ advance. kind~ tailTag~ == <-? //
+  0 scalarStep#
+  kind~ loadTag~ == scalarAccess.? //
+  kind~ storeTag~ == scalarAccess.? //
+  kind~ incrementTag~ == scalarAccess.? //
+  kind~ literalTag~ == plainStep.? //
+  kind~ resultTag~ == plainStep.? //
+  kind~ addOp~ == plainStep.? //
+  kind~ subtractOp~ == plainStep.? //
+  kind~ multiplyOp~ == plainStep.? //
+  kind~ remainderOp~ == plainStep.? //
+  scalarStep~ 0 == declineLoop.? //
+  eligible~ 0 == <-? //
+  scalarSteps.. } scalarSteps$
+{ loopEntry~ posCell# advance. kind~ loadTag~ == <-! //
+  1 eligible# 0 registerCount# extras l- planRegister.
+  advance. kind~ loadTag~ == declineLoop.! //
+  eligible~ 0 == <-? //
+  planRegister. registerCount~ 2 == declineLoop.! //
+  eligible~ 0 == <-? //
+  advance. 0 scalarStep#
+  kind~ equalOp~ == plainStep.? //
+  kind~ lessOp~ == plainStep.? //
+  kind~ greaterOp~ == plainStep.? //
+  kind~ atMostOp~ == plainStep.? //
+  kind~ atLeastOp~ == plainStep.? //
+  scalarStep~ 0 == declineLoop.? //
+  advance. arg~ 0 == declineLoop.! //
+  0 scalarStep# kind~ noTag~ == plainStep.? //
+  kind~ yesTag~ == plainStep.? //
+  scalarStep~ 0 == declineLoop.? //
+  advance. kind~ commentOp~ == declineLoop.! //
+  eligible~ 0 == <-? //
+  posCell~ loopWork# scalarSteps. } inspectExit$
+{ registerIndex~ registerCount~ == <-? //
+  extras registerIndex~ loopSymbol [l] loopSymbol~ symbol# slot.
+  encodeRegister. extendField. transferCode~ image l
+  registerField~ 133 + =~ transferField# transferField~ image l emitSlot.
+  registerIndex; transferRegisters.. } transferRegisters$
+{ 0 eligible# trackCondition~ 1 == <-? //
+  posCell~ afterTailCell# inspectExit. afterTailCell~ posCell# } planLoop$
+{ 1 registerLoop# forgetRanges.
+  139 transferCode# 0 registerIndex# transferRegisters.
+  reserve. label~ loopTest# loopTest~ target# jump.
+  reserve. label~ loopAgain# loopAgain~ target# mark.
+  loopWork~ posCell# advance. } startRegisterLoop$
+{The original conditional return skips ret on the continuing
+ edge. Reuse its signed condition for the backward jump after
+ comparing r8d and r9d. Publish all live bindings on exit.} //
+{ loopTest~ target# mark. 69 57 200 15 image l
+  inverse~ 16 + =~ continueCode# continueCode~ image l
+  loopAgain~ target# relative.
+  137 transferCode# 0 registerIndex# transferRegisters.
+  0 registerLoop# advance. kind~ endTag~ == reject.! // } endRegisterLoop$
 { current~ 0 == reject.? //
   arg~ current~ == reject.! //
+  registerLoop~ closingLoop#
+  closingLoop~ 1 == endRegisterLoop.? //
+  closingLoop~ 1 == <-? //
+  0 eligible# scoped~ 1 == planLoop.? //
+  eligible~ 1 == startRegisterLoop.? //
+  eligible~ 1 == <-? //
   body~ target# jump. hoist.
   advance. kind~ endTag~ == reject.! // } selfTail$
+
 { current~ 0 == reject.! //
   arg~ symbol# symbolCheck.
   scripts symbol~ existing [l] existing~ 0 >>= reject.? //
   reserve. label~ after# after~ target# jump.
   reserve. label~ body# body~ target# mark.
   -1 boundList# 0 boundRead# 0 boundWrite# indexes l-
-  bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
+  posCell~ loopEntry# bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
   bindingEpoch; forgetRanges. body~ scripts current~ l= 0 current# advance. } endBody$
@@ -812,13 +920,22 @@
   stores writerIndex~ written [l]
   written~ -1 == unresolved.? //
   writerIndex; checkWriters.. } checkWriters$
+{ reserve. label~ unboundLabel# } bindingErrorLabel$
+{ unboundLabel~ target# mark.
+  reserve. label~ bindingMessage# bindingMessage~ target# invoke.
+  {uninitialized binding followed by LF} //
+  117 110 105 110 105 116 105 97 108 105 122 101 100 32 98 105 110 100 105 110 103 10 image l
+  bindingMessage~ target# mark.
+  94 186 22 0 0 0 187 2 0 0 0 137 223 image l
+  writeLabel~ target# jump. } bindingFailure$
 { tape extentCells #l
 header. prelude.
+badLabel~ unboundLabel# scoped~ 1 == bindingErrorLabel.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
-runtime. } compileImage$
+runtime. scoped~ 1 == bindingFailure.? // } compileImage$

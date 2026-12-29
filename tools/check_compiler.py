@@ -489,6 +489,38 @@ with TemporaryDirectory() as temp:
     reduction = (root / "examples/remainder-sum.s").read_bytes()
     for data in [b"0\n0\n", b"17\n-7\n", b"33\n-2147483648\n"]:
         compare_program(reduction, data)
+    # The first pass checks bindings. Subsequent passes compare
+    # r8d and r9d and write every changed slot back at the exit.
+    register_test = bytes.fromhex("45 39 c8 0f")
+    image = execute(compiler, reduction)
+    assert register_test in image
+    install(app, image)
+    assert execute(app, b"2\n2147483646\n", 2) == b"integer overflow or invalid divisor\n"
+    for guard in ["== <-?", "<< <-!", ">>= <-?"]:
+        body = ("{ i~ bound~ " + guard + " // "
+                "a~ b~ + =~ a# c; d; i; again.. } again$ "
+                "0 i# 3 bound# 1 a# 2 b# 3 c# 4 d# again. "
+                "a~ b~ > c~ d~ > i~ > 6 bound# again. a~ > c~ d~ >")
+        raw = (core + body).encode()
+        assert register_test in execute(compiler, raw)
+        compare_program(raw)
+    for body in [
+        "{ i~ limit~ == <-? // a; b; c; d; e; i; go.. } go$ "
+        "0 i# 2 limit# 0 a# 0 b# 0 c# 0 d# 0 e# go. e~ >",
+        "{ a; } step$ { i~ limit~ == <-? // step. i; go.. } go$ "
+        "0 i# 3 limit# 5 a# go. a~ >",
+        "{ i~ limit~ == <-? // a; i; go.. } go$ "
+        "0 i# 3 limit# 4 a@ 2 a# go. a~ >",
+    ]:
+        raw = (core + body).encode()
+        assert register_test not in execute(compiler, raw)
+        compare_program(raw)
+    lazy = (core + "{ i~ bound~ == <-? // x~ i~ + =~ x# i; go.. } go$ "
+            "0 i# bound <_ go. 7 x# x~ >").encode()
+    install(app, execute(compiler, lazy))
+    assert execute(app, b"0\n").split() == [b"7"]
+    assert execute(app, b"1\n", 2) == b"uninitialized binding\n"
+    print("Checked register loops, signed exits, writeback, zero trips and fallbacks passed")
     for bit in range(31):
         base = 1 << bit
         raw = (core + f"x <_ x~ {base} mod >").encode()

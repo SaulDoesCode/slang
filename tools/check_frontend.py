@@ -1,6 +1,7 @@
 """Compare freestanding compiler stages with Slang through the CLI."""
 import os
 from pathlib import Path
+from shutil import copy2
 from statistics import median
 from subprocess import check_call, check_output, run
 from tempfile import TemporaryDirectory
@@ -24,7 +25,14 @@ def measure(commands, data, expected):
 
 with TemporaryDirectory() as directory:
     folder = Path(directory)
-    check_call([cli, "stages", "--scan", "-o", folder])
+    # A self-hosted checkout can have newer sources than the CLI seed.
+    # Test private copies because the isolation check removes a stage.
+    supplied = os.environ.get("LOOP_STAGES")
+    if supplied:
+        for tool in ("scan", "operands", "loops"):
+            copy2(Path(supplied) / tool, folder / tool)
+    else:
+        check_call([cli, "stages", "--scan", "-o", folder])
     scan = folder / "scan"
     assert "INTERP" not in check_output(["readelf", "-l", scan]).decode()
     commands = [[cli, "run", root / "core/src/bend/scan.s"], [scan]]
@@ -60,7 +68,8 @@ with TemporaryDirectory() as directory:
         assert check_output([image], input=data) == check_output([cli, "run", program], input=data)
 
     # Both programs must be able to participate in their own rebuild.
-    check_call([cli, "stages", "--emitter", "-o", folder])
+    if not supplied:
+        check_call([cli, "stages", "--emitter", "-o", folder])
     reader = folder / "operands"
     assert "INTERP" not in check_output(["readelf", "-l", reader]).decode()
     source = folder / "reader.s"
