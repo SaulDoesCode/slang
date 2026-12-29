@@ -711,7 +711,29 @@ The [Slang compiler](core/src/bend/loops.s) combines the [scanner](core/src/bend
 
 Use plain names, brace literals and single-quoted text for this profile. For example, `'λ ~name~' >` prints the tildes literally. A quoted script can precede its definition name. The reader rejects ambiguous tildes in script names and nested quoted text, where outer interpolation could change the source before the script runs. Private declarations, prefixed quotations, escaped commands and composite interpolations remain outside this reader. The source is data throughout scanning and never runs during compilation.
 
-Build once on Linux x86-64, then reuse the stage directory. Rebuild directories created before the combined `loops` stage was introduced.
+### Direct source to ELF
+
+On Linux x86-64 the [Slang driver](core/src/bend/slangc.s) reads UTF-8 source from stdin and writes an executable to stdout. Bootstrap once with the release CLI. The installer appends the shared vocabulary as Slang list literals to `slangc.s`. After installation the compiler and its source suffice for a rebuild. The compiler can be moved away from the source tree.
+
+```sh
+cargo build --offline --release -p s3-cli
+target/release/s3 stages --compiler -o target/front
+cd target/front
+./slangc < slangc.s > second && chmod +x second
+./second < slangc.s > third && cmp slangc second && cmp second third
+./second < ../../examples/standalone-refine.s > refiner.new &&
+    chmod +x refiner.new && mv refiner.new refiner
+cd ../..
+python3 tools/check_compiler.py
+```
+
+Use a fresh output path. Shell redirection truncates an existing file before compilation begins. A rejected program exits with status 2 and sends the diagnostic to stderr. The two byte operations belong to the freestanding loop profile. `data byte_stdin` replaces a list with the remaining bytes from the shared input cursor. `data byte_stdout` appends the contents to the output buffer, checking each value is in 0 through 255. A program using binary output sends its buffer to stderr on a nonzero exit.
+
+[The direct check](tools/check_compiler.py) runs both rebuilds with an empty PATH, compares the refiner with the CLI, runs small programs against the interpreter, and checks invalid UTF-8, truncated input, mixed decimal and byte reads, invalid cells and capacity. Local medians across eleven launches including pipes were 0.919 ms for the refiner and 3.262 ms for the compiler. In a separate CLI run including file publication, building the refiner took 36.831 ms interpreted or 3.251 ms with the numeric stage.
+
+### Diagnostic compiler stages
+
+Reinstall numeric stage directories from before the byte operations. The command table now has 22 entries.
 
 ```sh
 cargo build --offline --release -p s3-cli
@@ -725,7 +747,7 @@ LOOP_STAGES="$PWD/target/front" cargo test --offline -p s3-core --lib slang_oper
 
 The installer interprets the same Slang source used by the compiled stage. It also builds `operands` for independent row checks. The older `--operands` flag is an alias. After installation the loop compiler needs only `loops`. With no stage directory, the CLI interprets the combined compiler. The [front-end check](tools/check_frontend.py) rebuilds the diagnostic reader, deletes it, compiles the compiler, then uses that new executable alone to repeat the build. It compares both generations byte for byte and checks the production refiner. A missing stage, bad input or an exhausted image tape leaves the prior output intact.
 
-The [CLI adapter](core/src/bend/standalone/loops.rs) still supplies four numeric lines. These carry command IDs in the order read by `readCommands`, the source byte count, the reserved-name count, and the source bytes followed by vocabulary records. Each record contains a signed code, width and bytes. The result is a sequence of decimal bytes. The host checks the ELF header and length and publishes the executable. Source plus vocabulary, the operand tape and the freestanding image each have their own 524,288-cell list limit. The separate `s3 stages --scan` scanner accepts Unicode scalars. The general standalone assembler outside the loop profile still needs its own bootstrap.
+For the diagnostic stages the [CLI adapter](core/src/bend/standalone/loops.rs) supplies four numeric lines. These carry command IDs in the order read by `readCommands`, the source byte count, the reserved-name count, and the source bytes followed by vocabulary records. Each record contains a signed code, width and bytes. The result is a sequence of decimal bytes. The host checks the ELF header and length and publishes the executable. Source plus vocabulary, the operand tape and the freestanding image each have their own 524,288-cell list limit. The separate `s3 stages --scan` scanner accepts Unicode scalars. The general standalone assembler outside the loop profile still needs its own bootstrap.
 
 Three runs of the release front-end check on the refiner from `4f8b554` gave median build times of 34.53 ms interpreted and 3.65 ms staged. Each run used nine alternating timed builds after warmup, including process startup and file output. Stage installation and running the compiled program are separate.
 
@@ -786,6 +808,22 @@ A separate comparison rotates each executable through all three timing positions
 | Stable | 21.880 | 19.456 | 16.266 |
 
 One late-split run regressed from 33.74 to 36.99 ms. The specialized helper remains the default. The checks also interleave classes with a third variant to exercise recovery after tentative IDs have already been assigned.
+
+### Final wide splits
+
+The buffered row reader handles one through four digits followed by a space. It advances the input cursor only after checking every digit and the delimiter. Longer values, negative numbers and refills take the existing checked path.
+
+When fewer than two rounds remain, the Slang refiner tests the first and last columns of a wide graph for unique destinations. If either column is injective, every raw row differs. Only an actual split forces the final comparison and permits assigning a distinct ID to each state. A stable partition keeps its IDs. Duplicate destinations in both columns leave the full comparison in place. The regression cases include a last-row duplicate and a permutation that stabilizes on the second round.
+
+Build the release CLI at `0366144` as `target/pre-source` and store that revision's refiner as `target/prior-wide.s`. Run `S3_BASELINE=target/pre-source REFINE_BASELINE=target/prior-wide.s python3 tools/bench_refinement.py`. Two runs of the 2,048 × 256 comparison gave the following medians in milliseconds. Each run rotates the three executables across nine timed trials after warmup and checks all class IDs.
+
+| Graph | Previous Slang | Current Slang | Specialized |
+| --- | ---: | ---: | ---: |
+| Early split | 30.067 / 29.084 | 9.391 / 9.442 | 16.773 / 18.370 |
+| Late split | 29.744 / 28.733 | 16.158 / 12.538 | 17.466 / 17.941 |
+| Stable permutation | 15.287 / 16.264 | 9.578 / 9.299 | 13.131 / 15.339 |
+
+Reading distinct columns alone fell from 12.778 to 7.904 ms in the second run. Results on repeated columns varied. The full 256-column repeated case went from 7.179 to 8.044 ms in one run and from 7.741 to 7.325 ms in the other. Keep the specialized default while measuring changing rows without a unique endpoint column.
 
 ### Stable list lengths in numeric loops
 
