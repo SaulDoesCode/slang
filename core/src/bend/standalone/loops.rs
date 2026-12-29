@@ -64,6 +64,8 @@ pub fn compiler_source() -> String {
     let mut source = concat!(
         compiler!("../module-spans.s"),
         include_str!("../utf8.s"),
+        include_str!("../bindings.s"),
+        include_str!("../module-files.s"),
         include_str!("../scopes.s"),
         include_str!("../imports.s"),
         include_str!("../core-words.s"),

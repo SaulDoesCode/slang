@@ -45,12 +45,25 @@ with TemporaryDirectory() as folder:
 
     # The scanner may inspect a literal declaration, never run the
     # module or its selected implementation to discover exports.
+    stages = here / "compiler"
+    check_call([s3, "stages", "--compiler", "-o", stages])
+    check_call(["sh", root / "tools/build-import-check.sh", stages])
+    checker = stages / "check-imports"
+    assert b"INTERP" not in check_output(["readelf", "-l", checker])
+
     def inspect(body, diagnostic=None):
         (here / "root.s").write_text(body)
         result = run([s3, "run", root / "tools/check-imports.s", "root.s"],
                      cwd=here, capture_output=True, timeout=5)
         assert result.returncode == (2 if diagnostic else 0), result
         assert (diagnostic or "modules checked") in result.stdout.decode(), result
+        assert not (here / "executed").exists()
+        direct = run([checker], input=b"root.s\n", cwd=here, capture_output=True,
+                     env={"PATH": ""}, timeout=5)
+        assert direct.returncode == result.returncode, (body, direct)
+        assert (diagnostic or "modules checked") in direct.stdout.decode(), direct
+        if not diagnostic:
+            assert direct.stdout.split() == result.stdout.split(), (direct, result)
         assert not (here / "executed").exists()
 
     leaf = "{emit} { {executed} {unexpected} w } module"
@@ -59,6 +72,9 @@ with TemporaryDirectory() as folder:
     inspect("{one} {{pair.s} {both} {{leaf.s} {emit} {emit.} using} using} module")
     inspect("{one} {{leaf.s} {missing} {emit.} using {leaf.s} {emit} {} using} module",
             "unknown export")
+    inspect("{one} {{leaf.s} {emit} {} using {./leaf.s} {missing} {} using} module",
+            "unknown export")
+    inspect("{one} {{leaf.s} {emit} {{root.s} {one} {} using} using} module", "cyclic import")
     inspect("{one} {{leaf.s} {emit emit} {} using} module", "duplicate module name")
     inspect("{one one} {} module", "duplicate module name")
     inspect("{one} {{root.s} {one} {one.} using} module", "cyclic import")
