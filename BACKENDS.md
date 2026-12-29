@@ -713,7 +713,7 @@ Use plain names, brace literals and single-quoted text for this profile. For exa
 
 ### Direct source to ELF
 
-On Linux x86-64 the [Slang driver](core/src/bend/slangc.s) reads UTF-8 source from stdin and writes an executable to stdout. Bootstrap once with the release CLI. The installer appends the shared vocabulary as Slang list literals to `slangc.s`. After installation the compiler and its source suffice for a rebuild. The compiler can be moved away from the source tree.
+On Linux x86-64 the [Slang driver](core/src/bend/slangc.s) reads UTF-8 source from stdin and writes an executable to stdout. Bootstrap once with the release CLI. The installer appends the shared vocabulary and the bytes of `core.s` as Slang list literals to `slangc.s`. After installation the compiler and its source suffice for a rebuild. The compiler can be moved away from the source tree.
 
 ```sh
 cargo build --offline --release -p s3-cli
@@ -748,7 +748,7 @@ target/front/table
 - An imported file consists of `{exports} {implementation} module`. Consume the selected name with `drop` or a declared private `action@`. Literal `{~action~} {heading} same` tests can guard text output and helper calls. The reader accepts an empty frame or a [numeric argument frame](#numeric-calls-in-slangc) after consuming the action. Generated paths, legacy imports and arbitrary module initialization remain outside this profile.
 - Use relative ASCII paths ending in `.s`. Letters, digits, periods, underscores, hyphens and slash separators are allowed. Leading `./` is stripped. Empty components, interior `.`, parent components, symlinks and paths over 4,095 bytes are rejected. Nesting is limited to 64 compiler frames. Source, vocabulary and imported bytes share a 524,288-cell input list. The compiled program needs no module loader.
 
-[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Eleven-run source-to-ELF medians including launch and pipes were 0.985 ms for the frame example, 0.620 ms for the scoped module example, 1.809 ms for the refiner and 7.692 ms for the compiler.
+[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Eleven-run source-to-ELF medians including launch and pipes were 0.640 ms for the frame example, 0.965 ms for the scoped module example, 1.491 ms for the refiner and 11.359 ms for the compiler.
 
 ### Numeric calls in slangc
 
@@ -760,7 +760,7 @@ target/front/slangc < examples/frames.s > target/front/frames.new &&
 printf '17\n' | target/front/frames
 ```
 
-Start with `std/core.s.` or `std/modules.s.`. The direct reader recognizes the frame conventions of those preludes. It does not compile the entire library yet.
+Start with `std/core.s.` or `std/modules.s.`. The direct reader recognizes these preludes and reads the [supported definitions](#standard-library-definitions-in-slangc) from the packaged source.
 
 ```slang
 std/core.s.
@@ -769,11 +769,46 @@ std/core.s.
 9 4 difference. triple >
 ```
 
-Each positive frame starts with a literal argument count and an immediate binding for every argument. Bind from right to left. A pop with `@` takes the last argument. Use `#` only for the last remaining number. A memory binding takes precedence over a numeric binding of the same name, so this profile rejects mixing the two stores. End the frame with one numeric result, such as a literal, a lookup, a call result or the arithmetic result `=~`.
+Each positive frame starts with a literal argument count and an immediate binding for every argument. Bind from right to left. A pop with `@` takes the last argument. Use `#` only for the last remaining number. A memory binding takes precedence over a numeric binding of the same name, so this profile rejects mixing the two stores. End the frame with one or more numeric results. Literals, lookups, prior call results and the arithmetic result `=~` can supply values.
 
 A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. The direct compiler rejects that form for unary frames. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
 
-The reader inserts argument stores at the operand sites. Each compiled frame has its own incoming slots and one return slot. Calls must resolve in definition order. This keeps the slots disjoint across live calls. Parameterized recursion, early returns from a numeric frame, dynamic word replacement, arbitrary values left below a call and multiple results still require more general frame handling.
+The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. Parameterized recursion, early returns from numeric frames, repetition, mixed memory and numeric stores to one slot, and dynamic word replacement remain outside this profile.
+
+### Standard library definitions in slangc
+
+The seed installer packages the original [core.s](core/std/core.s) bytes with the compiler source. [The Slang reader](core/src/bend/core-words.s) indexes literal declarations and reads the body of each requested word. It resolves the frame aliases from the escaped delimiters. For arithmetic it reads the argument count, optional literal, named destination, escaped operator and matching lookup. For stack words it reads the pops and the sequence of interpolated bindings. These are numeric subsets of the library.
+
+- Arithmetic includes `add`, `sub`, `mul`, `mod`, `inc`, `dec` and `neg`. Values are checked signed 32-bit integers. A nonpositive divisor or intermediate overflow stops execution with status 2 and an arithmetic diagnostic on stderr. Interpreter floating-point behavior outside this range is different.
+- Stack operations include `drop`, `dup`, `swap`, `over`, `rot`, `nip` and `tuck`. A numeric pop with `@` takes the top value. An expression can leave numbers beneath a call, or return several numbers for another call to consume.
+- [The compiler check](tools/check_compiler.py) changes just the escaped operator in the installed source for `add`, rebuilds in a temporary directory and checks that `9 4 add` returns 5. Unsupported bodies such as the division and exponentiation definitions fail at compile time.
+
+[The arithmetic example](examples/core-arithmetic.s) keeps one product live across a second multiplication. [The divisor example](examples/derived-divisor.s) checks a signed input against a positive page width derived from the same input.
+
+```sh
+target/front/slangc < examples/core-arithmetic.s > target/front/balance.new &&
+    chmod +x target/front/balance.new && mv target/front/balance.new target/front/balance
+printf '17\n' | target/front/balance
+```
+
+### Derived divisors
+
+[The emitter](core/src/bend/loop-emit.s) tracks unknown, nonnegative and positive values along straight-line code. Each successful checked addition or multiplication preserves the appropriate sign information. A successful remainder has a nonnegative result. A new write invalidates the old fact, a copy keeps its own fact, and calls and script boundaries invalidate the current generation. The emitter omits the signed divisor check only for a proven positive value. Overflow checks remain on both intermediate operations in the example.
+
+The tests inspect the generated divide and guard instructions, compare signed edge cases with the interpreter, and exercise zero, negative inputs, copied divisors, rebindings and conditional calls. This local sign analysis leaves the broader standalone compiler's exhaustive law-domain analysis unchanged.
+
+### Freestanding import checks
+
+After installing the compiler, run these commands from the repository root.
+
+```sh
+sh tools/build-import-check.sh target/front
+printf 'examples/table.s\n' | target/front/check-imports
+```
+
+The shell script joins the shared reader sources and extracts the installed vocabulary. The installed `slangc` compiles and links [the checker](tools/check-imports-native.s) without invoking the seed CLI. The executable reads one relative module path from stdin. It counts distinct files and checks every incoming selection. It shares [file loading, path checks and selection validation](core/src/bend/module-files.s) with the compiler. Module declarations and nested literal imports are inspected without executing their bodies. This check covers graph structure. Compiling the caller also verifies the selected implementations.
+
+[The module suite](tools/check_modules.py) runs both the hosted and freestanding checkers on the same graph fixtures. The freestanding reader uses the compiler's path restrictions and 64 traversal frames. The hosted checker remains available for its broader path handling.
 
 ### Diagnostic compiler stages
 

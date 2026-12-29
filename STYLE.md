@@ -70,6 +70,16 @@ std/core.s.
 
 This prints 15. With a single argument, use two dots to pass it to a script. A single dot treats it as a repeat count. A named word such as `triple` takes its arguments directly. See [the nested example](examples/frames.s) and [the direct compiler's current limits](BACKENDS.md#numeric-calls-in-slangc).
 
+Leave the results in the order the caller will consume them. This word returns two neighboring numbers. The caller adds them while keeping the earlier 10 on the line, then subtracts the sum from 10.
+
+```slang
+std/core.s.
+{ 1 frame :value@ :value~ dup inc endframe } 'neighbors' ><
+10 3 neighbors add sub >
+```
+
+This prints 3. The [two-product example](examples/core-arithmetic.s) uses the same convention to keep one intermediate result live while computing the next.
+
 ### Sharing a private helper between exports
 
 [The table module](examples/private-module.s) exports `table.heading.` and `table.rule.` with ordinary script definitions. The file starts by making its shared prelude local. Both exports interpolate that prelude when the module loads. Each call then binds a fresh private `border` script. Only interpolate trusted source you wrote.
@@ -130,3 +140,5 @@ From the program's working directory, run `s3 run /path/to/slang/tools/check-imp
 Use paths relative to the working directory. The checker normalizes slash paths lexically. It does not infer dependencies inside arbitrary quotations, generated code or dynamic calls. Keep using the normal runtime for legacy files. The checker is an explicit tool and leaves the runtime's file lookup behavior intact.
 
 For a direct [slangc build](BACKENDS.md#scoped-scripts-and-literal-imports), use relative `.s` paths beneath the working directory. Keep each module to its two literal quotations and the word `module`. The checker and compiler share the declaration reader. The compiler also resolves selected calls and checks whether their bodies can run in the freestanding profile. See [the caller](examples/scoped.s) and [its module](examples/table.s).
+
+The [freestanding checker](BACKENDS.md#freestanding-import-checks) accepts the entry path on stdin. Use `printf 'examples/table.s\n' | target/front/check-imports` from the repository root after building it.
