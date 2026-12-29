@@ -80,7 +80,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ suffixTag~ >> reject.? //
+  rawTag~ popTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -97,8 +97,18 @@
 { kind~ loadTag~ == <-! //
   arg~ symbol~ == forward.? // } reuse$
 { kind~ storeTag~ == reject.! //
+  arg~ symbol# destination.
+  save. remember. advance. reuse. } storeAs$
+{ numericStore~ storage# storeAs. } storeValue$
+{Every direct caller writes the incoming slots before entry.
+ A pop binds memory, while a final number binding uses numeric
+ storage. Reject mixed writes that would change lookup precedence.} //
+{ memoryStore~ storage# } bindMemory$
+{ current~ 0 == reject.? //
   arg~ symbol# numericStore~ storage# destination.
-  save. remember. advance. reuse. } storeValue$
+  139 133 image l emitSlot.
+  kind~ popTag~ == bindMemory.? //
+  advance. storeAs. } bindParameter$
 { arg~ symbol# numericStore~ storage# destination.
   255 133 image l emitSlot. overflow. setFlag. remember. advance. } increment$
 
@@ -443,6 +453,10 @@
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
 { kind~ statementTag#
+  statementTag~ parameterTag~ == bindParameter.? //
+  statementTag~ parameterTag~ == <-? //
+  statementTag~ popTag~ == bindParameter.? //
+  statementTag~ popTag~ == <-? //
   statementTag~ freshTag~ == freshSlot.? //
   statementTag~ freshTag~ == <-? //
   statementTag~ textTag~ == printText.? //

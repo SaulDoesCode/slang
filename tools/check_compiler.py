@@ -78,6 +78,38 @@ with TemporaryDirectory() as temp:
     ]:
         execute(compiler, invalid.encode(), 2)
 
+    # One argument with a single dot is a repeat count in Slang.
+    # Use the pass form for unary calls. Pops bind right to left.
+    core = "std/core.s. "
+    for sample in [b"17\n", b"-5\n", b"5\n"]:
+        compare_program((root / "examples/frames.s").read_bytes(), sample)
+    unary = "{1 frame :x@ :x~ 3 * =~ endframe} triple$ "
+    for body in [
+        unary + "5 triple.. triple.. >",
+        unary + "4 >",
+        unary + "7 x# x~ triple.. answer# answer~ > x~ >",
+        "{2 frame :b@ :a@ :a~ :b~ - =~ endframe} diff$ 31 9 diff. >",
+        "{3 frame :c@ :b@ :a# :a~ :b~ - =~ :part# :part~ :c~ - =~ endframe} diff$ 31 9 3 diff.. >",
+        "{ ⟨x⟩private 1 frame x# x~ endframe } identity$ -2147483648 identity.. >",
+        unary + "{1 frame :amount@ :amount~ triple.. 4 + =~ endframe} outer$ 7 outer.. >",
+        "{ ⟨x adjust⟩private 1 frame x@ {1 frame :x@ :x~ 2 * =~ endframe} adjust$ "
+        "x~ adjust.. x~ + =~ endframe} total$ 91 x# 7 total.. > x~ >",
+    ]:
+        compare_program((core + body).encode())
+    compare_program((core + unary + "input <_ input~ triple.. >").encode(), b"-19\n")
+    for bad in [
+        unary + "5 triple. >", unary + "triple.. >", unary + "1 1 == triple.? //",
+        "{2 frame :b@ :a@ :b~ endframe} diff$ 8 diff.. >",
+        "{2 frame :b# :a# :a~ endframe} diff$ 1 2 diff. >",
+        "{1 frame :x@ 9 :x# :x~ endframe} mixed$ 4 mixed.. >",
+        "{1 frame global@ global~ endframe} leak$ 2 leak.. >",
+        "{1 frame :x@ missing~ endframe} broken$ 3 broken.. >",
+        "{1 frame :x@ :x~} broken$ 3 broken.. >",
+        "{1 frame :x@ :x~ 1 == <-? // :x~ endframe} broken$ 3 broken.. >",
+        "{1 frame :x@ :x~ recurse.. endframe} recurse$ 7 recurse.. >",
+    ]:
+        execute(compiler, (core + bad).encode(), 2)
+
     # Compile actual declarations from disk and run with all module
     # files removed. Repeat through each generation before removal.
     (work / "table.s").write_bytes((root / "examples/table.s").read_bytes())
@@ -115,6 +147,14 @@ with TemporaryDirectory() as temp:
     ]:
         compare_program(imports(body))
     compare_program(b"{intro} // " + imports("input <_ {num.s} {scale} {scale.} using result~ >"), b"-42\n")
+
+    module("math.s", "{difference} {drop 2 frame :y@ :x@ :x~ :y~ - =~ endframe} module")
+    module("times.s", "{triple} {drop 1 frame :x@ :x~ 3 * =~ endframe} module")
+    compare_program(imports("input <_ {math.s} {difference} {input~ 5 difference. saved#} using "
+                            "{times.s} {triple} {saved~ triple.. >} using "
+                            "{math.s} {difference} {2 saved~ difference.. >} using"), b"17\n")
+    compare_program(imports("{times.s} {triple} {{unused} >} using"))
+    execute(compiler, imports("{math.s} {difference} {2 difference.. >} using"), 2)
 
     module("a.s", "{alpha} {drop {b.s} {beta} {beta.} using} module")
     module("b.s", "{beta} {drop {./a.s} {alpha} {alpha.} using} module")

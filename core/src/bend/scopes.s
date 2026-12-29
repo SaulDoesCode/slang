@@ -105,9 +105,55 @@
   bindings resetIndex~ localSlot [l]
   freshTag~ tape l localSlot~ tape l
   resetIndex~ 2 + =~ resetIndex# resetSlots.. } resetSlots$
+{Numeric frames use one contiguous range of incoming slots and
+ one result. A script can call only completed scripts, so a nested
+ call cannot overwrite a live invocation of the same frame.} //
+{ {invalid numeric frame} > 2 <-- } badFrame$
+{ left~ wordFrom# right~ wordTo# keywordMatch. } tokenIs$
+{ parameterIndex~ arity~ == <-? //
+  fresh. parameterIndex; reserveInputs.. } reserveInputs$
+{ parameterTag~ kind# last~ pound~ == badFrame.! //
+  parameterIndex~ 1 + =~ consumed#
+  consumed~ arity~ == badFrame.! // } lastInput$
+{ assigned~ 0 == badFrame.? // } requireLocal$
+{ parameterIndex~ arity~ == <-? //
+  cursor~ count~ == badFrame.? //
+  fetch. popTag~ kind# last~ atSign~ == lastInput.! //
+  inputBase~ parameterIndex~ + =~ argument# saveRecord.
+  0 explicitLocal# storeTag~ kind# stem.
+  explicitLocal~ 0 == resolve.? //
+  explicitLocal~ 0 == requireLocal.? //
+  applyBindings. saveRecord.
+  cursor; parameterIndex; bindInputs.. } bindInputs$
+{ coreEnabled~ 0 == <-? //
+  cursor~ 2 + =~ closingAt# closingAt~ count~ >>= <-? //
+  cursor; fetch. frameStart~ keyword# 5 wordSize# tokenIs.
+  cursor~ 1 - =~ cursor# matchedWord~ 1 == <-! //
+  fetch. first~ zero~ << badFrame.? //
+  first~ nine~ >> badFrame.? //
+  0 kind# left~ digitPos# parseNumber.
+  kind~ literalTag~ == badFrame.! //
+  argument~ count~ >> badFrame.? //
+  argument~ arity#
+  cursor~ 2 + =~ firstBody# count~ 1 - =~ count# count~ cursor#
+  fetch. endFrameStart~ keyword# 8 wordSize# tokenIs.
+  matchedWord~ 1 == badFrame.! //
+  firstBody~ cursor# arity~ 0 == <-? //
+  nextSlot~ inputBase# 0 parameterIndex# reserveInputs.
+  fresh. assigned~ resultSlot#
+  0 parameterIndex# bindInputs. } readFrame$
+{ valueKind~ literalTag~ == <-? //
+  valueKind~ loadTag~ == <-? //
+  badFrame. } numericValue$
+{ lastRecord~ 0 << badFrame.? //
+  kinds lastRecord~ valueKind [l]
+  valueKind~ resultTag~ == numericValue.! //
+  storeTag~ kind# resultSlot~ argument# saveRecord. } returnValue$
 { beginTag~ tape l owner~ tape l } startScript$
-{ endTag~ tape l 0 tape l owner~ limits l onlyPrint~ limits l } stopScript$
-{ owner~ 0 >> startScript.? //
+{ endTag~ tape l 0 tape l owner~ limits l onlyPrint~ limits l
+  inputBase~ limits l arity~ limits l resultSlot~ limits l } stopScript$
+{ arity~ 0 >> returnValue.? //
+  owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
   1 onlyPrint# printOp~ commandBase~ - =~ printCommand#
   makeRoom. tape endCell #l copyRecords.
@@ -120,7 +166,8 @@
   skipspace. pos~ length~ << peek.? //
   pos~ length~ << readHeader.? //
   scan. starts count #l -1 lastRecord# 0 recordCount# } openScope$
-{ 0 activePath# 0 nextExport# 0 exportEnd# 0 codeFrom# 0 codeTo#
+{ 0 arity# 0 inputBase# 0 resultSlot#
+  0 activePath# 0 nextExport# 0 exportEnd# 0 codeFrom# 0 codeTo#
   0 importingPath# 0 actionId# 0 parameter# 0 dispatch# } clearModule$
 { nesting~ 64 >>= invalid.? //
   nesting; cursor~ frames frameAt~ l= frameAt;
@@ -138,9 +185,15 @@
   actionId~ frames frameAt~ l= frameAt;
   parameter~ frames frameAt~ l= frameAt;
   dispatch~ frames frameAt~ l= frameAt;
+  inputBase~ frames frameAt~ l= frameAt;
+  arity~ frames frameAt~ l= frameAt;
+  resultSlot~ frames frameAt~ l= frameAt;
   clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
 { bindingBase~ bindingEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerResult [l] outerResult~ resultSlot#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerArity [l] outerArity~ arity#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerInputs [l] outerInputs~ inputBase#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerDispatch [l] outerDispatch~ dispatch#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerParameter [l] outerParameter~ parameter#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerActionId [l] outerActionId~ actionId#
@@ -167,7 +220,7 @@
   resolve. assigned~ 0 >> useBinding.? //
   assigned~ 0 >> <-? //
   owner~ 0 >> badDeclaration.? // } applyDefinition$
-{ beginTag~ kind# stem. applyDefinition. argument~ child# cursor; descend. } script$
+{ beginTag~ kind# stem. applyDefinition. argument~ child# cursor; descend. readFrame. } script$
 { scanText~ limit~ == <-? //
   chars scanText~ textByte [l] textByte~ tilde~ == <-? //
   scanText; findSuffix.. } findSuffix$
@@ -194,16 +247,50 @@
   cursor; cursor~ count~ == invalid.? //
   quotedToken. } quoteOperand$
 { declared~ 0 == unresolved.? //
+  declared~ 1 - =~ declared# limits declared~ callResult [l]
+  declared~ 1 - =~ declared# limits declared~ callArity [l]
+  declared~ 1 - =~ declared# limits declared~ callInputs [l]
   declared~ 1 - =~ declared# limits declared~ outputOnly [l]
   declared~ 1 - =~ declared# limits declared~ completedScript [l]
   completedScript~ argument~ == <-? //
   checkCall.. } checkCall$
 { argument~ 0 == <-? //
   limits declared #l checkCall. } requireScript$
-{ argument~ owner~ == <-? //
+{The operand chain runs backward from the call. Insert a store
+ after each argument in place. The last value on the line feeds
+ the first pop, and evaluation keeps its original order.} //
+{ storeRecord~ lastRecord# } newestStore$
+{ storeRecord~ bodies followingOperand~ l= } earlierStore$
+{ operandIndex~ callArity~ == <-? //
+  operandRecord~ 0 << badFrame.? //
+  kinds operandRecord~ valueKind [l] numericValue.
+  kinds storeRecord #l storeTag~ kinds l
+  callInputs~ operandIndex~ + =~ destinationSlot#
+  destinationSlot~ arguments l operandRecord~ bodies l recordCount;
+  operandIndex~ 0 == newestStore.? //
+  operandIndex~ 0 >> earlierStore.? //
+  operandRecord~ followingOperand#
+  bodies operandRecord~ previousOperand [l] previousOperand~ operandRecord#
+  operandIndex; passValues.. } passValues$
+{ kind~ tailTag~ == badFrame.! // } requirePass$
+{ callArity~ 1 == requirePass.? //
+  0 operandIndex# lastRecord~ operandRecord# passValues.
+  callTag~ kind# saveRecord.
+  loadTag~ kind# callResult~ argument# } numericCall$
+{ kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$
-{ kind~ tailTag~ == finalCall.? //
-  kind~ callTag~ == requireScript.? //
-  kind~ yesTag~ == requireScript.? //
-  kind~ noTag~ == requireScript.? // } checkAction$
+{ arity~ 0 >> badFrame.? // } checkSelf$
+{ argument~ owner~ == checkSelf.? //
+  argument~ owner~ == <-? //
+  requireScript.
+  callArity~ 0 >> numericCall.? //
+  callArity~ 0 == finalCall.? // } directCall$
+{ argument~ 0 == checkSelf.? //
+  argument~ 0 == <-? //
+  requireScript. callArity~ 0 >> badFrame.? // } guardedScript$
+{ kind~ actionKind#
+  actionKind~ tailTag~ == directCall.? //
+  actionKind~ callTag~ == directCall.? //
+  actionKind~ yesTag~ == guardedScript.? //
+  actionKind~ noTag~ == guardedScript.? // } checkAction$

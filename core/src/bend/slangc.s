@@ -16,10 +16,11 @@
   pendingExport~ 0 == normalStep.? //
   walkScopes.. } walkScopes$
 { frameCount~ 64 == <-? //
-  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
+  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
 {Each frame saves six reader fields, the active path and eight
- module fields. The active path is at index six.} //
-{ 15 frameWidth# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+ module fields followed by three numeric frame fields. The active
+ path is at index six.} //
+{ 18 frameWidth# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   programStart~ pos# sourceLength~ length# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
@@ -30,7 +31,8 @@
   chars dropStart #l 100 114 111 112 chars l
   chars privateStart #l 112 114 105 118 97 116 101 chars l
   openScope. walkScopes. } scopedSource$
-{ 1 scoped# 1 modulesEnabled# pos~ programStart# } enableModules$
+{ 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
+{ 1 modulesEnabled# enableCore. } enableModules$
 { nextspan. pos~ start~ - =~ markerWidth#
   markerWidth~ 2 == <-! //
   chars start~ commentFirst [l] commentFirst~ slash~ == <-! //
@@ -45,12 +47,14 @@
   leadingComment~ 0 == restorePrelude.? //
   leadingComment~ 0 == <-? //
   preludeToken.. } preludeToken$
-{ loadVocabulary. 0 programStart# 0 modulesEnabled#
+{ loadVocabulary. 0 programStart# 0 modulesEnabled# 0 coreEnabled#
   importWords.
   {The standard library prelude selects static using clauses.} //
   chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l
   0 pos# sourceLength~ length# preludeToken. tokenRange. 14 wordSize# keywordMatch.
   matchedWord~ 1 == enableModules.? //
+  chars keyword #l 115 116 100 47 99 111 114 101 46 115 46 chars l
+  11 wordSize# keywordMatch. matchedWord~ 1 == enableCore.? //
   0 inspectAt# inspectSource.
   scoped~ 0 == ordinarySource.? //
   scoped~ 1 == scopedSource.? // } readProgram$

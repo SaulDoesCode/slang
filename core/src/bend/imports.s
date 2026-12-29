@@ -126,22 +126,9 @@
 
 {Export implementations consume the selected action. A drop accepts
  any action. A private parameter can instead dispatch on the name.} //
-{ left~ wordFrom# right~ wordTo# keywordMatch. } tokenIs$
 { last~ atSign~ == badImport.! //
   0 explicitLocal# stem. resolve. assigned~ 0 == badImport.? //
   argument~ parameter# } actionParameter$
-{An empty frame around an implementation has no operand values to
- transfer. Accept it only when both delimiters enclose the whole body.} //
-{ cursor~ 2 + =~ closingAt# closingAt~ count~ >>= <-? //
-  fetch. width~ 1 == <-! //
-  first~ zero~ == <-! //
-  cursor; fetch. frameStart~ keyword# 5 wordSize# tokenIs.
-  cursor~ 1 - =~ cursor# matchedWord~ 1 == <-! //
-  cursor~ 2 + =~ firstBody# count~ 1 - =~ count# count~ cursor#
-  fetch. endFrameStart~ keyword# 8 wordSize# tokenIs.
-  matchedWord~ 1 == badImport.! //
-  firstBody~ cursor# } unwrapFrame$
-
 {Specialize a literal action comparison. The name is consumed as data,
  never as a script. Only a proven output-only helper can leave the
  selection available for a following conditional print.} //
@@ -194,7 +181,7 @@
 { callTag~ kind# saveRecord.
   outputOnly~ 0 == clearChoice.? // } includeCall$
 { guard. argument~ 0 == badImport.? //
-  implicit. requireScript.
+  implicit. guardedScript.
   takeAction~ 1 == includeCall.? //
   cursor; 1 handled# } selectedCall$
 { width~ 3 << <-? //
@@ -222,4 +209,4 @@
   cursor~ count~ == badImport.? //
   fetch. dropStart~ keyword# 4 wordSize# tokenIs.
   matchedWord~ 0 == actionParameter.? //
-  cursor; unwrapFrame. } compileExport$
+  cursor; readFrame. } compileExport$
