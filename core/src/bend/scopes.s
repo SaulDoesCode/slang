@@ -256,7 +256,10 @@
 { declared~ 0 == <-? //
   signature. boundWord~ argument~ == <-? //
   lookupWord.. } lookupWord$
-{ 0 boundWord# limits declared #l lookupWord.
+{ wordCutoff~ declared# } visibleWords$
+{ 0 boundWord# limits declared #l
+  expansionDepth~ 0 >> visibleWords.? //
+  lookupWord.
   boundWord~ argument~ == <-? //
   0 boundWord# } findWord$
 { tokenIs. matchedWord~ 1 == badFrame.? // } reserveWord$
@@ -267,6 +270,21 @@
   moduleStart~ keyword# 6 wordSize# reserveWord.
   sameStart~ keyword# 4 wordSize# reserveWord.
   dropStart~ keyword# 4 wordSize# reserveWord. } checkWord$
+{A frame owns arguments and results. An unframed replacement
+ operates on the caller's line. Keep the source range with its
+ declaration so later replacements cannot change its dependencies.} //
+{ 0 0 limits l inner~ limits l compoundArity~ limits l
+  limit~ limits l 0 limits l spellingId~ limits l } compoundWord$
+{ fresh. assigned~ child# descend.
+  spellingId~ wordName# readFrame. arity~ 0 == badFrame.? // } framedWord$
+{ inner~ pos# limit~ length# nextspan.
+  start~ length~ == badFrame.? //
+  chars start~ initialByte [l]
+  initialByte~ 226 == framedWord.? //
+  initialByte~ 226 == <-? //
+  nextspan. tokenRange. frameStart~ keyword# frameWidthBytes~ wordSize# keywordMatch.
+  matchedWord~ wordFrame# wordFrame~ 1 == framedWord.? //
+  wordFrame~ 0 == compoundWord.? // } wordBody$
 { owner~ 0 >> badFrame.? //
   coreEnabled~ 0 == badFrame.? //
   quoteChar~ openBrace~ == badFrame.! //
@@ -279,8 +297,7 @@
   fetch. width~ 2 == badFrame.! //
   first~ greaterByte~ == badFrame.! //
   last~ less~ == badFrame.! //
-  cursor; fresh. assigned~ child# descend.
-  spellingId~ wordName# readFrame. arity~ 0 == badFrame.? //
+  cursor; wordBody.
   1 definedWord# 1 hasWords# } defineWord$
 { scanText~ limit~ == <-? //
   chars scanText~ textByte [l] textByte~ tilde~ == <-? //

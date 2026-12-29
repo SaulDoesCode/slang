@@ -29,7 +29,12 @@ def install(path, image):
 
 with TemporaryDirectory() as temp:
     work = Path(temp)
-    check_call([cli, "stages", "--compiler", "-o", work])
+    if "SLANGC" in os.environ:
+        supplied = Path(os.environ["SLANGC"]).resolve()
+        install(work / "slangc", supplied.read_bytes())
+        (work / "slangc.s").write_bytes(supplied.with_suffix(".s").read_bytes())
+    else:
+        check_call([cli, "stages", "--compiler", "-o", work])
     compiler = work / "slangc"
     source = (work / "slangc.s").read_bytes()
     seed = compiler.read_bytes()
@@ -77,6 +82,31 @@ with TemporaryDirectory() as temp:
         "{ ⟨x⟩private later. } early$ { 1 > } later$ early.",
     ]:
         execute(compiler, invalid.encode(), 2)
+
+    # Unframed words see earlier declarations and share the active line.
+    for body in [
+        "{dup mul} 'sq' >< 4 sq >",
+        "{x@ {~x~} inc} 'increase' >< 4 increase > x~ >",
+        "{ :x@ :x~ inc } 'up' >< 7 :x# 4 up > :x~ >",
+        "{ 1 } 'one' >< one inc >",
+        "{dup mul} 'sq' >< {1 frame :x@ :x~ sq endframe} 'quad' >< 5 quad >",
+        "{dup mul} 'sq' >< {sq swap sq add} 'norm' >< 2 3 norm >",
+        "{ :x@ :x~ inc } 'up' >< {1 frame :x@ :x~ up :x~ add endframe} 'twoup' >< 6 twoup >",
+        "{dup 0 lt neg?} 'magnitude' >< -7 magnitude >",
+        "{dup mul} 'sq' >< {sq swap sq add} 'norm' >< 17 3 4 norm sub >",
+        "{ :x@ {~:x~} inc } 'up' >< 7 x# 4 up > x~ >",
+    ]:
+        compare_program(("std/core.s. " + body).encode())
+    for bad in [
+        "{later} 'early' >< {inc} 'later' >< 3 early >",
+        "{again} 'again' >< 3 again >",
+        "{missing} 'bad' >< 3 bad >",
+        "{dup mul} 'sq' >< sq >",
+        "{5} 'dup' >< 4 dup >",
+        "{1 frame :x@ :x~} 'bad' >< 3 bad >",
+    ]:
+        execute(compiler, ("std/core.s. " + bad).encode(), 2)
+    print("Unframed words, lexical dependencies, private bindings and active lines passed")
 
     # One argument with a single dot is a repeat count in Slang.
     # Use the pass form for unary calls. Pops bind right to left.

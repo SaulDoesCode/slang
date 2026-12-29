@@ -11,13 +11,37 @@
   classify. applyBindings. checkAction.
   kind~ 0 >> saveRecord.? //
   cursor; } readStatement$
+{Only numeric data, pops and declared words can enter an unframed
+ body. Do not turn unrecognized text into a deferred operation.} //
+{ 0 explicitLocal# stem. storeTag~ kind# applyBindings. popTop. } componentPop$
+{ classify. applyBindings.
+  kind~ nameTag~ == callWord.? //
+  kind~ nameTag~ == unresolved.? //
+  kind~ 0 == <-? //
+  kind~ literalTag~ == saveRecord.? //
+  kind~ literalTag~ == <-? //
+  kind~ loadTag~ == badFrame.! //
+  saveRecord. } componentValue$
+{ bindingValue. applyBindings. saveRecord. } componentBinding$
+{ fetch. 0 kind# 0 explicitLocal#
+  first~ componentLead# last~ componentEnd#
+  componentLead~ openBrace~ == componentBinding.? //
+  componentLead~ openBrace~ == <-? //
+  componentEnd~ atSign~ == componentPop.? //
+  componentEnd~ atSign~ == componentValue.! // } componentToken$
+{ cursor~ currentToken# count~ scopeLimit#
+  currentToken~ scopeLimit~ == resumeWord.? //
+  currentToken~ scopeLimit~ == <-? //
+  componentToken. cursor; } expandStep$
 { 1 pendingExport# compileExport. } exportStep$
 { 0 atEnd# cursor~ count~ == endScope.? //
   atEnd~ 1 == leave.? //
   atEnd~ 0 == readStatement.? // } normalStep$
+{ 0 pendingExport# nextExport~ exportEnd~ << exportStep.? //
+  pendingExport~ 0 == normalStep.? // } scopeStep$
 { finished~ 1 == <-? //
-  0 pendingExport# nextExport~ exportEnd~ << exportStep.? //
-  pendingExport~ 0 == normalStep.? //
+  expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
+  stepDepth~ 0 == scopeStep.? //
   walkScopes.. } walkScopes$
 { frameCount~ 64 == <-? //
   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
@@ -25,6 +49,7 @@
  module fields followed by three call fields. The active
  path is at index six.} //
 { 18 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+  -1 compoundArity# 0 expansionDepth# 0 wordCutoff#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   sourceLength~ programEnd# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //

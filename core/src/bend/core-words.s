@@ -97,7 +97,8 @@
   first~ tilde~ == badCore.! //
   last~ tilde~ == badCore.! //
   left; right~ 1 - =~ right# intern.
-  loadTag~ kind# saveRecord. } pushBinding$
+  loadTag~ kind# } bindingValue$
+{ bindingValue. saveRecord. } pushBinding$
 { 0 explicitLocal# stem. popTop. } popBinding$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds.
@@ -181,6 +182,7 @@
   inputRead~ 0 == badFrame.? //
   0 inputRead# armArguments.. } armArguments$
 { 0 explicitLocal# stem. findWord. boundWord~ 0 == unresolved.? //
+  callArity~ compoundArity~ == badFrame.? //
   keepsCondition~ stableGuard#
   completedScript~ 0 >> invokeWord.? //
   completedScript~ 0 >> <-? //
@@ -244,8 +246,30 @@
   coreLead~ escape~ == <-? //
   last~ bodySuffix# bodySuffix~ atSign~ == conditionalBody.? //
   bodySuffix~ atSign~ == coreArithmetic.! // } coreCall$
+{An expansion saves only the token cursor, lookup boundary and
+ private binding range. The caller's pending operands stay on the
+ same record chain. Nested calls see strictly earlier declarations.} //
+{ nesting~ expansionDepth~ + =~ combinedDepth#
+  combinedDepth~ 64 >>= badFrame.? //
+  cursor~ 1 + =~ wordResume#
+  wordResume~ frames frameAt~ l= frameAt;
+  count~ frames frameAt~ l= frameAt;
+  wordCutoff~ frames frameAt~ l= frameAt;
+  bindingBase~ frames frameAt~ l= frameAt;
+  bindingEnd~ bindingBase# declared~ wordCutoff# expansionDepth;
+  starts cursor #l callInputs~ pos# callResult~ length# scan.
+  starts count #l cursor~ count~ == badFrame.? //
+  cursor~ 1 - =~ cursor# 0 kind# } expandWord$
+{ bindingBase~ bindingEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldBase [l] oldBase~ bindingBase#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldCutoff [l] oldCutoff~ wordCutoff#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldEnd [l] oldEnd~ count#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldNext [l] oldNext~ cursor#
+  expansionDepth~ 1 - =~ expansionDepth# } resumeWord$
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
+  callArity~ compoundArity~ == expandWord.? //
+  kind~ 0 == <-? //
   completedScript~ wordTarget# wordTarget~ 0 == coreCall.? //
   wordTarget~ 0 >> invokeWord.? // } callWord$
 { kind~ actionKind#
