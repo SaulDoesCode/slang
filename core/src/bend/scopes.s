@@ -144,14 +144,15 @@
   0 parameterIndex# bindInputs. } readFrame$
 { valueKind~ literalTag~ == <-? //
   valueKind~ loadTag~ == <-? //
+  valueKind~ resultTag~ == <-? //
   badFrame. } numericValue$
 { lastRecord~ 0 << badFrame.? //
   kinds lastRecord~ valueKind [l]
-  valueKind~ resultTag~ == numericValue.! //
+  numericValue.
   storeTag~ kind# resultSlot~ argument# saveRecord. } returnValue$
 { beginTag~ tape l owner~ tape l } startScript$
 { endTag~ tape l 0 tape l owner~ limits l onlyPrint~ limits l
-  inputBase~ limits l arity~ limits l resultSlot~ limits l } stopScript$
+  inputBase~ limits l arity~ limits l resultSlot~ limits l wordName~ limits l } stopScript$
 { arity~ 0 >> returnValue.? //
   owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
@@ -166,7 +167,7 @@
   skipspace. pos~ length~ << peek.? //
   pos~ length~ << readHeader.? //
   scan. starts count #l -1 lastRecord# 0 recordCount# } openScope$
-{ 0 arity# 0 inputBase# 0 resultSlot#
+{ 0 arity# 0 inputBase# 0 resultSlot# 0 wordName#
   0 activePath# 0 nextExport# 0 exportEnd# 0 codeFrom# 0 codeTo#
   0 importingPath# 0 actionId# 0 parameter# 0 dispatch# } clearModule$
 { nesting~ 64 >>= invalid.? //
@@ -188,9 +189,11 @@
   inputBase~ frames frameAt~ l= frameAt;
   arity~ frames frameAt~ l= frameAt;
   resultSlot~ frames frameAt~ l= frameAt;
+  wordName~ frames frameAt~ l= frameAt;
   clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
 { bindingBase~ bindingEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerWord [l] outerWord~ wordName#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerResult [l] outerResult~ resultSlot#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerArity [l] outerArity~ arity#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerInputs [l] outerInputs~ inputBase#
@@ -221,6 +224,46 @@
   assigned~ 0 >> <-? //
   owner~ 0 >> badDeclaration.? // } applyDefinition$
 { beginTag~ kind# stem. applyDefinition. argument~ child# cursor; descend. readFrame. } script$
+{Each completed definition records its callable slot and optional
+ word spelling. A word and a dotted script can share a spelling.} //
+{ declared~ 1 - =~ declared# limits declared~ storedWord [l] storedWord~ boundWord#
+  declared~ 1 - =~ declared# limits declared~ callResult [l]
+  declared~ 1 - =~ declared# limits declared~ callArity [l]
+  declared~ 1 - =~ declared# limits declared~ callInputs [l]
+  declared~ 1 - =~ declared# limits declared~ outputOnly [l]
+  declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
+{ declared~ 0 == unresolved.? //
+  signature. completedScript~ argument~ == <-? //
+  checkCall.. } checkCall$
+{ declared~ 0 == <-? //
+  signature. boundWord~ argument~ == <-? //
+  lookupWord.. } lookupWord$
+{ 0 boundWord# limits declared #l lookupWord.
+  boundWord~ argument~ == <-? //
+  0 boundWord# } findWord$
+{ tokenIs. matchedWord~ 1 == badFrame.? // } reserveWord$
+{ frameStart~ keyword# 5 wordSize# reserveWord.
+  endFrameStart~ keyword# 8 wordSize# reserveWord.
+  modulesEnabled~ 0 == <-? //
+  usingStart~ keyword# 5 wordSize# reserveWord.
+  moduleStart~ keyword# 6 wordSize# reserveWord.
+  sameStart~ keyword# 4 wordSize# reserveWord.
+  dropStart~ keyword# 4 wordSize# reserveWord. } checkWord$
+{ owner~ 0 >> badFrame.? //
+  coreEnabled~ 0 == badFrame.? //
+  quoteChar~ openBrace~ == badFrame.! //
+  left; right~ 1 - =~ right# bounds. checkWord.
+  0 kind# 0 explicitLocal# classify.
+  kind~ nameTag~ == badFrame.! //
+  explicitLocal~ 1 == badFrame.? //
+  findWord. boundWord~ 0 >> badFrame.? //
+  argument~ spellingId# cursor; cursor~ count~ == badFrame.? //
+  fetch. width~ 2 == badFrame.! //
+  first~ greaterByte~ == badFrame.! //
+  last~ less~ == badFrame.! //
+  cursor; fresh. assigned~ child# descend.
+  spellingId~ wordName# readFrame. arity~ 0 == badFrame.? //
+  1 definedWord# 1 hasWords# } defineWord$
 { scanText~ limit~ == <-? //
   chars scanText~ textByte [l] textByte~ tilde~ == <-? //
   scanText; findSuffix.. } findSuffix$
@@ -239,6 +282,8 @@
 { fetch. width~ 2 == commentCheck.? //
   comment~ 1 == skipComment.? //
   comment~ 1 == <-? //
+  0 definedWord# first~ apostrophe~ == defineWord.? //
+  definedWord~ 1 == <-? //
   last~ followingByte# followingByte~ dollar~ == script.? //
   followingByte~ dollar~ == <-? //
   0 withSuffix# checkSuffix. withSuffix~ 1 == <-? //
@@ -246,14 +291,6 @@
 { first~ quoteChar# left~ 1 + =~ inner# right~ 1 - =~ limit#
   cursor; cursor~ count~ == invalid.? //
   quotedToken. } quoteOperand$
-{ declared~ 0 == unresolved.? //
-  declared~ 1 - =~ declared# limits declared~ callResult [l]
-  declared~ 1 - =~ declared# limits declared~ callArity [l]
-  declared~ 1 - =~ declared# limits declared~ callInputs [l]
-  declared~ 1 - =~ declared# limits declared~ outputOnly [l]
-  declared~ 1 - =~ declared# limits declared~ completedScript [l]
-  completedScript~ argument~ == <-? //
-  checkCall.. } checkCall$
 { argument~ 0 == <-? //
   limits declared #l checkCall. } requireScript$
 {The operand chain runs backward from the call. Insert a store
@@ -277,6 +314,9 @@
   0 operandIndex# lastRecord~ operandRecord# passValues.
   callTag~ kind# saveRecord.
   loadTag~ kind# callResult~ argument# } numericCall$
+{ hasWords~ 0 == <-? //
+  findWord. boundWord~ 0 == <-? //
+  completedScript~ argument# tailTag~ kind# numericCall. } callWord$
 { kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$
@@ -290,6 +330,7 @@
   argument~ 0 == <-? //
   requireScript. callArity~ 0 >> badFrame.? // } guardedScript$
 { kind~ actionKind#
+  actionKind~ nameTag~ == callWord.? //
   actionKind~ tailTag~ == directCall.? //
   actionKind~ callTag~ == directCall.? //
   actionKind~ yesTag~ == guardedScript.? //

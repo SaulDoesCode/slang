@@ -8,8 +8,8 @@ std/core.s.
     { 1 frame :value@ :value~ 2 * =~ endframe } double$
     value~ offset~ - =~ value#
     value~ double..
-  endframe } adjusted$
+  endframe } 'adjusted' ><
 
 value <_
-value~ 5 adjusted. answer#
+value~ 5 adjusted answer#
 value~ answer~ >

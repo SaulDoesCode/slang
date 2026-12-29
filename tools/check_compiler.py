@@ -84,7 +84,12 @@ with TemporaryDirectory() as temp:
     for sample in [b"17\n", b"-5\n", b"5\n"]:
         compare_program((root / "examples/frames.s").read_bytes(), sample)
     unary = "{1 frame :x@ :x~ 3 * =~ endframe} triple$ "
+    word = "{1 frame :x@ :x~ 3 * =~ endframe} 'triple' >< "
     for body in [
+        word + "5 3 + =~ triple >",
+        word + "{1 frame :x@ :x~ triple triple endframe} 'times9' >< 7 times9 >",
+        word + "{ {script} > } triple$ 5 triple > triple.",
+        "{2 frame :b@ :a@ :a~ :b~ - =~ endframe} 'difference' >< 6 4 difference >",
         unary + "5 triple.. triple.. >",
         unary + "4 >",
         unary + "7 x# x~ triple.. answer# answer~ > x~ >",
@@ -98,6 +103,11 @@ with TemporaryDirectory() as temp:
         compare_program((core + body).encode())
     compare_program((core + unary + "input <_ input~ triple.. >").encode(), b"-19\n")
     for bad in [
+        word + word + "5 triple >",
+        word + "triple >",
+        word + "5 triple.. >",
+        word.replace("'triple'", "'frame'") + "5 frame >",
+        "{1 frame :x@ :x~ endframe} 'unknown' > 5 unknown >",
         unary + "5 triple. >", unary + "triple.. >", unary + "1 1 == triple.? //",
         "{2 frame :b@ :a@ :b~ endframe} diff$ 8 diff.. >",
         "{2 frame :b# :a# :a~ endframe} diff$ 1 2 diff. >",
@@ -207,7 +217,9 @@ with TemporaryDirectory() as temp:
 
     print("Two byte-identical rebuilds, CLI agreement, UTF-8 and binary I/O passed")
     (work / "table.s").write_bytes((root / "examples/table.s").read_bytes())
-    for label, raw in [("scoped module", scoped), ("refiner", refiner), ("compiler", source)]:
+    frames = (root / "examples/frames.s").read_bytes()
+    for label, raw in [("numeric frames", frames), ("scoped module", scoped),
+                       ("refiner", refiner), ("compiler", source)]:
         expected = execute(compiler, raw)
         times = []
         for _ in range(11):

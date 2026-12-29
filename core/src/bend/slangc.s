@@ -16,11 +16,11 @@
   pendingExport~ 0 == normalStep.? //
   walkScopes.. } walkScopes$
 { frameCount~ 64 == <-? //
-  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
+  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
 {Each frame saves six reader fields, the active path and eight
- module fields followed by three numeric frame fields. The active
+ module fields followed by four call fields. The active
  path is at index six.} //
-{ 18 frameWidth# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+{ 19 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   programStart~ pos# sourceLength~ length# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
