@@ -38,10 +38,12 @@
 { width~ 2 == badCore.! //
   first~ escape~ == badCore.! // } escaped$
 { 1 supported# } supportedOp$
-{ escaped. left; bounds. 1 wantCommand# find.
+{ first~ escape~ == badCore.! //
+  left; bounds. 1 wantCommand# find.
   code~ -1 << badCore.! //
   -2 code~ - =~ coreCommand#
-  coreCommand~ commandBase~ + =~ operationId#
+  coreCommand~ commandBase~ + =~ operationId# } readOperator$
+{ readOperator.
   0 supported#
   operationId~ addOp~ == supportedOp.? //
   operationId~ subtractOp~ == supportedOp.? //
@@ -56,7 +58,8 @@
   callArity~ 1 << badCore.? //
   callArity~ 2 >> badCore.? //
   coreToken. escaped. last~ 40 == badCore.! //
-  coreToken. callArity~ 1 == coreConstant.? //
+  coreToken. } coreFrame$
+{ callArity~ 1 == coreConstant.? //
   0 explicitLocal# intern. argument~ arithmeticSlot#
   coreToken. coreOperator.
   coreToken. last~ tilde~ == badCore.! //
@@ -98,7 +101,62 @@
 { callInputs~ pos# callResult~ length# coreToken.
   last~ atSign~ == coreStack.? //
   kind~ 0 == <-? //
-  coreArithmetic. } coreCall$
+  coreFrame. } startCore$
+
+{Compile a dependency from its own declaration. The leaf forms
+ cannot call back into a conditional definition. Reject cycles and
+ unknown words even when the condition is statically false.} //
+{ pos~ resumeAt# length~ resumeEnd#
+  stem. findWord. boundWord~ 0 == badCore.? //
+  completedScript~ 0 == badCore.! //
+  nameTag~ kind# startCore.
+  kind~ 0 >> coreArithmetic.? //
+  kind~ 0 >> saveRecord.? //
+  resumeAt~ pos# resumeEnd~ length# } dependency$
+{ framePops~ 0 == <-? //
+  last~ atSign~ == badCore.! //
+  popBinding. coreToken.
+  framePops~ 1 - =~ framePops# frameBindings.. } frameBindings$
+{ first~ operandLead# operandLead~ openBrace~ == pushBinding.? //
+  operandLead~ openBrace~ == <-? //
+  0 kind# classify. kind~ literalTag~ == badCore.! //
+  saveRecord. } coreOperand$
+{ 0 supported#
+  operationId~ lessOp~ == supportedOp.? //
+  operationId~ greaterOp~ == supportedOp.? //
+  operationId~ equalOp~ == supportedOp.? //
+  operationId~ atMostOp~ == supportedOp.? //
+  operationId~ atLeastOp~ == supportedOp.? //
+  supported~ 0 == badCore.? //
+  commandTag~ kind# coreCommand~ argument# saveRecord. } predicate$
+{ first~ openBrace~ == <-! //
+  pushBinding. coreToken. armInputs.. } armInputs$
+{ readLine. lineCells~ 2 == badFrame.! //
+  0 pairAt# emitPair. storeTag~ kind# mergedSlot~ argument# saveRecord. } armResult$
+{ prefixSlot~ prefixEnd~ == <-? //
+  loadTag~ kind# prefixSlot~ argument# saveRecord.
+  prefixSlot; restoreSlots.. } restoreSlots$
+{ callArity~ framePops# frameBindings.
+  {Spill the caller's remaining values once, before either arm
+   can overwrite their bindings. Both arms start with an empty line.} //
+  0 callArity# nextSlot~ prefixSlot# takeInputs. nextSlot~ prefixEnd#
+  coreOperand. coreToken. coreOperand. coreToken. readOperator. predicate.
+  fresh. assigned~ mergedSlot#
+  branchTag~ kind# mergedSlot~ argument# saveRecord.
+  pos~ armStart# coreToken. armInputs.
+  last~ question~ == badCore.! //
+  dependency. armResult.
+  alternativeTag~ kind# mergedSlot~ argument# saveRecord.
+  armStart~ pos# coreToken. armInputs. coreToken.
+  last~ armSuffix# armSuffix~ bang~ == dependency.? //
+  armSuffix~ bang~ == coreToken.? //
+  escaped. last~ 41 == badCore.! //
+  nextspan. start~ length~ == badCore.! //
+  armResult. joinTag~ kind# mergedSlot~ argument# saveRecord.
+  restoreSlots. loadTag~ kind# mergedSlot~ argument# } conditionalBody$
+{ startCore. kind~ 0 == <-? //
+  last~ bodySuffix# bodySuffix~ atSign~ == conditionalBody.? //
+  bodySuffix~ atSign~ == coreArithmetic.! // } coreCall$
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
   completedScript~ 0 == coreCall.? //

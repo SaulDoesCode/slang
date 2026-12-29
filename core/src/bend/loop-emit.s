@@ -31,7 +31,7 @@
 { line <_ {~line~} commands /l mapCommands. } readCommands$
 
 {Grow parallel symbol tables up to the highest name used. Tag each
- initialization with its script ID instead of clearing every slot.} //
+ initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
   0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
@@ -63,7 +63,7 @@
   priorStore~ 0 <<= <-? //
   priorStore~ storage~ == reject.! // } checkStore$
 { slot. forgetSign. checkStore. storage~ stores symbol~ l= } destination$
-{ current~ known symbol~ l= } remember$
+{ generation~ known symbol~ l= } remember$
 { displacement~ value# dword. } emitSlot$
 { flag~ value# dword. } emitFlag$
 { 128 189 image l emitFlag. 0 image l badLabel~ target# equal. remember. } checkSlot$
@@ -72,7 +72,7 @@
 { stores symbol~ writer [l]
   writer~ -2 == unresolved.? //
   writer~ 0 == markNeeded.? // } requireWriter$
-{ requireWriter. known symbol~ scope [l] scope~ current~ == checkSlot.! //
+{ requireWriter. known symbol~ scope [l] scope~ generation~ == checkSlot.! //
   139 133 image l emitSlot. } reload$
 { 198 133 image l emitFlag. 1 image l } setFlag$
 { 137 133 image l emitSlot. setFlag. } save$
@@ -93,7 +93,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ memoryTag~ >> reject.? //
+  rawTag~ joinTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -162,6 +162,21 @@
   19 255 133 image l emitSlot. overflow. setFlag. } guardedIncrement$
 { arg~ 0 == guardedReturn.? //
   arg~ 0 >> guardedCall.? // } guardedAction$
+{A comparison selects exactly one arm. Use a near conditional
+ displacement because a dependency can expand into many records.
+ Both arms must supply the same result slots before the join.} //
+{ branchState~ 0 == reject.! //
+  1 branchState# forgetBound.
+  reserve. label~ alternative#
+  57 200 15 image l inverse~ 16 + =~ nearCondition#
+  nearCondition~ image l alternative~ target# relative. advance. } branch$
+{ branchState~ 1 == reject.! //
+  2 branchState# forgetSigns. forgetBound.
+  reserve. label~ merge# merge~ target# jump.
+  alternative~ target# mark. advance. } alternativeBody$
+{ branchState~ 2 == reject.! //
+  0 branchState# forgetSigns. forgetBound.
+  merge~ target# mark. advance. } joinBody$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
   kind~ lessOp~ == isLess.? //
@@ -170,6 +185,8 @@
   kind~ atLeastOp~ == isAtLeast.? //
   inverse~ 0 == reject.? //
   advance.
+  kind~ guardKind# guardKind~ branchTag~ == branch.? //
+  guardKind~ branchTag~ == <-? //
   0 conditionalStore#
   kind~ incYesTag~ == ifIncrement.? //
   kind~ incNoTag~ == unlessStore.? //
@@ -492,6 +509,10 @@
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
 { kind~ statementTag#
+  statementTag~ alternativeTag~ == alternativeBody.? //
+  statementTag~ alternativeTag~ == <-? //
+  statementTag~ joinTag~ == joinBody.? //
+  statementTag~ joinTag~ == <-? //
   statementTag~ parameterTag~ == bindParameter.? //
   statementTag~ parameterTag~ == <-? //
   statementTag~ popTag~ == bindParameter.? //
@@ -524,6 +545,6 @@ header. prelude.
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
-advance. compile. current~ 0 == reject.! //
+0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. } compileImage$

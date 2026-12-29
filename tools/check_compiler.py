@@ -122,6 +122,13 @@ with TemporaryDirectory() as temp:
 
     for body in [
         "6 dup mul >",
+        "7 9 min > 9 7 min > 3 3 min >",
+        "7 9 max > 9 7 max > 3 3 max >",
+        "-19 8 _min > -19 8 _max >",
+        "-3 abs > 0 abs > 2147483647 abs >",
+        "13 -4 abs 7 min 1 max mul >",
+        "11 _R# _R~ -6 abs add > 23 _R# 7 abs > _R~ >",
+        "{1 frame :v@ :v~ abs 5 min endframe} 'clamp' >< -8 clamp > 3 clamp >",
         "4 7 swap sub >",
         "9 7 2 rot sub mul >",
         "4 9 over sub add >",
@@ -142,9 +149,9 @@ with TemporaryDirectory() as temp:
         compare_program((core + body).encode())
     for data in [b"-42\n", b"0\n", b"1234\n"]:
         compare_program((root / "examples/core-arithmetic.s").read_bytes(), data)
-    for bad in ["1 add >", "1 0 div >", "5 2 pow >", "1 2 unknown >"]:
+    for bad in ["abs >", "1 min >", "max >", "1 add >", "1 0 div >", "5 2 pow >", "1 2 unknown >"]:
         execute(compiler, (core + bad).encode(), 2)
-    for invalid in ["2147483647 inc >", "-2147483648 neg >", "7 0 mod >"]:
+    for invalid in ["2147483647 inc >", "-2147483648 neg >", "-2147483648 abs >", "7 0 mod >"]:
         install(app, execute(compiler, (core + invalid).encode()))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
 
@@ -161,7 +168,23 @@ with TemporaryDirectory() as temp:
     install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
     install(app, execute(alternate, b"std/core.s. 9 4 add >"))
     assert execute(app, b"").split() == [b"5"]
-    print("Core source selection, escaped operations and preserved arguments passed")
+    for original, replacement, result in [
+        (b"neg?", b"inc?", b"-2"),
+        (b"0 \\<<", b"0 \\>>", b"-3"),
+        (b"neg?", b"unknown?", None),
+        (b"neg?", b"abs?", None),
+        (b"neg?", b"dup?", None),
+        (b"neg?", b"drop?", None),
+    ]:
+        changed = library.replace(original, replacement, 1)
+        assert changed != library
+        install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
+        if result is None:
+            execute(alternate, b"std/core.s. 5 abs >", 2)
+        else:
+            install(app, execute(alternate, b"std/core.s. -3 abs >"))
+            assert execute(app, b"").split() == [result]
+    print("Core source selection, branch shapes, dependency resolution and preserved arguments passed")
 
     # Inspect the actual x86-64 divisor check, not just the result.
     # The checked add and multiply still have to precede the division.

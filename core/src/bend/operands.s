@@ -251,6 +251,7 @@
 {Record tags for the numeric stage protocol. Text encodes its
  width in the tag and its source offset in the second field.} //
 { 0 scoped# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag# 149 parameterTag# 150 popTag# 151 memoryTag#
+  152 branchTag# 153 alternativeTag# 154 joinTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#
