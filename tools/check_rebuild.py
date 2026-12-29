@@ -45,7 +45,10 @@ with TemporaryDirectory() as tmp:
     copyfile(root / "examples/table.s", work / "table.s")
     program = (root / "examples/scoped.s").read_bytes()
     previous = None
-    for generation in range(3):
+    # An older emitter can generate different code on the first pass.
+    # Allow one bootstrap pass, then require two identical rebuilds.
+    matching = "--match-seed" in sys.argv
+    for generation in range(3 if matching else 4):
         start = perf_counter()
         package = install("package", execute(compiler, builder))
         source, checker = (execute(package, data) for data in manifests)
@@ -58,11 +61,11 @@ with TemporaryDirectory() as tmp:
         assert b"Name" in output
         state = (source, checker, package.read_bytes(), compiler.read_bytes(),
                  graph.read_bytes(), app.read_bytes(), output)
-        if previous is not None:
+        if previous is not None and (matching or generation >= 2):
             assert state == previous
         previous = state
         print(f"Rebuilt package, compiler and checker {generation+1} in {elapsed:.3f} ms")
-    if "--match-seed" in sys.argv:
+    if matching:
         assert compiler.read_bytes() == seed.read_bytes()
         assert source == seed.with_suffix(".s").read_bytes()
     for bad in [b"", b"!assemble.", b"missing.s", manifests[0] + b"extra.s",

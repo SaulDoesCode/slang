@@ -68,7 +68,15 @@
   nextspan. start~ length~ == badCore.! // } arithmeticBody$
 { literalTag~ kind# constantInput~ argument# saveRecord. } addConstant$
 { 2 pairAt# emitPair. } emitFirst$
-{ arithmeticBody. takeInputs.
+{An arithmetic body writes just its declared destination. Preserve
+ earlier reads of that slot. Other operands remain available as-is.} //
+{ pairAt~ 1 + =~ priorAt# fileBytes priorAt~ priorSlot [l]
+  priorSlot~ arithmeticSlot~ == snapshot.? // } checkAlias$
+{ pairAt~ inputCells~ == <-? //
+  pairAt~ 2 - =~ pairAt# fileBytes pairAt~ priorKind [l]
+  priorKind~ loadTag~ == checkAlias.? //
+  protectAliases.. } protectAliases$
+{ arithmeticBody. splitLine. protectAliases.
   callArity~ 2 == emitFirst.? //
   0 pairAt# emitPair. callArity~ 1 == addConstant.? //
   commandTag~ kind# coreCommand~ argument# saveRecord.

@@ -89,8 +89,8 @@
 { displacement~ memoryBase~ + =~ value# dword. } memoryAddress$
 { 128 189 image l memoryFlag. 0 image l
   15 69 133 image l memoryAddress. } preferMemory$
-{ requireWriter. known symbol~ scope [l] scope~ bindingEpoch~ == checkSlot.! //
-  139 133 image l emitSlot.
+{ requireWriter. known symbol~ scope [l] scope~ bindingEpoch~ == checkSlot.! // } checkRead$
+{ checkRead. 139 133 image l emitSlot.
   banks~ mixedStore~ == preferMemory.? // } reload$
 { 198 133 image l emitFlag. 1 image l } setFlag$
 { memoryAddress. 198 133 image l memoryFlag. 1 image l } saveMemory$
@@ -99,8 +99,13 @@
   1 shadowWrite# } chooseBank$
 { chooseBank. 137 133 image l
   shadowWrite~ 1 == saveMemory.? //
-  shadowWrite~ 0 == emitSlot.? //
-  setFlag. } save$
+  shadowWrite~ 0 == emitSlot.? // } writeBank$
+{ writeBank. setFlag. } save$
+{A successful read or store in the same straight-line block
+ guarantees the presence byte is set. Keep list reads and guarded
+ increments fixed length for their short miss displacements.} //
+{ known symbol~ initializedAt [l]
+  initializedAt~ bindingEpoch~ == setFlag.! // } ensureFlag$
 
 { arg~ 0 << reject.? //
   arg~ commandBase~ + =~ kind# 0 arg# } command$
@@ -168,7 +173,7 @@
 { kind~ storeTag~ == reject.! //
   arg~ symbol# destination.
   banks~ mixedStore~ == saveRange.! //
-  save. remember. advance.
+  writeBank. ensureFlag. remember. advance.
   banks~ mixedStore~ == reuse.! // } storeAs$
 { numericStore~ storage# storeAs. } storeValue$
 {Every direct caller writes the incoming slots before entry.
@@ -182,7 +187,7 @@
   kind~ popTag~ == bindMemory.? //
   unrestricted. advance. storeAs. } bindParameter$
 { arg~ symbol# numericStore~ storage# destination.
-  255 133 image l emitSlot. overflow. setFlag. remember. advance. } increment$
+  255 133 image l emitSlot. overflow. ensureFlag. remember. advance. } increment$
 
 {A script is callable only after its last instruction. No register
  holding a cached length survives an arbitrary call.} //
@@ -352,8 +357,26 @@
   productRange. } multiply$
 { 133 201 image l numericFailure~ target# nonpositive. } checkDivisor$
 { rightHigh~ 1 - =~ upper# } remainderBound$
+{Euclidean remainder modulo a positive power of two is the low
+ bits of the dividend, even for the minimum signed integer. The
+ linker already has all powers that fit a positive signed word.} //
+{ 1 masked# } useMask$
+{ exponent~ 31 == <-? //
+  powers exponent~ candidateBase [l]
+  candidateBase~ divisor~ == useMask.? //
+  candidateBase~ divisor~ >>= <-? //
+  exponent; findMask.. } findMask$
+{ rightLow~ rightHigh~ == <-! //
+  rightLow~ divisor# 0 exponent# findMask. } provenMask$
+{ 131 224 image l upper~ image l } shortMask$
+{ 37 image l upper~ value# dword. } wideMask$
+{ upper~ 127 <<= shortMask.? //
+  upper~ 127 >> wideMask.? // } emitMask$
 { rightLow~ 0 <<= checkDivisor.? //
   0 lower# rightHigh~ 0 >> remainderBound.? //
+  masked~ 0 == provenMask.? //
+  masked~ 1 == emitMask.? //
+  masked~ 1 == <-? //
   153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
 {Small remainders give a complete finite domain. Store a row per
  expression in the reader's retired file buffer. The first cell
@@ -493,7 +516,7 @@
   extras extraIndex~ immediate [l] immediate~ value# dword.
   extraIndex; putExtra.. } putExtra$
 { constantPair~ 1 == reject.! //
-  extras l- literals. array. appendOp~ expected# consume. resize.
+  65 137 192 image l extras l- literals. array. appendOp~ expected# consume. resize.
   extras extraCount #l extraCount~ 2 + =~ runLength#
   139 133 image l lengthAddress. 61 image l capacity~ runLength~ - =~ value# dword.
   badLabel~ target# above.
@@ -649,10 +672,33 @@
 {Dispatch once per expression. Further literals after a pair
  belong to a constant list append.} //
 { 0 constantPair# } dynamic$
+{Keep the first operand in eax. Load the second directly into ecx
+ including the conditional memory selection for a mixed binding.} //
+{ 128 189 image l memoryFlag. 0 image l
+  15 69 141 image l memoryAddress. } secondMemory$
+{ 185 image l arg~ value# dword. arg~ lower# arg~ upper# } secondLiteral$
+{ kind~ loadTag~ == reject.! //
+  dynamic. arg~ symbol# slot. checkRead. readRange.
+  139 141 image l emitSlot.
+  banks~ mixedStore~ == secondMemory.? // } secondLoad$
+{ unrestricted.
+  kind~ literalTag~ == secondLiteral.? //
+  kind~ literalTag~ == secondLoad.! //
+  advance. } secondOperand$
+{When the next operand is a literal modulus, leave the dividend
+ in eax. A bound inferred from a variable still uses the ordinary
+ operand path so the read and its initialization check execute.} //
+{ posCell~ extentCells~ == <-? //
+  tape posCell~ nextKind [l] nextKind~ commandTag~ == <-! //
+  posCell~ 1 + =~ nextCell# tape nextCell~ nextValue [l]
+  nextValue~ commandBase~ + =~ followingOp# followingOp~ remainderOp~ == <-! //
+  arg~ divisor# 0 exponent# findMask.
+  masked~ 0 == <-? //
+  arg~ lower# arg~ upper# 0 operandFacts# advance. arithmetic. } literalModulus$
 { lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot# operandFacts~ leftFacts#
-  65 137 192 image l kind~ literalTag~ == dynamic.! //
-  operand. 137 193 68 137 192 image l
-  kind~ operation#
+  0 masked# kind~ literalTag~ == literalModulus.? //
+  masked~ 1 == <-? //
+  secondOperand. kind~ operation#
   operation~ printOp~ == printPair.? //
   operation~ printOp~ == <-? //
   operation~ literalTag~ == batch.? //

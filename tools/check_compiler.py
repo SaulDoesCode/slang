@@ -321,6 +321,33 @@ with TemporaryDirectory() as temp:
     execute(app, b"5\n", 2)
     print("Correlated variable divisors, independent inputs and every residue through 16 passed")
 
+    reduction = (root / "examples/remainder-sum.s").read_bytes()
+    for data in [b"0\n0\n", b"17\n-7\n", b"33\n-2147483648\n"]:
+        compare_program(reduction, data)
+    for bit in range(31):
+        base = 1 << bit
+        raw = (core + f"x <_ x~ {base} mod >").encode()
+        image = execute(compiler, raw)
+        mask = base - 1
+        expected = (bytes([0x83, 0xe0, mask]) if mask <= 127 else
+                    bytes([0x25]) + mask.to_bytes(4, "little"))
+        assert expected in image and division not in image, bit
+        install(app, image)
+        for value in [-2147483648, -base, -1, 0, base + 1, 2147483647]:
+            assert int(execute(app, f"{value}\n".encode())) == value % base
+    for body in ["8 width# -11 width~ mod >", "4 4 add width# -11 width~ mod >"]:
+        raw = (core + body).encode()
+        assert division not in execute(compiler, raw)
+        compare_program(raw)
+    for body in ["8 width# 7 width# -11 width~ mod >",
+                 "7 width@ 8 width# -11 width~ mod >",
+                 "7 width@ 8 width# -11 width~ add >"]:
+        raw = (core + body).encode()
+        if "mod" in body:
+            assert division in execute(compiler, raw)
+        compare_program(raw)
+    print("All 31 positive power-of-two divisors, rebinding and mixed operands passed")
+
     # Compile actual declarations from disk and run with all module
     # files removed. Repeat through each generation before removal.
     (work / "table.s").write_bytes((root / "examples/table.s").read_bytes())

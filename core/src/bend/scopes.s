@@ -311,15 +311,14 @@
   quotedToken. } quoteOperand$
 { argument~ 0 == <-? //
   limits declared #l checkCall. } requireScript$
+{ emitPair. fresh. storeTag~ kind# assigned~ argument# saveRecord.
+  loadTag~ fileBytes pairAt~ l= assigned~ fileBytes valueAt~ l= } snapshot$
 { pairAt~ inputCells~ == <-? //
-  pairAt~ 2 - =~ pairAt#
-  emitPair. fresh. storeTag~ kind# assigned~ argument# saveRecord.
-  loadTag~ fileBytes pairAt~ l= assigned~ fileBytes valueAt~ l=
-  savePrefix.. } savePrefix$
-{ readLine.
-  callArity~ 2 * =~ inputCells#
+  pairAt~ 2 - =~ pairAt# snapshot. savePrefix.. } savePrefix$
+{ readLine. callArity~ 2 * =~ inputCells#
   lineCells~ inputCells~ << badFrame.? //
-  nextSlot~ savedStart# lineCells~ pairAt# savePrefix. } takeInputs$
+  nextSlot~ savedStart# lineCells~ pairAt# } splitLine$
+{ splitLine. savePrefix. } takeInputs$
 { pairAt~ inputCells~ == <-? //
   pairAt~ 2 - =~ pairAt# emitPair. restorePrefix.. } restorePrefix$
 { lineCells~ pairAt# restorePrefix. } restoreLine$
