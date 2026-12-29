@@ -83,6 +83,21 @@ with TemporaryDirectory() as temp:
     ]:
         execute(compiler, invalid.encode(), 2)
 
+    for body in [
+        "{ ⟨x⟩private row 0 :x [l] x~ > } readit$ 2 row l 7 x# readit. x~ >",
+        "{ row :size #l :size~ > } readit$ 2 row l 7 size# readit. size~ >",
+        "{ 9 :x# row 2 :x [l] :x~ > } readit$ 2 row l readit.",
+        "{row 0 :add [l] :add~ >} readit$ 22 row l readit.",
+        "9 :a# 10 :b# :a~ :b~ add >",
+        "{1 frame :i@ row :i~ :item [l] :item~ endframe} 'at' >< "
+        "3 4 row l 11 item# 0 at 1 at add > item~ >",
+    ]:
+        compare_program(("std/core.s. " + body).encode())
+    compare_program(b"{ :value <_ :value~ > } readit$ 9 value# readit. value~ >", b"6\n")
+    for invalid in ["3 :item l", ":item >", "row 0 :item [l] item~ >", ":item"]:
+        execute(compiler, ("std/core.s. " + invalid).encode(), 2)
+    print("Explicit local list and input destinations, shadowing and misses passed")
+
     # Unframed words see earlier declarations and share the active line.
     for body in [
         "{dup mul} 'sq' >< 4 sq >",

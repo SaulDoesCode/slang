@@ -12,7 +12,17 @@
 
 { 0 argument~ - =~ argument# resolve.
   assigned~ 0 == newLocal.? // } colonBinding$
-{ kind~ nameTag~ == invalid.? //
+{Bare names are data. An explicit local can be the destination
+ of an indexed read, a length query or a numeric input. Check
+ the consuming command before giving that name a local slot.} //
+{ cursor; cursor~ count~ == invalid.? //
+  fetch. 1 wantCommand# find. cursor~ 1 - =~ cursor#
+  code~ -1 << invalid.! //
+  -2 code~ - =~ consumer# consumer~ commandBase~ + =~ consumer#
+  consumer~ readOp~ == <-? //
+  consumer~ lengthOp~ == <-? //
+  consumer~ inputOp~ == invalid.! // } localDestination$
+{ kind~ nameTag~ == localDestination.? //
   resolve. assigned~ 0 == colonBinding.? //
   assigned~ argument# } explicit$
 { assigned~ argument# } useBinding$
