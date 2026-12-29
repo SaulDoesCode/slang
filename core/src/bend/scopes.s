@@ -307,24 +307,37 @@
   pairAt~ 2 - =~ pairAt# emitPair.
   incoming~ 1 - =~ incoming# storeTag~ kind# incoming~ argument# saveRecord.
   passValues.. } passValues$
-{ kind~ tailTag~ == badFrame.! // } requirePass$
+{ kind~ tailTag~ == <-? //
+  lineCells~ 2 == badFrame.? // } requirePass$
 { returnIndex~ callCount~ == <-? //
   loadTag~ kind# callResult~ returnIndex~ + =~ argument# saveRecord.
   returnIndex; receive.. } receive$
-{ callArity~ 1 == requirePass.? //
-  argument~ invoked# takeInputs.
+{ argument~ invoked# kind~ invocationKind# takeInputs.
+  invocationKind~ kind# callArity~ 1 == requirePass.? //
   callInputs~ callArity~ + =~ incoming# passValues.
   callTag~ kind# invoked~ argument# saveRecord.
   restoreLine. 0 returnIndex# receive. 0 kind# } numericCall$
 { kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$
+{A single value before a dotted call is a repeat count. The pass
+ form never repeats. A frame that requires inputs cannot consume
+ the same value as both its argument and its repeat count.} //
+{ assigned~ resolvedLocal# argument~ repeatedScript# readLine.
+  lineCells~ 0 == <-? //
+  lineCells~ 2 == badFrame.! //
+  {The interpreter resolves repeated names again outside the
+   private scope. Do not turn a failed lookup into a local call.} //
+  resolvedLocal~ 0 >> badFrame.? //
+  0 pairAt# emitPair. repeatTag~ kind# repeatedScript~ argument# } repeatCall$
+{ kind~ callTag~ == repeatCall.? //
+  finalCall. } procedureCall$
 { arity~ 0 >> badFrame.? // } checkSelf$
 { argument~ owner~ == checkSelf.? //
   argument~ owner~ == <-? //
   requireScript.
   callArity~ 0 >> numericCall.? //
-  callArity~ 0 == finalCall.? // } directCall$
+  callArity~ 0 == procedureCall.? // } directCall$
 { argument~ 0 == checkSelf.? //
   argument~ 0 == <-? //
   requireScript. callArity~ 0 >> badFrame.? // } guardedScript$

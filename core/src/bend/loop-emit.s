@@ -4,7 +4,8 @@
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 2097152 listBytes#
-  0 unknownSign# 1 nonnegative# 2 positiveSign# 3 roleFields#
+  0 unknownSign# 1 nonnegative# 2 positiveSign# 4 roleFields#
+  3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
 
 { commandIndex~ commandCount~ == <-? //
@@ -33,7 +34,7 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
-  0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
@@ -43,7 +44,7 @@
  Writes invalidate their own row even on conditional paths.} //
 { generation; } forgetSigns$
 { symbol~ roleFields~ * =~ roleAt#
-  roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ signAt# } roleRow$
+  roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ signAt# roleAt~ 3 + =~ bankAt# } roleRow$
 { 0 roles generationAt~ l= } forgetSign$
 { generation~ roles generationAt~ l=
   operandSign~ roles signAt~ l= } saveSign$
@@ -55,15 +56,17 @@
   priorRole~ role~ == reject.! // } checkRole$
 { symbolCheck. roleRow. checkRole. role~ roles roleAt~ l= } recordRole$
 { scalarRole~ role# recordRole.
+  roles bankAt~ banks [l]
   symbol~ 4 * =~ displacement#
   symbol~ flagsBase~ + =~ flag# } slot$
 {A negative store records either a pending global read or a
  private slot awaiting its first assignment.} //
-{ stores symbol~ priorStore [l]
+{ banks~ mixedStore~ == <-? //
+  stores symbol~ priorStore [l]
   priorStore~ 0 <<= <-? //
   priorStore~ storage~ == reject.! // } checkStore$
 { slot. forgetSign. checkStore. storage~ stores symbol~ l= } destination$
-{ generation~ known symbol~ l= } remember$
+{ bindingEpoch~ known symbol~ l= } remember$
 { displacement~ value# dword. } emitSlot$
 { flag~ value# dword. } emitFlag$
 { 128 189 image l emitFlag. 0 image l badLabel~ target# equal. remember. } checkSlot$
@@ -72,10 +75,25 @@
 { stores symbol~ writer [l]
   writer~ -2 == unresolved.? //
   writer~ 0 == markNeeded.? // } requireWriter$
-{ requireWriter. known symbol~ scope [l] scope~ generation~ == checkSlot.! //
-  139 133 image l emitSlot. } reload$
+{Memory takes precedence when both bindings exist. Only mixed
+ slots use a second value and presence byte. The usual flag means
+ at least one binding is initialized, including on a list miss.} //
+{ symbol~ memoryFlags~ + =~ value# dword. } memoryFlag$
+{ displacement~ memoryBase~ + =~ value# dword. } memoryAddress$
+{ 128 189 image l memoryFlag. 0 image l
+  15 69 133 image l memoryAddress. } preferMemory$
+{ requireWriter. known symbol~ scope [l] scope~ bindingEpoch~ == checkSlot.! //
+  139 133 image l emitSlot.
+  banks~ mixedStore~ == preferMemory.? // } reload$
 { 198 133 image l emitFlag. 1 image l } setFlag$
-{ 137 133 image l emitSlot. setFlag. } save$
+{ memoryAddress. 198 133 image l memoryFlag. 1 image l } saveMemory$
+{ 0 shadowWrite# banks~ mixedStore~ == <-! //
+  storage~ memoryStore~ == <-! //
+  1 shadowWrite# } chooseBank$
+{ chooseBank. 137 133 image l
+  shadowWrite~ 1 == saveMemory.? //
+  shadowWrite~ 0 == emitSlot.? //
+  setFlag. } save$
 
 { arg~ 0 << reject.? //
   arg~ commandBase~ + =~ kind# 0 arg# } command$
@@ -93,11 +111,39 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ joinTag~ >> reject.? //
+  rawTag~ repeatTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
 { kind~ expected~ == reject.! // advance. } consume$
+
+{Inspect every writer before emitting the first function. A later
+ caller can install memory before an earlier script reads the same
+ spelling. A parameter pop writes the following destination.} //
+{ mixedStore~ storage# } useBoth$
+{ symbolCheck. roleRow. roles bankAt~ oldBank [l]
+  oldBank~ storage~ == <-? //
+  oldBank~ 0 >> useBoth.? //
+  storage~ roles bankAt~ l= } noteWriter$
+{ numericStore~ storage# arg~ symbol# noteWriter. } noteNumber$
+{ memoryStore~ storage# arg~ symbol# noteWriter. } noteMemory$
+{ precedingKind~ nameTag~ == <-! //
+  precedingValue~ symbol# numericStore~ storage# noteWriter. } noteLength$
+{ precedingKind~ nameTag~ == <-! //
+  precedingValue~ symbol# memoryStore~ storage# noteWriter. } noteTarget$
+{ precedingKind~ popTag~ == noteMemory.? //
+  precedingKind~ popTag~ == noteNumber.! // } noteAssignment$
+{ advance. kind~ 0 == <-? //
+  kind~ memoryTag~ == noteMemory.? //
+  kind~ storeTag~ == noteAssignment.? //
+  kind~ incrementTag~ == noteNumber.? //
+  kind~ incYesTag~ == noteNumber.? //
+  kind~ incNoTag~ == noteNumber.? //
+  kind~ inputOp~ == noteTarget.? //
+  kind~ readOp~ == noteTarget.? //
+  kind~ lengthOp~ == noteLength.? //
+  kind~ precedingKind# arg~ precedingValue# scanWriters.. } scanWriters$
+{ 0 precedingKind# scanWriters. 0 posCell# } planBanks$
 { arg~ symbol# slot. reload. } load$
 { nonnegative~ operandSign# } atLeastZero$
 { positiveSign~ operandSign# } aboveZero$
@@ -117,11 +163,13 @@
   arg~ symbol~ == forward.? // } reuse$
 { kind~ storeTag~ == reject.! //
   arg~ symbol# destination.
-  saveSign. save. remember. advance. reuse. } storeAs$
+  banks~ mixedStore~ == saveSign.! //
+  save. remember. advance.
+  banks~ mixedStore~ == reuse.! // } storeAs$
 { numericStore~ storage# storeAs. } storeValue$
 {Every direct caller writes the incoming slots before entry.
  A pop binds memory, while a final number binding uses numeric
- storage. Reject mixed writes that would change lookup precedence.} //
+ storage. Mixed slots select memory at lookup time.} //
 { memoryStore~ storage# } bindMemory$
 { bindMemory. storeTag~ kind# storeAs. } popValue$
 { current~ 0 == reject.? //
@@ -142,6 +190,13 @@
 { preload~ 0 >>= loadBound.? //
   callee~ target# invoke. } emitCall$
 { callable. emitCall. advance. } callBody$
+{The callee can overwrite every scratch register. Save the
+ remaining count on the native stack for each invocation.} //
+{ callable. reserve. label~ repeatDone# reserve. label~ again#
+  133 192 image l numericFailure~ target# negative.
+  repeatDone~ target# equal. again~ target# mark.
+  80 image l emitCall. 88 255 200 image l
+  again~ target# unequal. repeatDone~ target# mark. advance. } repeatBody$
 { 12 skip# } longer$
 { callable. 5 skip#
   preload~ 0 >>= longer.? //
@@ -171,11 +226,11 @@
   57 200 15 image l inverse~ 16 + =~ nearCondition#
   nearCondition~ image l alternative~ target# relative. advance. } branch$
 { branchState~ 1 == reject.! //
-  2 branchState# forgetSigns. forgetBound.
+  2 branchState# bindingEpoch; forgetSigns. forgetBound.
   reserve. label~ merge# merge~ target# jump.
   alternative~ target# mark. advance. } alternativeBody$
 { branchState~ 2 == reject.! //
-  0 branchState# forgetSigns. forgetBound.
+  0 branchState# bindingEpoch; forgetSigns. forgetBound.
   merge~ target# mark. advance. } joinBody$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
@@ -262,7 +317,9 @@
   done~ target# jump.
   miss~ target# mark. reload.
   done~ target# mark. } forwardRead$
-{ 115 21 65 139 132 132 image l baseAddress. save. } plainRead$
+{ 28 skip# } shadowRead$
+{ chooseBank. 21 skip# shadowWrite~ 1 == shadowRead.? //
+  115 image l skip~ image l 65 139 132 132 image l baseAddress. save. } plainRead$
 { index. kind~ nameTag~ == reject.! //
   arg~ symbol# memoryStore~ storage# destination.
   advance. readOp~ expected# consume. reuse.
@@ -460,6 +517,8 @@
   comparison. } binary$
 { 1 constantPair# kind~ literalTag~ == dynamic.! //
   operand. kind~ nextTag#
+  nextTag~ repeatTag~ == repeatBody.? //
+  nextTag~ repeatTag~ == <-? //
   nextTag~ memoryTag~ == popValue.? //
   nextTag~ memoryTag~ == <-? //
   nextTag~ storeTag~ == storeValue.? //
@@ -498,13 +557,15 @@
   reserve. label~ after# after~ target# jump.
   reserve. label~ body# body~ target# mark.
   -1 boundList# 0 boundRead# 0 boundWrite# indexes l-
-  forgetSigns. arg~ current# advance. } beginBody$
+  bindingEpoch; forgetSigns. arg~ current# advance. } beginBody$
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
-  forgetSigns. body~ scripts current~ l= 0 current# advance. } endBody$
+  bindingEpoch; forgetSigns. body~ scripts current~ l= 0 current# advance. } endBody$
 {Private slots belong to one script. Calls are acyclic and a
  self tail jump comes back here, so no two frames share a live slot.} //
+{ 198 133 image l memoryFlag. 0 image l } clearMemory$
 { arg~ symbol# slot. forgetSign.
+  banks~ mixedStore~ == clearMemory.? //
   -2 stores symbol~ l=
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
@@ -545,6 +606,7 @@ header. prelude.
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+scoped~ 1 == planBanks.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. } compileImage$

@@ -87,6 +87,16 @@ with TemporaryDirectory() as temp:
     word = "{1 frame :x@ :x~ 3 * =~ endframe} 'triple' >< "
     for body in [
         word + "5 3 + =~ triple >",
+        "{1 frame :x@ 9 :x# :x~ endframe} mixed$ 4 mixed.. >",
+        "{1 frame :x@ 9 :x# :x~ endframe} 'mixed' >< 4 mixed >",
+        "{ x~ > } show$ 1 x# show. 5 x@ show. 6 x# show. x; x~ >",
+        "1 x# 2 row l row 0 x [l] 3 x# x~ > row 1 x [l] x~ >",
+        "{ ⟨x⟩private 1 x# x~ > 8 x@ x~ > } show$ 2 show.",
+        "{ i; i~ > } tick$ 0 i# 0 tick. 3 tick. i~ >",
+        "{ :temp; :temp~ > } tick$ 3 tick.",
+        "{ 5 > } tick$ 2 3 add tick.",
+        "{ i; } tick$ { 3 tick. } batch$ 0 i# 4 batch. i~ >",
+        unary + "10 4 triple. add >",
         word + "{1 frame :x@ :x~ triple triple endframe} 'times9' >< 7 times9 >",
         word + "{ {script} > } triple$ 5 triple > triple.",
         "{2 frame :b@ :a@ :a~ :b~ - =~ endframe} 'difference' >< 6 4 difference >",
@@ -102,6 +112,10 @@ with TemporaryDirectory() as temp:
     ]:
         compare_program((core + body).encode())
     compare_program((core + unary + "input <_ input~ triple.. >").encode(), b"-19\n")
+    compare_program((core + "{ 7 > } tick$ count <_ count~ tick.").encode(), b"4\n")
+    compare_program((core + "5 x# x <_ 6 x# x~ >").encode(), b"31\n")
+    install(app, execute(compiler, (core + "{ 1 > } tick$ -1 tick.").encode()))
+    execute(app, b"", 2)
     for bad in [
         word + word + "5 triple >",
         word + "triple >",
@@ -111,7 +125,6 @@ with TemporaryDirectory() as temp:
         unary + "5 triple. >", unary + "triple.. >", unary + "1 1 == triple.? //",
         "{2 frame :b@ :a@ :b~ endframe} diff$ 8 diff.. >",
         "{2 frame :b# :a# :a~ endframe} diff$ 1 2 diff. >",
-        "{1 frame :x@ 9 :x# :x~ endframe} mixed$ 4 mixed.. >",
         "{1 frame global@ global~ endframe} leak$ 2 leak.. >",
         "{1 frame :x@ missing~ endframe} broken$ 3 broken.. >",
         "{1 frame :x@ :x~} broken$ 3 broken.. >",
@@ -238,6 +251,8 @@ with TemporaryDirectory() as temp:
     def imports(body):
         return ("std/modules.s. " + body).encode()
 
+    module("mixed.s", "{apply} {drop 3 x# 5 x@ 7 x# x~ >} module")
+    execute(compiler, imports("{mixed.s} {apply} {3 apply.} using"), 2)
     module("leaf.s", "{emit} {drop {from leaf} >} module")
     module("pair.s", "{twice} {drop {leaf.s} {emit} {emit. emit.} using} module")
     module("num.s", "{scale} {drop input~ 3 * =~ result#} module")
@@ -248,6 +263,7 @@ with TemporaryDirectory() as temp:
     for body in [
         "{literal.s} {first} {first.} using",
         "{leaf.s} {emit} {emit..} using",
+        "{mixed.s} {apply} {apply.} using",
         "{leaf.s} {emit} {{unused} >} using",
         "{pair.s} {twice} {twice.} using {leaf.s} {emit} {emit.} using",
         "{leaf.s} {emit} {{leaf.s} {emit} {emit.} using emit.} using",
