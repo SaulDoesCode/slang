@@ -81,6 +81,36 @@ with TemporaryDirectory() as temp:
     # One argument with a single dot is a repeat count in Slang.
     # Use the pass form for unary calls. Pops bind right to left.
     core = "std/core.s. "
+    for body in [
+        "-4 0 lt -4 neg? >",
+        "5 0 lt 5 neg? >",
+        "7 3 lt 7 3 drop? nip! >",
+        "8 0 gt 4 9 swap? sub >",
+        "{1 frame :x@ :x~ 2 mul endframe} 'twice' >< 5 0 gt 7 twice? >",
+        "{1 frame :x@ :x~ 2 mul endframe} 'twice' >< 5 0 gt 7 twice? inc! >",
+        "1 2 le 3 4 add? sub! >",
+        "2 2 ge 7 1 sub? add! >",
+        "1 0 eq 7 inc? dec! >",
+        "7 3 4 lt 0 6 swap? sub add >",
+        "4 dup 0 lt neg? >",
+        "7 0 lt 3 inc! >",
+        "2 1 lt 2147483647 inc? dec! >",
+        "{1 frame :x@ :x~ 0 lt :x~ neg? endframe} 'distance' >< -7 distance > 5 distance >",
+        "{ {yes} > } hit$ 4 8 lt hit.? //",
+        "{ ⟨v⟩private 0 v# 3 5 le v;? // v~ > } go$ go.",
+    ]:
+        compare_program((core + body).encode())
+    for bad in [
+        "1 2 lt 5 dup? >", "1 2 lt 5 inc? dup! >", "1 2 lt 5 missing? >",
+        "2 1 lt 3 4 drop? >", "1 2 lt 5 inc? missing! >", "3 gt 2 inc? >",
+        # A nested comparison can change the condition before the second guard.
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 gt 7 dist? inc! >",
+    ]:
+        execute(compiler, (core + bad).encode(), 2)
+    ordered = (root / "examples/ordered-pair.s").read_bytes()
+    for pair in [(2, 9), (9, 2), (-3, -3), (2147483647, -2147483648)]:
+        compare_program(ordered, ("%d\n%d\n" % pair).encode())
+    print("Conditional words, equal return shapes and guarded scripts passed")
     for sample in [b"17\n", b"-5\n", b"5\n"]:
         compare_program((root / "examples/frames.s").read_bytes(), sample)
     unary = "{1 frame :x@ :x~ 3 * =~ endframe} triple$ "

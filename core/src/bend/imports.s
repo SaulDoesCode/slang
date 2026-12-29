@@ -74,7 +74,7 @@
   handled~ 0 == restore.? // } tryGuardedText$
 { 0 dispatch# } clearChoice$
 { callTag~ kind# saveRecord.
-  outputOnly~ 0 == clearChoice.? // } includeCall$
+  keepsCondition~ 0 == clearChoice.? // } includeCall$
 { guard. argument~ 0 == badImport.? //
   implicit. guardedScript.
   takeAction~ 1 == includeCall.? //

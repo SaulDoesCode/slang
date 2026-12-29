@@ -107,12 +107,12 @@
  cannot call back into a conditional definition. Reject cycles and
  unknown words even when the condition is statically false.} //
 { pos~ resumeAt# length~ resumeEnd#
-  stem. findWord. boundWord~ 0 == badCore.? //
   completedScript~ 0 == badCore.! //
   nameTag~ kind# startCore.
   kind~ 0 >> coreArithmetic.? //
   kind~ 0 >> saveRecord.? //
-  resumeAt~ pos# resumeEnd~ length# } dependency$
+  resumeAt~ pos# resumeEnd~ length# } leafBody$
+{ stem. findWord. boundWord~ 0 == badCore.? // leafBody. } dependency$
 { framePops~ 0 == <-? //
   last~ atSign~ == badCore.! //
   popBinding. coreToken.
@@ -154,14 +154,92 @@
   nextspan. start~ length~ == badCore.! //
   armResult. joinTag~ kind# mergedSlot~ argument# saveRecord.
   restoreSlots. loadTag~ kind# mergedSlot~ argument# } conditionalBody$
+{An ordinary source comparison consumes the top two numbers.
+ Both continuations start with the same lower values, followed by
+ the literals and lookups between the test and the guarded word.
+ Match the complete return line before exposing any result.} //
+{ completedScript~ argument# tailTag~ kind# numericCall. } invokeWord$
+{ pairAt~ 0 == <-? //
+  pairAt~ 2 - =~ pairAt# fresh. returnSlots.. } returnSlots$
+{ cursor; 1 inputRead# } nextInput$
+{ cursor~ count~ == badFrame.? //
+  fetch. last~ question~ == <-? //
+  last~ bang~ == <-? //
+  0 explicitLocal# 0 kind# classify. applyBindings.
+  kind~ literalTag~ == saveRecord.? //
+  kind~ loadTag~ == saveRecord.? //
+  kind~ literalTag~ == nextInput.? //
+  kind~ loadTag~ == nextInput.? //
+  inputRead~ 0 == badFrame.? //
+  0 inputRead# armArguments.. } armArguments$
+{ 0 explicitLocal# stem. findWord. boundWord~ 0 == unresolved.? //
+  keepsCondition~ stableGuard#
+  completedScript~ 0 >> invokeWord.? //
+  completedScript~ 0 >> <-? //
+  1 stableGuard# leafBody. } guardedWord$
+{ pairAt~ 0 == <-? //
+  pairAt~ 2 - =~ pairAt# emitPair.
+  storeTag~ kind# outputSlot~ argument# saveRecord.
+  outputSlot; storeArm.. } storeArm$
+{ readLine. lineCells~ 0 == badFrame.? //
+  lineCells~ shape# nextSlot~ outputBase#
+  outputBase~ arguments branchRecord~ l=
+  lineCells~ pairAt# returnSlots.
+  outputBase~ outputSlot# lineCells~ pairAt# storeArm.
+  alternativeTag~ kind# outputBase~ argument# saveRecord. } trueResults$
+{ outputAt~ outputSlot~ == <-? //
+  loadTag~ kind# outputAt~ argument# saveRecord.
+  outputAt; joinedValues.. } joinedValues$
+{ readLine. lineCells~ shape~ == badFrame.! //
+  outputBase~ outputSlot# lineCells~ pairAt# storeArm.
+  joinTag~ kind# outputBase~ argument# saveRecord.
+  outputBase~ outputAt# joinedValues. 0 kind# } falseResults$
+{ prefixStart~ prefixSlot# restoreSlots.
+  armCursor~ cursor# 0 inputRead# armArguments. } beginArm$
+{ stableGuard~ 0 == badFrame.? //
+  1 otherWord# } pairedGuard$
+{ last~ bang~ == pairedGuard.? // } testPair$
+{ 0 otherWord# cursor;
+  cursor~ count~ << fetch.? //
+  cursor~ count~ << testPair.? //
+  otherWord~ 1 == <-? //
+  cursor~ 1 - =~ cursor# } followingGuard$
+{ 2 callArity# takeInputs.
+  savedStart~ prefixStart# nextSlot~ prefixEnd#
+  emitFirst. 0 pairAt# emitPair. predicate.
+  branchTag~ kind# 0 argument# saveRecord. recordIndex~ branchRecord#
+  cursor; cursor~ armCursor# beginArm. last~ firstGuard#
+  firstGuard~ question~ == guardedWord.? //
+  trueResults. beginArm.
+  1 otherWord# firstGuard~ question~ == followingGuard.? //
+  otherWord~ 1 == guardedWord.? //
+  falseResults. } guardedValues$
+{ 1 simpleGuard# } directGuard$
+{ width~ 3 << <-? //
+  right~ 2 - =~ suffixAt# chars suffixAt~ guardSuffix [l]
+  guardSuffix~ dot~ == directGuard.? //
+  guardSuffix~ semicolon~ == directGuard.? //
+  guardSuffix~ minus~ == directGuard.? // } testGuard$
+{ cursor; cursor~ count~ == badFrame.? //
+  fetch. 0 simpleGuard#
+  last~ question~ == testGuard.? //
+  last~ bang~ == testGuard.? //
+  cursor~ 1 - =~ cursor# } inspectGuard$
+{ callArity~ 2 == badCore.! //
+  readOperator. coreToken. escaped. last~ 41 == badCore.! //
+  nextspan. start~ length~ == badCore.! //
+  inspectGuard. simpleGuard~ 0 == guardedValues.? //
+  simpleGuard~ 0 == <-? //
+  predicate. 0 kind# } comparisonWord$
 { startCore. kind~ 0 == <-? //
+  first~ coreLead# coreLead~ escape~ == comparisonWord.? //
+  coreLead~ escape~ == <-? //
   last~ bodySuffix# bodySuffix~ atSign~ == conditionalBody.? //
   bodySuffix~ atSign~ == coreArithmetic.! // } coreCall$
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
-  completedScript~ 0 == coreCall.? //
-  completedScript~ 0 == <-? //
-  completedScript~ argument# tailTag~ kind# numericCall. } callWord$
+  completedScript~ wordTarget# wordTarget~ 0 == coreCall.? //
+  wordTarget~ 0 >> invokeWord.? // } callWord$
 { kind~ actionKind#
   actionKind~ nameTag~ == callWord.? //
   actionKind~ tailTag~ == directCall.? //

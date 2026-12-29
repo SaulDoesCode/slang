@@ -69,12 +69,32 @@
   recordIndex~ lastRecord# recordCount; } saveRecord$
 { recordCount~ 0 == <-? //
   0 0 tape l recordCount~ 1 - =~ recordCount# makeRoom.. } makeRoom$
-{ 0 onlyPrint# } changedCondition$
+{A following unless reads the condition again. Numeric frames that
+ only move and calculate values leave that condition alone. Treat
+ nested calls and unfamiliar instructions as possible changes.} //
+{ 0 conditionStable# } changedCondition$
+{ savedValue~ commandBase~ + =~ effectOp#
+  effectOp~ addOp~ == <-? //
+  effectOp~ subtractOp~ == <-? //
+  effectOp~ multiplyOp~ == <-? //
+  effectOp~ remainderOp~ == <-? //
+  changedCondition. } numericEffect$
+{ savedKind~ literalTag~ == <-? //
+  savedKind~ loadTag~ == <-? //
+  savedKind~ storeTag~ == <-? //
+  savedKind~ resultTag~ == <-? //
+  savedKind~ popTag~ == <-? //
+  savedKind~ parameterTag~ == <-? //
+  savedKind~ memoryTag~ == <-? //
+  savedKind~ commandTag~ == numericEffect.? //
+  savedKind~ commandTag~ == changedCondition.! // } checkEffect$
 { savedKind~ commandTag~ == changedCondition.! //
   savedValue~ printCommand~ == changedCondition.! // } checkPrint$
+{ savedKind~ textTag~ <<= checkPrint.? // } checkOutput$
 { lastRecord~ 0 << <-? //
   kinds lastRecord~ savedKind [l] arguments lastRecord~ savedValue [l]
-  savedKind~ textTag~ <<= checkPrint.? //
+  arity~ 0 >> checkEffect.? //
+  arity~ 0 == checkOutput.? //
   endCell~ 1 - =~ endCell# savedValue~ tape endCell~ l=
   endCell~ 1 - =~ endCell# savedKind~ tape endCell~ l=
   bodies lastRecord~ previousRecord [l] previousRecord~ lastRecord#
@@ -149,13 +169,13 @@
 { readLine. lineCells~ 0 == badFrame.? //
   nextSlot~ resultSlot# lineCells~ pairAt# returnValues. } finishResults$
 { beginTag~ tape l owner~ tape l } startScript$
-{ endTag~ tape l 0 tape l owner~ limits l onlyPrint~ limits l
+{ endTag~ tape l 0 tape l owner~ limits l conditionStable~ limits l
   inputBase~ limits l arity~ limits l
   resultSlot~ limits l resultCount~ limits l wordName~ limits l } stopScript$
 { 0 resultSlot# 0 resultCount# arity~ 0 >> finishResults.? //
   owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
-  1 onlyPrint# printOp~ commandBase~ - =~ printCommand#
+  1 conditionStable# printOp~ commandBase~ - =~ printCommand#
   makeRoom. tape endCell #l copyRecords.
   owner~ 0 >> stopScript.? // } finishScope$
 
@@ -228,7 +248,7 @@
   declared~ 1 - =~ declared# limits declared~ callResult [l]
   declared~ 1 - =~ declared# limits declared~ storedArity [l] storedArity~ callArity#
   declared~ 1 - =~ declared# limits declared~ callInputs [l]
-  declared~ 1 - =~ declared# limits declared~ outputOnly [l]
+  declared~ 1 - =~ declared# limits declared~ keepsCondition [l]
   declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
 { declared~ 0 == unresolved.? //
   signature. completedScript~ argument~ == <-? //
@@ -299,7 +319,7 @@
 { readLine.
   callArity~ 2 * =~ inputCells#
   lineCells~ inputCells~ << badFrame.? //
-  lineCells~ pairAt# savePrefix. } takeInputs$
+  nextSlot~ savedStart# lineCells~ pairAt# savePrefix. } takeInputs$
 { pairAt~ inputCells~ == <-? //
   pairAt~ 2 - =~ pairAt# emitPair. restorePrefix.. } restorePrefix$
 { lineCells~ pairAt# restorePrefix. } restoreLine$
