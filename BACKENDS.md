@@ -709,7 +709,7 @@ S3=target/debug/s3 python3 tools/check_refinement.py
 
 The [Slang compiler](core/src/bend/loops.s) combines the [scanner](core/src/bend/spans.s), [operand reader](core/src/bend/operands.s), [emitter](core/src/bend/loop-emit.s), [Linux runtime](core/src/bend/loop-runtime.s) and [linker](core/src/bend/loop-link.s). The reader interns the outer scope before script bodies and compares every byte on a name hash collision. Signed tag and value pairs stay in a list. Text operands refer back to the UTF-8 input. The emitter checks command eligibility, script order, tail calls, slot initialization and input aliases. The linker patches relative branches before publishing a single executable segment.
 
-Use plain names, brace literals and single-quoted text for this profile. For example, `'λ ~name~' >` prints the tildes literally. A quoted script can precede its definition name. The reader rejects ambiguous tildes in script names and nested quoted text, where outer interpolation could change the source before the script runs. Private declarations, prefixed quotations, escaped commands and composite interpolations remain outside this reader. The source is data throughout scanning and never runs during compilation.
+Use plain names, brace literals and single-quoted text for this profile. For example, `'λ ~name~' >` prints the tildes literally. A quoted script can precede its definition name. The reader rejects ambiguous tildes in script names and nested quoted text, where outer interpolation could change the source before the script runs. The diagnostic `--loops` reader excludes private declarations, prefixed quotations, escaped commands and composite interpolations. Use the direct compiler below for scoped programs. The source is data throughout scanning and never runs during compilation.
 
 ### Direct source to ELF
 
@@ -727,13 +727,32 @@ cd ../..
 python3 tools/check_compiler.py
 ```
 
-Use a fresh output path. Shell redirection truncates an existing file before compilation begins. A rejected program exits with status 2 and sends the diagnostic to stderr. The two byte operations belong to the freestanding loop profile. `data byte_stdin` replaces a list with the remaining bytes from the shared input cursor. `data byte_stdout` appends the contents to the output buffer, checking each value is in 0 through 255. A program using binary output sends its buffer to stderr on a nonzero exit.
+Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
-[The direct check](tools/check_compiler.py) runs both rebuilds with an empty PATH, compares the refiner with the CLI, runs small programs against the interpreter, and checks invalid UTF-8, truncated input, mixed decimal and byte reads, invalid cells and capacity. Local medians across eleven launches including pipes were 0.919 ms for the refiner and 3.262 ms for the compiler. In a separate CLI run including file publication, building the refiner took 36.831 ms interpreted or 3.251 ms with the numeric stage.
+The freestanding loop profile has three byte operations. `data byte_stdin` replaces a list with the remaining bytes from the shared input cursor. `data byte_stdout` appends the contents to the output buffer, checking each value is in 0 through 255. A program using binary output sends its buffer to stderr on a nonzero exit. `data byte_load` replaces path bytes in the list with file contents. It uses Linux `openat2` beneath the working directory with symlinks disabled. It preserves unread stdin bytes.
+
+### Scoped scripts and literal imports
+
+Run the compiler from the directory where the program expects to find its modules. From the repository root, after installing the compiler above, run
+
+```sh
+(cd examples && ../target/front/slangc < scoped.s > ../target/front/table.new) &&
+    chmod +x target/front/table.new && mv target/front/table.new target/front/table
+target/front/table
+```
+
+[The script](examples/scoped.s) selects two different sets of exports from [the table module](examples/table.s). The executable contains both implementations. It runs from another directory with the source files removed.
+
+- The [scope reader](core/src/bend/scopes.s) maps private names and explicit locals to fresh slots. Each call resets its locals, including self tail calls. A leading `⟨count label⟩private` can declare a number and a nested helper. The caller's own bindings survive. Calls must resolve to completed scripts, with a final self tail call allowed. [The private example](examples/private.s) also uses a conditional increment and a numeric suffix in text.
+- Start a module program with `std/modules.s.` after any brace comments. Use `{table.s} {heading rule} {heading. rule.} using`. The [import reader](core/src/bend/imports.s) shares [declaration parsing](core/src/bend/module-spans.s) with the [graph checker](tools/check-imports.s). It reads a file once, checks every selection, and detects paths already on the active import chain. It compiles every selected implementation, even if the body never calls it.
+- An imported file consists of `{exports} {implementation} module`. Consume the selected name with `drop` or a declared private `action@`. Literal `{~action~} {heading} same` tests can guard text output and helper calls. The reader accepts a surrounding `0 frame` and `endframe` after consuming the action. General argument frames, generated paths, legacy imports and arbitrary module initialization remain outside this profile.
+- Use relative ASCII paths ending in `.s`. Letters, digits, periods, underscores, hyphens and slash separators are allowed. Leading `./` is stripped. Empty components, interior `.`, parent components, symlinks and paths over 4,095 bytes are rejected. Nesting is limited to 64 compiler frames. Source, vocabulary and imported bytes share a 524,288-cell input list. The compiled program needs no module loader.
+
+[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Local source-to-ELF medians across eleven launches including pipes were 0.909 ms for the scoped table program with its module, 1.313 ms for the refiner and 8.370 ms for the compiler itself.
 
 ### Diagnostic compiler stages
 
-Reinstall numeric stage directories from before the byte operations. The command table now has 22 entries.
+Reinstall numeric stage directories built before `byte_load`. The command table now has 23 entries.
 
 ```sh
 cargo build --offline --release -p s3-cli
