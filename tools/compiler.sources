@@ -1,12 +1,6 @@
-core/src/bend/spans.s
-core/src/bend/operands.s
-core/src/bend/loop-link.s
-core/src/bend/loop-runtime.s
-core/src/bend/loop-emit.s
-core/src/bend/module-spans.s
-core/src/bend/utf8.s
-core/src/bend/bindings.s
-core/src/bend/module-files.s
+&tools/reader.parts
+&tools/emitter.parts
+&tools/modules.parts
 core/src/bend/scopes.s
 core/src/bend/imports.s
 core/src/bend/core-words.s

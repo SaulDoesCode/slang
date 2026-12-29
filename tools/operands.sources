@@ -1,4 +1,3 @@
-core/src/bend/spans.s
-core/src/bend/operands.s
+&tools/reader.parts
 core/src/bend/operand-output.s
 !

@@ -1,7 +1,4 @@
-core/src/bend/spans.s
-core/src/bend/operands.s
-core/src/bend/loop-link.s
-core/src/bend/loop-runtime.s
-core/src/bend/loop-emit.s
+&tools/reader.parts
+&tools/emitter.parts
 core/src/bend/loops.s
 !

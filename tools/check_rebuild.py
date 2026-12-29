@@ -58,14 +58,19 @@ with TemporaryDirectory() as tmp:
     stage_names = ("scan", "operands", "loops")
     manifests = [(root / "tools" / (name + ".sources")).read_bytes()
                  for name in ("compiler", "imports", *stage_names)]
+    def stage_file(part):
+        (work / part.parent).mkdir(parents=True, exist_ok=True)
+        copyfile(root / part, work / part)
+
     for manifest in manifests:
         for line in manifest.decode().splitlines():
             if line.startswith("!"):
                 continue
-            part = Path(line.lstrip("@+"))
-            assert part.suffix in (".s", ".txt")
-            (work / part.parent).mkdir(parents=True, exist_ok=True)
-            copyfile(root / part, work / part)
+            part = Path(line.lstrip("@+&"))
+            stage_file(part)
+            if line.startswith("&"):
+                for filename in (work / part).read_text().splitlines():
+                    stage_file(Path(filename))
     compiler = install("seed", seed.read_bytes())
     builder = (root / "tools/package.s").read_bytes()
     copyfile(root / "examples/table.s", work / "table.s")
@@ -102,6 +107,12 @@ with TemporaryDirectory() as tmp:
                 manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:
         execute(package, bad, fail=True)
+    group = work / "tools/reader.parts"
+    original = group.read_bytes()
+    for invalid in [b"", b"missing.s", b"&tools/reader.parts", b"!", b"@tools/reader.parts"]:
+        group.write_bytes(invalid)
+        execute(package, manifests[0], fail=True)
+    group.write_bytes(original)
     vocab = work / "core/src/bend/vocabulary.txt"
     vocab.write_bytes(vocab.read_bytes().replace(b"byte_load", b"typo", 1))
     execute(package, manifests[0], fail=True)

@@ -1,10 +1,10 @@
 {Build a complete compiler source from a manifest on stdin.
- Each line names one file beneath the working directory. Copy Slang
- verbatim, index the vocabulary after @, pack library bytes after +
+ Copy files beneath the working directory verbatim. Use & for a
+ group of paths, @ for the vocabulary and + for library bytes,
  and finish with the entry call after !. A lone ! closes an
  unmodified source list. Publish only at the end.} //
 { {invalid source package} > 2 <-- } malformed$
-{ 10 newline# 32 blank# 33 entryMark# 43 libraryMark# 64 vocabularyMark#
+{ 10 newline# 32 blank# 33 entryMark# 38 groupMark# 43 libraryMark# 64 vocabularyMark#
   48 digitZero# 45 negativeMark# 32 rowWidth# } settings$
 
 {The largest cell is one byte. A command code has a leading minus.
@@ -98,8 +98,29 @@
   fileSize~ 0 == malformed.? // 0 fileAt# } readPart$
 { haveTable~ 1 == malformed.! //
   packBytes. endRow. } library$
+{ lineEnd~ extent~ == <-? //
+  manifest lineEnd~ lineByte [l] lineByte~ newline~ == <-? //
+  lineEnd; findEnd.. } findEnd$
+{Groups share the same source order across tools. Append paths
+ after the active manifest so a file read cannot overwrite the
+ remaining paths. A group contains only plain source files.} //
+{ fileAt~ fileSize~ == <-? //
+  contents fileAt~ groupByte [l] groupByte~ manifest l
+  fileAt; appendGroup.. } appendGroup$
+{ cursor~ extent~ >>= <-? //
+  cursor~ lineEnd# findEnd.
+  manifest cursor~ firstByte [l]
+  firstByte~ groupMark~ == malformed.? //
+  firstByte~ entryMark~ == malformed.? //
+  firstByte~ libraryMark~ == malformed.? //
+  firstByte~ vocabularyMark~ == malformed.? //
+  readPart. copySource. cursor; groupFiles.. } groupFiles$
+{ cursor~ outerCursor# extent~ outerExtent#
+  manifest cursor #l appendGroup. manifest extent #l groupFiles.
+  outerCursor~ cursor# outerExtent~ extent# } includeGroup$
 { cursor; } skipMark$
-{ mode~ vocabularyMark~ == skipMark.? //
+{ mode~ groupMark~ == skipMark.? //
+  mode~ vocabularyMark~ == skipMark.? //
   mode~ libraryMark~ == skipMark.? //
   readPart.
   mode~ vocabularyMark~ == vocabulary.? //
@@ -107,7 +128,8 @@
   mode~ libraryMark~ == library.? //
   mode~ libraryMark~ == <-? //
   haveTable~ 0 == malformed.! //
-  copySource. } includePart$
+  mode~ groupMark~ == includeGroup.? //
+  mode~ groupMark~ == copySource.! // } includePart$
 { cursor~ lineEnd~ == <-? //
   manifest cursor~ entryByte [l] entryByte~ source l cursor; copyEntry.. } copyEntry$
 { haveTable~ 0 == malformed.! //
@@ -117,9 +139,6 @@
   complete~ 1 == <-? //
   haveTable~ 1 == malformed.! //
   copyEntry. newline~ source l 1 complete# } entry$
-{ lineEnd~ extent~ == <-? //
-  manifest lineEnd~ lineByte [l] lineByte~ newline~ == <-? //
-  lineEnd; findEnd.. } findEnd$
 { cursor~ extent~ >>= <-? //
   complete~ 1 == malformed.? //
   cursor~ lineEnd# findEnd. cursor~ lineEnd~ == malformed.? //

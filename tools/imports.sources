@@ -1,9 +1,5 @@
-core/src/bend/spans.s
-core/src/bend/operands.s
-core/src/bend/module-spans.s
-core/src/bend/utf8.s
-core/src/bend/bindings.s
-core/src/bend/module-files.s
+&tools/reader.parts
+&tools/modules.parts
 tools/check-imports-native.s
 @core/src/bend/vocabulary.txt
 !checkGraph.

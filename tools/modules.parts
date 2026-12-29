@@ -1,0 +1,4 @@
+core/src/bend/module-spans.s
+core/src/bend/utf8.s
+core/src/bend/bindings.s
+core/src/bend/module-files.s
