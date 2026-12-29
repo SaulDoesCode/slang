@@ -707,19 +707,29 @@ S3=target/debug/s3 python3 tools/check_refinement.py
 
 [The ordinary program](examples/standalone-refine.s) reads the production walk protocol. Supply the line `refine`, width, two signed weight columns and one row of ordered successor indices per state. The example prints 0, 1, 2. Equal weights initially group the first two states. Their successors have different weights, so the next round splits them. The program retains the previous class separately and projects up to 524,288 edges. After spending its 1,048,576-cell budget it splits by raw successor indices once. No intermediate rows cross the process boundary.
 
-The [shared scanner](core/src/bend/spans.s) passes token spans to the [Slang operand reader](core/src/bend/operands.s). In loop mode it scans UTF-8 bytes so literal slicing uses the same offsets. The independent scanner CLI still takes Unicode scalar values. The reader interns the outer scope before the script bodies, classifies suffixes and sends typed rows to [loops.s](core/src/bend/loops.s). The assembler checks command eligibility, script ordering, tail calls and input aliases. The [bootstrap](core/src/bend/standalone/loops.rs) transports bytes and supplies the command and reserved-name tables. Only the test oracle uses the previous Rust parser for this path.
+The [Slang compiler](core/src/bend/loops.s) combines the [scanner](core/src/bend/spans.s), [operand reader](core/src/bend/operands.s), [emitter](core/src/bend/loop-emit.s), [Linux runtime](core/src/bend/loop-runtime.s) and [linker](core/src/bend/loop-link.s). The reader interns the outer scope before script bodies and compares every byte on a name hash collision. Signed tag and value pairs stay in a list. Text operands refer back to the UTF-8 input. The emitter checks command eligibility, script order, tail calls, slot initialization and input aliases. The linker patches relative branches before publishing a single executable segment.
 
 Use plain names, brace literals and single-quoted text for this profile. For example, `'λ ~name~' >` prints the tildes literally. A quoted script can precede its definition name. The reader rejects ambiguous tildes in script names and nested quoted text, where outer interpolation could change the source before the script runs. Private declarations, prefixed quotations, escaped commands and composite interpolations remain outside this reader. The source is data throughout scanning and never runs during compilation.
 
-Run `cargo test --offline -p s3-core --lib slang_operands` for operand comparisons. With a release CLI from `fc9ddd1` as `S3_BASELINE`, the comparison script verified identical machine code after switching readers. Median build time across nine alternating trials was 14.00 ms with the previous reader and 26.59 ms with interpreted Slang. Later code generation changes can alter the machine code, so use the reader commit for this particular comparison.
+Build once on Linux x86-64, then reuse the stage directory. Rebuild directories created before the combined `loops` stage was introduced.
 
-Install the reader with `s3 stages --operands -o target/front` and run `s3 standalone --stages target/front --loops examples/standalone-refine.s -o target/refiner`. This invokes the freestanding reader and uses the embedded Slang emitter and linker. The reader consumes a tape of up to 524,288 cells including its shared vocabulary. Its symbol chains compare every byte on a hash collision. Signed pairs carry token tags and values, with text referring back to the original source. The host checks the returned records and supplies literal bytes. The same Slang source runs in the interpreter when no stage directory is specified.
+```sh
+cargo build --offline --release -p s3-cli
+target/release/s3 stages --emitter -o target/front
+target/release/s3 standalone --stages target/front --loops examples/standalone-refine.s -o target/refiner
+python3 tools/check_frontend.py
+python3 tools/check_loop_link.py
+LOOP_STAGES="$PWD/target/front" python3 tools/check_refinement.py
+LOOP_STAGES="$PWD/target/front" cargo test --offline -p s3-core --lib slang_operands
+```
 
-`s3 stages --scan -o target/front` installs the separate Unicode span scanner. On Linux x86-64, `stages --standalone` builds both scanners without rustc. The ELF assembler stage still needs a host. Run `python3 tools/check_frontend.py` to check scanner positions, diagnostics, rebuilding the operand reader with itself and identical refiner output. Use `LOOP_STAGES="$PWD/target/front" cargo test --offline -p s3-core --lib slang_operands` to compare the actual records with the interpreter and seed parser.
+The installer interprets the same Slang source used by the compiled stage. It also builds `operands` for independent row checks. The older `--operands` flag is an alias. After installation the loop compiler needs only `loops`. With no stage directory, the CLI interprets the combined compiler. The [front-end check](tools/check_frontend.py) rebuilds the diagnostic reader, deletes it, compiles the compiler, then uses that new executable alone to repeat the build. It compares both generations byte for byte and checks the production refiner. A missing stage, bad input or an exhausted image tape leaves the prior output intact.
 
-With the refiner from `7a03e78`, nine alternating local trials of `tools/check_frontend.py` gave 5.14 ms for interpreted scanning and 0.43 ms for the scanner ELF. Complete refiner compilation took 25.93 ms with the embedded reader and 12.91 ms with the freestanding reader. Both compiler paths produced identical executables.
+The [CLI adapter](core/src/bend/standalone/loops.rs) still supplies four numeric lines. These carry command IDs in the order read by `readCommands`, the source byte count, the reserved-name count, and the source bytes followed by vocabulary records. Each record contains a signed code, width and bytes. The result is a sequence of decimal bytes. The host checks the ELF header and length and publishes the executable. Source plus vocabulary, the operand tape and the freestanding image each have their own 524,288-cell list limit. The separate `s3 stages --scan` scanner accepts Unicode scalars. The general standalone assembler outside the loop profile still needs its own bootstrap.
 
-This experimental profile accepts definitions before use, calls to earlier scripts, self tail calls, comparisons followed by conditional calls or returns and `//`, numeric stores and increments, checked addition, subtraction, multiplication, positive-divisor remainder, decimal input and output, and list push, clear, indexed read and update. It keeps text input and list-read destinations separate from numeric stores. Use up to 32 lists with 524,288 cells each. Stay within signed 32-bit values and initialize slots before reading. Invalid input, uninitialized reads, arithmetic overflow and buffer exhaustion exit with status 2. The output buffer holds just under 3 MiB. Unsupported source forms fail at build time.
+Three runs of the release front-end check on the refiner from `4f8b554` gave median build times of 34.53 ms interpreted and 3.65 ms staged. Each run used nine alternating timed builds after warmup, including process startup and file output. Stage installation and running the compiled program are separate.
+
+This experimental profile accepts definitions before use, calls to earlier scripts, self tail calls, comparisons followed by conditional calls or returns and `//`, numeric stores and increments, checked addition, subtraction, multiplication, positive-divisor remainder, decimal input and output, and list push, clear, indexed read and update. Constant runs such as `65 66 67 bytes l` check capacity once before writing any cell. It keeps text input and list-read destinations separate from numeric stores. Use up to 32 lists with 524,288 cells each. Stay within signed 32-bit values and initialize slots before reading. Invalid input, uninitialized reads, arithmetic overflow and buffer exhaustion exit with status 2. The output buffer holds just under 3 MiB. Unsupported source forms fail at build time.
 
 [The comparison](tools/check_refinement.py) checks both programs against the specialized stage and times nine executions including process startup and I/O. Both executables receive identical input, including the compiler's final space on each row. Local medians for 2,048 states were 14.74 ms for the ordinary ELF and 7.34 ms for the specialized stage at width 8 with exact fallback. At width 256 with stable labels they took 18.74 and 11.72 ms.
 
@@ -756,9 +766,18 @@ When the current line has a runtime length, the specializer can still compile co
 
 ### Repeated transition columns
 
-The ordinary Slang refiner compares neighboring columns once after the first split if at least four passes remain in the cell budget. It removes a column only if every raw successor equals its left neighbor. Equal labels alone can diverge on a future round. Compaction writes in ascending order behind the read cursor. The original cell count still determines the round budget and exact fallback.
+After a split with at least four passes left in the original budget, the refiner uses the first and last target to select one candidate column. It removes a column only after comparing all raw targets. A collision can leave redundancy, but cannot merge distinct transitions. The retained columns stay in source order. When only one remains, the state index addresses its cell directly. Widths of 64 or more first compare each row with the first member of its weight class using projected targets. A mismatch resumes normal refinement with unchanged labels and budget.
 
-Run `tools/bench_refinement.py` as above with a baseline from `80b6ae4`. Over 2,048 states and eight repeated columns, the complete chain took 15.31 ms before and 5.55 ms after. Alternating distinct neighbors took 14.48 and 14.87 ms. The wide one-pass control took 12.38 and 12.92 ms. The default helper remains unchanged.
+Run `git show 8576e95:examples/standalone-refine.s > target/prior-columns.s` then `REFINE_BASELINE=target/prior-columns.s python3 tools/bench_refinement.py`. Both sources use the current release CLI. The following figures are the medians of three runs, each using nine alternating complete executions after warmup. Every result matched the specialized stage.
+
+| 2,048 states | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| 8 repeated columns | 4.816 | 4.054 |
+| 8 alternating columns | 14.984 | 6.571 |
+| 256 repeated columns, stable | 11.601 | 8.087 |
+| 256 distinct permutations, stable | 22.352 | 16.077 |
+
+The wide stable check can add a pass if the final cell breaks equivalence. Measure this case before changing the specialized default.
 
 ### Stable list lengths in numeric loops
 
@@ -766,7 +785,7 @@ The Slang emitter records the first indexed list in a script. If the script read
 
 Calls, including conditional calls, disable the optimization. So do a clear, append or input replacement of the tracked list and any resize before the first index. Writes to existing cells preserve the length. [The checks](tools/check_refinement.py) inspect the generated comparisons, call a script again after a resize and compare the output with the interpreter.
 
-Use the release CLI from `1d51057` as `S3_BASELINE` for both `tools/check_refinement.py` and `tools/bench_refinement.py`. Loading bounds for read-only loops slowed short graph comparisons. The narrower rule leaves the complete refiner byte for byte unchanged. Median compilation with the embedded reader took 21.42 ms before and 23.11 ms after. With this change, [the front-end check](tools/check_frontend.py) measured 24.21 ms embedded and 13.61 ms staged in a separate run.
+Use the release CLI from `1d51057` as `S3_BASELINE` for both `tools/check_refinement.py` and `tools/bench_refinement.py`. Loading bounds for read-only loops slowed short graph comparisons. At the time of that measurement the narrower rule left the complete refiner byte for byte unchanged. Later source changes alter that comparison. Median compilation with the embedded reader took 21.42 ms before and 23.11 ms after. With this change, [the front-end check](tools/check_frontend.py) measured 24.21 ms embedded and 13.61 ms staged in a separate run.
 
 Three runs of three million indexed updates gave the following medians of the per-run medians. Each run alternated the binaries for 15 measured trials after warmup. There was no consistent speedup.
 

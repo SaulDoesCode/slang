@@ -65,6 +65,7 @@ with TemporaryDirectory() as directory:
     assert "INTERP" not in check_output(["readelf", "-l", reader]).decode()
     source = folder / "reader.s"
     bend = root / "core/src/bend"
+
     def assemble(*parts):
         source.write_text("".join((bend / f"{part}.s").read_text() for part in parts))
 
@@ -80,6 +81,18 @@ with TemporaryDirectory() as directory:
     assemble("spans", "operands", "loop-link", "loop-runtime", "loop-emit", "loops")
     check_call([*staged, source, "-o", image])
     assert image.read_bytes() == emitter.read_bytes()
+
+    # Use only the rebuilt compiler for the next generation and the timed
+    # builds. A missing compiler must fail without replacing the output.
+    rebuilt = folder / "rebuilt"
+    rebuilt.mkdir()
+    staged = [cli, "standalone", "--stages", rebuilt, "--loops"]
+    missing = run([*staged, source, "-o", image], capture_output=True, timeout=5)
+    assert missing.returncode and image.read_bytes() == emitter.read_bytes()
+    image.rename(rebuilt / "loops")
+    check_call([*staged, source, "-o", image])
+    assert image.read_bytes() == emitter.read_bytes()
+    print("Two byte-identical compiler generations with only the loops stage installed")
     for text in ["", "'λ ~name~' >", "65 66 67 a l a -1 x [l] x~ >",
                  "a <_ b <_ a~ b~ > b~ a~ > -2147483648 2147483647 >",
                  "{ i~ 3 == <-? // a i~ x [l] i~ a -1 l= x~ > i; go.. } go$ 4 5 a l 0 i# go."]:
@@ -101,6 +114,11 @@ with TemporaryDirectory() as directory:
             assert image.read_bytes() == expected
     print("Identical reader, emitter and refiner. Refiner compilation, embedded / staged",
           " / ".join(f"{median(values):.3f} ms" for values in samples))
+    # A program can fit the source tape but exceed the freestanding
+    # image tape. A failed stage must never publish a partial executable.
+    source.write_text("1 > " * 12000)
+    failed = run([*staged, source, "-o", image], capture_output=True, timeout=10)
+    assert failed.returncode and image.read_bytes() == expected
     for bad in ["{body", "1 :private#", "⟨x⟩private", "2147483648 >", "1 2 3 >", "args~ >"]:
         source.write_text(bad)
         for compiler in (embedded, staged):
