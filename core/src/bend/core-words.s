@@ -193,7 +193,9 @@
 { prefixSlot~ prefixEnd~ == <-? //
   loadTag~ kind# prefixSlot~ argument# saveRecord.
   prefixSlot; restoreSlots.. } restoreSlots$
-{ pendingArms~ 0 >> badFrame.? //
+{ suspendedEnd~ prefixEnd# } restoreEnd$
+{ prefixEnd~ suspendedEnd# 0 stableGuard# } nestedBody$
+{ pendingArms~ 0 >> nestedBody.? //
   callArity~ framePops# frameBindings.
   {Spill the caller's remaining values once, before either arm
    can overwrite their bindings. Both arms start with an empty line.} //
@@ -211,7 +213,8 @@
   escaped. last~ 41 == badCore.! //
   nextspan. start~ length~ == badCore.! //
   armResult. joinTag~ kind# mergedSlot~ argument# saveRecord.
-  restoreSlots. loadTag~ kind# mergedSlot~ argument# } conditionalBody$
+  restoreSlots. loadTag~ kind# mergedSlot~ argument#
+  pendingArms~ 0 >> restoreEnd.? // } conditionalBody$
 {An expansion saves only the token cursor, lookup boundary and
  private binding range. The caller's pending operands stay on the
  same record chain. Nested calls see strictly earlier declarations.} //
@@ -324,12 +327,16 @@
   kind~ loadTag~ == nextInput.? //
   inputRead~ 0 == badFrame.? //
   0 inputRead# armArguments.. } armArguments$
+{ nameTag~ kind# startCore. kind~ 0 == <-? //
+  last~ guardedSuffix# guardedSuffix~ atSign~ == conditionalBody.? //
+  guardedSuffix~ atSign~ == coreArithmetic.! //
+  saveRecord. 0 kind# } guardedCore$
 { 0 explicitLocal# stem. findWord. boundWord~ 0 == unresolved.? //
   callArity~ compoundArity~ == expandWord.? //
   callArity~ compoundArity~ == <-? //
   completedScript~ 0 >> invokeWord.? //
   completedScript~ 0 >> <-? //
-  leafBody. } guardedWord$
+  guardedCore. } guardedWord$
 { pairAt~ 0 == <-? //
   pairAt~ 2 - =~ pairAt# emitPair.
   storeTag~ kind# outputSlot~ argument# saveRecord.
@@ -366,6 +373,25 @@
 {A guard can expand a chain of earlier definitions. Resume the
  branch only when the reader returns to its original word depth.
  Advance over each guard exactly once, including identity arms.} //
+{Suspend a caller while an expanded word or quotation makes
+ its own choice. Its comparison can change the next outer guard.
+ Save record indices, never a copy of the caller's active line.} //
+{ choiceTop~ frames l guardDepth~ frames l prefixStart~ frames l prefixEnd~ frames l
+  armCursor~ frames l firstGuard~ frames l branchRecord~ frames l shape~ frames l
+  outputBase~ frames l pendingArms~ frames l
+  frames choiceTop #l } saveChoice$
+{ choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldPendingArms [l] oldPendingArms~ pendingArms#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldOutputBase [l] oldOutputBase~ outputBase#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldShape [l] oldShape~ shape#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldBranchRecord [l] oldBranchRecord~ branchRecord#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldFirstGuard [l] oldFirstGuard~ firstGuard#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldArmCursor [l] oldArmCursor~ armCursor#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldPrefixEnd [l] oldPrefixEnd~ prefixEnd#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldPrefixStart [l] oldPrefixStart~ prefixStart#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldGuardDepth [l] oldGuardDepth~ guardDepth#
+  choiceTop~ 1 - =~ choiceTop# frames choiceTop~ oldChoiceTop [l] oldChoiceTop~ choiceTop# } restoreChoice$
+{ 0 pendingArms# 0 stableGuard#
+  choiceTop~ 0 >> restoreChoice.? // } leaveChoice$
 { cursor; 2 pendingArms# } cursorAfterQuote$
 {A call may set the condition again. Join its results against
  the skipped call first. The second guard now sees that entire
@@ -376,7 +402,7 @@
   prefixStart~ prefixSlot# restoreSlots.
   guardedWord. cursor; 3 pendingArms# } startUnless$
 { trueResults. prefixStart~ prefixSlot# restoreSlots.
-  falseResults. 0 pendingArms# } finishUnless$
+  falseResults. leaveChoice. } finishUnless$
 { stableGuard~ 0 == startUnless.? //
   pendingArms~ 3 == <-? //
   guardedWord. } secondGuard$
@@ -388,8 +414,10 @@
   otherWord~ 1 == secondGuard.? //
   pendingArms~ 3 == <-? //
   cursor; 2 pendingArms# } startAlternative$
-{ falseResults. 0 pendingArms# } finishChoice$
-{ 2 callArity# takeInputs.
+{ falseResults. leaveChoice. } finishChoice$
+{ pendingArms~ 0 >> saveChoice.? //
+  0 shape# 0 outputBase#
+  2 callArity# takeInputs.
   savedStart~ prefixStart# nextSlot~ prefixEnd#
   emitFirst. 0 pairAt# emitPair. predicate.
   branchTag~ kind# 0 argument# saveRecord. recordIndex~ branchRecord#
@@ -410,12 +438,12 @@
   last~ question~ == testGuard.? //
   last~ bang~ == testGuard.? //
   cursor~ 1 - =~ cursor# } inspectGuard$
-{ pendingArms~ 0 >> badFrame.? //
-  callArity~ 2 == badCore.! //
+{ callArity~ 2 == badCore.! //
   readOperator. coreToken. escaped. last~ 41 == badCore.! //
   nextspan. start~ length~ == badCore.! //
   inspectGuard. simpleGuard~ 0 == guardedValues.? //
   simpleGuard~ 0 == <-? //
+  pendingArms~ 0 >> badFrame.? //
   predicate. 0 kind# } comparisonWord$
 { startCore. kind~ 0 == <-? //
   first~ coreLead# coreLead~ escape~ == comparisonWord.? //

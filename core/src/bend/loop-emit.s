@@ -300,7 +300,29 @@
 {A comparison selects exactly one arm. Use a near conditional
  displacement because a dependency can expand into many records.
  Both arms must supply the same result slots before the join.} //
-{ branchState~ 0 == reject.! //
+{Nested choices suspend the outer labels and interval evidence.
+ The reader has finished using the frame buffer by this point.} //
+{ edgeTop~ frames l branchState~ frames l joinSlot~ frames l testSlotA~ frames l
+  testLowA~ frames l testHighA~ frames l testSlotB~ frames l testLowB~ frames l
+  testHighB~ frames l falseEdge~ frames l alternative~ frames l merge~ frames l
+  firstLow~ frames l firstHigh~ frames l
+  frames edgeTop #l } saveEdge$
+{ edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldFirstHigh [l] oldFirstHigh~ firstHigh#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldFirstLow [l] oldFirstLow~ firstLow#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldMerge [l] oldMerge~ merge#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldAlternative [l] oldAlternative~ alternative#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldFalseEdge [l] oldFalseEdge~ falseEdge#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldTestHighB [l] oldTestHighB~ testHighB#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldTestLowB [l] oldTestLowB~ testLowB#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldTestSlotB [l] oldTestSlotB~ testSlotB#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldTestHighA [l] oldTestHighA~ testHighA#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldTestLowA [l] oldTestLowA~ testLowA#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldTestSlotA [l] oldTestSlotA~ testSlotA#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldJoinSlot [l] oldJoinSlot~ joinSlot#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldBranchState [l] oldBranchState~ branchState#
+  edgeTop~ 1 - =~ edgeTop# frames edgeTop~ oldEdgeTop [l] oldEdgeTop~ edgeTop# } restoreEdge$
+{ branchState~ 0 >> saveEdge.? //
+  0 merge# 0 firstLow# 0 firstHigh#
   1 branchState# forgetBound. arg~ joinSlot#
   leftSlot~ testSlotA# leftLow~ testLowA# leftHigh~ testHighA#
   operandSlot~ testSlotB# lower~ testLowB# upper~ testHighB#
@@ -320,7 +342,9 @@
   firstLow~ lower~ << includeLow.? //
   firstHigh~ upper~ >> includeHigh.? //
   0 operandFacts# saveRange. remember.
-  merge~ target# mark. advance. } joinBody$
+  merge~ target# mark.
+  edgeTop~ 0 >> restoreEdge.? //
+  advance. } joinBody$
 {Only programs that reread the condition need a byte after the
  32 list lengths. SETcc preserves flags for the immediate branch.
  A return through any number of frames leaves the last test live.} //
@@ -934,7 +958,7 @@ badLabel~ unboundLabel# scoped~ 1 == bindingErrorLabel.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+frames l- 0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //

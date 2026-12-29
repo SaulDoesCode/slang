@@ -117,6 +117,14 @@ with TemporaryDirectory() as temp:
         "1 2 lt 4 {inc} when >",
         "5 x# 1 2 lt {x~ inc} {0} if >",
         "4 1 2 lt {dup mul} when >",
+        "1 2 lt -7 abs? inc! >",
+        "1 2 lt 7 abs? inc! >",
+        "1 2 lt -7 {abs} {neg} if >",
+        "1 2 gt -7 {neg} {abs} if >",
+        "5 0 1 lt {dup 4 gt {inc} {dec} if} {neg} if >",
+        "5 0 1 gt {neg} {dup 4 lt {inc} {dec} if} if >",
+        "2 4 1 lt {dup 0 lt {neg} when} {dup 5 gt {inc} unless} if >",
+        "3 1 2 lt {dup 4 lt {dup 1 gt {inc} {neg} if} {dec} if} {neg} if >",
         "4 1 2 gt {dup mul} unless >",
         "{ 1 frame :x@ :x~ 0 lt :x~ {neg} when endframe} 'mag' >< -4 mag >",
         "4 1 2 lt {inc} {dec} if >",
@@ -137,6 +145,8 @@ with TemporaryDirectory() as temp:
         "1 2 lt {1} {2 3} if >", "4 1 2 lt {inc} if >",
         "4 1 2 gt {inc} {dec} when >", "4 1 2 lt {inc} {dec} if > _a~ >",
         "7 :x# 1 2 lt {:x~} {0} if >",
+        "4 1 2 lt {inc} {dup 0 gt {dup} {inc} if} if >",
+        "4 1 2 gt {dup 0 lt {unknown} when} {dec} if >",
     ]:
         execute(compiler, ("std/core.s. " + bad).encode(), 2)
     print("Quoted selectors, isolated locals, inactive arms and complete result lines passed")
@@ -195,13 +205,15 @@ with TemporaryDirectory() as temp:
         "{dup} 'twice' >< {inc dup} 'neighbors' >< 1 0 gt 7 twice? neighbors! >",
         "1 2 lt 9 5 sq? inc! sub >",
         "0 sign > -9 sign > 8 sign >",
+        "1 2 lt 3 sign? inc! >", "1 2 lt -3 sign? inc! >", "1 2 gt -3 sign? inc! >",
+        "17 1 2 lt 3 sign? inc! add >",
         "7 2 4 clamp > -7 2 4 clamp > 3 2 4 clamp >",
         "{1 frame :x@ :x~ sq endframe} 'square' >< 9 square >",
     ]:
         compare_program(("std/math.s. " + body).encode())
     for data in [b"-3\n4\n", b"0\n0\n", b"123\n-45\n", b"-2147483648\n2147483647\n"]:
         compare_program(distance, data)
-    for body in ["1 2 lt 3 sq? dup! >", "1 2 lt 3 sign? inc! >",
+    for body in ["1 2 lt 3 sq? dup! >", "1 2 lt 3 sign? dup! >",
                  "{missing} 'bad' >< 2 1 lt 7 bad? inc! >",
                  "{dup mul} 'square' >< 2 1 lt square? inc! >",
                  "2 sqrt >", "5 gcd >", "9 round >", "5 1 lerp >", "2 4 hypotenuse >"]:
