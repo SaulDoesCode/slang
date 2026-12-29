@@ -713,19 +713,20 @@ Use plain names, brace literals and single-quoted text for this profile. For exa
 
 ### Direct source to ELF
 
-On Linux x86-64 the [Slang driver](core/src/bend/slangc.s) reads UTF-8 source from stdin and writes an executable to stdout. Bootstrap once with the release CLI. The installer appends the shared vocabulary and the bytes of `core.s` as Slang list literals to `slangc.s`. After installation the compiler and its source suffice for a rebuild. The compiler can be moved away from the source tree.
+On Linux x86-64 the [Slang driver](core/src/bend/slangc.s) reads UTF-8 source from stdin and writes an executable to stdout. Start with an existing compiler or use the hosted CLI once to create one with `s3 stages --compiler -o target/seed`.
 
 ```sh
-cargo build --offline --release -p s3-cli
-target/release/s3 stages --compiler -o target/front
-cd target/front
-./slangc < slangc.s > second && chmod +x second
-./second < slangc.s > third && cmp slangc second && cmp second third
-./second < ../../examples/standalone-refine.s > refiner.new &&
-    chmod +x refiner.new && mv refiner.new refiner
-cd ../..
-python3 tools/check_compiler.py
+sh tools/rebuild.sh target/seed/slangc target/front
+sh tools/rebuild.sh target/front/slangc target/second
+sh tools/rebuild.sh target/second/slangc target/third
+cmp target/second/slangc target/third/slangc
+cmp target/second/check-imports target/third/check-imports
+python3 tools/check_rebuild.py target/seed/slangc
 ```
+
+The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
+
+The isolated test runs the binaries with an empty PATH. An old emitter can produce a different first image. The test allows that bootstrap pass and requires two matching rebuilds. With a fresh hosted seed, add `--match-seed` to verify both the executable and generated source against the CLI installation.
 
 Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
@@ -748,7 +749,7 @@ target/front/table
 - An imported file consists of `{exports} {implementation} module`. Consume the selected name with `drop` or a declared private `action@`. Literal `{~action~} {heading} same` tests can guard text output and helper calls. The reader accepts an empty frame or a [numeric argument frame](#numeric-calls-in-slangc) after consuming the action. Generated paths, legacy imports and arbitrary module initialization remain outside this profile.
 - Use relative ASCII paths ending in `.s`. Letters, digits, periods, underscores, hyphens and slash separators are allowed. Leading `./` is stripped. Empty components, interior `.`, parent components, symlinks and paths over 4,095 bytes are rejected. Nesting is limited to 64 compiler frames. Source, vocabulary and imported bytes share a 524,288-cell input list. The compiled program needs no module loader.
 
-[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Eleven-run source-to-ELF medians including launch and pipes were 0.640 ms for the frame example, 0.965 ms for the scoped module example, 1.491 ms for the refiner and 11.359 ms for the compiler.
+[The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Eleven-run source-to-ELF medians including launch and pipes were 0.847 ms for the frame example, 1.268 ms for the scoped module example, 1.482 ms for the refiner and 14.330 ms for the compiler at `03466be`.
 
 ### Numeric calls in slangc
 
@@ -769,11 +770,11 @@ std/core.s.
 9 4 difference. triple >
 ```
 
-Each positive frame starts with a literal argument count and an immediate binding for every argument. Bind from right to left. A pop with `@` takes the last argument. Use `#` only for the last remaining number. A memory binding takes precedence over a numeric binding of the same name, so this profile rejects mixing the two stores. End the frame with one or more numeric results. Literals, lookups, prior call results and the arithmetic result `=~` can supply values.
+Each positive frame starts with a literal argument count and an immediate binding for every argument. Bind from right to left. A pop with `@` takes the last argument. Use `#` only for the last remaining number. Memory takes precedence over a numeric binding with the same name. The scoped compiler plans both storage locations before emitting the first script. End the frame with one or more numeric results. Literals, lookups, prior call results and the arithmetic result `=~` can supply values.
 
-A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. The direct compiler rejects that form for unary frames. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
+A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. Global procedures accept zero, literal and computed counts. Negative counts fail at runtime. A unary frame needs an argument after consuming the count. The interpreter fails a second lookup when repeating private or imported names. The direct reader rejects those cases. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
 
-The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. Parameterized recursion, early returns from numeric frames, repetition, mixed memory and numeric stores to one slot, and dynamic word replacement remain outside this profile.
+The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. Parameterized recursion, early returns from numeric frames and dynamic word replacement remain outside this profile.
 
 ### Standard library definitions in slangc
 
@@ -781,7 +782,9 @@ The seed installer packages the original [core.s](core/std/core.s) bytes with th
 
 - Arithmetic includes `add`, `sub`, `mul`, `mod`, `inc`, `dec` and `neg`. Values are checked signed 32-bit integers. A nonpositive divisor or intermediate overflow stops execution with status 2 and an arithmetic diagnostic on stderr. Interpreter floating-point behavior outside this range is different.
 - Stack operations include `drop`, `dup`, `swap`, `over`, `rot`, `nip` and `tuck`. A numeric pop with `@` takes the top value. An expression can leave numbers beneath a call, or return several numbers for another call to consume.
-- [The compiler check](tools/check_compiler.py) changes just the escaped operator in the installed source for `add`, rebuilds in a temporary directory and checks that `9 4 add` returns 5. Unsupported bodies such as the division and exponentiation definitions fail at compile time.
+- `abs`, `min` and `max` resolve their comparisons and dependencies from the actual declarations. Only the selected arm runs.
+- Use `lt`, `gt`, `le`, `ge` or `eq` before a guarded word, script, return or increment. Both value branches must leave the same positive number of values. [The ordered pair](examples/ordered-pair.s) returns two. A nested comparison can change the next guard, so the reader rejects pairs where it cannot prove the first call preserves the condition.
+- [The compiler check](tools/check_compiler.py) changes the escaped operator in the installed source for `add`, rebuilds in a temporary directory and checks that `9 4 add` returns 5. Unsupported bodies such as the division and exponentiation definitions fail at compile time.
 
 [The arithmetic example](examples/core-arithmetic.s) keeps one product live across a second multiplication. [The divisor example](examples/derived-divisor.s) checks a signed input against a positive page width derived from the same input.
 
@@ -793,9 +796,21 @@ printf '17\n' | target/front/balance
 
 ### Derived divisors
 
-[The emitter](core/src/bend/loop-emit.s) tracks unknown, nonnegative and positive values along straight-line code. Each successful checked addition or multiplication preserves the appropriate sign information. A successful remainder has a nonnegative result. A new write invalidates the old fact, a copy keeps its own fact, and calls and script boundaries invalidate the current generation. The emitter omits the signed divisor check only for a proven positive value. Overflow checks remain on both intermediate operations in the example.
+[The emitter](core/src/bend/loop-emit.s) tracks inclusive signed bounds. Checked addition and subtraction clamp their interval endpoints without overflowing the compiler. Emitted arithmetic still traps on overflow. Each comparison narrows operands separately on both edges. The join keeps the enclosing interval of the first returned number. [The page example](examples/branch-divisor.s) needs no divisor check for `position~ 3 max 2 sub`. Changing 3 to 2 makes zero reachable and restores the check.
 
-The tests inspect the generated divide and guard instructions, compare signed edge cases with the interpreter, and exercise zero, negative inputs, copied divisors, rebindings and conditional calls. This local sign analysis leaves the broader standalone compiler's exhaustive law-domain analysis unchanged.
+[The seven-position cycle](examples/residue-divisor.s) uses a shifted value times its successor plus one. The emitter tracks every possible residue for periods up to 16. Copies share source identity. Independent inputs cannot share a proof just because they use the same period. Overwrites, calls and unsupported products discard affected facts. The broader standalone law checker has separate domains.
+
+A proven power-of-two modulus uses the low bits even for negative dividends. The emitter preserves initialization checks for variable divisors and saves earlier reads of the arithmetic destination before writing it. It also loads the second operand directly into ECX and skips redundant presence-byte stores.
+
+[The benchmark](tools/bench_remainder.py) rotates complete processes including launch, stdin and stdout. Run `taskset -c 2 python3 tools/bench_remainder.py target/before/slangc target/front/slangc`. The optional `--reference` executable reads count and start on two lines and writes the same formatted sum. Four million positions starting at −2,000,000 gave 14,000,000 in every run. Three warmups and eleven timed runs per executable gave these results on one Linux x86-64 host.
+
+| Executable | Median ms | Range ms |
+| --- | ---: | ---: |
+| Slang at `fec7d0c` | 24.306 | 20.800–31.722 |
+| Slang at `03466be` | 13.071 | 8.699–30.418 |
+| Optimized Rust reference | 6.580 | 4.391–11.594 |
+
+The signed 32-bit reference used `total.checked_add(x.rem_euclid(8))` and `x.checked_add(1)` in a counted loop with `rustc 1.101.0 -O -C overflow-checks=yes --emit=link,llvm-ir,asm`. Optimized LLVM IR used `and i32` with 7 and `llvm.sadd.with.overflow.i32`. The final Slang and Rust loops both used `83 e0 07` for the mask. The earlier Slang image used `idiv %ecx`. Slang writes x86-64 directly and still keeps loop state in memory. Rust kept the accumulator in a register.
 
 ### Freestanding import checks
 
@@ -806,7 +821,7 @@ sh tools/build-import-check.sh target/front
 printf 'examples/table.s\n' | target/front/check-imports
 ```
 
-The shell script joins the shared reader sources and extracts the installed vocabulary. The installed `slangc` compiles and links [the checker](tools/check-imports-native.s) without invoking the seed CLI. The executable reads one relative module path from stdin. It counts distinct files and checks every incoming selection. It shares [file loading, path checks and selection validation](core/src/bend/module-files.s) with the compiler. Module declarations and nested literal imports are inspected without executing their bodies. This check covers graph structure. Compiling the caller also verifies the selected implementations.
+The launcher builds the Slang source builder and supplies the checker manifest. The installed `slangc` compiles and links [the checker](tools/check-imports-native.s) without invoking the seed CLI. The executable reads one relative module path from stdin. It counts distinct files and checks every incoming selection. It shares [file loading, path checks and selection validation](core/src/bend/module-files.s) with the compiler. Module declarations and nested literal imports are inspected without executing their bodies. This check covers graph structure. Compiling the caller also verifies the selected implementations.
 
 [The module suite](tools/check_modules.py) runs both the hosted and freestanding checkers on the same graph fixtures. The freestanding reader uses the compiler's path restrictions and 64 traversal frames. The hosted checker remains available for its broader path handling.
 

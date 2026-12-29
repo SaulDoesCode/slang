@@ -80,6 +80,22 @@ std/core.s.
 
 This prints 3. The [two-product example](examples/core-arithmetic.s) uses the same convention to keep one intermediate result live while computing the next.
 
+### Returning values across a choice
+
+Keep both result lines the same shape. In [the ordered pair example](examples/ordered-pair.s) the comparison consumes two numbers. The next line supplies both values again. A true comparison swaps them. A false one leaves them in order.
+
+```slang
+std/core.s.
+{ 2 frame :right@ :left@
+    :left~ :right~ gt
+    :left~ :right~ swap?
+  endframe } 'ordered' ><
+
+9 4 ordered >
+```
+
+This prints 4 and 9. In `drop? nip!` the second guard reads the current condition. A nested comparison can change it. Use a single guarded word when the other path already has the desired values.
+
 ### Sharing a private helper between exports
 
 [The table module](examples/private-module.s) exports `table.heading.` and `table.rule.` with ordinary script definitions. The file starts by making its shared prelude local. Both exports interpolate that prelude when the module loads. Each call then binds a fresh private `border` script. Only interpolate trusted source you wrote.
