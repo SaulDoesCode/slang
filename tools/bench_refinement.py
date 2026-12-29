@@ -37,6 +37,21 @@ def graph(width, chain, distinct=False, split=None):
     return ("\n".join(rows) + "\n").encode()
 
 
+def twins(collisions):
+    """Match the two changing production tables in the packing test."""
+    weights = " ".join(str(i // 2 % 2) for i in range(2048))
+    rows = ["refine", "256", " ".join(["0"] * 2048), weights]
+    for state in range(1024):
+        targets = [(state + column) % 1024 for column in range(256)]
+        if state in (2, 4):
+            targets[state + 18] ^= 1
+        if collisions:
+            targets[0] = targets[1] = targets[-1] = 0
+        line = " ".join(str(2 * target + 1) for target in targets) + " "
+        rows.extend([line, line])
+    return ("\n".join(rows) + "\n").encode()
+
+
 def variants(program):
     prefix = program.split("1048576 budget#")[0]
     yield "read", prefix + "cells~ >"
@@ -71,11 +86,14 @@ with TemporaryDirectory() as directory:
             print(f"{label} width {width} {layout} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
 
     # Rotate the complete programs through all three timing positions.
-    # A change to one cell makes the initial partition unstable.
+    # The twin graphs split twice and duplicate both endpoint columns.
     full = [*images, folder / "walk-refine"]
-    for split in ["early", "late", None]:
-        data = graph(256, False, True, split)
+    for split in ["early", "late", None, "twins", "collisions"]:
+        paired = split in ("twins", "collisions")
+        data = twins(split == "collisions") if paired else graph(256, False, True, split)
         expected = check_output([full[2]], input=data, timeout=5)
+        if paired:
+            assert list(map(int, expected.split())) == [i // 2 for i in range(2048)]
         samples = [[], [], []]
         for trial in range(10):
             for order in range(3):

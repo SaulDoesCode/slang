@@ -182,10 +182,9 @@
   0 liveCells# 0 base# compact.
   kept~ width# } prune$
 
-{For wide graphs, compare successor classes directly. Retain at most
- two representatives per old class. A third variant abandons this
- attempt and lets the normal hashed partition handle the original
- labels. Keep tentative IDs separate until every row has passed.} //
+{For wide graphs keep tentative IDs separate from the old classes.
+ Try up to three representatives per bucket. A fourth variant falls
+ back to the full hash without exposing any tentative IDs.} //
 { cursor~ rowEnd~ == <-? //
   edges cursor~ leftEdge [l]
   edges other~ rightEdge [l]
@@ -193,6 +192,23 @@
   labels rightEdge~ rightClass [l]
   leftClass~ rightClass~ == <-! //
   cursor; other; sameRow.. } sameRow$
+{A sample picks a bucket only. Class equality and every raw
+ destination must agree before two rows can share a final ID.} //
+{ cursor~ rowEnd~ == <-? //
+  edges cursor~ leftEdge [l] edges other~ rightEdge [l]
+  leftEdge~ rightEdge~ == <-! //
+  cursor; other; sameRaw.. } sameRaw$
+{ labels representative~ otherClass [l]
+  oldClass~ otherClass~ == sameRaw.? // } compareRaw$
+{ rowStart~ 1 + =~ secondAt# rowEnd~ 1 - =~ lastAt#
+  edges rowStart~ firstTarget [l]
+  edges secondAt~ secondTarget [l]
+  edges lastAt~ lastTarget [l]
+  oldClass~ 257 * =~ mixed#
+  firstTarget~ 17 * =~ term# mixed~ term~ + =~ mixed#
+  mixed~ secondTarget~ + =~ mixed#
+  mixed~ lastTarget~ + =~ mixed#
+  mixed~ states~ % =~ classId# } sampleRow$
 { projected representative~ existing [l] existing~ projected l } reuseWide$
 { firstRow~ older state~ l=
   state~ heads classId~ l=
@@ -200,50 +216,63 @@
 { 1 abandoned# } abandon$
 { representative~ 0 << insertWide.? //
   representative~ 0 << <-? //
-  representative~ width~ * =~ other# rowStart~ cursor# sameRow.
+  representative~ width~ * =~ other# rowStart~ cursor#
+  raw~ 0 == sameRow.? //
+  raw~ 1 == compareRaw.? //
   cursor~ rowEnd~ == reuseWide.? //
   cursor~ rowEnd~ == <-? //
-  distinct~ 1 == abandon.? //
+  stopOnSplit~ 1 == abandon.? //
+  attempts; attempts~ probeLimit~ == abandon.? //
   abandoned~ 1 == <-? //
-  representative~ firstRow~ == abandon.! //
-  abandoned~ 1 == <-? //
-  older representative~ secondRow [l]
-  secondRow~ representative# matchWide.. } matchWide$
+  older representative~ previousRow [l]
+  previousRow~ representative# matchWide.. } matchWide$
 { state~ states~ == <-? //
-  labels state~ classId [l]
-  heads classId~ firstRow [l]
+  labels state~ oldClass [l] oldClass~ classId#
   rowStart~ width~ + =~ rowEnd#
-  firstRow~ representative# matchWide.
+  raw~ 1 == sampleRow.? //
+  heads classId~ firstRow [l]
+  0 attempts# firstRow~ representative# matchWide.
   abandoned~ 1 == <-? //
   rowEnd~ rowStart# state; wideRows.. } wideRows$
+{ 0 state# clearHeads.
+  projected l- 0 nextGroups# 0 abandoned#
+  0 state# 0 rowStart# wideRows. } tryRows$
 { state~ states~ == <-? //
   projected state~ nextLabel [l] nextLabel~ labels state~ l=
   state; acceptRows.. } acceptRows$
-{A split on the last budgeted pass forces raw comparison. When a
- column already proves uniqueness, stop at the first actual split.
- A stable partition still wins even if all raw targets differ.} //
+{On the last budgeted pass, a real split forces raw comparison.
+ Equal old classes and identical raw rows imply equal projected
+ rows. The raw pass can therefore start from the old classes, even
+ if the first split was found before finishing the projection.} //
 { 0 state# singletons. states~ groups# } finishWide$
-{ 1 distinct# } markDistinct$
-{ 0 distinct# 0 cursor#
+{ 0 state# acceptRows. nextGroups~ groups# } commitRows$
+{ 1 finalized#
+  0 cursor# endpoints.
+  cursor~ liveCells~ >>= finishWide.? //
+  cursor~ liveCells~ >>= <-? //
+  1 raw# 0 stopOnSplit# states~ entries# tryRows.
+  abandoned~ 1 == exact.? //
+  abandoned~ 0 == commitRows.? // } finalRows$
+{ 1 stopOnSplit# } lastRound$
+{ 0 raw# 0 stopOnSplit#
   cells~ 2 * =~ twoRounds#
-  budget~ twoRounds~ << endpoints.? //
-  cursor~ liveCells~ >>= markDistinct.? //
-  0 state# groups~ entries# clearHeads.
-  projected l- 0 nextGroups# 0 abandoned#
-  0 state# 0 rowStart# wideRows.
-  abandoned~ distinct~ * =~ proven#
-  proven~ 1 == finishWide.? //
+  budget~ twoRounds~ << lastRound.? //
+  groups~ entries# tryRows.
+  abandoned~ stopOnSplit~ * =~ forced#
+  forced~ 1 == finalRows.? //
+  finalized~ 1 == <-? //
   abandoned~ 1 == <-? //
   1 completed#
   nextGroups~ groups~ == <-? //
-  0 state# acceptRows. nextGroups~ groups# } directPartition$
+  commitRows. } directPartition$
 
 { projected l- 0 cursor# project. partition. } hashedPartition$
 { groups~ 1 == <-? //
   groups~ states~ == <-? //
   groups~ before#
-  0 completed#
+  0 completed# 0 finalized#
   width~ 64 >>= directPartition.? //
+  finalized~ 1 == <-? //
   groups~ states~ == <-? //
   completed~ 0 == hashedPartition.? //
   groups~ before~ == <-? //
@@ -269,7 +298,7 @@ rightline <_ {~rightline~} rights /l
 rights size #l
 size~ states~ == invalid.! //
 0 state# readstates.
-cells~ liveCells# 0 considered#
+cells~ liveCells# 0 considered# 3 probeLimit#
 1048576 budget#
 1 initial# partition.
 0 initial# refine.

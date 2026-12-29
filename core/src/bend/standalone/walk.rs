@@ -1046,6 +1046,71 @@ mod tests {
         assert_eq!(&bytes[256..], &[1, 128, 0, 0, 3, 0, 4, 0, 5, 128, 5, 128, 0xfa, 0xce]);
     }
 
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    #[test]
+    fn ordinary_refiner_packs_changing_wide_tables() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("s3-wide-{}", std::process::id()));
+        let reference = dir.join("specialized");
+        fs::create_dir_all(&reference).unwrap();
+        let source = include_str!("../../../../examples/standalone-refine.s");
+        for (folder, image) in [
+            (&dir, super::super::build_loops(source, None).unwrap()),
+            (&reference, super::super::build_refine().unwrap()),
+        ] {
+            let path = folder.join("walk-refine");
+            fs::write(&path, image).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        // Two states per row, two refinement rounds at the cell limit.
+        // Two interior edits split the even class three ways. Distinct
+        // rows reach those edits in different columns on the next pass.
+        const WIDTH: usize = 256;
+        let weights: Vec<_> = (0..2048).map(|i| {
+            if i / 2 % 2 == 0 { [0, 0] } else { [-7, 11] }
+        }).collect();
+        for collisions in [false, true] {
+            let mut table: Vec<u8> = (0..=255).collect();
+            let mut expected = table.clone();
+            for row in 0..1024u16 {
+                let start = table.len();
+                for column in 0..WIDTH {
+                    let mut to = (row + column as u16) % 1024;
+                    if matches!((row, column), (2, 20) | (4, 22)) {
+                        to ^= 1;
+                    }
+                    // The sampled columns all agree in the second case.
+                    if collisions && matches!(column, 0 | 1 | 255) {
+                        to = 0;
+                    }
+                    let stop = (to % 2) << 15;
+                    table.extend((stop | (2 * to + 1)).to_le_bytes());
+                    expected.extend((stop | to).to_le_bytes());
+                }
+                table.extend_from_within(start..);
+            }
+            let end = table.len();
+            let packed_end = expected.len();
+            let inline = [0, 255, 128, 0, 17];
+            table.extend(inline);
+            expected.extend(inline);
+            for folder in [&reference, &dir] {
+                let mut actual = table.clone();
+                let mut offset = end;
+                let ids = super::compact_weights(
+                    &mut actual, WIDTH, &mut offset, &weights, Some(folder),
+                ).unwrap();
+                assert!(ids.iter().copied().eq((0..2048u16).map(|i| i / 2)));
+                assert_eq!(offset, packed_end);
+                assert_eq!(actual.len(), expected.len());
+                let mismatch = actual.iter().zip(&expected).position(|(a, b)| a != b);
+                assert_eq!(mismatch, None, "{folder:?}, collisions={collisions}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn reject_invalid_stage_partitions() {
         let pairs = [[0, 0], [0, 0], [1, -2]];

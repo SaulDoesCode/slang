@@ -98,14 +98,16 @@ with TemporaryDirectory() as directory:
         compare(weights, rows)
         rows[-1][-1] ^= 1
         compare(weights, rows)
-    # A third distinct row in one old class must restart the hashed
-    # pass from the original labels. Interleave other classes so a
+    # A third distinct row fits in the direct pass. The fourth forces
+    # a restart from the original labels. Interleave classes so a
     # partially assigned ID would change the eventual output order.
     for width in [64, 127, 256]:
         weights = [(i % 3, 0) for i in range(18)]
         rows = [[0] * width for _ in weights]
         rows[3][-1] = 1
         rows[6][-1] = 2
+        compare(weights, rows)
+        rows[9][-2] = 2
         compare(weights, rows)
         for _ in range(3):
             rows = [[rng.randrange(len(weights)) for _ in range(width)] for _ in weights]
@@ -130,6 +132,19 @@ with TemporaryDirectory() as directory:
         request = lines(["refine", 64, "0 1 " * 4, "0 " * 8,
                          *[" ".join(map(str, row)) for row in rows]])
         expected = list(range(8)) if unique is not None else [0, 1, 2, 3, 4, 5, 6, 5]
+        for command in [[s3, "run", forced], [final_pass]]:
+            assert list(map(int, check_output(command, input=request).split())) == expected
+
+    # No endpoint is unique. Force the final split, keeping all
+    # sampled destinations equal. An interior change must distinguish
+    # the third row and force a full restart on the fourth variant.
+    for variants in (2, 3, 4, 5):
+        rows = [[0] * 64 for _ in range(12)]
+        for i, row in enumerate(rows):
+            row[62] = (i // 2) % variants
+        request = lines(["refine", 64, "0 1 " * 6, "0 " * 12,
+                         *[" ".join(map(str, row)) for row in rows]])
+        expected = [i % (2 * variants) for i in range(12)]
         for command in [[s3, "run", forced], [final_pass]]:
             assert list(map(int, check_output(command, input=request).split())) == expected
 
