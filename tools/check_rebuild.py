@@ -103,6 +103,23 @@ with TemporaryDirectory() as tmp:
     if matching:
         assert compiler.read_bytes() == seed.read_bytes()
         assert source == seed.with_suffix(".s").read_bytes()
+    # Exercise the complete compiler through the scoped reader.
+    # Keep the plain inputs usable by older seeds and diagnostic stages.
+    prelude = b"std/core.s.\n"
+    scoped_builder = install("scoped-package", execute(compiler, prelude + builder))
+    for manifest, raw in zip(manifests, [source, checker, *diagnostics]):
+        assert execute(scoped_builder, manifest) == raw
+    scoped_source = prelude + source
+    scoped = install("scoped-compiler", execute(compiler, scoped_source))
+    for generation in range(2):
+        next_image = execute(scoped, scoped_source)
+        assert next_image == scoped.read_bytes()
+        scoped = install(f"scoped-{generation}", next_image)
+    assert execute(scoped, source) == compiler.read_bytes()
+    assert execute(scoped, program) == app.read_bytes()
+    quoted = (root / "examples/quoted-branches.s").read_bytes()
+    assert execute(scoped, quoted) == execute(compiler, quoted)
+    print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
     for bad in [b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
                 manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:

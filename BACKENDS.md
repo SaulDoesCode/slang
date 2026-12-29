@@ -726,7 +726,7 @@ python3 tools/check_rebuild.py target/seed/slangc
 
 The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources), [operands](tools/operands.sources) and [loops](tools/loops.sources). An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
 
-The isolated test runs the binaries with an empty PATH. It verifies Unicode scanner spans and operand records, then runs the rebuilt diagnostic emitter on the complete compiler source and compares the resulting ELF with direct compilation. An old emitter can produce a different first image. The test allows that bootstrap pass and requires two matching rebuilds. With a fresh hosted seed, add `--match-seed` to verify both the executable and generated source against the CLI installation.
+The isolated test runs the binaries with an empty PATH. It also prepends `std/core.s.` to the builder and the complete compiler source to select the scoped reader. The scoped builder must reproduce all five sources. The scoped compiler must reproduce its own image twice and produce the original plain compiler, module example and quoted example byte for byte. It verifies Unicode scanner spans and operand records, then runs the rebuilt diagnostic emitter on the complete compiler source and compares the resulting ELF with direct compilation. An old emitter can produce a different first image. The test allows that bootstrap pass and requires two matching rebuilds. With a fresh hosted seed, add `--match-seed` to verify both the executable and generated source against the CLI installation.
 
 Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
@@ -772,9 +772,9 @@ std/core.s.
 
 Each positive frame starts with a literal argument count and an immediate binding for every argument. Bind from right to left. A pop with `@` takes the last argument. Use `#` only for the last remaining number. Memory takes precedence over a numeric binding with the same name. The scoped compiler plans both storage locations before emitting the first script. End the frame with one or more numeric results. Literals, lookups, prior call results and the arithmetic result `=~` can supply values.
 
-A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. Global procedures accept zero, literal and computed counts. Negative counts fail at runtime. A unary frame needs an argument after consuming the count. The interpreter fails a second lookup when repeating private or imported names. The direct reader rejects those cases. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
+A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. Global procedures accept zero, literal and computed counts. Negative counts fail at runtime. A unary frame needs an argument after consuming the count. A literal zero skips the second lookup for a private or imported name. Positive local counts fail that lookup in the interpreter, even if a global script shares the spelling. The reader rejects positive and dynamic local counts. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
 
-The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. Parameterized recursion, early returns from numeric frames and dynamic word replacement remain outside this profile.
+The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. A conditional return with `<-?` or `<-!` puts the numbers below the comparison into the same result slots as fallthrough. Every exit must return the same positive number of values. Parameterized recursion and dynamic replacement remain outside this profile.
 
 ### Standard library definitions in slangc
 
@@ -783,7 +783,8 @@ The seed installer packages the original [core.s](core/std/core.s) bytes with th
 - Arithmetic includes `add`, `sub`, `mul`, `mod`, `inc`, `dec` and `neg`. Values are checked signed 32-bit integers. A nonpositive divisor or intermediate overflow stops execution with status 2 and an arithmetic diagnostic on stderr. Interpreter floating-point behavior outside this range is different.
 - Stack operations include `drop`, `dup`, `swap`, `over`, `rot`, `nip` and `tuck`. A numeric pop with `@` takes the top value. An expression can leave numbers beneath a call, or return several numbers for another call to consume.
 - `abs`, `min` and `max` resolve their comparisons and dependencies from the actual declarations. Only the selected arm runs.
-- Use `lt`, `gt`, `le`, `ge` or `eq` before a guarded word, script, return or increment. Both value branches must leave the same positive number of values. [The ordered pair](examples/ordered-pair.s) returns two. A nested comparison can change the next guard, so the reader rejects pairs where it cannot prove the first call preserves the condition.
+- Use `lt`, `gt`, `le`, `ge` or `eq` before a guarded word, script, return or increment. Both value branches must leave the same positive number of values. [The ordered pair](examples/ordered-pair.s) returns two. When a call can change the condition, the emitter records the last executed comparison and tests it again before `!`. Each action then has to agree with its own skipped path.
+- [Literal quotations](examples/quoted-branches.s) after a comparison support nested `if`, `when` and `unless`. The compiler checks both arms in private scopes. The selected arm runs with the original lower values. The reader validates the installed selector and wrapper bodies before using them.
 - [The compiler check](tools/check_compiler.py) changes the escaped operator in the installed source for `add`, rebuilds in a temporary directory and checks that `9 4 add` returns 5. Unsupported bodies such as the division and exponentiation definitions fail at compile time.
 
 [The arithmetic example](examples/core-arithmetic.s) keeps one product live across a second multiplication. [The divisor example](examples/derived-divisor.s) checks a signed input against a positive page width derived from the same input.
@@ -806,9 +807,23 @@ The [bounded distance example](examples/bounded-distance.s) combines two of its 
 printf '%s\n' -3 4 | target/front/distance
 ```
 
-The result is 25 followed by −1. The compiler validates the library guard, the declared line prelude and literal word declarations. It compiles the numeric dependencies it can resolve from core and math, including `sq`, `sign`, `clamp`, integer `lerp`, `frac`, `floor`, `ceil` and `trunc`. The last word uses a pair of guarded compound calls. Each arm can expand several declarations and return multiple values. The reader checks both result counts before joining them. Nested comparisons inside an expanded arm remain unsupported. General line combinators, quotation execution and fractional arithmetic remain outside this profile. A program that calls an unsupported body fails during compilation. Altering the body of `sq` in a test copy changes the result without changing the word name.
+The result is 25 followed by −1. The compiler validates the library guard, the declared line prelude and literal word declarations. It compiles the numeric dependencies it can resolve from core and math, including `sq`, `sign`, `clamp`, integer `lerp`, `frac`, `floor`, `ceil` and `trunc`. The last word uses a pair of guarded compound calls. Each arm can expand several declarations and return multiple values. The reader checks both result counts before joining them. An expanded arm can make further choices, including calls to `sign` and `abs`. Arbitrary runtime quotations and fractional arithmetic remain outside this profile. A program that calls an unsupported body fails during compilation. Altering the body of `sq` in a test copy changes the result without changing the word name.
 
 Run `SLANGC=target/front/slangc python3 tools/check_compiler.py` to test an existing rebuilt compiler and its companion source against the interpreter. Without `SLANGC`, the check installs the compiler with the hosted CLI.
+
+### Source libraries and list folds
+
+After `std/core.s.`, a dotted relative path such as `numbers.s.` can supply Slang word declarations before the first executable statement. A library may include comments, an explicit core prelude, earlier library dependencies and literal word declarations. Calls resolve in source order. An existing script takes precedence over a file. Active cycles, duplicate word definitions and executable library initialization stop compilation. The same relative-path rules apply as for [scoped modules](#scoped-scripts-and-literal-imports).
+
+Use `std/line.s.` to load [line.s](core/std/line.s) directly. The reader checks the frame, list source, length, ordinal, indexed read, initial value, update and returned accumulator. The emitter uses the ordinary list and arithmetic instructions. Changing the sum helper to multiplication and its initial value to 2 makes the list 3, 5 produce 30. Unsupported helper shapes fail before output. The four folds leave the list intact. An empty list returns 1 for `lproduct` and 0 for `lsum`, `lmin` and `lmax`.
+
+```sh
+(cd core && ../target/front/slangc < ../examples/list-stats.s > ../target/front/stats.new) &&
+    chmod +x target/front/stats.new && mv target/front/stats.new target/front/stats
+printf '%s\n' '2 3 7' | target/front/stats
+```
+
+[The example](examples/list-stats.s) prints 2 and 7, then 12 and 42. Each fold uses signed 32-bit arithmetic with overflow checks. The input list accepts at most 524,288 cells. A generated iterator exit leaves the last user comparison intact. A program that reads the library's internal scratch bindings or executes a dynamically chosen callback is outside this profile.
 
 ### Derived divisors
 
@@ -822,11 +837,13 @@ A proven power-of-two modulus uses the low bits even for negative dividends. The
 
 | Executable | Median ms | Range ms |
 | --- | ---: | ---: |
-| Slang at `fec7d0c` | 24.306 | 20.800–31.722 |
-| Slang at `03466be` | 13.071 | 8.699–30.418 |
-| Optimized Rust reference | 6.580 | 4.391–11.594 |
+| Slang at `e0335bf` | 9.222 | 7.374–12.029 |
+| Slang at `3eefd6c` | 4.290 | 3.913–5.192 |
+| Optimized Rust reference | 5.315 | 3.208–7.833 |
 
-The signed 32-bit reference used `total.checked_add(x.rem_euclid(8))` and `x.checked_add(1)` in a counted loop with `rustc 1.101.0 -O -C overflow-checks=yes --emit=link,llvm-ir,asm`. Optimized LLVM IR used `and i32` with 7 and `llvm.sadd.with.overflow.i32`. The final Slang and Rust loops both used `83 e0 07` for the mask. The earlier Slang image used `idiv %ecx`. Slang writes x86-64 directly and still keeps loop state in memory. Rust kept the accumulator in a register.
+The emitter keeps the first pass intact so a zero-trip loop never touches an uninitialized body operand. A straight-line arithmetic loop with a two-slot exit comparison can then keep up to six scalar bindings in registers. The back edge compares R8D with R9D. The accumulator and counters stay in registers until exit. Additional calls, mixed bindings, list operations and programs requiring a saved condition retain the ordinary path.
+
+The previously built signed 32-bit reference used `total.checked_add(x.rem_euclid(8))` and `x.checked_add(1)` in a counted loop with `rustc 1.101.0 -O -C overflow-checks=yes --emit=link,llvm-ir,asm`. Its optimized LLVM IR uses `and i32` with 7 and `llvm.sadd.with.overflow.i32`. Both final loops use `83 e0 07` for the mask. Slang emits x86-64 directly. Disassembly showed no memory operands in the repeated arithmetic block. The Rust and Slang timing ranges overlap, and an earlier run put Rust slightly ahead.
 
 ### Freestanding import checks
 

@@ -96,6 +96,26 @@ std/core.s.
 
 This prints 4 and 9. In `drop? nip!` the second guard reads the current condition. A nested comparison can change it. Use a single guarded word when the other path already has the desired values.
 
+Use a quotation when an arm contains several steps. Pass the value on the line. A comparison consumes the two numbers above it. Each quotation has its own private bindings.
+
+```slang
+std/core.s.
+{dup 0 lt {neg} when}                 'magnitude' ><
+{dup 10 lt {inc} {2 mul} if}          'step' ><
+
+-12 magnitude step >
+```
+
+The result is 24. [The complete example](examples/quoted-branches.s) also uses `unless`. For an early return, put the result below the comparison. The line clear after `<-?` runs only on the continuing path.
+
+```slang
+std/core.s.
+{ 1 frame :value@
+    0 :value~ 0 lt <-? //
+    :value~ dup mul
+  endframe } 'positiveSquare' ><
+```
+
 ### Sharing a private helper between exports
 
 [The table module](examples/private-module.s) exports `table.heading.` and `table.rule.` with ordinary script definitions. The file starts by making its shared prelude local. Both exports interpolate that prelude when the module loads. Each call then binds a fresh private `border` script. Only interpolate trusted source you wrote.
