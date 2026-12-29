@@ -207,14 +207,25 @@
   0 extraIndex# putExtra.
   129 133 image l lengthAddress. runLength~ value# dword. } batch$
 
-{Rows use the buffered single digit path when both bytes are available.
- The slow path handles refills, signs and multiple digits.} //
+{Keep the input cursor unchanged until a space terminates a short
+ decimal. Signs, longer numbers and refills use the checked parser.} //
 { 67 137 132 132 image l baseAddress. 65 255 192 image l } storeCell$
 { 65 129 248 0 0 8 0 image l badLabel~ target# atLeast. } checkCapacity$
-{ 73 141 71 1 76 57 240 image l slow~ target# atLeast.
+{ 65 15 182 79 image l digitOffset~ image l   {movzx ecx,byte [r15+offset]} //
+  131 249 32 image l accepted~ target# equal.
+  131 233 48 131 249 9 image l slow~ target# above.
+  107 192 10 1 200 image l                     {eax = eax * 10 + ecx} //
+  72 255 194 image l } anotherDigit$           {inc rdx} //
+{ reserve. label~ accepted#
+  73 141 71 4 76 57 240 image l slow~ target# atLeast.
   65 15 182 7 131 232 48 131 248 9 image l slow~ target# above.
-  65 128 127 1 32 image l slow~ target# unequal.
-  checkCapacity. 73 131 199 2 image l storeCell. cell~ target# jump.
+  73 141 87 2 image l                          {lea rdx,[r15+2]} //
+  1 digitOffset# anotherDigit.
+  2 digitOffset# anotherDigit.
+  3 digitOffset# anotherDigit.
+  65 128 127 4 32 image l slow~ target# unequal.
+  accepted~ target# mark. checkCapacity.
+  73 137 215 image l storeCell. cell~ target# jump.
   slow~ target# mark. } shortCell$
 { array. resize. splitOp~ expected# consume.
   reserve. label~ cell# reserve. label~ slow# reserve. label~ endRow#

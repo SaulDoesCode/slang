@@ -190,11 +190,18 @@ line <_ {~line~} values /l values count #l count~ >""")
     sample.write_text("line <_ {~line~} row /l row count #l count~ > row -1 v [l] v~ >")
     check_call([*build, sample, "-o", binary])
     for prefix in ["", "10 "]:
-        for last in ["7 ", "-2147483648", "42", "9"]:
+        for last in ["7 ", "-2147483648", "42", "9", "456 ", "7890 ", "12345 "]:
             for newline in ["", "\n"]:
                 data = (prefix + "1 " * 2047 + last + newline).encode()
                 assert check_output([binary], input=data) == check_output([s3, "run", sample], input=data)
-    for data in [b"1 " * 524289, b"3 X ", b"9 2147483648 ", b"9 - "]:
+    # There must be enough lookahead to exercise each buffered width.
+    sample.write_text("line <_ {~line~} row /l row 0 first [l] first~ >")
+    check_call([*build, sample, "-o", binary])
+    for value in [9, 10, 99, 100, 999, 1000, 9999, 10000, 2147483647]:
+        data = f"{value} 0 0 0\n".encode()
+        assert int(check_output([binary], input=data)) == value
+    for data in [b"1 " * 524289, b"3 X ", b"9 2147483648 ", b"9 - ",
+                 b"12a 0 0", b"123a 0 0", b"1234a 0 0"]:
         result = run([binary], input=data, capture_output=True, timeout=3)
         assert result.returncode == 2, data[:10]
     sample.write_text("line <_ {~line~} row /l 1 2 3 row l row count #l count~ >")
