@@ -100,9 +100,6 @@ with TemporaryDirectory() as tmp:
             assert state == previous
         previous = state
         print(f"Rebuilt builder, compiler, checker and three diagnostic stages, generation {generation+1} in {elapsed:.3f} ms")
-    if matching:
-        assert compiler.read_bytes() == seed.read_bytes()
-        assert source == seed.with_suffix(".s").read_bytes()
     # Exercise the complete compiler through the scoped reader.
     # Keep the plain inputs usable by older seeds and diagnostic stages.
     prelude = b"std/core.s.\n"
@@ -115,6 +112,11 @@ with TemporaryDirectory() as tmp:
         next_image = execute(scoped, scoped_source)
         assert next_image == scoped.read_bytes()
         scoped = install(f"scoped-{generation}", next_image)
+    if matching:
+        installed = seed.with_suffix(".s").read_bytes()
+        expected = scoped if installed.startswith(prelude) else compiler
+        assert installed == (scoped_source if expected is scoped else source)
+        assert expected.read_bytes() == seed.read_bytes()
     assert execute(scoped, source) == compiler.read_bytes()
     assert execute(scoped, program) == app.read_bytes()
     quoted = (root / "examples/quoted-branches.s").read_bytes()
@@ -131,6 +133,29 @@ with TemporaryDirectory() as tmp:
     assert execute(install("signal", pipeline), b"2\n-4 0 2 -7 3\n").split() == [b"74", b"-2"]
     assert execute(install("iterations", image), b"3\n").split() == b"4 7 11 6".split()
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
+    # Exercise the installed default and the old-seed route in a
+    # checkout containing only the sources needed by the builder.
+    for name in ("rebuild.sh", "package.s", "compiler.sources", "imports.sources",
+                 *(stage + ".sources" for stage in stage_names)):
+        stage_file(Path("tools") / name)
+    destination = work / "installed"
+
+    def rebuild(*options, fail=False):
+        result = run(["sh", work / "tools/rebuild.sh", compiler, destination, *options],
+                     capture_output=True, cwd=work, timeout=15)
+        assert (result.returncode != 0) == fail, result.stderr[:160]
+        return {path.name: path.read_bytes() for path in destination.iterdir()}
+
+    plain = rebuild("--plain")
+    assert plain["slangc.s"] == source and plain["slangc"] == compiler.read_bytes()
+    installed = rebuild()
+    assert installed == {**plain, "slangc.s": scoped_source, "slangc": scoped.read_bytes()}
+    assert rebuild("--imports-only") == installed
+    # Fail at the last stage, after compiling the replacement compiler.
+    final_manifest = work / "tools/loops.sources"
+    final_manifest.write_bytes(b"missing.s\n!\n")
+    assert rebuild("--plain", fail=True) == installed
+    print("Default scoped install, plain bootstrap and failed installation preservation passed")
     # Exhaust every byte value, especially 100 through 109 and
     # 200 through 209, where the middle digit must remain a zero.
     (work / "bytes.s").write_bytes(bytes(range(256)))

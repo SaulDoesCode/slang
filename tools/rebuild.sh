@@ -3,17 +3,22 @@
 set -eu
 seed=${1:?pass an executable slangc}
 dir=${2:?pass an output directory}
+mode=${3:-"--scoped"}
+case "$mode" in
+    --scoped|--plain|--imports-only) ;;
+    *) echo "expected --scoped, --plain or --imports-only" >&2; exit 2 ;;
+esac
 case "$seed" in /*) ;; *) seed="$PWD/$seed" ;; esac
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "$dir/.rebuild.XXXXXX")
 stages="check-imports"
-if [ "${3-}" != --imports-only ]; then
+if [ "$mode" != --imports-only ]; then
     stages="$stages scan operands loops"
 fi
 cleanup() {
-    for tool in $stages package slangc; do
+    for tool in $stages package slangc first second; do
         rm -f "$work/$tool" "$work/$tool.s"
     done
     rmdir "$work"
@@ -21,16 +26,32 @@ cleanup() {
 trap cleanup EXIT
 
 build() {
-    "$work/package" < "tools/$1.sources" > "$work/$2.s"
+    {
+        if [ "$1" = compiler ] && [ "$mode" = --scoped ]; then
+            printf 'std/core.s.\n'
+        fi
+        "$work/package" < "tools/$1.sources"
+    } > "$work/$2.s"
     "$seed" < "$work/$2.s" > "$work/$2"
     chmod +x "$work/$2"
 }
 
 "$seed" < tools/package.s > "$work/package"
 chmod +x "$work/package"
-if [ "${3-}" != --imports-only ]; then
+if [ "$mode" != --imports-only ]; then
     build compiler slangc
     seed="$work/slangc"
+    if [ "$mode" = --scoped ]; then
+        # An older seed can emit different instructions. Let the new
+        # compiler regenerate itself before comparing successive images.
+        "$seed" < "$work/slangc.s" > "$work/first"
+        if ! cmp -s "$seed" "$work/first"; then
+            chmod +x "$work/first"
+            "$work/first" < "$work/slangc.s" > "$work/second"
+            cmp "$work/first" "$work/second"
+            mv "$work/first" "$seed"
+        fi
+    fi
 fi
 for stage in $stages; do
     case "$stage" in

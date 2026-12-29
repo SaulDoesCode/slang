@@ -37,8 +37,7 @@ with TemporaryDirectory() as temp:
         # Start with the installed CLI seed, then package the current
         # compiler and both libraries with the Slang source builder.
         check_call([cli, "stages", "--compiler", "-o", work / "seed"])
-        for prior, dest in [(work / "seed", work / "first"), (work / "first", work)]:
-            check_call(["sh", root / "tools/rebuild.sh", prior / "slangc", dest])
+        check_call(["sh", root / "tools/rebuild.sh", work / "seed/slangc", work])
     compiler = work / "slangc"
     source = (work / "slangc.s").read_bytes()
     seed = compiler.read_bytes()
