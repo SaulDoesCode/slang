@@ -193,7 +193,8 @@
 { prefixSlot~ prefixEnd~ == <-? //
   loadTag~ kind# prefixSlot~ argument# saveRecord.
   prefixSlot; restoreSlots.. } restoreSlots$
-{ callArity~ framePops# frameBindings.
+{ pendingArms~ 0 >> badFrame.? //
+  callArity~ framePops# frameBindings.
   {Spill the caller's remaining values once, before either arm
    can overwrite their bindings. Both arms start with an empty line.} //
   0 callArity# nextSlot~ prefixSlot# takeInputs. nextSlot~ prefixEnd#
@@ -211,18 +212,43 @@
   nextspan. start~ length~ == badCore.! //
   armResult. joinTag~ kind# mergedSlot~ argument# saveRecord.
   restoreSlots. loadTag~ kind# mergedSlot~ argument# } conditionalBody$
+{An expansion saves only the token cursor, lookup boundary and
+ private binding range. The caller's pending operands stay on the
+ same record chain. Nested calls see strictly earlier declarations.} //
+{ nesting~ expansionDepth~ + =~ combinedDepth#
+  combinedDepth~ 64 >>= badFrame.? //
+  cursor~ 1 + =~ wordResume#
+  wordResume~ frames frameAt~ l= frameAt;
+  count~ frames frameAt~ l= frameAt;
+  wordCutoff~ frames frameAt~ l= frameAt;
+  bindingBase~ frames frameAt~ l= frameAt;
+  bindingEnd~ bindingBase# declared~ wordCutoff# expansionDepth;
+  starts cursor #l callInputs~ pos# callResult~ length# scan.
+  starts count #l cursor~ count~ == badFrame.? //
+  cursor~ 1 - =~ cursor# 0 kind# } expandWord$
+{ bindingBase~ bindingEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldBase [l] oldBase~ bindingBase#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldCutoff [l] oldCutoff~ wordCutoff#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldEnd [l] oldEnd~ count#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ oldNext [l] oldNext~ cursor#
+  expansionDepth~ 1 - =~ expansionDepth# } resumeWord$
 {An ordinary source comparison consumes the top two numbers.
  Both continuations start with the same lower values, followed by
  the literals and lookups between the test and the guarded word.
  Match the complete return line before exposing any result.} //
-{ completedScript~ argument# tailTag~ kind# numericCall. } invokeWord$
+{ 0 stableGuard# } changesGuard$
+{ keepsCondition~ 0 == changesGuard.? //
+  completedScript~ argument# tailTag~ kind# numericCall. } invokeWord$
 { pairAt~ 0 == <-? //
   pairAt~ 2 - =~ pairAt# fresh. returnSlots.. } returnSlots$
 { cursor; 1 inputRead# } nextInput$
 { cursor~ count~ == badFrame.? //
   fetch. last~ question~ == <-? //
   last~ bang~ == <-? //
-  0 explicitLocal# 0 kind# classify. applyBindings.
+  0 explicitLocal# 0 kind# first~ argumentLead#
+  argumentLead~ openBrace~ == bindingValue.? //
+  argumentLead~ openBrace~ == classify.! //
+  applyBindings.
   kind~ literalTag~ == saveRecord.? //
   kind~ loadTag~ == saveRecord.? //
   kind~ literalTag~ == nextInput.? //
@@ -230,11 +256,11 @@
   inputRead~ 0 == badFrame.? //
   0 inputRead# armArguments.. } armArguments$
 { 0 explicitLocal# stem. findWord. boundWord~ 0 == unresolved.? //
-  callArity~ compoundArity~ == badFrame.? //
-  keepsCondition~ stableGuard#
+  callArity~ compoundArity~ == expandWord.? //
+  callArity~ compoundArity~ == <-? //
   completedScript~ 0 >> invokeWord.? //
   completedScript~ 0 >> <-? //
-  1 stableGuard# leafBody. } guardedWord$
+  leafBody. } guardedWord$
 { pairAt~ 0 == <-? //
   pairAt~ 2 - =~ pairAt# emitPair.
   storeTag~ kind# outputSlot~ argument# saveRecord.
@@ -262,16 +288,22 @@
   cursor~ count~ << testPair.? //
   otherWord~ 1 == <-? //
   cursor~ 1 - =~ cursor# } followingGuard$
+{A guard can expand a chain of earlier definitions. Resume the
+ branch only when the reader returns to its original word depth.
+ Advance over each guard exactly once, including identity arms.} //
+{ trueResults. beginArm.
+  1 otherWord# firstGuard~ question~ == followingGuard.? //
+  otherWord~ 1 == guardedWord.? //
+  cursor; 2 pendingArms# } startAlternative$
+{ falseResults. 0 pendingArms# } finishChoice$
 { 2 callArity# takeInputs.
   savedStart~ prefixStart# nextSlot~ prefixEnd#
   emitFirst. 0 pairAt# emitPair. predicate.
   branchTag~ kind# 0 argument# saveRecord. recordIndex~ branchRecord#
   cursor; cursor~ armCursor# beginArm. last~ firstGuard#
+  expansionDepth~ guardDepth# 1 pendingArms# 1 stableGuard#
   firstGuard~ question~ == guardedWord.? //
-  trueResults. beginArm.
-  1 otherWord# firstGuard~ question~ == followingGuard.? //
-  otherWord~ 1 == guardedWord.? //
-  falseResults. } guardedValues$
+  0 kind# } guardedValues$
 { 1 simpleGuard# } directGuard$
 { width~ 3 << <-? //
   right~ 2 - =~ suffixAt# chars suffixAt~ guardSuffix [l]
@@ -283,7 +315,8 @@
   last~ question~ == testGuard.? //
   last~ bang~ == testGuard.? //
   cursor~ 1 - =~ cursor# } inspectGuard$
-{ callArity~ 2 == badCore.! //
+{ pendingArms~ 0 >> badFrame.? //
+  callArity~ 2 == badCore.! //
   readOperator. coreToken. escaped. last~ 41 == badCore.! //
   nextspan. start~ length~ == badCore.! //
   inspectGuard. simpleGuard~ 0 == guardedValues.? //
@@ -294,26 +327,6 @@
   coreLead~ escape~ == <-? //
   last~ bodySuffix# bodySuffix~ atSign~ == conditionalBody.? //
   bodySuffix~ atSign~ == coreArithmetic.! // } coreCall$
-{An expansion saves only the token cursor, lookup boundary and
- private binding range. The caller's pending operands stay on the
- same record chain. Nested calls see strictly earlier declarations.} //
-{ nesting~ expansionDepth~ + =~ combinedDepth#
-  combinedDepth~ 64 >>= badFrame.? //
-  cursor~ 1 + =~ wordResume#
-  wordResume~ frames frameAt~ l= frameAt;
-  count~ frames frameAt~ l= frameAt;
-  wordCutoff~ frames frameAt~ l= frameAt;
-  bindingBase~ frames frameAt~ l= frameAt;
-  bindingEnd~ bindingBase# declared~ wordCutoff# expansionDepth;
-  starts cursor #l callInputs~ pos# callResult~ length# scan.
-  starts count #l cursor~ count~ == badFrame.? //
-  cursor~ 1 - =~ cursor# 0 kind# } expandWord$
-{ bindingBase~ bindingEnd#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ oldBase [l] oldBase~ bindingBase#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ oldCutoff [l] oldCutoff~ wordCutoff#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ oldEnd [l] oldEnd~ count#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ oldNext [l] oldNext~ cursor#
-  expansionDepth~ 1 - =~ expansionDepth# } resumeWord$
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
   callArity~ compoundArity~ == expandWord.? //

@@ -806,7 +806,7 @@ The [bounded distance example](examples/bounded-distance.s) combines two of its 
 printf '%s\n' -3 4 | target/front/distance
 ```
 
-The result is 25 followed by −1. The compiler validates the library guard, the declared line prelude and literal word declarations. It compiles the numeric dependencies it can resolve from core and math, including `sq`, `sign`, `clamp`, integer `lerp`, `frac`, `floor` and `ceil`. General line combinators, quotation execution and fractional arithmetic remain outside this profile. A program that calls an unsupported body fails during compilation. Altering the body of `sq` in a test copy changes the result without changing the word name.
+The result is 25 followed by −1. The compiler validates the library guard, the declared line prelude and literal word declarations. It compiles the numeric dependencies it can resolve from core and math, including `sq`, `sign`, `clamp`, integer `lerp`, `frac`, `floor`, `ceil` and `trunc`. The last word uses a pair of guarded compound calls. Each arm can expand several declarations and return multiple values. The reader checks both result counts before joining them. Nested comparisons inside an expanded arm remain unsupported. General line combinators, quotation execution and fractional arithmetic remain outside this profile. A program that calls an unsupported body fails during compilation. Altering the body of `sq` in a test copy changes the result without changing the word name.
 
 Run `SLANGC=target/front/slangc python3 tools/check_compiler.py` to test an existing rebuilt compiler and its companion source against the interpreter. Without `SLANGC`, the check installs the compiler with the hosted CLI.
 

@@ -119,6 +119,14 @@ with TemporaryDirectory() as temp:
     for body in [
         "7 3 sq add >", "4 9 2 lerp >", "2 4 9 2 lerp mul >",
         "-9 floor > 7 ceil > -3 frac >",
+        "-5 trunc > 0 trunc > 9 trunc >",
+        "2 8 lt 5 sq? inc! > 2 1 lt 5 sq? inc! >",
+        "2 1 gt 4 floor? ceil! > 7 0 lt 4 neg? sq! >",
+        "4 2 lt 5 sq! > 8 0 1 gt 46341 sq? add >",
+        "{dup mul} 'square' >< {square inc} 'up' >< 4 1 0 gt up? dec! >",
+        "{1 frame :x@ :x~ 0 gt :x~ sq? neg! endframe} 'choose' >< -5 choose > 7 choose >",
+        "{dup} 'twice' >< {inc dup} 'neighbors' >< 1 0 gt 7 twice? neighbors! >",
+        "1 2 lt 9 5 sq? inc! sub >",
         "0 sign > -9 sign > 8 sign >",
         "7 2 4 clamp > -7 2 4 clamp > 3 2 4 clamp >",
         "{1 frame :x@ :x~ sq endframe} 'square' >< 9 square >",
@@ -126,7 +134,10 @@ with TemporaryDirectory() as temp:
         compare_program(("std/math.s. " + body).encode())
     for data in [b"-3\n4\n", b"0\n0\n", b"123\n-45\n", b"-2147483648\n2147483647\n"]:
         compare_program(distance, data)
-    for body in ["2 sqrt >", "5 gcd >", "9 round >", "5 1 lerp >", "2 4 hypotenuse >"]:
+    for body in ["1 2 lt 3 sq? dup! >", "1 2 lt 3 sign? inc! >",
+                 "{missing} 'bad' >< 2 1 lt 7 bad? inc! >",
+                 "{dup mul} 'square' >< 2 1 lt square? inc! >",
+                 "2 sqrt >", "5 gcd >", "9 round >", "5 1 lerp >", "2 4 hypotenuse >"]:
         execute(compiler, ("std/math.s. " + body).encode(), 2)
     execute(compiler, b"std/core.s. 2 sq >", 2)
     install(app, execute(compiler, b"std/math.s. 46341 sq >"))

@@ -39,9 +39,16 @@
   atEnd~ 0 == readStatement.? // } normalStep$
 { 0 pendingExport# nextExport~ exportEnd~ << exportStep.? //
   pendingExport~ 0 == normalStep.? // } scopeStep$
+{ pendingArms~ nextArm# nextArm~ 1 == startAlternative.? //
+  nextArm~ 2 == finishChoice.? // } resumeChoice$
+{ expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
+  stepDepth~ 0 == scopeStep.? // } readStep$
+{ 0 readyArm# } deferChoice$
 { finished~ 1 == <-? //
-  expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
-  stepDepth~ 0 == scopeStep.? //
+  pendingArms~ readyArm#
+  expansionDepth~ guardDepth~ == deferChoice.! //
+  readyArm~ 0 >> resumeChoice.? //
+  readyArm~ 0 == readStep.? //
   walkScopes.. } walkScopes$
 { frameCount~ 64 == <-? //
   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
@@ -49,7 +56,7 @@
  module fields followed by three call fields. The active
  path is at index six.} //
 { 18 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
-  -1 compoundArity# 0 expansionDepth# 0 wordCutoff#
+  0 pendingArms# 0 guardDepth# -1 compoundArity# 0 expansionDepth# 0 wordCutoff#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   sourceLength~ programEnd# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
