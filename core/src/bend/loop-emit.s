@@ -123,7 +123,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ iteratorExitTag~ >> reject.? //
+  rawTag~ maximumTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -354,7 +354,7 @@
   0 leftSlot# 0 operandSlot# isEqual. branch. } liveUnless$
 {The counted iterator's own exit test is invisible to Slang.
  Only comparisons in the supplied loop body can replace ow.} //
-{ yesTag~ kind# } iteratorExit$
+{ 0 arg# yesTag~ kind# } iteratorExit$
 { kind~ conditionKind# conditionKind~ iteratorExitTag~ == iteratorExit.? //
   conditionKind~ iteratorExitTag~ == <-? //
   trackCondition~ 1 == saveCondition.? // } recordCondition$
@@ -768,10 +768,29 @@
   arg~ divisor# 0 exponent# findMask.
   masked~ 0 == <-? //
   arg~ lower# arg~ upper# 0 operandFacts# advance. arithmetic. } literalModulus$
+{The library compares the incoming item with the accumulator,
+ then overrides that choice on the first visit. Keep its final
+ ordinal test observable. A register pass starts at index one.} //
+{ 137 194 image l } keepItem$  {mov edx,eax} //
+{ 15 76 193 image l } smaller$  {cmovl eax,ecx} //
+{ 15 79 193 image l } larger$   {cmovg eax,ecx} //
+{ arg~ symbol# slot. checkRead.
+  131 189 image l emitSlot. 0 image l
+  15 68 194 image l isEqual. trackCondition~ 1 == saveCondition.? // } firstItem$
+{ registerLoop~ 0 == keepItem.? //
+  57 193 image l  {cmp ecx,eax} //
+  kind~ minimumTag~ == smaller.? //
+  kind~ maximumTag~ == larger.? //
+  registerLoop~ 0 == firstItem.? //
+  unrestricted. advance. storeValue. } extremum$
 { lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot# operandFacts~ leftFacts#
   0 masked# kind~ literalTag~ == literalModulus.? //
   masked~ 1 == <-? //
   secondOperand. kind~ operation#
+  operation~ minimumTag~ == extremum.? //
+  operation~ minimumTag~ == <-? //
+  operation~ maximumTag~ == extremum.? //
+  operation~ maximumTag~ == <-? //
   operation~ printOp~ == printPair.? //
   operation~ printOp~ == <-? //
   operation~ literalTag~ == batch.? //
@@ -833,7 +852,36 @@
   symbol~ extras l registerCount; } planRegister$
 { 1 scalarStep# } plainStep$
 { planRegister. plainStep. } scalarAccess$
-{ advance. kind~ tailTag~ == <-? //
+{The iterator record is issued only for a measured list and
+ a fresh zero index. Verify the read is from that same list
+ at the header index. The remaining steps cannot resize the
+ list, change the bound or advance past the end.} //
+{ arg~ iteratorList# 0 arg# plainStep. } measuredList$
+{ advance. kind~ nameTag~ == declineLoop.! //
+  arg~ iteratorList~ == declineLoop.! //
+  eligible~ 0 == <-? //
+  arg~ symbol# locate. arrayBase~ iteratorBase#
+  advance. kind~ loadTag~ == declineLoop.! //
+  arg~ iteratorIndex~ == declineLoop.! //
+  advance. kind~ nameTag~ == declineLoop.! //
+  eligible~ 0 == <-? //
+  planRegister. registerCount~ 3 == declineLoop.! //
+  advance. kind~ readOp~ == declineLoop.! //
+  posCell~ loopWork# } planListRead$
+{ arg~ iteratorIndex~ == declineLoop.? //
+  arg~ iteratorLimit~ == declineLoop.? // } checkIteratorStore$
+{ arg~ iteratorIndex~ == declineLoop.! //
+  advance. kind~ tailTag~ == declineLoop.! // } finalIncrement$
+{ kind~ tailTag~ == declineLoop.? //
+  kind~ storeTag~ == checkIteratorStore.? // } protectIterator$
+{ kind~ incrementTag~ == <-! //
+  1 iteratorDone# finalIncrement. } iteratorStep$
+{ iteratorList~ 0 == <-? //
+  arg~ iteratorIndex~ == plainStep.? // } checkedExtremum$
+{ advance. iteratorList~ 0 >> protectIterator.? //
+  iteratorList~ 0 >> iteratorStep.? //
+  iteratorDone~ 1 == <-? //
+  kind~ tailTag~ == <-? //
   0 scalarStep#
   kind~ loadTag~ == scalarAccess.? //
   kind~ storeTag~ == scalarAccess.? //
@@ -844,14 +892,18 @@
   kind~ subtractOp~ == plainStep.? //
   kind~ multiplyOp~ == plainStep.? //
   kind~ remainderOp~ == plainStep.? //
+  kind~ minimumTag~ == checkedExtremum.? //
+  kind~ maximumTag~ == checkedExtremum.? //
   scalarStep~ 0 == declineLoop.? //
   eligible~ 0 == <-? //
   scalarSteps.. } scalarSteps$
+{ headerComparison~ equalOp~ == declineLoop.! // } requireEquality$
 { loopEntry~ posCell# advance. kind~ loadTag~ == <-! //
-  1 eligible# 0 registerCount# extras l- planRegister.
+  1 eligible# 0 registerCount# 0 iteratorList# 0 iteratorDone#
+  arg~ iteratorIndex# extras l- planRegister.
   advance. kind~ loadTag~ == declineLoop.! //
   eligible~ 0 == <-? //
-  planRegister. registerCount~ 2 == declineLoop.! //
+  arg~ iteratorLimit# planRegister. registerCount~ 2 == declineLoop.! //
   eligible~ 0 == <-? //
   advance. 0 scalarStep#
   kind~ equalOp~ == plainStep.? //
@@ -860,13 +912,17 @@
   kind~ atMostOp~ == plainStep.? //
   kind~ atLeastOp~ == plainStep.? //
   scalarStep~ 0 == declineLoop.? //
-  advance. arg~ 0 == declineLoop.! //
-  0 scalarStep# kind~ noTag~ == plainStep.? //
+  kind~ headerComparison# advance. 0 scalarStep#
+  kind~ iteratorExitTag~ == measuredList.? //
+  iteratorList~ 0 >> requireEquality.? //
+  arg~ 0 == declineLoop.! //
+  kind~ noTag~ == plainStep.? //
   kind~ yesTag~ == plainStep.? //
   scalarStep~ 0 == declineLoop.? //
   advance. kind~ commentOp~ == declineLoop.! //
   eligible~ 0 == <-? //
-  posCell~ loopWork# scalarSteps. } inspectExit$
+  posCell~ loopWork# iteratorList~ 0 >> planListRead.? //
+  eligible~ 1 == scalarSteps.? // } inspectExit$
 { registerIndex~ registerCount~ == <-? //
   extras registerIndex~ loopSymbol [l] loopSymbol~ symbol# slot.
   encodeRegister. extendField. transferCode~ image l
@@ -874,10 +930,16 @@
   registerIndex; transferRegisters.. } transferRegisters$
 { 0 eligible# trackCondition~ 1 == <-? //
   posCell~ afterTailCell# inspectExit. afterTailCell~ posCell# } planLoop$
+{R8D holds the ordinal, R9D the list length and R10D the item.
+ After the first pass every back edge has tested the next index
+ against the invariant length. Keep the checked arithmetic path.} //
+{ 71 139 148 132 image l iteratorBase~ value# dword.
+  extras 2 itemSlot [l] itemSlot~ symbol# remember. } loadIteratorItem$
 { 1 registerLoop# forgetRanges.
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ loopTest# loopTest~ target# jump.
   reserve. label~ loopAgain# loopAgain~ target# mark.
+  iteratorList~ 0 >> loadIteratorItem.? //
   loopWork~ posCell# advance. } startRegisterLoop$
 {The original conditional return skips ret on the continuing
  edge. Reuse its signed condition for the backward jump after

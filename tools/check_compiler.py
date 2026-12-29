@@ -223,6 +223,21 @@ with TemporaryDirectory() as temp:
         for init in ("row l-", "1 row l", "2 3 row l"):
             compare_program(f"std/line.s. {init} {{1 frame :x@ row {word} endframe}} "
                             f"'calc' >< 1 2 lt 7 calc? inc! >".encode())
+    # Each fold has its own captured length and register path.
+    # Check changed lengths, two array bases and the second pass.
+    indexed_load = bytes.fromhex("47 8b 94 84")
+    assert execute(compiler, stats).count(indexed_load) == 4
+    for body in [
+        "7 4 5 row l 2 4 -3 other l row lmin other lmax > row lsum other lproduct >",
+        "-7 -4 -5 row l row lmax > row l- 2 6 row l row lmin >",
+        "0 -2147483648 2147483647 row l row lmin row lmax >",
+        "1 4 9 row l 3 row 0 l= row lsum > 6 row l row lproduct >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    # A callback that changes the length cannot use the measured path.
+    moving = b"std/line.s. { i~ stop~ == <-? // row i~ x [l] x~ > 4 row l i; loop.. } loop$ 2 row l 0 i# 3 stop# loop."
+    assert indexed_load not in execute(compiler, moving)
+    compare_program(moving)
     for terms in [b"2147483647 1 row l row lsum >", b"46341 46341 row l row lproduct >"]:
         install(app, execute(compiler, b"std/line.s. " + terms))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"

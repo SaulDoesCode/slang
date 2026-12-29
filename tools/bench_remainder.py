@@ -1,4 +1,4 @@
-"""Compare complete processes on the same signed eight-entry reduction."""
+"""Time signed scalar or list reductions, including launch, input and output."""
 from pathlib import Path
 from statistics import median
 from subprocess import check_output
@@ -9,13 +9,26 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
 parser.add_argument("--reference", type=Path, help="equivalent executable reading count and start")
+parser.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 args = parser.parse_args()
-source = (Path(__file__).resolve().parents[1] / "examples/remainder-sum.s").read_bytes()
+root = Path(__file__).resolve().parents[1]
+source = (root / "examples/remainder-sum.s").read_bytes()
+data = b"4000000\n-2000000\n"
+expected = b"\n 14000000"
+if args.lists:
+    if args.reference:
+        parser.error("--reference expects the scalar reduction input")
+    # Repeat only the three output lines. The input is parsed once.
+    source = (root / "examples/list-stats.s").read_bytes()
+    setup, body = source.split(b"samples /l\n")
+    source = setup + b"samples /l\n{ " + body + b" } stats$ 32 stats."
+    data = b"1 -1 " * 16384 + b"\n"
+    expected = b"\n -1 1\n 0\n 1" * 32
 with TemporaryDirectory() as tmp:
     programs = {}
     for index, compiler in enumerate(args.compilers):
         app = Path(tmp) / f"sum{index}"
-        app.write_bytes(check_output([compiler.resolve()], input=source, env={"PATH": ""}))
+        app.write_bytes(check_output([compiler.resolve()], input=source, env={"PATH": ""}, cwd=root / "core"))
         app.chmod(0o700)
         programs[app] = compiler
     if args.reference:
@@ -25,9 +38,9 @@ with TemporaryDirectory() as tmp:
     for iteration in range(14):
         for app in order:
             start = perf_counter()
-            output = check_output([app], input=b"4000000\n-2000000\n", timeout=10)
+            output = check_output([app], input=data, timeout=10)
             elapsed = (perf_counter() - start) * 1000
-            assert output == b"\n 14000000", (app, output[:60])
+            assert output == expected, (app, output[:60])
             if iteration >= 3:
                 runs[app].append(elapsed)
         order.append(order.pop(0))

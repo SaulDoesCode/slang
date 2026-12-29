@@ -529,15 +529,14 @@
  The first element wins either extremum regardless of its sign.} //
 { commandTag~ tape l op~ commandBase~ - =~ rawOp# rawOp~ tape l } loopCommand$
 { storeTag~ tape l foldTotal~ tape l } storeTotal$
-{ branchTag~ tape l foldTotal~ tape l
-  loadTag~ tape l foldItem~ tape l storeTotal.
-  alternativeTag~ tape l foldTotal~ tape l
-  loadTag~ tape l foldTotal~ tape l storeTotal.
-  joinTag~ tape l foldTotal~ tape l } selectItem$
+{ minimumTag~ tape l } selectMinimum$
+{ maximumTag~ tape l } selectMaximum$
 { loadTag~ tape l foldItem~ tape l loadTag~ tape l foldTotal~ tape l
-  commandTag~ tape l reductionCommand~ tape l selectItem.
-  loadTag~ tape l foldIndex~ tape l literalTag~ tape l 0 tape l
-  equalOp~ op# loopCommand. selectItem. } chooseExtremum$
+  reductionCommand~ commandBase~ + =~ comparisonOp#
+  comparisonOp~ lessOp~ == selectMinimum.? //
+  comparisonOp~ greaterOp~ == selectMaximum.? //
+  foldIndex~ tape l storeTotal. } chooseExtremum$
+
 { loadTag~ tape l foldTotal~ tape l loadTag~ tape l foldItem~ tape l
   commandTag~ tape l reductionCommand~ tape l
   resultTag~ tape l 0 tape l storeTotal. } combineItem$
@@ -545,7 +544,7 @@
   fresh. assigned~ foldLength# fresh. assigned~ foldItem# fresh. assigned~ foldTotal#
   beginTag~ tape l foldLoop~ tape l
   loadTag~ tape l foldIndex~ tape l loadTag~ tape l foldLength~ tape l
-  equalOp~ op# loopCommand. iteratorExitTag~ tape l 0 tape l commentOp~ op# loopCommand.
+  equalOp~ op# loopCommand. iteratorExitTag~ tape l foldList~ tape l commentOp~ op# loopCommand.
   nameTag~ tape l foldList~ tape l loadTag~ tape l foldIndex~ tape l
   nameTag~ tape l foldItem~ tape l readOp~ op# loopCommand.
   updateLead~ openBrace~ == chooseExtremum.? //
