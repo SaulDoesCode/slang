@@ -2,7 +2,9 @@
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   selectAction. handled~ 1 == <-? //
   tryImport. importing~ 1 == <-? //
-  libraryContext. 0 iteratorKind# libraryTop~ 0 == tryIteration.? //
+  libraryContext. 0 foundSpill# libraryTop~ 0 == trySpill.? //
+  foundSpill~ 1 == <-? //
+  0 iteratorKind# libraryTop~ 0 == tryIteration.? //
   iteratorKind~ 0 >> <-? //
   first~ tokenLead#
   tokenLead~ openBrace~ == quoteOperand.? //
@@ -50,7 +52,7 @@
 { pendingArms~ nextArm# nextArm~ 1 == startAlternative.? //
   nextArm~ 2 == finishChoice.? //
   nextArm~ 3 == finishUnless.? // } resumeChoice$
-{ checkIteration. itemReady~ 1 == resumeIteration.? //
+{ checkIteration. itemReady~ 1 == resumeItem.? //
   itemReady~ 1 == <-? //
   expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
   stepDepth~ 0 == scopeStep.? // } readStep$
@@ -77,7 +79,7 @@
   chars privateStart #l 112 114 105 118 97 116 101 chars l
   coreEnabled~ 1 == readCore.? //
   0 installedLine# lineEnabled~ 1 == readLineLibrary.? //
-  extras l- 0 iterating# installedLine~ 1 == lineNames.? //
+  extras l- 0 spilling# 0 iterating# installedLine~ 1 == lineNames.? //
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
   openScope. walkScopes. checkSelectors. } scopedSource$

@@ -257,6 +257,39 @@ with TemporaryDirectory() as temp:
     execute(compiler, b"std/line.s. 1 2 {inc} map >", 2)
     line.write_bytes(definitions)
     print("Line iteration, runtime predicates, nested callbacks, skips and mutations passed")
+    signal = (root / "examples/signal-window.s").read_bytes()
+    for data in (b"0\n\n", b"2\n-9\n", b"2\n-4 0 2 -7 3\n", b"200\n17 2 4\n"):
+        compare_program(signal, data)
+    for body in [
+        "3 1 4 row l row spill > row spill count > row spill sum > row spill product >",
+        "row spill {add} fold > row spill {inc} map > row spill {1 ge} filter product >",
+        "3 1 4 row l row spill {inc} map {2 gt} filter sum >",
+        "3 1 4 row l row spill {dup 2 gt} filter {sub} fold >",
+        "3 1 4 row l row spill {dup {inc} map add} map >",
+        "3 1 4 row l row spill {9 lt} filter {1 le} filter count >",
+        "3 row l row spill {2147483647 inc add add} fold >",
+        "2 3 row l {1 frame :x@ row spill {inc} map sum :x~ add endframe} 'scale' >< "
+        "7 scale > 8 scale >",
+        "{1 frame :x@ :x~ row l :x~ inc endframe} 'save' >< "
+        "3 6 row l row spill {save} map > row lsum >",
+        "{1 frame :x@ row l- :x~ endframe} 'erase' >< "
+        "2 3 7 row l row spill {erase 2 gt} filter > row lsum >",
+        "{2 frame :y@ :x@ row l- :x~ :y~ sub endframe} 'erase' >< "
+        "2 3 7 row l row spill {erase} fold > row lsum >",
+        "{1 frame :x@ row spill {sub} fold > :x~ endframe} 'emit' >< "
+        "1 2 lt 4 emit? inc! > 1 2 row l 1 2 lt 4 emit? inc! >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    for bad in ("spill >", "2 row spill >", "row spill {bad} map >",
+                "row spill {inc} filter >", "row spill {dup} fold >",
+                "row spill {dup} map >", "row spill {inc} map {missing} fold >"):
+        execute(compiler, ("std/line.s. " + bad).encode(), 2)
+    install(app, execute(compiler, signal))
+    assert execute(app, b"1\n46341\n", 2) == b"integer overflow or invalid divisor\n"
+    pipeline = b"std/line.s. row byte_stdin row spill {1 gt} filter {inc} map sum >"
+    install(app, execute(compiler, pipeline))
+    assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
+    print("Runtime spill chains, fold order, source snapshots and 524288 inputs passed")
     for sample in (b"2 3 7\n", b"-4 -3 -8\n", b"-5 0 8 8\n", b"7\n"):
         compare_program(stats, sample)
     for body in [

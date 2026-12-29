@@ -747,7 +747,12 @@
   72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
   load. 65 137 192 image l followingNumber.
   printFlagSlot~ 0 >> afterItem.? // } printItem$
-{ 198 133 image l conditionOffset~ value# dword. arg~ image l } setLineCondition$
+{A runtime fold leaves the condition true only on the empty
+ input. Its length slot follows all installed library names.} //
+{ load. 133 192 image l isEqual. saveCondition. } emptyCondition$
+{ arg~ 1 >> emptyCondition.? //
+  arg~ 1 >> <-? //
+  198 133 image l conditionOffset~ value# dword. arg~ image l } setLineCondition$
 { trackCondition~ 1 == setLineCondition.? // advance. } lineCondition$
 
 { 137 195 image l publishstatusLabel~ target# jump. advance. } exitStatus$
