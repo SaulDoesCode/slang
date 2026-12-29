@@ -57,8 +57,16 @@
   projected other~ counterpart [l]
   part~ counterpart~ == <-! //
   column; compare.. } compare$
+{A compacted row with just one column can use its state index
+ directly. Skip both per-column loops for this common case.} //
+{ projected state~ single [l]
+  projected probe~ candidate [l]
+  single~ candidate~ == <-! //
+  1 matched# } equalSingle$
 { prior probe~ otherlabel [l]
   label~ otherlabel~ == <-! //
+  width~ 1 == equalSingle.? //
+  width~ 1 == <-? //
   probe~ width~ * =~ offset#
   0 column# compare.
   column~ width~ == <-! //
@@ -77,10 +85,14 @@
   first~ 257 * =~ mixed#
   mixed~ second~ + =~ mixed#
   mixed~ states~ % =~ bucket# } weightkey$
+{ projected state~ single [l]
+  mixed~ single~ + =~ mixed# } singleKey$
+{ state~ width~ * =~ start#
+  0 column# hashrow. } manyKey$
 { prior state~ label [l]
   label~ 257 * =~ mixed#
-  state~ width~ * =~ start#
-  0 column# hashrow.
+  width~ 1 == singleKey.? //
+  width~ 1 >> manyKey.? //
   mixed~ states~ % =~ bucket# } rowkey$
 { head~ older state~ l=
   state~ heads bucket~ l=
@@ -99,22 +111,36 @@
 { 0 state# snapshot.
   0 groups# 0 state# classify. } partition$
 { projected l- 0 cursor# copyedges. partition. } exact$
-{When every state has the same target in two consecutive columns,
- the second column adds no information to any later partition.
- Compare actual targets, including the last state. A projected label
- alone can still split. Keep the original cell count for the budget.} //
+{Between partitions the chain heads can hold temporary row or
+ column representatives. Snapshot clears them before classification.} //
+{ state~ entries~ == <-? //
+  -1 heads state~ l= state; clearHeads.. } clearHeads$
+
+{Two columns are interchangeable only when every raw target agrees.
+ Use their first and last states to pick a possible match. Keep one
+ representative per bucket so even collisions cost at most one full
+ comparison per column. Keep the original width for the round budget.} //
 { check~ cells~ >>= <-? //
-  check~ 1 - =~ neighbor#
+  check~ distance~ - =~ neighbor#
   edges check~ rightTarget [l]
   edges neighbor~ leftTarget [l]
   rightTarget~ leftTarget~ == <-! //
   check~ width~ + =~ check#
   sameColumn.. } sameColumn$
-{ column~ retained l kept; } keep$
+{ column~ retained l column~ heads signature~ l= kept; } keep$
+{ edges column~ firstTarget [l]
+  lastRow~ column~ + =~ lastCell#
+  edges lastCell~ lastTarget [l]
+  firstTarget~ 257 * =~ combined#
+  combined~ lastTarget~ + =~ combined#
+  combined~ states~ % =~ signature#
+  heads signature~ previousColumn [l]
+  previousColumn~ 0 << keep.? //
+  previousColumn~ 0 << <-? //
+  column~ previousColumn~ - =~ distance# column~ check# sameColumn.
+  check~ cells~ << keep.? // } consider$
 { column~ width~ == <-? //
-  column~ check# sameColumn.
-  check~ cells~ << keep.? //
-  column; columns.. } columns$
+  consider. column; columns.. } columns$
 { column~ kept~ == <-? //
   retained column~ original [l]
   base~ original~ + =~ source#
@@ -130,10 +156,37 @@
   {Amortize the comparison and copy over at least four possible passes.} //
   cells~ 4 * =~ minimum#
   budget~ minimum~ << <-? //
-  0 retained l 1 kept# 1 column# columns.
+  0 state# states~ entries# clearHeads.
+  cells~ width~ - =~ lastRow#
+  0 kept# 0 column# columns.
   kept~ width~ == <-? //
   0 liveCells# 0 base# compact.
   kept~ width# } prune$
+
+{A wide stable partition needs no new IDs. Compare each row to
+ the first row of its current class, following labels directly.
+ A mismatch abandons the check. No labels have been changed.} //
+{ cursor~ rowEnd~ == <-? //
+  edges cursor~ leftEdge [l]
+  edges other~ rightEdge [l]
+  labels leftEdge~ leftClass [l]
+  labels rightEdge~ rightClass [l]
+  leftClass~ rightClass~ == <-! //
+  cursor; other; sameRow.. } sameRow$
+{ rowStart~ heads classId~ l= } firstRow$
+{ previousRow~ other# rowStart~ cursor# sameRow.
+  cursor~ rowEnd~ == <-? //
+  1 changed# } testRow$
+{ state~ states~ == <-? //
+  labels state~ classId [l]
+  heads classId~ previousRow [l]
+  rowStart~ width~ + =~ rowEnd#
+  previousRow~ 0 << firstRow.? //
+  previousRow~ 0 >>= testRow.? //
+  changed~ 1 == <-? //
+  rowEnd~ rowStart# state; stableRows.. } stableRows$
+{ 0 state# groups~ entries# clearHeads.
+  0 state# 0 rowStart# 0 changed# stableRows. } checkStable$
 
 { groups~ 1 == <-? //
   groups~ states~ == <-? //
@@ -144,6 +197,11 @@
   budget~ cells~ << exact.? //
   budget~ cells~ << <-? //
   prune. refine.. } refine$
+{ groups~ 1 == <-? //
+  groups~ states~ == <-? //
+  1 changed#
+  width~ 64 >>= checkStable.? //
+  changed~ 1 == refine.? // } minimize$
 { state~ states~ == <-? //
   labels state~ label [l] label~ >
   state; report.. } report$
@@ -165,5 +223,5 @@ size~ states~ == invalid.! //
 cells~ liveCells# 0 considered#
 1048576 budget#
 1 initial# partition.
-0 initial# refine.
+0 initial# minimize.
 0 state# report.

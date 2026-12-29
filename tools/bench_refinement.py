@@ -20,7 +20,12 @@ def graph(width, chain, distinct=False):
     rows = ["refine", str(width), " ".join(["0"] * count), " ".join(map(str, weights))]
     for i in range(count):
         target = min(i + 1, i | 1023) if chain else 0
-        if distinct:
+        if distinct and not chain:
+            # Every column is a different permutation. All states with
+            # equal parity still have the same projected successors.
+            row = [(i + column) % count for column in range(width)]
+            rows.append(" ".join(map(str, row)) + " ")
+        elif distinct:
             row = [target, i] * (width // 2)
             rows.append(" ".join(map(str, row)) + " ")
         else:
@@ -45,7 +50,7 @@ with TemporaryDirectory() as directory:
             path.write_text(text)
             images.append(folder / f"image{i}")
             check_call([compiler, "standalone", "--loops", path, "-o", images[-1]])
-        for width, chain, distinct in [(8, True, False), (8, True, True), (256, False, False)]:
+        for width, chain, distinct in [(8, True, False), (8, True, True), (256, False, False), (256, False, True)]:
             data = graph(width, chain, distinct)
             expected = (check_output([folder / "walk-refine"], input=data) if label == "full"
                         else f"\n {2048 * width}".encode())
@@ -58,7 +63,8 @@ with TemporaryDirectory() as directory:
                     assert output == expected, (label, width, output[:40])
                     if trial:
                         samples[index].append(elapsed)
-            print(f"{label} width {width} alternate={distinct} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
+            layout = ("alternating" if chain else "distinct") if distinct else "repeated"
+            print(f"{label} width {width} {layout} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
 
     # Separate the cost of indexed access from graph construction.
     # Each trial checks the final value, including the no-op writes on misses.

@@ -82,6 +82,22 @@ with TemporaryDirectory() as directory:
             tail = 1 if split and i == 23 else destination
             rows.append([destination, destination, 0, 0, destination, tail])
         compare(weights, rows)
+    # Equal endpoints select the same candidate. A single interior
+    # difference becomes visible only after that target splits.
+    weights = [(0, int(i == 0)) for i in range(24)]
+    for where in [1, 9, 22]:
+        rows = [[max(0, i - 1), i, max(0, i - 1), i] for i in range(24)]
+        rows[where][2] = 23
+        compare(weights, rows)
+
+    # The last cell can invalidate an otherwise stable wide partition.
+    # Every other row has the same successor classes as its representative.
+    for width in [63, 64, 65, 256]:
+        weights = [(i % 2, 0) for i in range(12)]
+        rows = [[(i + j) % len(weights) for j in range(width)] for i in range(len(weights))]
+        compare(weights, rows)
+        rows[-1][-1] ^= 1
+        compare(weights, rows)
     print("Signed weights, bucket collisions, ordered edges and recursive classes agree")
 
     # The 65th pass uses raw successors. Each twin must become distinct.
