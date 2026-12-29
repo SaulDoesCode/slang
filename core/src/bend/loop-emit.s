@@ -291,6 +291,7 @@
 
 {Reserve the entire output range before copying. A malformed cell
  takes the failure path without publishing a prefix of the image.} //
+{ 133 192 image l fileFailure~ target# equal. } rejectNul$
 { reserve. label~ copyMore# reserve. label~ copyDone#
   139 141 image l lengthAddress.     {mov ecx,length} //
   73 141 84 13 0 image l             {lea rdx,[r13+rcx]} //
@@ -300,10 +301,11 @@
   65 57 200 image l copyDone~ target# equal.
   67 139 132 132 image l baseAddress.
   61 255 0 0 0 image l badLabel~ target# above.
+  packingPath~ 1 == rejectNul.? //
   65 136 69 0 73 255 197 image l     {mov [r13],al / inc r13} //
   65 255 192 image l copyMore~ target# jump.
   copyDone~ target# mark. } packBytes$
-{ 1 binaryOutput# packBytes. advance. } writeBytes$
+{ 1 binaryOutput# 0 packingPath# packBytes. advance. } writeBytes$
 
 {Read a file relative to the working directory. The path occupies
  one page after the file buffer. The next page holds open_how.
@@ -312,7 +314,7 @@
   badLabel~ target# above.
   65 85 image l                      {save output cursor} //
   76 141 173 0 16 32 0 image l       {lea r13,[rbp+0x201000]} //
-  packBytes. 65 198 69 0 0 image l   {terminate the path} //
+  1 packingPath# packBytes. 65 198 69 0 0 image l   {terminate the path} //
   65 93 image l                      {restore output cursor} //
   184 181 1 0 0 image l              {openat2} //
   191 156 255 255 255 image l        {AT_FDCWD} //

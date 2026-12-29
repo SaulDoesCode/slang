@@ -70,16 +70,11 @@
   0 explicitLocal# 0 kind# classify. kind~ nameTag~ == badDeclaration.! //
   resolve. assigned~ 0 >> badDeclaration.? //
   newLocal. declarations.. } declarations$
-{ offset~ width~ == <-? //
-  wordStart~ offset~ + =~ here# pattern~ offset~ + =~ there#
-  chars here~ a [l] chars there~ b [l]
-  a~ b~ == <-! //
-  offset; compareWord.. } compareWord$
 { 168 angleEnd# angleBytes. pos~ namesFrom#
   closeNames. pos~ namesTo# 169 angleEnd# angleBytes.
-  pos~ wordStart# pos~ 7 + =~ pos# pos~ length~ >> badDeclaration.? //
-  7 width# privateStart~ pattern# 0 offset# compareWord.
-  offset~ 7 == badDeclaration.! //
+  pos~ wordFrom# pos~ 7 + =~ pos# pos~ length~ >> badDeclaration.? //
+  pos~ wordTo# 7 wordSize# privateStart~ keyword# keywordMatch.
+  matchedWord~ 1 == badDeclaration.! //
   pos~ length~ == badDeclaration.? //
   peek. space~ 1 == badDeclaration.! //
   pos~ afterNames# length~ afterBody#
@@ -96,8 +91,12 @@
   recordIndex~ lastRecord# recordCount; } saveRecord$
 { recordCount~ 0 == <-? //
   0 0 tape l recordCount~ 1 - =~ recordCount# makeRoom.. } makeRoom$
+{ 0 onlyPrint# } changedCondition$
+{ savedKind~ commandTag~ == changedCondition.! //
+  savedValue~ printCommand~ == changedCondition.! // } checkPrint$
 { lastRecord~ 0 << <-? //
   kinds lastRecord~ savedKind [l] arguments lastRecord~ savedValue [l]
+  savedKind~ textTag~ <<= checkPrint.? //
   endCell~ 1 - =~ endCell# savedValue~ tape endCell~ l=
   endCell~ 1 - =~ endCell# savedKind~ tape endCell~ l=
   bodies lastRecord~ previousRecord [l] previousRecord~ lastRecord#
@@ -107,9 +106,10 @@
   freshTag~ tape l localSlot~ tape l
   resetIndex~ 2 + =~ resetIndex# resetSlots.. } resetSlots$
 { beginTag~ tape l owner~ tape l } startScript$
-{ endTag~ tape l 0 tape l owner~ limits l } stopScript$
+{ endTag~ tape l 0 tape l owner~ limits l onlyPrint~ limits l } stopScript$
 { owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
+  1 onlyPrint# printOp~ commandBase~ - =~ printCommand#
   makeRoom. tape endCell #l copyRecords.
   owner~ 0 >> stopScript.? // } finishScope$
 
@@ -120,6 +120,8 @@
   skipspace. pos~ length~ << peek.? //
   pos~ length~ << readHeader.? //
   scan. starts count #l -1 lastRecord# 0 recordCount# } openScope$
+{ 0 activePath# 0 nextExport# 0 exportEnd# 0 codeFrom# 0 codeTo#
+  0 importingPath# 0 actionId# 0 parameter# 0 dispatch# } clearModule$
 { nesting~ 64 >>= invalid.? //
   nesting; cursor~ frames frameAt~ l= frameAt;
   count~ frames frameAt~ l= frameAt;
@@ -127,9 +129,27 @@
   bindingBase~ frames frameAt~ l= frameAt;
   lastRecord~ frames frameAt~ l= frameAt;
   recordCount~ frames frameAt~ l= frameAt;
-  bindingEnd~ bindingBase#
+  activePath~ frames frameAt~ l= frameAt;
+  nextExport~ frames frameAt~ l= frameAt;
+  exportEnd~ frames frameAt~ l= frameAt;
+  codeFrom~ frames frameAt~ l= frameAt;
+  codeTo~ frames frameAt~ l= frameAt;
+  importingPath~ frames frameAt~ l= frameAt;
+  actionId~ frames frameAt~ l= frameAt;
+  parameter~ frames frameAt~ l= frameAt;
+  dispatch~ frames frameAt~ l= frameAt;
+  clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
 { bindingBase~ bindingEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerDispatch [l] outerDispatch~ dispatch#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerParameter [l] outerParameter~ parameter#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerActionId [l] outerActionId~ actionId#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerImportingPath [l] outerImportingPath~ importingPath#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerCodeTo [l] outerCodeTo~ codeTo#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerCodeFrom [l] outerCodeFrom~ codeFrom#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerExportEnd [l] outerExportEnd~ exportEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerNextExport [l] outerNextExport~ nextExport#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerActivePath [l] outerActivePath~ activePath#
   frameAt~ 1 - =~ frameAt# frames frameAt~ savedCount [l] savedCount~ recordCount#
   frameAt~ 1 - =~ frameAt# frames frameAt~ savedRecord [l] savedRecord~ lastRecord#
   frameAt~ 1 - =~ frameAt# frames frameAt~ savedBase [l] savedBase~ bindingBase#
@@ -174,34 +194,16 @@
   cursor; cursor~ count~ == invalid.? //
   quotedToken. } quoteOperand$
 { declared~ 0 == unresolved.? //
-  declared~ 1 - =~ declared#
-  limits declared~ completedScript [l]
+  declared~ 1 - =~ declared# limits declared~ outputOnly [l]
+  declared~ 1 - =~ declared# limits declared~ completedScript [l]
   completedScript~ argument~ == <-? //
   checkCall.. } checkCall$
 { argument~ 0 == <-? //
   limits declared #l checkCall. } requireScript$
-{ kind~ callTag~ == requireScript.? //
+{ argument~ owner~ == <-? //
+  cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
+  callTag~ kind# } finalCall$
+{ kind~ tailTag~ == finalCall.? //
+  kind~ callTag~ == requireScript.? //
   kind~ yesTag~ == requireScript.? //
   kind~ noTag~ == requireScript.? // } checkAction$
-{ fetch. 0 kind# 0 explicitLocal# 0 comment#
-  first~ tokenLead#
-  tokenLead~ openBrace~ == quoteOperand.? //
-  tokenLead~ openBrace~ == <-? //
-  tokenLead~ apostrophe~ == quoteOperand.? //
-  tokenLead~ apostrophe~ == <-? //
-  classify. applyBindings. checkAction. saveRecord. cursor; } readStatement$
-{ finished~ 1 == <-? //
-  0 atEnd# cursor~ count~ == endScope.? //
-  atEnd~ 1 == leave.? //
-  atEnd~ 0 == readStatement.? //
-  walkScopes.. } walkScopes$
-{ frameCount~ 64 == <-? //
-  0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
-{ 0 frameCount# reserveFrames.
-  0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
-  0 pos# sourceLength~ length# 0 nested#
-  chars privateStart #l 112 114 105 118 97 116 101 chars l
-  openScope. walkScopes. } scopedSource$
-{ loadVocabulary. 0 inspectAt# inspectSource.
-  scoped~ 0 == ordinarySource.? //
-  scoped~ 1 == scopedSource.? // } readProgram$

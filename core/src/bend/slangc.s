@@ -1,3 +1,60 @@
+{ fetch. 0 kind# 0 explicitLocal# 0 comment#
+  selectAction. handled~ 1 == <-? //
+  tryImport. importing~ 1 == <-? //
+  first~ tokenLead#
+  tokenLead~ openBrace~ == quoteOperand.? //
+  tokenLead~ openBrace~ == <-? //
+  tokenLead~ apostrophe~ == quoteOperand.? //
+  tokenLead~ apostrophe~ == <-? //
+  classify. applyBindings. checkAction. saveRecord. cursor; } readStatement$
+{ 1 pendingExport# compileExport. } exportStep$
+{ 0 atEnd# cursor~ count~ == endScope.? //
+  atEnd~ 1 == leave.? //
+  atEnd~ 0 == readStatement.? // } normalStep$
+{ finished~ 1 == <-? //
+  0 pendingExport# nextExport~ exportEnd~ << exportStep.? //
+  pendingExport~ 0 == normalStep.? //
+  walkScopes.. } walkScopes$
+{ frameCount~ 64 == <-? //
+  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
+{Each frame saves six reader fields, the active path and eight
+ module fields. The active path is at index six.} //
+{ 15 frameWidth# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+  0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
+  programStart~ pos# sourceLength~ length# 0 nested#
+  {ASCII words used by literal action dispatch and private declarations.} //
+  62 greaterByte#
+  chars sameStart #l 115 97 109 101 chars l
+  chars frameStart #l 102 114 97 109 101 chars l
+  chars endFrameStart #l 101 110 100 102 114 97 109 101 chars l
+  chars dropStart #l 100 114 111 112 chars l
+  chars privateStart #l 112 114 105 118 97 116 101 chars l
+  openScope. walkScopes. } scopedSource$
+{ 1 scoped# 1 modulesEnabled# pos~ programStart# } enableModules$
+{ nextspan. pos~ start~ - =~ markerWidth#
+  markerWidth~ 2 == <-! //
+  chars start~ commentFirst [l] commentFirst~ slash~ == <-! //
+  start~ 1 + =~ commentAt# chars commentAt~ commentLast [l]
+  commentLast~ slash~ == <-! //
+  1 leadingComment# } preludeComment$
+{ preludeFrom~ start# preludeTo~ pos# } restorePrelude$
+{ nextspan. start~ length~ == <-? //
+  chars start~ preludeFirst [l] 0 leadingComment#
+  start~ preludeFrom# pos~ preludeTo#
+  preludeFirst~ openBrace~ == preludeComment.? //
+  leadingComment~ 0 == restorePrelude.? //
+  leadingComment~ 0 == <-? //
+  preludeToken.. } preludeToken$
+{ loadVocabulary. 0 programStart# 0 modulesEnabled#
+  importWords.
+  {The standard library prelude selects static using clauses.} //
+  chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l
+  0 pos# sourceLength~ length# preludeToken. tokenRange. 14 wordSize# keywordMatch.
+  matchedWord~ 1 == enableModules.? //
+  0 inspectAt# inspectSource.
+  scoped~ 0 == ordinarySource.? //
+  scoped~ 1 == scopedSource.? // } readProgram$
+
 {The installer appends the shared command and reserved word tables
  after the source, in the same format as the diagnostic reader.} //
 { mapCommands. readProgram. compileImage.

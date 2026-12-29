@@ -65,6 +65,7 @@ pub fn compiler_source() -> String {
         compiler!("../module-spans.s"),
         include_str!("../utf8.s"),
         include_str!("../scopes.s"),
+        include_str!("../imports.s"),
         include_str!("../slangc.s"),
     ).to_owned();
     writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
