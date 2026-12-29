@@ -651,6 +651,48 @@ with TemporaryDirectory() as temp:
     execute(app, b"5\n", 2)
     print("Correlated variable divisors, independent inputs and every residue through 16 passed")
 
+    strides = (root / "examples/disjoint-strides.s").read_bytes()
+    assert divisor_guard not in execute(compiler, strides)
+    for point in (-2147483648, *range(-6, 7), 2147483647):
+        compare_program(strides, f"{point}\n".encode())
+    # Either order of two disjoint ranges gives a new domain. A copy
+    # keeps its identity after a write to the source.
+    for width in (1, 2, 7, 8, 9):
+        for order in ("lt", "gt"):
+            raw = (core + f"x <_ x~ 0 {order} {{x~ {width} mod {width} sub}} "
+                   f"{{x~ {width} mod inc}} if k# k~ saved# 0 k# "
+                   "saved~ saved~ mul divisor# 37 divisor~ mod >").encode()
+            image = execute(compiler, raw)
+            assert image.count(divisor_guard) == int(width * 2 > 16), raw
+            for value in (-width, -1, 0, 1, width):
+                compare_program(raw, f"{value}\n".encode())
+    # Combining unrelated branches pointwise could hide a zero.
+    for body, sample in [
+        ("x <_ x~ 0 lt {-3} {x~ 3 mod dec} if dup mul", b"1\n"),
+        ("x <_ x~ 0 lt {-3} {4} if k# 0 k# k~ dup mul", b"1\n"),
+        ("x <_ y <_ x~ 0 lt {-1} {1} if a# y~ 0 lt {-1} {1} if b# "
+         "a~ b~ mul inc", b"-1\n1\n"),
+        ("x <_ x~ 0 lt {-2147483648} {2147483647} if dup mul", b"0\n"),
+    ]:
+        image = execute(compiler, (core + body + " width# 37 width~ mod >").encode())
+        assert image.count(divisor_guard) == 1, body
+        install(app, image)
+        execute(app, sample, 2)
+    # For 0 <= k < 5, (2*k+3) mod (k+2) is always k+1.
+    # Changing both offsets makes only the interior point k=2 zero.
+    for numerator, divisor, guards in [(3, 2, 0), (1, 3, 1)]:
+        body = (core + f"x <_ x~ 5 mod k# k~ 2 mul {numerator} add "
+                f"k~ {divisor} add mod width# 37 width~ mod >").encode()
+        image = execute(compiler, body)
+        assert image.count(divisor_guard) == guards
+        install(app, image)
+        for value in range(-5, 5):
+            if guards and value % 5 == 2:
+                execute(app, f"{value}\n".encode(), 2)
+            else:
+                compare_program(body, f"{value}\n".encode())
+    print("Disjoint joins, independent choices, variable remainders and interior zeros passed")
+
     reduction = (root / "examples/remainder-sum.s").read_bytes()
     for data in [b"0\n0\n", b"17\n-7\n", b"33\n-2147483648\n"]:
         compare_program(reduction, data)

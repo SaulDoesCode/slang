@@ -260,8 +260,8 @@
 { arg~ 0 == guardedReturn.? //
   arg~ 0 >> guardedCall.? // } guardedAction$
 {Keep the comparison inputs separate from temporary values emitted
- inside an arm. Each edge gets its own refinements. Only the hull of
- the two returned intervals survives the join.} //
+ inside an arm. Each edge gets its own refinements. Keep the
+ enclosing interval and, when small enough, both disjoint ranges.} //
 { symbol~ 0 == <-? //
   lower~ upper~ >> <-? //
   0 operandFacts# slot. banks~ mixedStore~ == saveRange.! // } refineSlot$
@@ -336,12 +336,36 @@
   falseEdge~ edge# refineEdge.
   reserve. label~ merge# merge~ target# jump.
   alternative~ target# mark. advance. } alternativeBody$
+{A gap in a signed interval can matter after multiplication or
+ remainder. Count both arms without subtracting signed endpoints.
+ Stop at the finite-domain budget, even for an unrestricted input.
+ Use a new origin at every join. Copies may share it, but another
+ choice with identical endpoints is an independent observation.} //
+{ domainSize; domainSize~ domainLimit~ >> <-? //
+  joinPoint~ joinEnd~ == <-? //
+  joinPoint; countRange.. } countRange$
+{ joinPoint~ fileBytes l joinPoint~ joinEnd~ == <-? //
+  joinPoint; appendRange.. } appendRange$
+{ fileBytes rowStart #l rowStart~ lastRowStart~ >> <-? //
+  0 domainSize#
+  firstLow~ joinPoint# firstHigh~ joinEnd# countRange.
+  domainSize~ domainLimit~ >> <-? //
+  lower~ joinPoint# upper~ joinEnd# countRange.
+  domainSize~ domainLimit~ >> <-? //
+  rowStart~ operandFacts# rowStart~ fileBytes l domainSize~ fileBytes l
+  firstLow~ joinPoint# firstHigh~ joinEnd# appendRange.
+  lower~ joinPoint# upper~ joinEnd# appendRange. } separateRanges$
+{ 0 operandFacts# scoped~ 0 == <-? //
+  firstLow~ firstHigh~ >> <-? //
+  lower~ upper~ >> <-? //
+  firstHigh~ lower~ << separateRanges.? //
+  upper~ firstLow~ << separateRanges.? // } joinRanges$
 { branchState~ 2 == reject.! //
-  edgeResult.
+  edgeResult. joinRanges.
   0 branchState# bindingEpoch; forgetRanges. forgetBound.
   firstLow~ lower~ << includeLow.? //
   firstHigh~ upper~ >> includeHigh.? //
-  0 operandFacts# saveRange. remember.
+  saveRange. remember.
   merge~ target# mark.
   edgeTop~ 0 >> restoreEdge.? //
   advance. } joinBody$
@@ -451,8 +475,8 @@
   153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
 {Small remainders give a complete finite domain. Store a row per
  expression in the reader's retired file buffer. The first cell
- identifies the original remainder, followed by the width and
- one result per residue. Slot copies share the immutable row.
+ identifies the original remainder or join, followed by the width
+ and one result per possible input. Slot copies share the immutable row.
  Stop building rows if the scratch list fills.} //
 { residue~ domainSize~ == <-? //
   residue~ fileBytes l residue; seedDomain.. } seedDomain$
