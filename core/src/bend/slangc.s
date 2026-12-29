@@ -67,7 +67,7 @@
   coreEnabled~ 1 == readCore.? //
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
-  openScope. walkScopes. } scopedSource$
+  openScope. walkScopes. checkSelectors. } scopedSource$
 { 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
 { 1 mathEnabled# keyword~ mathPath# enableCore. } enableMath$
 { 1 modulesEnabled# enableCore. } enableModules$

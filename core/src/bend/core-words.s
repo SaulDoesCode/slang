@@ -222,10 +222,11 @@
   count~ frames frameAt~ l= frameAt;
   wordCutoff~ frames frameAt~ l= frameAt;
   bindingBase~ frames frameAt~ l= frameAt;
-  bindingEnd~ bindingBase# declared~ wordCutoff# expansionDepth;
-  starts cursor #l callInputs~ pos# callResult~ length# scan.
-  starts count #l cursor~ count~ == badFrame.? //
-  cursor~ 1 - =~ cursor# 0 kind# } expandWord$
+  bindingEnd~ bindingBase# expansionDepth;
+  starts cursor #l scan. starts count #l
+  cursor~ 1 - =~ cursor# 0 kind# } expandRange$
+{ callInputs~ pos# callResult~ length# expandRange.
+  declared~ wordCutoff# } expandWord$
 { bindingBase~ bindingEnd#
   frameAt~ 1 - =~ frameAt# frames frameAt~ oldBase [l] oldBase~ bindingBase#
   frameAt~ 1 - =~ frameAt# frames frameAt~ oldCutoff [l] oldCutoff~ wordCutoff#
@@ -242,8 +243,76 @@
 { pairAt~ 0 == <-? //
   pairAt~ 2 - =~ pairAt# fresh. returnSlots.. } returnSlots$
 { cursor; 1 inputRead# } nextInput$
+{Recognize the quoted selectors from their literal core definitions.
+ The two wrappers supply an empty quotation and optionally swap it.
+ Check the installed selector before trusting either wrapper.} //
+{ 1 doubleQuote# } pairOfQuotes$
+{ singleFrom~ trueFrom# singleTo~ trueTo# } useTrue$
+{ singleFrom~ falseFrom# singleTo~ falseTo# } useFalse$
+{ first~ openBrace~ == badFrame.! //
+  left~ 1 + =~ singleFrom# right~ 1 - =~ singleTo# } quoteRange$
+{ cursor; cursor~ count~ == badFrame.? // fetch. } nextSelector$
+{ 0 explicitLocal# intern. findWord. boundWord~ 0 == badCore.? //
+  completedScript~ 0 == badCore.! // } selectorWord$
+{The selector consumes one quotation on success, or discards the
+ lower of two on failure. Verify the actual pop and lookup shapes.
+ Only numbers have native slots, so do not expose a saved quotation
+ as a numeric value through the library's scratch bindings.} //
+{ coreToken. last~ atSign~ == badCore.! // stem. } selectorPop$
+{ coreToken. bindingValue. argument~ topName~ == badCore.! // } pushTop$
+{ selectorPop. argument~ lowerName# lowerName~ topName~ == badCore.? //
+  lowerName~ indexes l pushTop. } keepTop$
+{ coreToken. bindingValue. argument~ lowerName~ == badCore.! // } pushLower$
+{ pos~ afterSelector# length~ selectorEnd# selectorWord.
+  callInputs~ pos# callResult~ length#
+  selectorPop. argument~ topName# topName~ indexes l
+  pops~ 2 == keepTop.? //
+  pushes~ 2 == pushLower.? //
+  nextspan. start~ length~ == badCore.! //
+  afterSelector~ pos# selectorEnd~ length# } selectorStack$
+{ callInputs~ pos# callResult~ length#
+  coreToken. last~ question~ == badCore.! //
+  shorten. 1 pops# 0 pushes# selectorStack.
+  coreToken. last~ bang~ == badCore.! //
+  shorten. 2 pops# 1 pushes# selectorStack.
+  coreToken. escaped. last~ tilde~ == badCore.! //
+  nextspan. start~ length~ == badCore.! // } verifyChoice$
+{ scratchIndex~ scratchCount~ == <-? //
+  indexes scratchIndex~ scratchName [l]
+  scratchName~ exposedName~ == badCore.? //
+  scratchIndex; checkScratch.. } checkScratch$
+{ exposedAt~ exposedCount~ == <-? //
+  extras exposedAt~ exposedName [l]
+  0 scratchIndex# checkScratch. exposedAt; checkExposure.. } checkExposure$
+{ indexes scratchCount #l scratchCount~ 0 == <-? //
+  extras exposedCount #l 0 exposedAt# checkExposure.
+  indexes l- extras l- } checkSelectors$
+{ quoteRange. useFalse. nextSelector. selectorWord. verifyChoice. } twoQuotes$
+{ selectorWord. callResult~ length# callInputs~ pos#
+  coreToken. first~ openBrace~ == badCore.! //
+  width~ 2 == badCore.! //
+  coreToken. pos~ wrapperAt# nextspan.
+  start~ length~ == <-? //
+  {The unless wrapper swaps the two quotations before selection.} //
+  2 pops# 2 pushes# selectorStack.
+  useFalse. 0 trueFrom# 0 trueTo#
+  wrapperAt~ pos# coreToken. pos~ wrapperAt# nextspan.
+  start~ length~ == badCore.! // } wrapper$
+{ wrapper. selectorWord. verifyChoice. } oneQuote$
+{ 1 quotedChoice# quoteRange. useTrue.
+  0 falseFrom# 0 falseTo# nextSelector. 0 doubleQuote#
+  first~ openBrace~ == pairOfQuotes.? //
+  doubleQuote~ 1 == twoQuotes.? //
+  doubleQuote~ 0 == oneQuote.? //
+  } readQuotes$
+{ width~ 5 << readQuotes.? //
+  quotedChoice~ 1 == <-? //
+  left~ 1 + =~ innerByte# chars innerByte~ firstInside [l]
+  firstInside~ tilde~ == readQuotes.! // } inspectQuote$
 { cursor~ count~ == badFrame.? //
   fetch. last~ question~ == <-? //
+  first~ openBrace~ == inspectQuote.? //
+  quotedChoice~ 1 == <-? //
   last~ bang~ == <-? //
   0 explicitLocal# 0 kind# first~ argumentLead#
   argumentLead~ openBrace~ == bindingValue.? //
@@ -278,8 +347,15 @@
   outputBase~ outputSlot# lineCells~ pairAt# storeArm.
   joinTag~ kind# outputBase~ argument# saveRecord.
   outputBase~ outputAt# joinedValues. 0 kind# } falseResults$
+{ limits quoteLimit #l } outerWords$
+{ wordCutoff~ quoteLimit# } wordCutoffForQuote$
+{ expansionDepth~ 0 == outerWords.? //
+  expansionDepth~ 0 >> wordCutoffForQuote.? //
+  expandRange. quoteLimit~ wordCutoff# } expandQuote$
+{ trueFrom~ pos# trueTo~ length# expandQuote. } trueQuote$
+{ falseFrom~ pos# falseTo~ length# expandQuote. } falseQuote$
 { prefixStart~ prefixSlot# restoreSlots.
-  armCursor~ cursor# 0 inputRead# armArguments. } beginArm$
+  armCursor~ cursor# 0 inputRead# 0 quotedChoice# armArguments. } beginArm$
 { stableGuard~ 0 == badFrame.? //
   1 otherWord# } pairedGuard$
 { last~ bang~ == pairedGuard.? // } testPair$
@@ -291,7 +367,11 @@
 {A guard can expand a chain of earlier definitions. Resume the
  branch only when the reader returns to its original word depth.
  Advance over each guard exactly once, including identity arms.} //
+{ cursor; 2 pendingArms# } cursorAfterQuote$
 { trueResults. beginArm.
+  quotedChoice~ 1 == falseQuote.? //
+  quotedChoice~ 1 == cursorAfterQuote.? //
+  quotedChoice~ 1 == <-? //
   1 otherWord# firstGuard~ question~ == followingGuard.? //
   otherWord~ 1 == guardedWord.? //
   cursor; 2 pendingArms# } startAlternative$
@@ -302,6 +382,8 @@
   branchTag~ kind# 0 argument# saveRecord. recordIndex~ branchRecord#
   cursor; cursor~ armCursor# beginArm. last~ firstGuard#
   expansionDepth~ guardDepth# 1 pendingArms# 1 stableGuard#
+  quotedChoice~ 1 == trueQuote.? //
+  quotedChoice~ 1 == <-? //
   firstGuard~ question~ == guardedWord.? //
   0 kind# } guardedValues$
 { 1 simpleGuard# } directGuard$

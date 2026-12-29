@@ -17,7 +17,10 @@
   assigned~ argument# } explicit$
 { assigned~ argument# } useBinding$
 { resolve. assigned~ 0 >> useBinding.? // } implicit$
-{ explicitLocal~ 1 == explicit.? //
+{ argument~ extras l } noteLookup$
+{ kind~ loadTag~ == noteLookup.? //
+  kind~ interpolateTag~ == noteLookup.? //
+  explicitLocal~ 1 == explicit.? //
   explicitLocal~ 1 == <-? //
   kind~ loadTag~ == implicit.? //
   kind~ storeTag~ == implicit.? //

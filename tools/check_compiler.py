@@ -108,6 +108,39 @@ with TemporaryDirectory() as temp:
         execute(compiler, ("std/core.s. " + bad).encode(), 2)
     print("Unframed words, lexical dependencies, private bindings and active lines passed")
 
+    quoted = (root / "examples/quoted-branches.s").read_bytes()
+    for value in [-11, -9, 0, 9, 10, 12]:
+        compare_program(quoted, f"{value}\n".encode())
+    for body in [
+        "4 1 2 lt { :v@ :v~ inc } { dec } if >",
+        "1 2 lt {2 3} {4 5} if >",
+        "1 2 lt 4 {inc} when >",
+        "5 x# 1 2 lt {x~ inc} {0} if >",
+        "4 1 2 lt {dup mul} when >",
+        "4 1 2 gt {dup mul} unless >",
+        "{ 1 frame :x@ :x~ 0 lt :x~ {neg} when endframe} 'mag' >< -4 mag >",
+        "4 1 2 lt {inc} {dec} if >",
+        "4 1 2 gt {inc} {dec} if >",
+        "4 1 2 gt {inc} when >",
+        "4 1 2 lt {inc} unless >",
+        "{dup mul} 'square' >< 4 1 2 lt {square inc} {dec} if >",
+        "{dup 0 lt {neg} when} 'mag' >< -8 mag >",
+        "7 :v# 3 2 1 gt {:v@ :v~ inc} {dec} if > :v~ >",
+        "19 3 1 2 lt {inc} {dec} if sub >",
+        "2147483647 1 1 eq {dec} {inc} if >",
+        "1 2 lt {3} {4} if >",
+    ]:
+        compare_program(("std/core.s. " + body).encode())
+    for bad in [
+        "4 1 2 lt {inc} {unknown} if >", "4 1 2 gt {missing} when >",
+        "4 1 2 lt {dup} unless >", "4 1 2 lt {inc} {drop} if >",
+        "1 2 lt {1} {2 3} if >", "4 1 2 lt {inc} if >",
+        "4 1 2 gt {inc} {dec} when >", "4 1 2 lt {inc} {dec} if > _a~ >",
+        "7 :x# 1 2 lt {:x~} {0} if >",
+    ]:
+        execute(compiler, ("std/core.s. " + bad).encode(), 2)
+    print("Quoted selectors, isolated locals, inactive arms and complete result lines passed")
+
     # Load the actual declarations from disk. A changed word keeps
     # its spelling but must produce the result of its new body.
     math = work / "std" / "math.s"
@@ -303,6 +336,14 @@ with TemporaryDirectory() as temp:
         else:
             install(app, execute(alternate, b"std/core.s. -3 abs >"))
             assert execute(app, b"").split() == [result]
+    # The wrapper and selector must follow their actual dependencies.
+    changed = library.replace(b"{} swap if", b"{} if", 1)
+    install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
+    install(app, execute(alternate, b"std/core.s. 3 1 2 lt {inc} unless >"))
+    assert int(execute(app, b"")) == 4
+    changed = library.replace(b"drop? nip! \\~", b"drop? dup! \\~", 1)
+    install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
+    execute(alternate, b"std/core.s. 3 1 2 lt {inc} {dec} if >", 2)
     print("Core source selection, branch shapes, dependency resolution and preserved arguments passed")
 
     # Inspect the actual x86-64 divisor check, not just the result.
