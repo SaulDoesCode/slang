@@ -112,6 +112,42 @@ with TemporaryDirectory() as directory:
             compare(weights, rows)
     print("Signed weights, bucket collisions, ordered edges and recursive classes agree")
 
+    # Force the final raw pass on a small graph so both success and
+    # failure of the endpoint proof can be checked against the interpreter.
+    forced = folder / "last.s"
+    forced.write_text(source.read_text().replace("1048576 budget#", "0 budget#"))
+    final_pass = folder / "last"
+    check_call([*build, forced, "-o", final_pass])
+    for unique in [0, 63, None]:
+        rows = [[0] * 64 for _ in range(8)]
+        for i, row in enumerate(rows):
+            row[1] = i // 4
+            if unique is not None:
+                row[unique] = (i + 2) % 8
+            else:
+                # The last row duplicates a previous row in the same class.
+                row[0] = row[-1] = 5 if i == 7 else i
+        request = lines(["refine", 64, "0 1 " * 4, "0 " * 8,
+                         *[" ".join(map(str, row)) for row in rows]])
+        expected = list(range(8)) if unique is not None else [0, 1, 2, 3, 4, 5, 6, 5]
+        for command in [[s3, "run", forced], [final_pass]]:
+            assert list(map(int, check_output(command, input=request).split())) == expected
+
+    # Exactly two rounds remain. Swapping two destinations splits both
+    # classes, then stabilizes. Unique raw destinations alone cannot
+    # force singleton IDs on either pass.
+    forced.write_text(source.read_text().replace("1048576 budget#", "1024 budget#"))
+    check_call([*build, forced, "-o", final_pass])
+    for swap in [False, True]:
+        targets = list(range(8))
+        if swap:
+            targets[0], targets[1] = 1, 0
+        request = lines(["refine", 64, "0 1 " * 4, "0 " * 8,
+                         *[(str(target) + " ") * 64 for target in targets]])
+        expected = [0, 1, 2, 3, 2, 3, 2, 3] if swap else [0, 1] * 4
+        for command in [[s3, "run", forced], [final_pass]]:
+            assert list(map(int, check_output(command, input=request).split())) == expected
+
     # The 65th pass uses raw successors. Each twin must become distinct.
     groups = compare([(0, int(i % 1024 == 1023)) for i in range(2048)],
                      [[min(i + 1, i | 1023)] * 8 for i in range(2048)], True)

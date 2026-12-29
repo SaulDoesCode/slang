@@ -110,11 +110,30 @@
   state; classify.. } classify$
 { 0 state# snapshot.
   0 groups# 0 state# classify. } partition$
-{ projected l- 0 cursor# copyedges. partition. } exact$
+
 {Between partitions the chain heads can hold temporary row or
  column representatives. Snapshot clears them before classification.} //
 { state~ entries~ == <-? //
   -1 heads state~ l= state; clearHeads.. } clearHeads$
+
+{The last partition compares raw destinations. One injective column
+ proves all rows different, regardless of their prior labels. Try the
+ two ends of a wide row. On a duplicate, leave the labels intact and
+ let the full partition compare every cell.} //
+{ cursor~ liveCells~ >>= <-? //
+  edges cursor~ destination [l]
+  heads destination~ seen [l]
+  seen~ 0 >>= <-? //
+  0 heads destination~ l=
+  cursor~ width~ + =~ cursor# uniqueColumn.. } uniqueColumn$
+{ 0 state# states~ entries# clearHeads. uniqueColumn. } probeColumn$
+{ state~ states~ == <-? //
+  state~ labels state~ l=
+  state; singletons.. } singletons$
+{ 0 cursor# probeColumn.
+  cursor~ liveCells~ >>= <-? //
+  width~ 1 - =~ cursor# probeColumn. } endpoints$
+{ projected l- 0 cursor# copyedges. partition. } exact$
 
 {Two columns are interchangeable only when every raw target agrees.
  Use their first and last states to pick a possible match. Keep one
@@ -184,6 +203,8 @@
   representative~ width~ * =~ other# rowStart~ cursor# sameRow.
   cursor~ rowEnd~ == reuseWide.? //
   cursor~ rowEnd~ == <-? //
+  distinct~ 1 == abandon.? //
+  abandoned~ 1 == <-? //
   representative~ firstRow~ == abandon.! //
   abandoned~ 1 == <-? //
   older representative~ secondRow [l]
@@ -198,9 +219,20 @@
 { state~ states~ == <-? //
   projected state~ nextLabel [l] nextLabel~ labels state~ l=
   state; acceptRows.. } acceptRows$
-{ 0 state# groups~ entries# clearHeads.
+{A split on the last budgeted pass forces raw comparison. When a
+ column already proves uniqueness, stop at the first actual split.
+ A stable partition still wins even if all raw targets differ.} //
+{ 0 state# singletons. states~ groups# } finishWide$
+{ 1 distinct# } markDistinct$
+{ 0 distinct# 0 cursor#
+  cells~ 2 * =~ twoRounds#
+  budget~ twoRounds~ << endpoints.? //
+  cursor~ liveCells~ >>= markDistinct.? //
+  0 state# groups~ entries# clearHeads.
   projected l- 0 nextGroups# 0 abandoned#
   0 state# 0 rowStart# wideRows.
+  abandoned~ distinct~ * =~ proven#
+  proven~ 1 == finishWide.? //
   abandoned~ 1 == <-? //
   1 completed#
   nextGroups~ groups~ == <-? //
@@ -212,6 +244,7 @@
   groups~ before#
   0 completed#
   width~ 64 >>= directPartition.? //
+  groups~ states~ == <-? //
   completed~ 0 == hashedPartition.? //
   groups~ before~ == <-? //
   budget~ cells~ - =~ budget#
