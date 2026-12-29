@@ -210,9 +210,9 @@
   kind~ beginTag~ == <-? //
   comment~ 1 == <-? //
   literal. } quotation$
-{ kind~ argument~ > } publish$
+{ kind~ tape l argument~ tape l } recordPair$
 { kind~ 0 == <-? //
-  nested~ 1 == publish.? //
+  nested~ 1 == recordPair.? //
   nested~ 1 == <-? //
   kind~ kinds l argument~ arguments l
   kind~ beginTag~ == <-? //
@@ -229,31 +229,31 @@
   record. cursor; readscope.. } readscope$
 { bodies body~ from [l] limits body~ to [l]
   from~ pos# to~ length#
-  collect. readscope. endTag~ 0 >
+  collect. readscope. endTag~ tape l 0 tape l
   body; } expand$
 { item~ total~ == <-? //
-  kinds item~ tag [l] arguments item~ value [l]
-  tag~ value~ >
+  kinds item~ tag [l] arguments item~ itemValue [l]
+  tag~ tape l itemValue~ tape l
   tag~ beginTag~ == expand.? //
   item; emitrows.. } emitrows$
 
 {Record tags for the numeric stage protocol. Text encodes its
  width in the tag and its source offset in the second field.} //
-1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
-5 loadTag#    6 storeTag#     7 incrementTag#
-8 callTag#    9 tailTag#     10 yesTag#     11 noTag#
-12 beginTag# 13 endTag#      14 interpolateTag#  16 textTag#
-{ASCII punctuation and decimal digits.} //
-35 pound#      36 dollar#   39 apostrophe#  45 minus#
-46 dot#        47 slash#    48 zero#        57 nine#
-58 colon#      59 semicolon# 60 less#       61 equals#
-63 question#   33 bang#     64 atSign#      92 escape#
-96 grave#     123 openBrace# 126 tilde#
-16384 slotLimit# 128 literalLimit#
-257 bucketCount# 0 bucket# initialize.
-sourceLength <_ firstSlot <_ firstSlot~ nextSlot#
-line <_ {~line~} chars /l chars extent #l
-sourceLength~ position# vocabulary.
-0 pos# sourceLength~ length# 0 nested# 0 started#
-collect. readscope.
-kinds total #l 0 item# 0 body# 1 nested# emitrows.
+{ 1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
+  5 loadTag#    6 storeTag#     7 incrementTag#
+  8 callTag#    9 tailTag#     10 yesTag#     11 noTag#
+  12 beginTag# 13 endTag#      14 interpolateTag#  16 textTag#
+  {ASCII punctuation and decimal digits.} //
+  35 pound#      36 dollar#   39 apostrophe#  45 minus#
+  46 dot#        47 slash#    48 zero#        57 nine#
+  58 colon#      59 semicolon# 60 less#       61 equals#
+  63 question#   33 bang#     64 atSign#      92 escape#
+  96 grave#     123 openBrace# 126 tilde#
+  16384 slotLimit# 128 literalLimit#
+  257 bucketCount# 0 bucket# initialize.
+  sourceLength <_ firstSlot <_ firstSlot~ nextSlot#
+  line <_ {~line~} chars /l chars extent #l
+  sourceLength~ position# vocabulary.
+  0 pos# sourceLength~ length# 0 nested# 0 started#
+  collect. readscope.
+  kinds total #l 0 item# 0 body# 1 nested# emitrows. } readOperands$

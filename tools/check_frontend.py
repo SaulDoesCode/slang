@@ -65,15 +65,19 @@ with TemporaryDirectory() as directory:
     assert "INTERP" not in check_output(["readelf", "-l", reader]).decode()
     source = folder / "reader.s"
     bend = root / "core/src/bend"
-    source.write_text((bend / "spans.s").read_text() + "\n" + (bend / "operands.s").read_text())
+    def assemble(*parts):
+        source.write_text("".join((bend / f"{part}.s").read_text() for part in parts))
+
+    assemble("spans", "operands", "operand-output")
     embedded = [cli, "standalone", "--loops"]
     staged = [cli, "standalone", "--stages", folder, "--loops"]
     check_call([*staged, source, "-o", image])
     assert image.read_bytes() == reader.read_bytes()
-    emitter = folder / "emitter"
+    emitter = folder / "loops"
     assert "INTERP" not in check_output(["readelf", "-l", emitter]).decode()
-    source.write_text("".join((bend / f"loop-{part}.s").read_text()
-                              for part in ("link", "runtime", "emit")))
+    # The combined stage has no runtime dependency on the diagnostic reader.
+    reader.unlink()
+    assemble("spans", "operands", "loop-link", "loop-runtime", "loop-emit", "loops")
     check_call([*staged, source, "-o", image])
     assert image.read_bytes() == emitter.read_bytes()
     for text in ["", "'λ ~name~' >", "65 66 67 a l a -1 x [l] x~ >",

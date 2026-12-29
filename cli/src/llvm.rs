@@ -51,8 +51,12 @@ fn native_helper(dir: &str, mode: &str) {
         "unit" | "weighted" => s3_core::bend::standalone::build_cells(mode == "weighted"),
         _ => unreachable!(),
     }.unwrap_or_else(|e| die(&e));
-    let mode = mode.strip_suffix("-loops").unwrap_or(mode);
-    let out = if matches!(mode, "scan" | "operands" | "emitter") { format!("{dir}/{mode}") } else { format!("{dir}/walk-{mode}") };
+    let mode = match mode {
+        "emitter" => s3_core::bend::standalone::EMITTER.name,
+        "refine-loops" => "refine",
+        _ => mode,
+    };
+    let out = if matches!(mode, "scan" | "operands" | "loops") { format!("{dir}/{mode}") } else { format!("{dir}/walk-{mode}") };
     super::publish_image(&out, &image);
     eprintln!("s3 stages: built {out}");
 }

@@ -1,29 +1,35 @@
-//! Run the Slang scanner and loop operand reader on inert UTF-8 bytes.
-//! The host supplies the shared vocabulary and transports the typed rows.
-use super::{link, llvm, VecDeque};
+//! One Slang program reads source, emits code and links the executable.
+//! Only source, shared vocabulary and the finished image cross the host boundary.
+use super::{llvm, VecDeque};
 use crate::rt::{CMD_WORDS, RESERVED};
 
 pub const OPERANDS: llvm::Stage = llvm::Stage {
     name: "operands",
-    source: concat!(include_str!("../spans.s"), "\n", include_str!("../operands.s")),
-};
-
-pub const EMITTER: llvm::Stage = llvm::Stage {
-    name: "emitter",
     source: concat!(
-        include_str!("../loop-link.s"),
-        include_str!("../loop-runtime.s"),
-        include_str!("../loop-emit.s"),
+        include_str!("../spans.s"),
+        include_str!("../operands.s"),
+        include_str!("../operand-output.s"),
     ),
 };
 
-fn read_pairs(src: &str, stages: Option<&std::path::Path>) -> Result<(String, String), String> {
+pub const EMITTER: llvm::Stage = llvm::Stage {
+    name: "loops",
+    source: concat!(
+        include_str!("../spans.s"),
+        include_str!("../operands.s"),
+        include_str!("../loop-link.s"),
+        include_str!("../loop-runtime.s"),
+        include_str!("../loop-emit.s"),
+        include_str!("../loops.s"),
+    ),
+};
+
+fn source_input(src: &str) -> Result<VecDeque<String>, String> {
     use std::fmt::Write;
     let mut bytes = String::new();
     for b in src.bytes() {
         write!(bytes, "{b} ").unwrap();
     }
-    let source = if stages.is_some() { bytes.clone() } else { String::new() };
     // Supply vocabulary as data. Slang compares names against the same
     // byte tape, including when compiling its own reader.
     let mut cells = src.len();
@@ -43,85 +49,24 @@ fn read_pairs(src: &str, stages: Option<&std::path::Path>) -> Result<(String, St
     if cells > 524288 {
         return Err("loop source and vocabulary exceed 524288 byte cells".into());
     }
-    let input = VecDeque::from([src.len().to_string(), RESERVED.len().to_string(), bytes]);
-    let output = llvm::run_stage(stages, OPERANDS, input).map_err(|e| match e {
-        llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
-    })?;
-    Ok((source, output))
+    Ok(VecDeque::from([src.len().to_string(), RESERVED.len().to_string(), bytes]))
 }
 
-// Carry numeric pairs directly to Slang. The emitter resolves all source
-// spans, symbols, instruction encodings, relocations and ELF fields.
-fn emit(dir: &std::path::Path, source: String, pairs: &str) -> Result<Vec<u8>, String> {
+pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
+    let mut input = source_input(src)?;
+    // Order matches readCommands in loop-emit.s. Never pass a command's
+    // position as a permanent opcode across vocabulary changes.
     let commands = [
         "//", "<_", ">", "<--", "+", "-", "*", "%", "<<", "<<=",
         ">>", ">>=", "==", "l", "[l]", "l=", "/l", "#l", "=", "l-",
     ].map(|word| CMD_WORDS.iter().position(|&w| w == word).unwrap().to_string()).join(" ");
-    let tape = pairs.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
-    let input = VecDeque::from([commands, source, tape]);
-    let output = llvm::run_stage(Some(dir), EMITTER, input).map_err(|e| match e {
+    input.push_front(commands);
+    let output = llvm::run_stage(stages, EMITTER, input).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
     let image = output.split_ascii_whitespace().map(|b| b.parse::<u8>())
         .collect::<Result<Vec<_>, _>>().map_err(|_| "invalid Slang emitter output")?;
     super::checked_image(image)
-}
-
-fn decode_rows(src: &str, output: &str) -> Result<VecDeque<String>, String> {
-    const TAGS: [&str; 15] = [
-        "", "name", "literal", "command", "result", "load", "store", "inc",
-        "call", "tail", "yes", "no", "begin", "end", "interpolate",
-    ];
-    const BAD: &str = "invalid Slang operand record";
-    let mut rows = VecDeque::new();
-    for row in output.lines().filter(|s| !s.trim().is_empty()) {
-        let mut fields = row.split_whitespace();
-        let tag = fields.next().and_then(|s| s.parse::<usize>().ok()).ok_or(BAD)?;
-        let value = fields.next().and_then(|s| s.parse::<i32>().ok()).ok_or(BAD)?;
-        if fields.next().is_some() {
-            return Err(BAD.into());
-        }
-        rows.push_back(match tag {
-            17..=144 => {
-                let start = usize::try_from(value).map_err(|_| BAD)?;
-                let text = src.get(start..start + (tag - 16)).ok_or(BAD)?;
-                format!("text {}", crate::data::hex(text.as_bytes()))
-            }
-            2 => format!("literal {}", value as u32),
-            3 => format!("command {}", CMD_WORDS.get(value as usize).ok_or(BAD)?),
-            4 | 10 | 11 | 13 if value == 0 => format!("{} 0", TAGS[tag]),
-            1 | 5..=12 | 14 if (RESERVED.len()..16384).contains(&(value as usize)) =>
-                format!("{} {value}", TAGS[tag]),
-            _ => return Err(BAD.into()),
-        });
-    }
-    Ok(rows)
-}
-
-
-pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
-    let (source, pairs) = read_pairs(src, stages)?;
-    if let Some(dir) = stages {
-        return emit(dir, source, &pairs);
-    }
-    let mut rows = decode_rows(src, &pairs)?;
-    rows.push_front(rows.len().to_string());
-    rows.push_back("0".into());
-    let stage = llvm::Stage {
-        name: "loops",
-        source: concat!(
-            include_str!("../walk-start.s"),
-            "\n",
-            include_str!("../loops.s"),
-            "\n",
-            include_str!("../signed.s"),
-            "\n",
-            include_str!("../walk-finish.s"),
-            "\n",
-            include_str!("../elf.s")
-        ),
-    };
-    link(None, stage, rows)
 }
 
 #[cfg(test)]
@@ -130,8 +75,42 @@ mod tests {
     // The old adapter remains an independent test oracle only.
     use crate::rt::{parse_plain, Cmd as Instruction, Interner, Op, Part, Sym, RESERVED, S_EQ};
 
+    fn decode_rows(src: &str, output: &str) -> Result<VecDeque<String>, String> {
+        const TAGS: [&str; 15] = [
+            "", "name", "literal", "command", "result", "load", "store", "inc",
+            "call", "tail", "yes", "no", "begin", "end", "interpolate",
+        ];
+        const BAD: &str = "invalid Slang operand record";
+        let mut rows = VecDeque::new();
+        for row in output.lines().filter(|s| !s.trim().is_empty()) {
+            let mut fields = row.split_whitespace();
+            let tag = fields.next().and_then(|s| s.parse::<usize>().ok()).ok_or(BAD)?;
+            let value = fields.next().and_then(|s| s.parse::<i32>().ok()).ok_or(BAD)?;
+            if fields.next().is_some() {
+                return Err(BAD.into());
+            }
+            rows.push_back(match tag {
+                17..=144 => {
+                    let start = usize::try_from(value).map_err(|_| BAD)?;
+                    let text = src.get(start..start + (tag - 16)).ok_or(BAD)?;
+                    format!("text {}", crate::data::hex(text.as_bytes()))
+                }
+                2 => format!("literal {}", value as u32),
+                3 => format!("command {}", CMD_WORDS.get(value as usize).ok_or(BAD)?),
+                4 | 10 | 11 | 13 if value == 0 => format!("{} 0", TAGS[tag]),
+                1 | 5..=12 | 14 if (RESERVED.len()..16384).contains(&(value as usize)) =>
+                    format!("{} {value}", TAGS[tag]),
+                _ => return Err(BAD.into()),
+            });
+        }
+        Ok(rows)
+    }
+
     fn read_operands(src: &str, stages: Option<&std::path::Path>) -> Result<VecDeque<String>, String> {
-        decode_rows(src, &read_pairs(src, stages)?.1)
+        let output = llvm::run_stage(stages, OPERANDS, source_input(src)?).map_err(|e| match e {
+            llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
+        })?;
+        decode_rows(src, &output)
     }
 
     struct Tokens {
@@ -213,6 +192,7 @@ mod tests {
         for source in [
             include_str!("../../../../examples/standalone-refine.s"),
             OPERANDS.source,
+            EMITTER.source,
             "1 abc# 2 adc# abc~ adc~ > 0 abc# abc~ >",
             "1 l# l~ > 2 row l row 0 first [l] first~ >",
             "' 42 > ' emit$ emit. 'λ ~name~' >",

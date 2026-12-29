@@ -1,22 +1,18 @@
 {Numeric loop compiler. Input rows carry command IDs, source bytes
  and the reader's tag and value pairs. Keep command IDs separate from
  symbol IDs. A text operand refers to a range in the source.} //
-{ 1 nameTag# 2 literalTag# 3 commandTag# 4 resultTag#
-  5 loadTag# 6 storeTag# 7 incrementTag#
-  8 callTag# 9 tailTag# 10 yesTag# 11 noTag#
-  12 beginTag# 13 endTag# 14 interpolateTag#
-  15 forwardedTag# 16 textTag# 200 commandBase#
-  16384 slotLimit# 32 listLimit# 524288 capacity#
+{ 15 forwardedTag# 200 commandBase#
+  32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 2097152 listBytes#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
 
-{ commandIndex~ width~ == <-? //
+{ commandIndex~ commandCount~ == <-? //
   commands commandIndex~ rawCommand [l]
   rawCommand~ commandBase~ + =~ opcode#
   opcode~ commands commandIndex~ l=
   commandIndex; tagCommands.. } tagCommands$
-{ line <_ {~line~} commands /l commands width #l
-  width~ 20 == reject.! //
+{ line <_ {~line~} commands /l commands commandCount #l
+  commandCount~ 20 == reject.! //
   0 commandIndex# tagCommands.
   commands 0 commentOp [l]     commands 1 inputOp [l]
   commands 2 printOp [l]       commands 3 exitOp [l]
@@ -28,9 +24,7 @@
   commands 14 readOp [l]       commands 15 writeOp [l]
   commands 16 splitOp [l]      commands 17 lengthOp [l]
   commands 18 sameOp [l]       commands 19 clearOp [l]
-  line <_ {~line~} source /l source sourceSize #l
-  line <_ {~line~} tape /l tape extentCells #l
-  extentCells~ 2 % =~ odd# odd~ 0 == reject.! // } input$
+  } readCommands$
 
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with its script ID instead of clearing every slot.} //
@@ -57,8 +51,8 @@
 { 128 189 image l emitFlag. 0 image l badLabel~ target# equal. remember. } checkSlot$
 { known symbol~ scope [l] scope~ current~ == checkSlot.! //
   139 133 image l emitSlot. } reload$
-{ 198 133 image l emitFlag. 1 image l } initialize$
-{ 137 133 image l emitSlot. initialize. } save$
+{ 198 133 image l emitFlag. 1 image l } setFlag$
+{ 137 133 image l emitSlot. setFlag. } save$
 
 { arg~ 0 << reject.? //
   arg~ commandBase~ + =~ kind# 0 arg# } command$
@@ -67,7 +61,7 @@
   kind~ textTag~ - =~ textWidth#
   arg~ 0 << reject.? //
   arg~ textWidth~ + =~ textEnd#
-  textEnd~ sourceSize~ >> reject.? //
+  textEnd~ sourceLength~ >> reject.? //
   textTag~ kind# } text$
 { 0 kind# 0 arg#
   posCell~ extentCells~ == <-? //
@@ -80,8 +74,8 @@
   rawTag~ commandTag~ == command.? // } advance$
 { kind~ expected~ == reject.! // advance. } consume$
 { arg~ symbol# slot. reload. } load$
-{ 184 image l arg~ value# dword. } literal$
-{ kind~ literalTag~ == literal.? //
+{ 184 image l arg~ value# dword. } emitLiteral$
+{ kind~ literalTag~ == emitLiteral.? //
   kind~ literalTag~ == <-? //
   kind~ forwardedTag~ == <-? //
   kind~ loadTag~ == reject.! //
@@ -94,7 +88,7 @@
   arg~ symbol# numericStore~ storage# destination.
   save. remember. advance. reuse. } storeValue$
 { arg~ symbol# numericStore~ storage# destination.
-  255 133 image l emitSlot. overflow. initialize. remember. advance. } increment$
+  255 133 image l emitSlot. overflow. setFlag. remember. advance. } increment$
 
 {A script is callable only after its last instruction. No register
  holding a cached length survives an arbitrary call.} //
@@ -131,7 +125,7 @@
   57 200 image l inverse~ image l
   arg~ 0 == guardedReturn.? //
   arg~ 0 >> guardedCall.? //
-  advance. commentOp~ expected# consume. } compare$
+  advance. commentOp~ expected# consume. } comparison$
 { 1 200 image l overflow. } plus$
 { 41 200 image l overflow. } minus$
 { 15 175 193 image l overflow. } multiply$
@@ -146,10 +140,10 @@
 {Lists use separate two-MiB regions. Array IDs follow first use.
  A missed read keeps the previous destination.} //
 { listCount~ listLimit~ == reject.? //
-  listCount~ arrayId# arrayId~ arrays symbol~ l= listCount; } allocate$
+  listCount~ arrayId# arrayId~ arrays symbol~ l= listCount; } allocateList$
 { scalarRole~ role# recordRole.
   arrays symbol~ previousArray [l] previousArray~ arrayId#
-  arrayId~ 0 << allocate.? //
+  arrayId~ 0 << allocateList.? //
   arrayId~ 4 * =~ lengthOffset#
   lengthOffset~ lengthsBase~ + =~ lengthOffset#
   arrayId~ listBytes~ * =~ arrayBase# } locate$
@@ -165,7 +159,7 @@
 { arrayId~ boundList# lengthOffset~ boundSlot# } chooseBound$
 { 1 boundRead# } trackRead$
 { 1 boundWrite# } trackWrite$
-{ image offset #l offset~ indexes l
+{ image checkOffset #l checkOffset~ indexes l
   kind~ nameTag~ == trackRead.? //
   kind~ writeOp~ == trackWrite.? // } track$
 { operand.
@@ -228,7 +222,7 @@
   128 250 32 image l cell~ target# equal.
   newlineLabel~ target# invoke. endRow~ target# mark.
   68 137 133 image l lengthAddress. } readRow$
-{ source textAt~ character [l] textAt; } nextByte$
+{ chars textAt~ character [l] textAt; } nextByte$
 { textAt~ textEnd~ == <-? //
   nextByte. getbyteLabel~ target# invoke.
   128 250 image l character~ image l miss~ target# unequal. testBytes.. } testBytes$
@@ -240,7 +234,7 @@
   miss~ target# mark. 128 250 10 image l discard~ target# unequal.
   49 192 image l tested~ target# mark. 185 1 0 0 0 image l
   advance. kind~ sameOp~ == reject.! //
-  equalOp~ kind# compare. } testLine$
+  equalOp~ kind# comparison. } testLine$
 { arg~ pending~ == reject.! //
   pending~ symbol# lineRole~ role# recordRole.
   advance. kind~ lineKind#
@@ -258,7 +252,7 @@
   listKind~ nameTag~ == readList.! // } namedList$
 { arg~ pending# advance. kind~ following#
   following~ inputOp~ == readInput.? //
-  following~ inputOp~ == namedList.! // } named$
+  following~ inputOp~ == namedList.! // } nameStatement$
 
 {Print to the buffered output. Reserve room for sign and digits
  before either conversion.} //
@@ -304,7 +298,7 @@
   operation~ multiplyOp~ == <-? //
   operation~ remainderOp~ == arithmetic.? //
   operation~ remainderOp~ == <-? //
-  compare. } binary$
+  comparison. } binary$
 { 1 constantPair# kind~ literalTag~ == dynamic.! //
   operand. kind~ nextTag#
   nextTag~ storeTag~ == storeValue.? //
@@ -360,15 +354,7 @@
   statementTag~ tailTag~ == <-? //
   statementTag~ incrementTag~ == increment.? //
   statementTag~ incrementTag~ == <-? //
-  statementTag~ nameTag~ == named.? //
+  statementTag~ nameTag~ == nameStatement.? //
   statementTag~ nameTag~ == expression.! // } statement$
 { kind~ 0 == <-? //
   statement. compile.. } compile$
-
-constants. input. header. prelude.
-{test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
-133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
-pinned checkWidth #l
-0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
-advance. compile. current~ 0 == reject.! //
-runtime. link.
