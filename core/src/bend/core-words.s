@@ -356,8 +356,7 @@
 { falseFrom~ pos# falseTo~ length# expandQuote. } falseQuote$
 { prefixStart~ prefixSlot# restoreSlots.
   armCursor~ cursor# 0 inputRead# 0 quotedChoice# armArguments. } beginArm$
-{ stableGuard~ 0 == badFrame.? //
-  1 otherWord# } pairedGuard$
+{ 1 otherWord# } pairedGuard$
 { last~ bang~ == pairedGuard.? // } testPair$
 { 0 otherWord# cursor;
   cursor~ count~ << fetch.? //
@@ -368,12 +367,26 @@
  branch only when the reader returns to its original word depth.
  Advance over each guard exactly once, including identity arms.} //
 { cursor; 2 pendingArms# } cursorAfterQuote$
+{A call may set the condition again. Join its results against
+ the skipped call first. The second guard now sees that entire
+ line and tests the last comparison actually executed.} //
+{ falseResults. 0 callArity# takeInputs.
+  savedStart~ prefixStart# nextSlot~ prefixEnd#
+  liveUnlessTag~ kind# 0 argument# saveRecord. recordIndex~ branchRecord#
+  prefixStart~ prefixSlot# restoreSlots.
+  guardedWord. cursor; 3 pendingArms# } startUnless$
+{ trueResults. prefixStart~ prefixSlot# restoreSlots.
+  falseResults. 0 pendingArms# } finishUnless$
+{ stableGuard~ 0 == startUnless.? //
+  pendingArms~ 3 == <-? //
+  guardedWord. } secondGuard$
 { trueResults. beginArm.
   quotedChoice~ 1 == falseQuote.? //
   quotedChoice~ 1 == cursorAfterQuote.? //
   quotedChoice~ 1 == <-? //
   1 otherWord# firstGuard~ question~ == followingGuard.? //
-  otherWord~ 1 == guardedWord.? //
+  otherWord~ 1 == secondGuard.? //
+  pendingArms~ 3 == <-? //
   cursor; 2 pendingArms# } startAlternative$
 { falseResults. 0 pendingArms# } finishChoice$
 { 2 callArity# takeInputs.

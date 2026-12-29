@@ -40,7 +40,8 @@
 { 0 pendingExport# nextExport~ exportEnd~ << exportStep.? //
   pendingExport~ 0 == normalStep.? // } scopeStep$
 { pendingArms~ nextArm# nextArm~ 1 == startAlternative.? //
-  nextArm~ 2 == finishChoice.? // } resumeChoice$
+  nextArm~ 2 == finishChoice.? //
+  nextArm~ 3 == finishUnless.? // } resumeChoice$
 { expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
   stepDepth~ 0 == scopeStep.? // } readStep$
 { 0 readyArm# } deferChoice$
@@ -51,11 +52,11 @@
   readyArm~ 0 == readStep.? //
   walkScopes.. } walkScopes$
 { frameCount~ 64 == <-? //
-  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
+  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
 {Each frame saves six reader fields, the active path and eight
- module fields followed by three call fields. The active
+ module fields followed by five call fields. The active
  path is at index six.} //
-{ 18 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+{ 20 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 pendingArms# 0 guardDepth# -1 compoundArity# 0 expansionDepth# 0 wordCutoff#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   sourceLength~ programEnd# 0 nested#

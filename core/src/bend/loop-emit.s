@@ -3,7 +3,7 @@
  symbol IDs. A text operand refers to a range in the source.} //
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
-  65536 flagsBase# 81920 lengthsBase# 2097152 listBytes#
+  65536 flagsBase# 81920 lengthsBase# 82048 conditionOffset# 2097152 listBytes#
   -2147483648 leastInteger# 2147483647 greatestInteger# 6 roleFields#
   16 domainLimit#
   3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
@@ -123,7 +123,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ repeatTag~ >> reject.? //
+  rawTag~ liveUnlessTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -145,7 +145,9 @@
   precedingValue~ symbol# memoryStore~ storage# noteWriter. } noteTarget$
 { precedingKind~ popTag~ == noteMemory.? //
   precedingKind~ popTag~ == noteNumber.! // } noteAssignment$
+{ 1 trackCondition# } needCondition$
 { advance. kind~ 0 == <-? //
+  kind~ liveUnlessTag~ == needCondition.? //
   kind~ memoryTag~ == noteMemory.? //
   kind~ storeTag~ == noteAssignment.? //
   kind~ incrementTag~ == noteNumber.? //
@@ -273,7 +275,7 @@
   operandSlot~ testSlotB# lower~ testLowB# upper~ testHighB#
   inverse~ falseEdge# direct~ edge# refineEdge.
   reserve. label~ alternative#
-  57 200 15 image l inverse~ 16 + =~ nearCondition#
+  15 image l inverse~ 16 + =~ nearCondition#
   nearCondition~ image l alternative~ target# relative. advance. } branch$
 { branchState~ 1 == reject.! //
   edgeResult. lower~ firstLow# upper~ firstHigh#
@@ -288,6 +290,13 @@
   firstHigh~ upper~ >> includeHigh.? //
   0 operandFacts# saveRange. remember.
   merge~ target# mark. advance. } joinBody$
+{Only programs that reread the condition need a byte after the
+ 32 list lengths. SETcc preserves flags for the immediate branch.
+ A return through any number of frames leaves the last test live.} //
+{ direct~ 32 + =~ setCondition#
+  15 image l setCondition~ image l 133 image l conditionOffset~ value# dword. } saveCondition$
+{ 128 189 image l conditionOffset~ value# dword. 0 image l
+  0 leftSlot# 0 operandSlot# isEqual. branch. } liveUnless$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
   kind~ lessOp~ == isLess.? //
@@ -295,6 +304,7 @@
   kind~ atMostOp~ == isAtMost.? //
   kind~ atLeastOp~ == isAtLeast.? //
   inverse~ 0 == reject.? //
+  57 200 image l trackCondition~ 1 == saveCondition.? //
   advance.
   kind~ guardKind# guardKind~ branchTag~ == branch.? //
   guardKind~ branchTag~ == <-? //
@@ -303,7 +313,7 @@
   kind~ incNoTag~ == unlessStore.? //
   kind~ noTag~ == invertSense.? //
   kind~ yesTag~ == reject.! //
-  57 200 image l inverse~ image l
+  inverse~ image l
   conditionalStore~ 1 == guardedIncrement.? //
   conditionalStore~ 0 == guardedAction.? //
   advance. commentOp~ expected# consume. } comparison$
@@ -769,6 +779,8 @@
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
 { kind~ statementTag#
+  statementTag~ liveUnlessTag~ == liveUnless.? //
+  statementTag~ liveUnlessTag~ == <-? //
   statementTag~ alternativeTag~ == alternativeBody.? //
   statementTag~ alternativeTag~ == <-? //
   statementTag~ joinTag~ == joinBody.? //
@@ -805,7 +817,7 @@ header. prelude.
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //

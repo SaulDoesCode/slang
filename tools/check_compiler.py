@@ -205,6 +205,17 @@ with TemporaryDirectory() as temp:
         "7 0 lt 3 inc! >",
         "2 1 lt 2147483647 inc? dec! >",
         "{1 frame :x@ :x~ 0 lt :x~ neg? endframe} 'distance' >< -7 distance > 5 distance >",
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 gt 7 dist? inc! >",
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 gt -7 dist? inc! >",
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 lt -7 dist? inc! >",
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 99 5 0 gt 7 dist? inc! add >",
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< {1 frame :x@ :x~ dist endframe} 'wrap' >< 5 0 gt 7 wrap? inc! >",
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 gt 7 dist? dist! >",
+        "{1 frame :x@ :x~ :x~ 0 lt <-? // :x~ inc endframe} 'adjust' >< -3 adjust > 3 adjust >",
+        "{1 frame :x@ :x~ :x~ 0 lt <-! // :x~ neg endframe} 'adjust' >< -3 adjust > 3 adjust >",
+        "{1 frame :x@ :x~ :x~ 0 lt <-? // :x~ inc endframe} 'adjust' >< 1 2 lt 3 adjust? inc! >",
+        "{1 frame :x@ :x~ :x~ 0 lt <-? // 0 :x~ 0 eq <-? // :x~ inc endframe} 'adjust' >< 1 2 lt 3 adjust? inc! > 0 adjust > -1 adjust >",
+        "{1 frame :x@ 2 :x~ :x~ 0 lt <-? // :x~ 1 endframe} 'adjust' >< -3 adjust > 3 adjust >",
         "{ {yes} > } hit$ 4 8 lt hit.? //",
         "{ ⟨v⟩private 0 v# 3 5 le v;? // v~ > } go$ go.",
     ]:
@@ -212,14 +223,17 @@ with TemporaryDirectory() as temp:
     for bad in [
         "1 2 lt 5 dup? >", "1 2 lt 5 inc? dup! >", "1 2 lt 5 missing? >",
         "2 1 lt 3 4 drop? >", "1 2 lt 5 inc? missing! >", "3 gt 2 inc? >",
-        # A nested comparison can change the condition before the second guard.
-        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 gt 7 dist? inc! >",
+        # The condition can change, so both actions may execute in sequence.
+        "{1 frame :x@ :x~ abs endframe} 'dist' >< 5 0 gt 7 dist? dup! >",
+        "{1 frame :x@ :x~ abs dup endframe} 'dist' >< 5 0 gt 7 dist? dup! >",
+        "{1 frame :x@ 1 :x~ 0 lt <-? // 1 2 endframe} 'bad' >< 4 bad >",
+        "{1 frame :x@ 1 :x~ 0 lt <-! // :x~ 2 eq <-? // 1 endframe} 'bad' >< 2 bad >",
     ]:
         execute(compiler, (core + bad).encode(), 2)
     ordered = (root / "examples/ordered-pair.s").read_bytes()
     for pair in [(2, 9), (9, 2), (-3, -3), (2147483647, -2147483648)]:
         compare_program(ordered, ("%d\n%d\n" % pair).encode())
-    print("Conditional words, equal return shapes and guarded scripts passed")
+    print("Live predicates, nested calls, early result lines and guarded scripts passed")
     for sample in [b"17\n", b"-5\n", b"5\n"]:
         compare_program((root / "examples/frames.s").read_bytes(), sample)
     unary = "{1 frame :x@ :x~ 3 * =~ endframe} triple$ "

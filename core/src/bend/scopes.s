@@ -165,17 +165,27 @@
   pairAt~ 1 + =~ valueAt# fileBytes valueAt~ pairValue [l]
   pairKind~ kind# pairValue~ argument# saveRecord. } emitPair$
 { fileBytes l- 0 moreValues# collectValues. fileBytes lineCells #l } readLine$
-{ pairAt~ 0 == <-? //
+{The first exit fixes the result line for this frame. Later exits
+ write the same slots in the same order, including fallthrough.} //
+{ fresh. resultCount; } addResult$
+{ pairAt~ inputCells~ == <-? //
   pairAt~ 2 - =~ pairAt# emitPair.
-  fresh. storeTag~ kind# assigned~ argument# saveRecord.
-  resultCount; returnValues.. } returnValues$
-{ readLine. lineCells~ 0 == badFrame.? //
-  nextSlot~ resultSlot# lineCells~ pairAt# returnValues. } finishResults$
+  firstExit~ 1 == addResult.? //
+  storeTag~ kind# returnSlot~ argument# saveRecord.
+  returnSlot; returnValues.. } returnValues$
+{ 1 firstExit# nextSlot~ resultSlot# } beginResults$
+{ lineCells~ inputCells~ <<= badFrame.? //
+  0 firstExit# resultCount~ 0 == beginResults.? //
+  resultSlot~ returnSlot# lineCells~ pairAt# returnValues.
+  resultSlot~ resultCount~ + =~ resultEnd#
+  resultEnd~ returnSlot~ == badFrame.! // } writeResults$
+{ readLine. 0 inputCells# writeResults. } finishResults$
+
 { beginTag~ tape l owner~ tape l } startScript$
 { endTag~ tape l 0 tape l owner~ limits l conditionStable~ limits l
   inputBase~ limits l arity~ limits l
   resultSlot~ limits l resultCount~ limits l wordName~ limits l } stopScript$
-{ 0 resultSlot# 0 resultCount# arity~ 0 >> finishResults.? //
+{ arity~ 0 >> finishResults.? //
   owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
   1 conditionStable# printOp~ commandBase~ - =~ printCommand#
@@ -189,7 +199,7 @@
   skipspace. pos~ length~ << peek.? //
   pos~ length~ << readHeader.? //
   scan. starts count #l -1 lastRecord# 0 recordCount# } openScope$
-{ 0 arity# 0 inputBase# 0 resultSlot# 0 wordName#
+{ 0 arity# 0 inputBase# 0 resultSlot# 0 resultCount# 0 wordName#
   0 activePath# 0 nextExport# 0 exportEnd# 0 codeFrom# 0 codeTo#
   0 importingPath# 0 actionId# 0 parameter# 0 dispatch# } clearModule$
 { nesting~ 64 >>= invalid.? //
@@ -211,9 +221,13 @@
   inputBase~ frames frameAt~ l= frameAt;
   arity~ frames frameAt~ l= frameAt;
   wordName~ frames frameAt~ l= frameAt;
+  resultSlot~ frames frameAt~ l= frameAt;
+  resultCount~ frames frameAt~ l= frameAt;
   clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
 { bindingBase~ bindingEnd#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerResults [l] outerResults~ resultCount#
+  frameAt~ 1 - =~ frameAt# frames frameAt~ outerSlot [l] outerSlot~ resultSlot#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerWord [l] outerWord~ wordName#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerArity [l] outerArity~ arity#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerInputs [l] outerInputs~ inputBase#
@@ -377,6 +391,17 @@
   requireScript.
   callArity~ 0 >> numericCall.? //
   callArity~ 0 == procedureCall.? // } directCall$
-{ argument~ 0 == checkSelf.? //
+{The comparison consumes two numbers. Save everything below them
+ before testing the return. On a miss the following line clear
+ discards those values, and the next exit writes a fresh result.} //
+{ lastRecord~ 0 << badFrame.? //
+  kinds lastRecord~ exitKind [l] exitKind~ commandTag~ == badFrame.! //
+  arguments lastRecord~ exitTest [l] kind~ exitSense# unlinkValue.
+  2 callArity# splitLine. writeResults.
+  2 pairAt# emitPair. 0 pairAt# emitPair.
+  commandTag~ kind# exitTest~ argument# saveRecord.
+  exitSense~ kind# 0 argument# } numericExit$
+{ arity~ 0 >> numericExit.? // } checkReturn$
+{ argument~ 0 == checkReturn.? //
   argument~ 0 == <-? //
   requireScript. callArity~ 0 >> badFrame.? // } guardedScript$
