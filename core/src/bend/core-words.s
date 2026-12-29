@@ -488,12 +488,22 @@
   saveRecord. storeTag~ kind# filterSlot~ argument# saveRecord.
   joinTag~ kind# filterSlot~ argument# saveRecord.
   1 filterReady# 0 kind# } filterChoice$
+{A named predicate can end with a call to another declared
+ word. Each suspended word must return at the end of its body.
+ The four saved fields start with resume cursor and token count.} //
+{ predicateDepth~ callbackDepth~ == filterChoice.? //
+  predicateDepth~ callbackDepth~ == <-? //
+  predicateFrame~ 4 - =~ predicateFrame#
+  frames predicateFrame~ resumeToken [l]
+  predicateFrame~ 1 + =~ endField# frames endField~ endToken [l]
+  resumeToken~ endToken~ == <-! //
+  predicateDepth~ 1 - =~ predicateDepth# predicateTail.. } predicateTail$
 { iterating~ 0 == <-? //
   iterating~ filtering~ == <-! //
+  cursor~ 1 + =~ comparisonEnd# comparisonEnd~ count~ == <-! //
   iterationDepth~ 1 + =~ callbackDepth#
-  callbackDepth~ expansionDepth~ == <-! //
-  cursor~ 1 + =~ comparisonEnd#
-  comparisonEnd~ count~ == filterChoice.? // } finalPredicate$
+  expansionDepth~ predicateDepth# frameAt~ predicateFrame#
+  predicateDepth~ callbackDepth~ >>= predicateTail.? // } finalPredicate$
 { callArity~ 2 == badCore.! //
   readOperator. coreToken. escaped. last~ 41 == badCore.! //
   nextspan. start~ length~ == badCore.! //
@@ -617,7 +627,8 @@
  A callback sees just its item, or the running result and the next
  item. Each invocation gets a new quotation scope. The iterator
  stack shares the reader's frame buffer with nested choices.} //
-{ chars spillName #l 115 112 105 108 108 chars l
+{ chars gatherName #l 103 97 116 104 101 114 chars l
+  chars spillName #l 115 112 105 108 108 chars l
   chars mapName #l 109 97 112 chars l
   chars foldName #l 102 111 108 100 chars l
   chars filterName #l 102 105 108 116 101 114 chars l
@@ -784,6 +795,7 @@
  copy all input cells before invoking any callback. The output
  of each pass is complete before the next pass can observe it.} //
 { 1 protectedSpill#
+  chars left #l 95 103 107 chars l hideScratch.   {_gk} //
   chars left #l 95 107 chars l hideScratch.       {_k} //
   chars left #l 95 105 chars l hideScratch.       {_i} //
   chars left #l 95 120 chars l hideScratch.       {_x} //
@@ -795,16 +807,39 @@
   kinds scanRecord~ inspectedKind [l]
   inspectedKind~ callTag~ == <-? //
   bodies scanRecord~ earlierRecord [l] earlierRecord~ scanRecord# scanCalls.. } scanCalls$
-{ fresh. assigned~ copyList# iteratorSlots. iteratorHead.
+{ iteratorSlots. iteratorHead.
   loadTag~ tape l foldItem~ tape l nameTag~ tape l copyList~ tape l
   appendOp~ op# loopCommand. iteratorTail.
-  copyList~ clearTarget# emptyList. runIterator.
-  copyList~ foldList# } copySpill$
+  runIterator. copyList~ foldList# } appendSpill$
+{ copyList~ clearTarget# emptyList. } clearCopy$
+{ fresh. assigned~ copyList# clearCopy. appendSpill. } copySpill$
 { 0 argument# lineConditionTag~ kind# saveRecord. changesGuard. } finishSpill$
 { iteratorSlots. iteratorHead.
   printItemTag~ tape l 0 tape l loadTag~ tape l foldItem~ tape l
   iteratorTail. startLineTag~ kind# 0 argument# saveRecord.
   runIterator. finishSpill. } printSpill$
+{Gather replaces a list only after reading the whole line. A spill
+ gathered into its own source already has the desired contents.} //
+{ pairAt~ 0 == <-? //
+  pairAt~ 2 - =~ pairAt# emitPair.
+  nameTag~ kind# copyList~ argument# saveRecord.
+  commandTag~ kind# appendOp~ commandBase~ - =~ argument# saveRecord.
+  appendPrefix.. } appendPrefix$
+{ clearCopy. lineCells~ pairAt# appendPrefix. } gatherPrefix$
+{ fresh. assigned~ copyList# gatherPrefix. appendSpill. } prependLine$
+{ takeList. foldList~ copyList# readLine. gatherPrefix.
+  finishSpill. cursor; } gatherLine$
+{ cursor~ count~ == badFrame.? //
+  fetch. 0 explicitLocal# 0 kind# classify.
+  kind~ nameTag~ == badFrame.! //
+  explicitLocal~ 0 == badFrame.! //
+  findWord. boundWord~ 0 == badFrame.! //
+  argument~ copyList# cursor; cursor~ count~ == badFrame.? //
+  fetch. gatherName~ keyword# 6 wordSize# tokenIs.
+  matchedWord~ 1 == badFrame.! //
+  copyList~ foldList~ == clearCopy.! //
+  copyList~ foldList~ == appendSpill.! //
+  finishSpill. cursor; } gatherSpill$
 { fresh. assigned~ foldLength# measureList. finishSpill.
   loadTag~ kind# foldLength~ argument# saveRecord. } countSpill$
 { 1 identityValue# multiplyOp~ commandBase~ - =~ reductionCommand# } productSpill$
@@ -836,30 +871,68 @@
   iterating~ folding~ == firstSpill.? //
   iterating~ folding~ == <-! //
   foldTotal~ lineBase# } spillBody$
-{ inspectConsumer. lineConsumer~ 0 == spillBody.? //
-  lineConsumer~ 0 == callItem.? //
+{ cursor~ count~ == badFrame.? //
+  first~ followingLead#
+  followingLead~ openBrace~ == gatherSpill.! //
+  followingLead~ openBrace~ == <-! //
+  spillBody. callItem. } continueSpill$
+{ inspectConsumer. lineConsumer~ 0 == continueSpill.? //
   lineConsumer~ 0 == <-? //
   lineConsumer~ printing~ == printSpill.? //
   lineConsumer~ summing~ == sumSpill.? //
   lineConsumer~ multiplying~ == sumSpill.? //
   lineConsumer~ counting~ == countSpill.? //
   cursor; } consumeSpill$
-{ takeList. readLine. lineCells~ 0 == badFrame.! //
-  protectedLine~ 0 == protectLine.? //
-  protectedSpill~ 0 == protectSpill.? //
+{ takeList. readLine. lineCells~ prefixCells#
+  prefixCells~ 0 >> prependLine.? //
   cursor; consumeSpill. } beginSpill$
 { 0 foundSpill# installedLine~ 0 == <-? //
-  spillName~ keyword# 5 wordSize# tokenIs.
-  matchedWord~ 1 == <-! //
-  1 foundSpill# beginSpill. } trySpill$
+  spillName~ keyword# 5 wordSize# tokenIs. matchedWord~ foundSpill#
+  gatherName~ keyword# 6 wordSize# tokenIs. matchedWord~ foundGather#
+  foundSpill~ foundGather~ + =~ foundSpill#
+  foundSpill~ 0 == <-? //
+  protectedLine~ 0 == protectLine.? //
+  protectedSpill~ 0 == protectSpill.? //
+  foundGather~ 1 == gatherLine.? //
+  foundGather~ 0 == beginSpill.? // } trySpill$
 { joinTag~ kind# foldTotal~ argument# saveRecord. } joinFold$
-{ inspectConsumer. lineConsumer~ printing~ == badFrame.! //
-  startLineTag~ kind# 0 argument# saveRecord.
+{A numeric assignment on an empty line stores zero. A product
+ starts at one. For any nonempty fold the first item replaces
+ this initial value before the callback can read it.} //
+{ 1 identityValue# } emptyProduct$
+{ inspectConsumer. 0 identityValue#
+  lineConsumer~ multiplying~ == emptyProduct.? //
+  runReduction. } runFold$
+{ startLineTag~ kind# 0 argument# saveRecord.
   printItemTag~ kind# foldLength~ argument# saveRecord.
-  loadTag~ kind# foldTotal~ argument# saveRecord.
-  lineConditionTag~ kind# foldLength~ argument# saveRecord. changesGuard. cursor; } printFold$
+  loadTag~ kind# foldTotal~ argument# saveRecord. } printFold$
+{ literalTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# foldTotal~ argument# saveRecord. } zeroCount$
+{ loadTag~ kind# foldLength~ argument# saveRecord.
+  literalTag~ kind# 0 argument# saveRecord.
+  commandTag~ kind# equalOp~ commandBase~ - =~ argument# saveRecord.
+  branchTag~ kind# foldTotal~ argument# saveRecord.
+  zeroCount. alternativeTag~ kind# foldTotal~ argument# saveRecord.
+  keepOne. saveRecord. storeTag~ kind# foldTotal~ argument# saveRecord.
+  joinFold. } countFold$
+{ prefixCells~ 0 >> <-? //
+  cursor~ count~ == badFrame.? //
+  last~ pound~ == badFrame.! // } requireFoldValue$
+{ inspectConsumer.
+  lineConsumer~ 0 == requireFoldValue.? //
+  lineConsumer~ printing~ == printFold.? //
+  lineConsumer~ counting~ == countFold.? //
+  foldLength~ argument#
+  lineConsumer~ summing~ == clearedCondition.? //
+  lineConsumer~ multiplying~ == clearedCondition.? //
+  lineConditionTag~ kind# saveRecord. changesGuard.
+  lineConsumer~ 0 >> skipConsumer.? //
+  lineConsumer~ printing~ == <-? //
+  loadTag~ kind# foldTotal~ argument# saveRecord. } returnFold$
 { collected~ clearTarget# emptyList. } clearCollected$
-{ collected~ foldList# consumeSpill. } nextSpill$
+{ 0 prefixCells# } uncertainLength$
+{ completedPass~ filtering~ == uncertainLength.? //
+  collected~ foldList# consumeSpill. } nextSpill$
 { iterating~ filtering~ == requirePredicate.? //
   iterating~ filtering~ == saveItem.! //
   iterating~ mapping~ == collectItem.? //
@@ -875,7 +948,9 @@
   callbackLoop~ foldLoop# callbackLength~ foldLength#
   incomingItem~ foldItem# incomingIndex~ foldIndex# incomingTotal~ foldTotal#
   iterating~ folding~ == clearCollected.! //
-  runIterator. iteratorHead.
+  iterating~ folding~ == runFold.? //
+  iterating~ folding~ == runIterator.! //
+  iteratorHead.
   {Write the callback between the standard list read and back
    edge. Keep the call itself on the surrounding record chain.} //
   lastRecord~ callerRecord# recordCount~ callerCount#
@@ -884,7 +959,7 @@
   makeRoom. tape endCell #l copyRecords. iteratorTail.
   callerRecord~ lastRecord# callerCount~ recordCount#
   iterating~ completedPass# 0 iterating# 0 spilling#
-  completedPass~ folding~ == printFold.? //
+  completedPass~ folding~ == returnFold.? //
   completedPass~ folding~ == nextSpill.! // } resumeSpill$
 { spilling~ activeSpill#
   activeSpill~ 1 == resumeSpill.? //

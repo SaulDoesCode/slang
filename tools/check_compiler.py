@@ -279,7 +279,35 @@ with TemporaryDirectory() as temp:
         "1 2 lt 4 emit? inc! > 1 2 row l 1 2 lt 4 emit? inc! >",
     ]:
         compare_program(("std/line.s. " + body).encode())
-    for bad in ("spill >", "2 row spill >", "row spill {bad} map >",
+    energy = (root / "examples/sample-energy.s").read_bytes()
+    for data in (b"2\n\n", b"2\n-4 0 2 -7 3\n", b"8\n0 1 -5\n"):
+        compare_program(energy, data)
+    for body in [
+        "3 4 row l row spill row gather row spill >",
+        "3 4 row l row spill {inc} map row gather row spill >",
+        "3 row l 1 2 3 row gather row lsum > row gather row lsum >",
+        "9 x# 1 x~ 3 row gather row spill >",
+        "{3 gt} 'large' >< {dup mul large} 'largeSq' >< 1 2 3 {largeSq} filter >",
+        "{2 gt} 'large' >< 1 3 4 row l row spill {large} filter dest gather dest spill >",
+        "{1 frame :x@ :x~ row l :x~ inc endframe} 'save' >< "
+        "3 6 row l row spill {save} map row gather row spill >",
+        "2 row spill > 1 2 row l 1 3 row spill {sub} fold >",
+        "8 answer# row spill {sub} fold answer# answer~ >",
+        "row spill {add} fold count > row spill {sub} fold product >",
+        "2 3 5 row l row spill {sub} fold count > row spill {sub} fold product >",
+        "1 2 3 row l row spill {sub} fold :value# :value~ inc >",
+        "0 row spill {sub} fold inc >",
+        "1 2 3 row l 5 row spill {inc} map {sub} fold inc >",
+        "1 2 row l 0 row spill {9 gt} filter {add} fold sum >",
+        "{1 frame :x@ 0 row spill {add} fold :x~ add endframe} 'calc' >< "
+        "19 4 calc add > 2 3 row l 19 4 calc add >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    print("Gather, aliases, named predicates, seeded folds and numeric consumers passed")
+    for bad in ("spill >", "row spill {bad} map >", "row spill {sub} fold inc >",
+                "0 row spill {1 gt} filter {sub} fold inc >", "row spill :dest gather",
+                "row spill 5 gather", "1 2 gather", "row spill missing gatherMore",
+                "{unknown} 'pred' >< row spill {pred} filter >",
                 "row spill {inc} filter >", "row spill {dup} fold >",
                 "row spill {dup} map >", "row spill {inc} map {missing} fold >"):
         execute(compiler, ("std/line.s. " + bad).encode(), 2)
