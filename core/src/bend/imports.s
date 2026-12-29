@@ -19,6 +19,35 @@
   markerFrom~ start# markerTo~ pos# usingWord.
   matchedWord~ 1 == importBlock.? // } tryImport$
 
+{A dotted path at the start of a core program can supply a
+ library of literal declarations. Local and previously defined
+ scripts take precedence. Share file validation, caching and the
+ active path chain with module selections.} //
+{ 1 libraryTop# } insideLibrary$
+{ 0 libraryTop# owner~ 0 >> <-? //
+  activePath~ 0 >> insideLibrary.? // } libraryContext$
+{ 1 importing# cursor; } consumeLibrary$
+{ recordCount~ 0 >> badImport.? //
+  coreMarker~ keyword# 10 wordSize# tokenIs.
+  matchedWord~ 1 == consumeLibrary.? //
+  matchedWord~ 1 == <-? //
+  fileName. readFile.
+  pos~ inner# length~ limit# fileId~ libraryPath#
+  consumeLibrary. 0 child# descend.
+  bindingBase~ bindingEnd~ == badDeclaration.! //
+  libraryPath~ activePath# } openLibrary$
+{ owner~ 0 >> <-? //
+  coreEnabled~ 0 == <-? //
+  modulesEnabled~ 1 == <-? //
+  explicitLocal~ 1 == <-? //
+  width~ 3 << <-? //
+  last~ 115 == <-! //
+  right~ 2 - =~ pathAt# chars pathAt~ pathDot [l]
+  pathDot~ dot~ == <-! //
+  resolve. assigned~ 0 >> <-? //
+  findScript. scriptFound~ 1 == <-? //
+  openLibrary. } tryLibrary$
+
 {Export implementations consume the selected action. A drop accepts
  any action. A private parameter can instead dispatch on the name.} //
 { last~ atSign~ == badImport.! //

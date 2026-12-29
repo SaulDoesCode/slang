@@ -1,14 +1,19 @@
+{ last~ dot~ == badImport.! // } requireLibrary$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   selectAction. handled~ 1 == <-? //
   tryImport. importing~ 1 == <-? //
-  first~ tokenLead#
+  libraryContext. first~ tokenLead#
   tokenLead~ openBrace~ == quoteOperand.? //
   tokenLead~ openBrace~ == <-? //
   tokenLead~ apostrophe~ == quoteOperand.? //
   tokenLead~ apostrophe~ == <-? //
+  libraryTop~ 1 == requireLibrary.? //
   last~ atSign~ == popLocal.? //
   handled~ 1 == <-? //
-  classify. applyBindings. checkAction.
+  classify. kind~ callTag~ == tryLibrary.? //
+  importing~ 1 == <-? //
+  libraryTop~ 1 == badImport.? //
+  applyBindings. checkAction.
   kind~ 0 >> saveRecord.? //
   cursor; } readStatement$
 {Only numeric data, pops and declared words can enter an unframed
@@ -93,7 +98,7 @@
   0 pos# sourceLength~ length# preludeToken. tokenRange. 14 wordSize# keywordMatch.
   matchedWord~ 1 == enableModules.? //
   chars keyword #l 115 116 100 47 99 111 114 101 46 115 46 chars l
-  11 wordSize# keywordMatch. matchedWord~ 1 == enableCore.? //
+  keyword~ coreMarker# 11 wordSize# keywordMatch. matchedWord~ 1 == enableCore.? //
   chars keyword #l 115 116 100 47 109 97 116 104 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   0 inspectAt# inspectSource.

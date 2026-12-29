@@ -77,8 +77,8 @@
 { activePath~ fileId~ == cycle.? //
   pathField~ ancestorAt# ancestors.
   0 cached# 0 cacheAt# modules cacheSize #l findFile.
-  cached~ 0 == loadFile.? //
-  moduleSpans. } readModule$
+  cached~ 0 == loadFile.? // } readFile$
+{ readFile. moduleSpans. } readModule$
 
 {Resolve literal names using the same interner as script calls.} //
 { memberAt~ memberCount~ == <-? //

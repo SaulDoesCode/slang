@@ -141,6 +141,40 @@ with TemporaryDirectory() as temp:
         execute(compiler, ("std/core.s. " + bad).encode(), 2)
     print("Quoted selectors, isolated locals, inactive arms and complete result lines passed")
 
+    # Import ordinary Slang declarations in source order, including
+    # a frame with an early return and an unframed quoted selector.
+    leaf = work / "numbers.s"
+    derived = work / "derived.s"
+    leaf.write_bytes(b"std/core.s. {numeric tools} // {dup mul} 'squared' ><")
+    derived.write_bytes(
+        b"numbers.s. {1 frame :x@ 0 :x~ 0 lt <-? // :x~ squared endframe} 'positiveSquare' >< "
+        b"{positiveSquare dup 10 gt {dec} when} 'adjust' ><")
+    use = b"std/core.s. ./derived.s. -7 adjust > 4 adjust > 0 adjust >"
+    compare_program(use)
+    compare_program(b"std/core.s. {9 >} numbers.s$ numbers.s.")
+    leaf.write_bytes(leaf.read_bytes().replace(b"dup mul", b"dup add"))
+    compare_program(use)
+    install(app, execute(compiler, use))
+    leaf.unlink()
+    derived.unlink()
+    assert execute(app, b"").split() == [b"0", b"8", b"0"]
+    execute(compiler, use, 2)
+    derived.write_bytes(b"numbers.s.")
+    for invalid in (b"./derived.s.", b"numbers.s.", b"../numbers.s.", b"2 >",
+                    b"{hidden} >", b"{1 >} hidden$",
+                    b"{inc} 'inc' ><", b"missing.s.", b"\xff"):
+        leaf.write_bytes(invalid)
+        error = execute(compiler, b"std/core.s. derived.s. 3 >", 2)
+        if invalid in (b"./derived.s.", b"numbers.s."):
+            assert b"cyclic import" in error
+    leaf.write_bytes(b"{unknown} 'adjust' ><")
+    execute(compiler, b"std/core.s. derived.s. 3 adjust >", 2)
+    leaf.write_bytes(b"{step step} 'twice' ><")
+    compare_program(b"std/core.s. {inc} 'step' >< numbers.s. 7 twice >")
+    execute(compiler, b"std/core.s. numbers.s. {inc} 'step' >< 7 twice >", 2)
+    execute(compiler, b"std/core.s. 1 > numbers.s.", 2)
+    print("Declarative imports, script precedence, load order, cycles and source removal passed")
+
     # Load the actual declarations from disk. A changed word keeps
     # its spelling but must produce the result of its new body.
     math = work / "std" / "math.s"

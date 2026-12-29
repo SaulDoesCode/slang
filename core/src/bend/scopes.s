@@ -267,9 +267,12 @@
   declared~ 1 - =~ declared# limits declared~ callInputs [l]
   declared~ 1 - =~ declared# limits declared~ keepsCondition [l]
   declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
-{ declared~ 0 == unresolved.? //
-  signature. completedScript~ argument~ == <-? //
-  checkCall.. } checkCall$
+{ 1 scriptFound# } matchedScript$
+{ declared~ 0 == <-? //
+  signature. completedScript~ argument~ == matchedScript.? //
+  scriptFound~ 1 == <-? //
+  lookupScript.. } lookupScript$
+{ limits declared #l 0 scriptFound# lookupScript. } findScript$
 { declared~ 0 == <-? //
   signature. boundWord~ argument~ == <-? //
   lookupWord.. } lookupWord$
@@ -336,6 +339,7 @@
   comment~ 1 == <-? //
   0 definedWord# first~ apostrophe~ == defineWord.? //
   definedWord~ 1 == <-? //
+  libraryTop~ 1 == badImport.? //
   last~ followingByte# followingByte~ dollar~ == script.? //
   followingByte~ dollar~ == <-? //
   0 withSuffix# checkSuffix. withSuffix~ 1 == <-? //
@@ -344,7 +348,7 @@
   cursor; cursor~ count~ == invalid.? //
   quotedToken. } quoteOperand$
 { argument~ 0 == <-? //
-  limits declared #l checkCall. } requireScript$
+  findScript. scriptFound~ 0 == unresolved.? // } requireScript$
 { emitPair. fresh. storeTag~ kind# assigned~ argument# saveRecord.
   loadTag~ fileBytes pairAt~ l= assigned~ fileBytes valueAt~ l= } snapshot$
 { pairAt~ inputCells~ == <-? //
