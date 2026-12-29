@@ -57,6 +57,18 @@ Use this form for several local names. A single `:count` still works. The two sp
 
 See [the nested example](examples/private.s) and [the three execution modes](tools/check_private.py). These are frame locals. See the module pattern below for sharing private helpers.
 
+For an indexed read or a length, put the colon on the destination. A bare list name is still data. A missed read keeps the destination's previous value.
+
+```slang
+{1 frame :index@
+    0 :sample#
+    samples :index~ :sample [l]
+    :sample~
+ endframe} 'sampleAt' ><
+```
+
+Use [a pipeline](examples/signal-window.s) when the operations apply to a whole line. Give the callback a word name if it explains the calculation, as in `samples spill {magnitude floorLevel~ gt} filter {square} map sum >`.
+
 ### Passing numbers to a script or word
 
 Declare the frame size before binding its arguments. Pop from right to left. Use a separate numeric binding for a value you plan to update. A value popped with `@` keeps lookup precedence over a later `#` with the same spelling.

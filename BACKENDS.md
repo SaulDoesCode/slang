@@ -726,7 +726,7 @@ python3 tools/check_rebuild.py target/seed/slangc
 
 The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources), [operands](tools/operands.sources) and [loops](tools/loops.sources). An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
 
-The isolated test runs the binaries with an empty PATH. It also prepends `std/core.s.` to the builder and the complete compiler source to select the scoped reader. The scoped builder must reproduce all five sources. The scoped compiler must reproduce its own image twice and produce the original plain compiler, module example and quoted example byte for byte. It verifies Unicode scanner spans and operand records, then runs the rebuilt diagnostic emitter on the complete compiler source and compares the resulting ELF with direct compilation. An old emitter can produce a different first image. The test allows that bootstrap pass and requires two matching rebuilds. With a fresh hosted seed, add `--match-seed` to verify both the executable and generated source against the CLI installation.
+The isolated test runs the binaries with an empty PATH. It also prepends `std/core.s.` to the builder and the complete compiler source to select the scoped reader. The scoped builder must reproduce all five sources. The scoped compiler must reproduce its own image twice and produce the original plain compiler, module example and quoted example byte for byte. It verifies Unicode scanner spans and operand records, then runs the rebuilt diagnostic emitter on the complete compiler source and compares the resulting ELF with direct compilation. An old emitter can produce a different first image. The test allows that bootstrap pass and requires two matching rebuilds. The hosted seed packages core alone. The Slang builder also packages the line library from the second `+` entry. Pass `target/third/slangc --match-seed` to the isolated test to check the finished compiler and its source against the self-rebuilt installation. For the full compiler suite run `SLANGC=target/third/slangc python3 tools/check_compiler.py`. Without `SLANGC`, that test starts with the installed CLI and runs the builder twice.
 
 Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
@@ -825,11 +825,34 @@ printf '%s\n' '2 3 7' | target/front/stats
 
 [The example](examples/list-stats.s) prints 2 and 7, then 12 and 42. Each fold uses signed 32-bit arithmetic with overflow checks. The input list accepts at most 524,288 cells. A generated iterator exit leaves the last user comparison intact. A program that reads the library's internal scratch bindings or executes a dynamically chosen callback is outside this profile.
 
+### Numeric line iteration
+
+[Literal lines](examples/line-iterations.s) and [runtime-sized lists](examples/signal-window.s) use the same quotation reader. Run these commands from the repository root after rebuilding the compiler.
+
+```sh
+(cd core && ../target/third/slangc < ../examples/signal-window.s > ../target/third/signal.new) &&
+    chmod +x target/third/signal.new && mv target/third/signal.new target/third/signal
+printf '2\n-4 0 2 -7 3\n' | target/third/signal
+```
+
+The first result is 74, the sum of the squares of −4, −7 and 3. The second is −2, subtracting all later values from −4 in order.
+
+```slang
+samples spill {magnitude floorLevel~ gt} filter {square} map sum >
+samples spill {sub} fold >
+```
+
+On a fixed line, `map` and `fold` expose their results as ordinary numeric operands. Each callback returns one number. An empty fold returns no value and leaves the condition true. A singleton passes through untouched. The compiler still resolves the body of a skipped call. A filter keeps the original value if the callback ends with `lt`, `le`, `gt`, `ge` or `eq`. A fixed-line filter must feed `>`, `sum`, `product` or `count`.
+
+On a runtime line, begin with a list name and `spill` on an otherwise empty line. Chain maps and filters before the same four consumers or finish with a fold followed by `>`. The compiler emits one counted loop per callback. A framed call can clear, append to or overwrite the input list, so the reader emits an input snapshot in that case. Each map or filter writes a temporary list before the following operation starts. These lists count toward the limit of 32 lists per program. Each list holds up to 524,288 cells.
+
+The line traversal depends on the library installed when the compiler was built. The compiler compares the working copy of `std/line.s` with the packaged bytes before using this lowering. Even a comment change disables it. The four named list folds still check their own definitions independently. The resulting executable needs neither library file at runtime.
+
 ### Derived divisors
 
 [The emitter](core/src/bend/loop-emit.s) tracks inclusive signed bounds. Checked addition and subtraction clamp their interval endpoints without overflowing the compiler. Emitted arithmetic still traps on overflow. Each comparison narrows operands separately on both edges. The join keeps the enclosing interval of the first returned number. [The page example](examples/branch-divisor.s) needs no divisor check for `position~ 3 max 2 sub`. Changing 3 to 2 makes zero reachable and restores the check.
 
-[The seven-position cycle](examples/residue-divisor.s) uses a shifted value times its successor plus one. The emitter tracks every possible residue for periods up to 16. Copies share source identity. Independent inputs cannot share a proof just because they use the same period. Overwrites, calls and unsupported products discard affected facts. The broader standalone law checker has separate domains.
+[The seven-position cycle](examples/residue-divisor.s) uses a shifted value times its successor plus one. The emitter tracks every possible residue for periods up to 16. Copies share source identity. Independent inputs cannot share a proof just because they use the same period. Overwrites, calls and unsupported products discard affected facts. [Disjoint strides](examples/disjoint-strides.s) chooses one of two signed ranges that exclude zero. For disjoint branches with at most 16 possible integers in total, the compiler retains both ranges and assigns a fresh identity to the join. The square of a stride from −4 through −2 or 2 through 4 is positive. Rebinding the stride to zero restores the check. Larger choices fall back to the enclosing interval. The broader standalone law checker has separate domains.
 
 A proven power-of-two modulus uses the low bits even for negative dividends. The emitter preserves initialization checks for variable divisors and saves earlier reads of the arithmetic destination before writing it. It also loads the second operand directly into ECX and skips redundant presence-byte stores.
 
@@ -841,9 +864,30 @@ A proven power-of-two modulus uses the low bits even for negative dividends. The
 | Slang at `3eefd6c` | 4.290 | 3.913–5.192 |
 | Optimized Rust reference | 5.315 | 3.208–7.833 |
 
-The emitter keeps the first pass intact so a zero-trip loop never touches an uninitialized body operand. A straight-line arithmetic loop with a two-slot exit comparison can then keep up to six scalar bindings in registers. The back edge compares R8D with R9D. The accumulator and counters stay in registers until exit. Additional calls, mixed bindings, list operations and programs requiring a saved condition retain the ordinary path.
+The emitter keeps the first pass intact so a zero-trip loop never touches an uninitialized body operand. A straight-line arithmetic loop with a two-slot exit comparison can then keep up to six scalar bindings in registers. The back edge compares R8D with R9D. The accumulator and counters stay in registers until exit. For counted list folds the reader identifies the measured list. The emitter checks the same index and list at the read, a stable bound and exactly one final increment. R10D holds the item and R11D the accumulator. The signed minimum and maximum use conditional moves. Additional calls, list mutation, mixed bindings and programs requiring a saved condition retain the ordinary path.
 
 The previously built signed 32-bit reference used `total.checked_add(x.rem_euclid(8))` and `x.checked_add(1)` in a counted loop with `rustc 1.101.0 -O -C overflow-checks=yes --emit=link,llvm-ir,asm`. Its optimized LLVM IR uses `and i32` with 7 and `llvm.sadd.with.overflow.i32`. Both final loops use `83 e0 07` for the mask. Slang emits x86-64 directly. Disassembly showed no memory operands in the repeated arithmetic block. The Rust and Slang timing ranges overlap, and an earlier run put Rust slightly ahead.
+
+### Measuring the generated loops
+
+These Linux x86-64 runs compared `b564097` and `1265a3e` on CPU 2. All times include process launch and I/O. The benchmark rotates the order of the executables, checks every output and takes eleven measurements after three warmups. Substitute paths to the two compiler installations and the previously compiled Rust scalar reference.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --lists target/before/slangc target/third/slangc
+taskset -c 2 python3 tools/bench_remainder.py target/before/slangc target/third/slangc --reference target/control/ref
+taskset -c 2 python3 tools/bench_remainder.py --signal target/third/slangc
+```
+
+| Workload | Executable | Median ms | Range ms |
+| --- | --- | ---: | ---: |
+| Four folds, 32 passes over 32,768 alternating ±1 values | Earlier Slang | 32.785 | 17.250–53.230 |
+| Same list workload | Rebuilt Slang | 11.236 | 4.107–16.997 |
+| Four million signed remainders | Earlier Slang | 5.439 | 4.336–7.697 |
+| Same scalar workload | Rebuilt Slang | 4.961 | 3.408–6.982 |
+| Same scalar workload | Optimized Rust | 5.363 | 4.270–6.655 |
+| Signal example, 32,765 samples | Rebuilt Slang | 5.245 | 2.055–17.180 |
+
+The scalar ranges overlap. The Rust reference covers only the scalar workload. Disassembly of all four list loops showed indexed loads into R10D. The signal example checks both the filtered energy and the left subtraction.
 
 ### Freestanding import checks
 

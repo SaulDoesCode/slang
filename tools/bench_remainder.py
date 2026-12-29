@@ -9,15 +9,24 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
 parser.add_argument("--reference", type=Path, help="equivalent executable reading count and start")
-parser.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
+workloads = parser.add_mutually_exclusive_group()
+workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
+workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
+if args.reference and (args.lists or args.signal):
+    parser.error("--reference expects the scalar reduction input")
+if args.signal:
+    source = (root / "examples/signal-window.s").read_bytes()
+    groups = 6553
+    data = b"2\n" + b"-4 0 2 -7 3 " * groups + b"\n"
+    # Each group contributes 74 energy and sums to -6.
+    # Left subtraction is twice the first item minus the sum.
+    expected = f"\n {74 * groups}\n {6 * groups - 8}".encode()
 if args.lists:
-    if args.reference:
-        parser.error("--reference expects the scalar reduction input")
     # Repeat only the three output lines. The input is parsed once.
     source = (root / "examples/list-stats.s").read_bytes()
     setup, body = source.split(b"samples /l\n")

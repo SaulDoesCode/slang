@@ -124,7 +124,11 @@ with TemporaryDirectory() as tmp:
     iterations = (root / "examples/line-iterations.s").read_bytes()
     image = execute(scoped, iterations)
     assert image == execute(compiler, iterations)
+    signal = (root / "examples/signal-window.s").read_bytes()
+    pipeline = execute(scoped, signal)
+    assert pipeline == execute(compiler, signal)
     (work / "std/line.s").unlink()
+    assert execute(install("signal", pipeline), b"2\n-4 0 2 -7 3\n").split() == [b"74", b"-2"]
     assert execute(install("iterations", image), b"3\n").split() == b"4 7 11 6".split()
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
     # Exhaust every byte value, especially 100 through 109 and
