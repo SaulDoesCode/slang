@@ -43,6 +43,33 @@ with TemporaryDirectory() as folder:
     print("Scoped imports, nested calls, isolation and module diagnostics passed")
 
 
+    # The scanner may inspect a literal declaration, never run the
+    # module or its selected implementation to discover exports.
+    def inspect(body, diagnostic=None):
+        (here / "root.s").write_text(body)
+        result = run([s3, "run", root / "tools/check-imports.s", "root.s"],
+                     cwd=here, capture_output=True, timeout=5)
+        assert result.returncode == (2 if diagnostic else 0), result
+        assert (diagnostic or "modules checked") in result.stdout.decode(), result
+        assert not (here / "executed").exists()
+
+    leaf = "{emit} { {executed} {unexpected} w } module"
+    (here / "leaf.s").write_text(leaf)
+    (here / "pair.s").write_text("{both} {{leaf.s} {emit} {emit.} using} module")
+    inspect("{one} {{pair.s} {both} {{leaf.s} {emit} {emit.} using} using} module")
+    inspect("{one} {{leaf.s} {missing} {emit.} using {leaf.s} {emit} {} using} module",
+            "unknown export")
+    inspect("{one} {{leaf.s} {emit emit} {} using} module", "duplicate module name")
+    inspect("{one one} {} module", "duplicate module name")
+    inspect("{one} {{root.s} {one} {one.} using} module", "cyclic import")
+    (here / "loop.s").write_text("{two} {{./root.s} {one} {} using} module")
+    inspect("{one} {{loop.s} {two} {} using} module", "cyclic import")
+    inspect("{one} {path~ {emit} {} using} module", "expected literal import")
+    inspect("{one} { {using} > } module")
+    inspect(leaf + " {executed} {bad} w", "expected literal module declaration")
+    inspect("{executed} {bad} w " + leaf, "expected literal module declaration")
+    print("Literal graph, shared imports, cycles and inert declarations passed")
+
     def compiled(program, dependency, inputs):
         source = here / "program.s"
         source.write_text(program)
