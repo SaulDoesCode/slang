@@ -140,20 +140,41 @@
   matchedWord~ 1 == badFrame.! //
   firstBody~ cursor# arity~ 0 == <-? //
   nextSlot~ inputBase# 0 parameterIndex# reserveInputs.
-  fresh. assigned~ resultSlot#
   0 parameterIndex# bindInputs. } readFrame$
-{ valueKind~ literalTag~ == <-? //
-  valueKind~ loadTag~ == <-? //
-  valueKind~ resultTag~ == <-? //
-  badFrame. } numericValue$
-{ lastRecord~ 0 << badFrame.? //
-  kinds lastRecord~ valueKind [l]
-  numericValue.
-  storeTag~ kind# resultSlot~ argument# saveRecord. } returnValue$
+{The expression records point backward. Take the pending numeric
+ values off the tail, top first. A completed arithmetic expression
+ needs a destination before another call can consume its result.
+ The file buffer is free between import reads.} //
+{ fresh. storeTag~ kind# assigned~ argument# saveRecord.
+  loadTag~ fileBytes l assigned~ fileBytes l } captureResult$
+{ bodies lastRecord~ priorRecord [l] priorRecord~ lastRecord#
+  recordCount~ 1 - =~ recordCount# } unlinkValue$
+{ arguments lastRecord~ pendingValue [l]
+  pendingKind~ fileBytes l pendingValue~ fileBytes l
+  unlinkValue. 1 moreValues# } takeValue$
+{ lastRecord~ 0 << <-? //
+  kinds lastRecord~ pendingKind [l]
+  pendingKind~ resultTag~ == captureResult.? //
+  pendingKind~ resultTag~ == <-? //
+  pendingKind~ literalTag~ == takeValue.? //
+  pendingKind~ loadTag~ == takeValue.? //
+  moreValues~ 0 == <-? //
+  0 moreValues# collectValues.. } collectValues$
+{ fileBytes pairAt~ pairKind [l]
+  pairAt~ 1 + =~ valueAt# fileBytes valueAt~ pairValue [l]
+  pairKind~ kind# pairValue~ argument# saveRecord. } emitPair$
+{ fileBytes l- 0 moreValues# collectValues. fileBytes lineCells #l } readLine$
+{ pairAt~ 0 == <-? //
+  pairAt~ 2 - =~ pairAt# emitPair.
+  fresh. storeTag~ kind# assigned~ argument# saveRecord.
+  resultCount; returnValues.. } returnValues$
+{ readLine. lineCells~ 0 == badFrame.? //
+  nextSlot~ resultSlot# lineCells~ pairAt# returnValues. } finishResults$
 { beginTag~ tape l owner~ tape l } startScript$
 { endTag~ tape l 0 tape l owner~ limits l onlyPrint~ limits l
-  inputBase~ limits l arity~ limits l resultSlot~ limits l wordName~ limits l } stopScript$
-{ arity~ 0 >> returnValue.? //
+  inputBase~ limits l arity~ limits l
+  resultSlot~ limits l resultCount~ limits l wordName~ limits l } stopScript$
+{ 0 resultSlot# 0 resultCount# arity~ 0 >> finishResults.? //
   owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
   1 onlyPrint# printOp~ commandBase~ - =~ printCommand#
@@ -188,13 +209,11 @@
   dispatch~ frames frameAt~ l= frameAt;
   inputBase~ frames frameAt~ l= frameAt;
   arity~ frames frameAt~ l= frameAt;
-  resultSlot~ frames frameAt~ l= frameAt;
   wordName~ frames frameAt~ l= frameAt;
   clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
 { bindingBase~ bindingEnd#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerWord [l] outerWord~ wordName#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerResult [l] outerResult~ resultSlot#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerArity [l] outerArity~ arity#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerInputs [l] outerInputs~ inputBase#
   frameAt~ 1 - =~ frameAt# frames frameAt~ outerDispatch [l] outerDispatch~ dispatch#
@@ -227,6 +246,7 @@
 {Each completed definition records its callable slot and optional
  word spelling. A word and a dotted script can share a spelling.} //
 { declared~ 1 - =~ declared# limits declared~ storedWord [l] storedWord~ boundWord#
+  declared~ 1 - =~ declared# limits declared~ callCount [l]
   declared~ 1 - =~ declared# limits declared~ callResult [l]
   declared~ 1 - =~ declared# limits declared~ storedArity [l] storedArity~ callArity#
   declared~ 1 - =~ declared# limits declared~ callInputs [l]
@@ -293,34 +313,12 @@
   quotedToken. } quoteOperand$
 { argument~ 0 == <-? //
   limits declared #l checkCall. } requireScript$
-{The expression records point backward. Take the pending numeric
- values off the tail, top first. A completed arithmetic expression
- needs a destination before another call can consume its result.
- The file buffer is free between import reads.} //
-{ fresh. storeTag~ kind# assigned~ argument# saveRecord.
-  loadTag~ fileBytes l assigned~ fileBytes l } captureResult$
-{ bodies lastRecord~ priorRecord [l] priorRecord~ lastRecord#
-  recordCount~ 1 - =~ recordCount# } unlinkValue$
-{ arguments lastRecord~ pendingValue [l]
-  pendingKind~ fileBytes l pendingValue~ fileBytes l
-  unlinkValue. 1 moreValues# } takeValue$
-{ lastRecord~ 0 << <-? //
-  kinds lastRecord~ pendingKind [l]
-  pendingKind~ resultTag~ == captureResult.? //
-  pendingKind~ resultTag~ == <-? //
-  pendingKind~ literalTag~ == takeValue.? //
-  pendingKind~ loadTag~ == takeValue.? //
-  moreValues~ 0 == <-? //
-  0 moreValues# collectValues.. } collectValues$
-{ fileBytes pairAt~ pairKind [l]
-  pairAt~ 1 + =~ valueAt# fileBytes valueAt~ pairValue [l]
-  pairKind~ kind# pairValue~ argument# saveRecord. } emitPair$
 { pairAt~ inputCells~ == <-? //
   pairAt~ 2 - =~ pairAt#
   emitPair. fresh. storeTag~ kind# assigned~ argument# saveRecord.
   loadTag~ fileBytes pairAt~ l= assigned~ fileBytes valueAt~ l=
   savePrefix.. } savePrefix$
-{ fileBytes l- 0 moreValues# collectValues. fileBytes lineCells #l
+{ readLine.
   callArity~ 2 * =~ inputCells#
   lineCells~ inputCells~ << badFrame.? //
   lineCells~ pairAt# savePrefix. } takeInputs$
@@ -332,11 +330,14 @@
   incoming~ 1 - =~ incoming# storeTag~ kind# incoming~ argument# saveRecord.
   passValues.. } passValues$
 { kind~ tailTag~ == badFrame.! // } requirePass$
+{ returnIndex~ callCount~ == <-? //
+  loadTag~ kind# callResult~ returnIndex~ + =~ argument# saveRecord.
+  returnIndex; receive.. } receive$
 { callArity~ 1 == requirePass.? //
   argument~ invoked# takeInputs.
   callInputs~ callArity~ + =~ incoming# passValues.
   callTag~ kind# invoked~ argument# saveRecord.
-  restoreLine. loadTag~ kind# callResult~ argument# } numericCall$
+  restoreLine. 0 returnIndex# receive. 0 kind# } numericCall$
 { kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$

@@ -16,7 +16,7 @@
   width~ 2 == badCore.! //
   first~ greaterByte~ == badCore.! //
   last~ less~ == badCore.! //
-  0 0 limits l bodyStart~ limits l 0 limits l bodyEnd~ limits l argument~ limits l
+  0 0 limits l bodyStart~ limits l 0 limits l bodyEnd~ limits l 0 limits l argument~ limits l
   frameAlias. } indexWord$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds.
@@ -71,7 +71,34 @@
   commandTag~ kind# coreCommand~ argument# saveRecord.
   resultTag~ kind# 0 argument# saveRecord.
   storeTag~ kind# arithmeticSlot~ argument# saveRecord.
-  restoreLine. loadTag~ kind# arithmeticSlot~ argument# } coreCall$
+  restoreLine. loadTag~ kind# arithmeticSlot~ argument# } coreArithmetic$
+{A pop takes just the top value. Evaluate the earlier operands
+ before overwriting the destination, then restore them in order.} //
+{ argument~ popSlot# 1 callArity# takeInputs.
+  0 pairAt# emitPair. memoryTag~ kind# popSlot~ argument# saveRecord.
+  restoreLine. } popTop$
+{ coreEnabled~ 0 == badFrame.? //
+  storeTag~ kind# stem. applyBindings. popTop.
+  1 handled# cursor; } popLocal$
+{ first~ openBrace~ == badCore.! //
+  width~ 5 << badCore.? //
+  left; right~ 1 - =~ right# bounds.
+  first~ tilde~ == badCore.! //
+  last~ tilde~ == badCore.! //
+  left; right~ 1 - =~ right# intern.
+  loadTag~ kind# saveRecord. } pushBinding$
+{ 0 explicitLocal# stem. popTop. } popBinding$
+{ nextspan. start~ length~ == <-? //
+  start~ left# pos~ right# bounds.
+  last~ stackSuffix#
+  stackSuffix~ atSign~ == popBinding.? //
+  stackSuffix~ atSign~ == pushBinding.! //
+  stackBody.. } stackBody$
+{ callInputs~ pos# stackBody. 0 kind# } coreStack$
+{ callInputs~ pos# callResult~ length# coreToken.
+  last~ atSign~ == coreStack.? //
+  kind~ 0 == <-? //
+  coreArithmetic. } coreCall$
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
   completedScript~ 0 == coreCall.? //

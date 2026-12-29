@@ -80,7 +80,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ popTag~ >> reject.? //
+  rawTag~ memoryTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -104,6 +104,7 @@
  A pop binds memory, while a final number binding uses numeric
  storage. Reject mixed writes that would change lookup precedence.} //
 { memoryStore~ storage# } bindMemory$
+{ bindMemory. storeTag~ kind# storeAs. } popValue$
 { current~ 0 == reject.? //
   arg~ symbol# numericStore~ storage# destination.
   139 133 image l emitSlot.
@@ -406,6 +407,8 @@
   comparison. } binary$
 { 1 constantPair# kind~ literalTag~ == dynamic.! //
   operand. kind~ nextTag#
+  nextTag~ memoryTag~ == popValue.? //
+  nextTag~ memoryTag~ == <-? //
   nextTag~ storeTag~ == storeValue.? //
   nextTag~ storeTag~ == <-? //
   nextTag~ nameTag~ == writeList.? //

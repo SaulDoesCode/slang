@@ -121,6 +121,16 @@ with TemporaryDirectory() as temp:
         execute(compiler, (core + bad).encode(), 2)
 
     for body in [
+        "6 dup mul >",
+        "4 7 swap sub >",
+        "9 7 2 rot sub mul >",
+        "4 9 over sub add >",
+        "4 9 tuck sub mul >",
+        "9 7 nip > 5 4 drop >",
+        "7 8 head@ head~ + =~ answer# answer~ >",
+        "{1 frame :x@ :x~ dup inc endframe} pair$ 8 pair.. >",
+        "{1 frame :x@ :x~ dup inc endframe} 'pair' >< 8 pair sub >",
+        "{2 frame :y@ :x@ :y~ :x~ endframe} flip$ 4 8 flip. sub >",
         "9 4 sub 2 3 mul add > _R~ >",
         "8 _R# _R~ 7 3 sub add >",
         "10 7 3 sub add >",
@@ -191,6 +201,8 @@ with TemporaryDirectory() as temp:
         compare_program(imports(body))
     compare_program(b"{intro} // " + imports("input <_ {num.s} {scale} {scale.} using result~ >"), b"-42\n")
 
+    module("pairing.s", "{neighbors} {drop 1 frame :x@ :x~ dup inc endframe} module")
+    compare_program(imports("{pairing.s} {neighbors} {7 neighbors.. add >} using"))
     module("math.s", "{difference} {drop 2 frame :y@ :x@ :x~ :y~ - =~ endframe} module")
     module("times.s", "{triple} {drop 1 frame :x@ :x~ 3 * =~ endframe} module")
     compare_program(imports("input <_ {math.s} {difference} {input~ 5 difference. saved#} using "

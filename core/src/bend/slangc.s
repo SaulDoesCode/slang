@@ -6,7 +6,11 @@
   tokenLead~ openBrace~ == <-? //
   tokenLead~ apostrophe~ == quoteOperand.? //
   tokenLead~ apostrophe~ == <-? //
-  classify. applyBindings. checkAction. saveRecord. cursor; } readStatement$
+  last~ atSign~ == popLocal.? //
+  handled~ 1 == <-? //
+  classify. applyBindings. checkAction.
+  kind~ 0 >> saveRecord.? //
+  cursor; } readStatement$
 { 1 pendingExport# compileExport. } exportStep$
 { 0 atEnd# cursor~ count~ == endScope.? //
   atEnd~ 1 == leave.? //
@@ -16,11 +20,11 @@
   pendingExport~ 0 == normalStep.? //
   walkScopes.. } walkScopes$
 { frameCount~ 64 == <-? //
-  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
+  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
 {Each frame saves six reader fields, the active path and eight
- module fields followed by four call fields. The active
+ module fields followed by three call fields. The active
  path is at index six.} //
-{ 19 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+{ 18 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   sourceLength~ programEnd# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
