@@ -163,6 +163,39 @@ with TemporaryDirectory() as temp:
     assert execute(app, b"").split() == [b"5"]
     print("Core source selection, escaped operations and preserved arguments passed")
 
+    # Inspect the actual x86-64 divisor check, not just the result.
+    # The checked add and multiply still have to precede the division.
+    divisor_guard = bytes.fromhex("85 c9 0f 8e")
+    division = bytes.fromhex("99 f7 f9")
+    derived = (root / "examples/derived-divisor.s").read_bytes()
+    image = execute(compiler, derived)
+    assert image.count(division) == 2 and divisor_guard not in image
+    assert bytes.fromhex("01 c8 0f 80") in image and bytes.fromhex("0f af c1 0f 80") in image
+    for value in [-2147483648, -17, -1, *range(15), 2147483647]:
+        compare_program(derived, f"{value}\n".encode())
+    copied = derived.replace(b"position~ width~ mod", b"width~ saved# 0 width# position~ saved~ mod")
+    assert divisor_guard not in execute(compiler, copied)
+    compare_program(copied, b"-121\n")
+    # Zero is reachable through the remainder, a write, a call or a
+    # missing branch. None can reuse a prior positive sign proof.
+    for body, sample in [
+        ("input <_ input~ 7 mod width# 31 width~ mod >", b"7\n"),
+        ("1 width# 0 width# 31 width~ mod >", b""),
+        ("input <_ 2 width# input~ width# 31 width~ mod >", b"0\n"),
+        ("{0 width#} reset$ 3 width# reset. 31 width~ mod >", b""),
+        ("{0 width#} reset$ 3 width# 1 1 == reset.? // 31 width~ mod >", b""),
+        ("{31 width~ mod >} offset$ 0 width# offset.", b""),
+        ("input <_ input~ 3 mul width# 31 width~ mod >", b"-1\n"),
+    ]:
+        image = execute(compiler, (core + body).encode())
+        assert image.count(divisor_guard) == 1, body
+        install(app, image)
+        assert execute(app, sample, 2) == b"integer overflow or invalid divisor\n"
+    for body in ["2147483647 inc 0 mul >", "1073741824 2 mul 1 mod >"]:
+        install(app, execute(compiler, (core + body).encode()))
+        execute(app, b"", 2)
+    print("Derived divisor guards, snapshots, intermediate overflow and invalidation passed")
+
     # Compile actual declarations from disk and run with all module
     # files removed. Repeat through each generation before removal.
     (work / "table.s").write_bytes((root / "examples/table.s").read_bytes())

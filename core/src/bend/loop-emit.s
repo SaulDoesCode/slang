@@ -4,6 +4,7 @@
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 2097152 listBytes#
+  0 unknownSign# 1 nonnegative# 2 positiveSign# 3 roleFields#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
 
 { commandIndex~ commandCount~ == <-? //
@@ -32,15 +33,27 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with its script ID instead of clearing every slot.} //
 { slotCount~ symbol~ >> <-? //
-  0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
   grow. } symbolCheck$
-{ roles symbol~ priorRole [l]
+{Each row holds the slot role, the generation of its last proof
+ and the proven sign. A call or script boundary starts a generation.
+ Writes invalidate their own row even on conditional paths.} //
+{ generation; } forgetSigns$
+{ symbol~ roleFields~ * =~ roleAt#
+  roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ signAt# } roleRow$
+{ 0 roles generationAt~ l= } forgetSign$
+{ generation~ roles generationAt~ l=
+  operandSign~ roles signAt~ l= } saveSign$
+{ roles generationAt~ provenAt [l]
+  provenAt~ generation~ == <-! //
+  roles signAt~ provenSign [l] provenSign~ operandSign# } readSign$
+{ roles roleAt~ priorRole [l]
   priorRole~ 0 == <-? //
   priorRole~ role~ == reject.! // } checkRole$
-{ symbolCheck. checkRole. role~ roles symbol~ l= } recordRole$
+{ symbolCheck. roleRow. checkRole. role~ roles roleAt~ l= } recordRole$
 { scalarRole~ role# recordRole.
   symbol~ 4 * =~ displacement#
   symbol~ flagsBase~ + =~ flag# } slot$
@@ -49,7 +62,7 @@
 { stores symbol~ priorStore [l]
   priorStore~ 0 <<= <-? //
   priorStore~ storage~ == reject.! // } checkStore$
-{ slot. checkStore. storage~ stores symbol~ l= } destination$
+{ slot. forgetSign. checkStore. storage~ stores symbol~ l= } destination$
 { current~ known symbol~ l= } remember$
 { displacement~ value# dword. } emitSlot$
 { flag~ value# dword. } emitFlag$
@@ -86,19 +99,25 @@
   rawTag~ commandTag~ == command.? // } advance$
 { kind~ expected~ == reject.! // advance. } consume$
 { arg~ symbol# slot. reload. } load$
-{ 184 image l arg~ value# dword. } emitLiteral$
-{ kind~ literalTag~ == emitLiteral.? //
+{ nonnegative~ operandSign# } atLeastZero$
+{ positiveSign~ operandSign# } aboveZero$
+{ 184 image l arg~ value# dword.
+  arg~ 0 >>= atLeastZero.? //
+  arg~ 0 >> aboveZero.? // } emitLiteral$
+{ unknownSign~ operandSign#
+  kind~ literalTag~ == emitLiteral.? //
   kind~ literalTag~ == <-? //
+  kind~ forwardedTag~ == readSign.? //
   kind~ forwardedTag~ == <-? //
   kind~ loadTag~ == reject.! //
-  load. } emitOperand$
+  load. readSign. } emitOperand$
 { emitOperand. advance. } operand$
 { forwardedTag~ kind# } forward$
 { kind~ loadTag~ == <-! //
   arg~ symbol~ == forward.? // } reuse$
 { kind~ storeTag~ == reject.! //
   arg~ symbol# destination.
-  save. remember. advance. reuse. } storeAs$
+  saveSign. save. remember. advance. reuse. } storeAs$
 { numericStore~ storage# storeAs. } storeValue$
 {Every direct caller writes the incoming slots before entry.
  A pop binds memory, while a final number binding uses numeric
@@ -109,7 +128,7 @@
   arg~ symbol# numericStore~ storage# destination.
   139 133 image l emitSlot.
   kind~ popTag~ == bindMemory.? //
-  advance. storeAs. } bindParameter$
+  unknownSign~ operandSign# advance. storeAs. } bindParameter$
 { arg~ symbol# numericStore~ storage# destination.
   255 133 image l emitSlot. overflow. setFlag. remember. advance. } increment$
 
@@ -117,7 +136,7 @@
  holding a cached length survives an arbitrary call.} //
 { -2 boundList# } forgetBound$
 { 68 139 141 image l preload~ value# dword. } loadBound$
-{ forgetBound. arg~ symbol# symbolCheck.
+{ forgetSigns. forgetBound. arg~ symbol# symbolCheck.
   scripts symbol~ callee [l] callee~ 0 << reject.? //
   bounds symbol~ preload [l] } callable$
 { preload~ 0 >>= loadBound.? //
@@ -160,12 +179,28 @@
   conditionalStore~ 1 == guardedIncrement.? //
   conditionalStore~ 0 == guardedAction.? //
   advance. commentOp~ expected# consume. } comparison$
-{ 1 200 image l overflow. } plus$
+{A successful checked sum of two nonnegative values is positive
+ if either input is positive. A product needs both. Preserve every
+ overflow check, including when a later operation masks the result.} //
+{ leftSign~ nonnegative~ << <-? //
+  rightSign~ nonnegative~ << <-? //
+  atLeastZero.
+  leftSign~ positiveSign~ == aboveZero.? //
+  rightSign~ positiveSign~ == aboveZero.? // } sumSign$
+{ leftSign~ nonnegative~ << <-? //
+  rightSign~ nonnegative~ << <-? //
+  atLeastZero.
+  leftSign~ positiveSign~ == <-! //
+  rightSign~ positiveSign~ == aboveZero.? // } productSign$
+{ 1 200 image l overflow. sumSign. } plus$
 { 41 200 image l overflow. } minus$
-{ 15 175 193 image l overflow. } multiply$
-{ 133 201 image l numericFailure~ target# nonpositive.
+{ 15 175 193 image l overflow. productSign. } multiply$
+{ 133 201 image l numericFailure~ target# nonpositive. } checkDivisor$
+{ rightSign~ positiveSign~ == checkDivisor.! //
+  atLeastZero.
   153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
-{ kind~ addOp~ == plus.? //
+{ operandSign~ rightSign# unknownSign~ operandSign#
+  kind~ addOp~ == plus.? //
   kind~ subtractOp~ == minus.? //
   kind~ multiplyOp~ == multiply.? //
   kind~ remainderOp~ == remainder.? //
@@ -387,7 +422,8 @@
 {Dispatch once per expression. Further literals after a pair
  belong to a constant list append.} //
 { 0 constantPair# } dynamic$
-{ 65 137 192 image l kind~ literalTag~ == dynamic.! //
+{ operandSign~ leftSign#
+  65 137 192 image l kind~ literalTag~ == dynamic.! //
   operand. 137 193 68 137 192 image l
   kind~ operation#
   operation~ printOp~ == printPair.? //
@@ -445,13 +481,13 @@
   reserve. label~ after# after~ target# jump.
   reserve. label~ body# body~ target# mark.
   -1 boundList# 0 boundRead# 0 boundWrite# indexes l-
-  arg~ current# advance. } beginBody$
+  forgetSigns. arg~ current# advance. } beginBody$
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
-  body~ scripts current~ l= 0 current# advance. } endBody$
+  forgetSigns. body~ scripts current~ l= 0 current# advance. } endBody$
 {Private slots belong to one script. Calls are acyclic and a
  self tail jump comes back here, so no two frames share a live slot.} //
-{ arg~ symbol# slot.
+{ arg~ symbol# slot. forgetSign.
   -2 stores symbol~ l=
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
@@ -488,6 +524,6 @@ header. prelude.
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 advance. compile. current~ 0 == reject.! //
 runtime. } compileImage$
