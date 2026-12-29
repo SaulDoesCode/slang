@@ -4,7 +4,8 @@
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 2097152 listBytes#
-  -2147483648 leastInteger# 2147483647 greatestInteger# 5 roleFields#
+  -2147483648 leastInteger# 2147483647 greatestInteger# 6 roleFields#
+  16 domainLimit#
   3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
 
@@ -34,7 +35,7 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
-  0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
@@ -43,18 +44,20 @@
  script boundary starts a generation. Conditional writes also
  invalidate the affected slot. Mixed bindings have no single range.} //
 { generation; } forgetRanges$
-{ leastInteger~ lower# greatestInteger~ upper# 0 operandSlot# } unrestricted$
+{ leastInteger~ lower# greatestInteger~ upper# 0 operandSlot# 0 operandFacts# } unrestricted$
 { symbol~ roleFields~ * =~ roleAt#
   roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ lowerAt#
-  roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# } roleRow$
+  roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# roleAt~ 5 + =~ factsAt# } roleRow$
 { 0 roles generationAt~ l= } forgetRange$
 { generation~ roles generationAt~ l=
-  lower~ roles lowerAt~ l= upper~ roles upperAt~ l= } saveRange$
+  lower~ roles lowerAt~ l= upper~ roles upperAt~ l=
+  operandFacts~ roles factsAt~ l= } saveRange$
 { symbol~ operandSlot#
   roles generationAt~ provenAt [l]
   provenAt~ generation~ == <-! //
   roles lowerAt~ provenLow [l] roles upperAt~ provenHigh [l]
-  provenLow~ lower# provenHigh~ upper# } readRange$
+  provenLow~ lower# provenHigh~ upper#
+  roles factsAt~ rowRef [l] rowRef~ operandFacts# } readRange$
 { roles roleAt~ priorRole [l]
   priorRole~ 0 == <-? //
   priorRole~ role~ == reject.! // } checkRole$
@@ -223,7 +226,7 @@
  the two returned intervals survives the join.} //
 { symbol~ 0 == <-? //
   lower~ upper~ >> <-? //
-  slot. banks~ mixedStore~ == saveRange.! // } refineSlot$
+  0 operandFacts# slot. banks~ mixedStore~ == saveRange.! // } refineSlot$
 { ceiling~ leastInteger~ == <-? //
   floor~ greatestInteger~ == <-? //
   ceiling~ 1 - =~ ceiling# floor; } strictBounds$
@@ -278,7 +281,7 @@
   0 branchState# bindingEpoch; forgetRanges. forgetBound.
   firstLow~ lower~ << includeLow.? //
   firstHigh~ upper~ >> includeHigh.? //
-  saveRange. remember.
+  0 operandFacts# saveRange. remember.
   merge~ target# mark. advance. } joinBody$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
@@ -352,12 +355,81 @@
 { rightLow~ 0 <<= checkDivisor.? //
   0 lower# rightHigh~ 0 >> remainderBound.? //
   153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
-{ lower~ rightLow# upper~ rightHigh# unrestricted.
+{Small remainders give a complete finite domain. Store a row per
+ expression in the reader's retired file buffer. The first cell
+ identifies the original remainder, followed by the width and
+ one result per residue. Slot copies share the immutable row.
+ Stop building rows if the scratch list fills.} //
+{ residue~ domainSize~ == <-? //
+  residue~ fileBytes l residue; seedDomain.. } seedDomain$
+{ rightLow~ rightHigh~ == <-! //
+  rightLow~ 1 << <-? //
+  rightLow~ domainLimit~ >> <-? //
+  rightLow~ domainSize# rowStart~ operandFacts#
+  rowStart~ fileBytes l domainSize~ fileBytes l
+  0 residue# seedDomain. } remainderDomain$
+
+{ 1 clipped# } loseDomain$
+{ group~ rightGroup~ == loseDomain.! // } checkGroup$
+{ lhs~ -46340 << loseDomain.? //
+  lhs~ 46340 >> loseDomain.? //
+  rhs~ -46340 << loseDomain.? //
+  rhs~ 46340 >> loseDomain.? //
+  clipped~ 1 == <-? //
+  lhs~ rhs~ * =~ endpoint# } productPoint$
+{ rhs~ 1 << loseDomain.? //
+  clipped~ 1 == <-? //
+  lhs~ rhs~ % =~ endpoint# } remainderPoint$
+{ leftFacts~ pointOffset~ + =~ pointAt#
+  fileBytes pointAt~ leftPoint [l] leftPoint~ lhs# } readLeftPoint$
+{ rightFacts~ pointOffset~ + =~ pointAt#
+  fileBytes pointAt~ rightPoint [l] rightPoint~ rhs# } readRightPoint$
+{ endpoint~ lowestPoint# } newLow$
+{ endpoint~ highestPoint# } newHigh$
+{ residue~ domainSize~ == <-? //
+  residue~ 2 + =~ pointOffset#
+  leftLow~ lhs# rightLow~ rhs#
+  leftFacts~ 0 >> readLeftPoint.? //
+  rightFacts~ 0 >> readRightPoint.? //
+  kind~ addOp~ == sumEndpoint.? //
+  kind~ subtractOp~ == differenceEndpoint.? //
+  kind~ multiplyOp~ == productPoint.? //
+  kind~ remainderOp~ == remainderPoint.? //
+  clipped~ 1 == <-? //
+  endpoint~ lowestPoint~ << newLow.? //
+  endpoint~ highestPoint~ >> newHigh.? //
+  endpoint~ fileBytes l residue; evaluateDomain.. } evaluateDomain$
+{ leftFacts~ 0 == <-? //
+  fileBytes leftFacts~ leftGroup [l] leftGroup~ group# } leftDomain$
+{ rightFacts~ 0 == <-? //
+  fileBytes rightFacts~ rightGroup [l]
+  group~ 0 >> checkGroup.? //
+  rightGroup~ group# } rightDomain$
+{ leftLow~ leftHigh~ == loseDomain.! // } constantLeft$
+{ rightLow~ rightHigh~ == loseDomain.! // } constantRight$
+{ 0 group# 0 clipped# leftDomain. rightDomain.
+  group~ 0 == <-? //
+  leftFacts~ 0 == constantLeft.? //
+  rightFacts~ 0 == constantRight.? //
+  clipped~ 1 == <-? //
+  group~ 1 + =~ widthAt# fileBytes widthAt~ rowSize [l]
+  rowSize~ domainSize# group~ fileBytes l domainSize~ fileBytes l
+  greatestInteger~ lowestPoint# leastInteger~ highestPoint#
+  0 residue# evaluateDomain.
+  clipped~ 1 == <-? //
+  rowStart~ operandFacts# lowestPoint~ lower# highestPoint~ upper# } combineDomains$
+{ scoped~ 0 == <-? //
+  fileBytes rowStart #l rowStart~ lastRowStart~ >> <-? //
+  combineDomains.
+  operandFacts~ 0 >> <-? //
+  fileBytes rowStart #l rowStart~ lastRowStart~ >> <-? //
+  kind~ remainderOp~ == remainderDomain.? // } proveDomain$
+{ lower~ rightLow# upper~ rightHigh# operandFacts~ rightFacts# unrestricted.
   kind~ addOp~ == plus.? //
   kind~ subtractOp~ == minus.? //
   kind~ multiplyOp~ == multiply.? //
   kind~ remainderOp~ == remainder.? //
-  advance. resultTag~ expected# consume. storeValue. } arithmetic$
+  proveDomain. advance. resultTag~ expected# consume. storeValue. } arithmetic$
 
 {Lists use separate two-MiB regions. Array IDs follow first use.
  A missed read keeps the previous destination.} //
@@ -577,7 +649,7 @@
 {Dispatch once per expression. Further literals after a pair
  belong to a constant list append.} //
 { 0 constantPair# } dynamic$
-{ lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot#
+{ lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot# operandFacts~ leftFacts#
   65 137 192 image l kind~ literalTag~ == dynamic.! //
   operand. 137 193 68 137 192 image l
   kind~ operation#
@@ -688,6 +760,7 @@ header. prelude.
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
-scoped~ 1 == planBanks.? //
+fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
+lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. } compileImage$

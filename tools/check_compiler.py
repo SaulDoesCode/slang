@@ -255,6 +255,42 @@ with TemporaryDirectory() as temp:
         execute(app, b"", 2)
     print("Interval joins, snapshots, intermediate overflow and invalidation passed")
 
+    correlated = (root / "examples/residue-divisor.s").read_bytes()
+    assert divisor_guard not in execute(compiler, correlated)
+    for value in [-2147483648, *range(-7, 8), 2147483647]:
+        compare_program(correlated, f"{value}\n".encode())
+    # A complete residue domain can prove the square is nonnegative.
+    # With no increment its middle value is zero. Exercise every point.
+    for period in range(2, 17):
+        center = period // 2
+        for bias in [0, 1]:
+            raw = (core + f"x <_ x~ {period} mod {center} sub dup mul {bias} add "
+                   "width# 37 width~ mod >").encode()
+            image = execute(compiler, raw)
+            assert image.count(divisor_guard) == 1 - bias, raw
+            install(app, image)
+            for point in range(period):
+                width = (point - center) ** 2 + bias
+                result = execute(app, f"{point}\n".encode(), 0 if width else 2)
+                if width:
+                    assert int(result) == 37 % width
+    prefix = core + "x <_ x~ 7 mod 3 sub k# k~ saved# "
+    for terms, data in [
+        ("saved~ k~ mul", b"3\n"),
+        ("0 k# saved~ k~ mul", b"4\n"),
+        ("y <_ y~ 7 mod 3 sub k# saved~ k~ mul inc", b"4\n2\n"),
+        ("{0 k#} reset$ reset. saved~ k~ mul", b"2\n"),
+        ("x~ 17 mod 8 sub dup mul", b"8\n"),
+    ]:
+        raw = (prefix + terms + " width# 37 width~ mod >").encode()
+        image = execute(compiler, raw)
+        assert image.count(divisor_guard) == 1, terms
+        install(app, image)
+        assert execute(app, data, 2) == b"integer overflow or invalid divisor\n"
+    install(app, execute(compiler, (prefix + "k~ 2147483647 add 0 mul inc >").encode()))
+    execute(app, b"5\n", 2)
+    print("Correlated variable divisors, independent inputs and every residue through 16 passed")
+
     # Compile actual declarations from disk and run with all module
     # files removed. Repeat through each generation before removal.
     (work / "table.s").write_bytes((root / "examples/table.s").read_bytes())
