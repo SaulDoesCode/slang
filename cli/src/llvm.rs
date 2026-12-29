@@ -34,6 +34,9 @@ fn compile_object(ir: &str, object: &str) {
 
 fn native_helper(dir: &str, mode: &str) {
     let image = match mode {
+        "emitter" => s3_core::bend::standalone::build_loops(
+            s3_core::bend::standalone::EMITTER.source, None,
+        ),
         "operands" => s3_core::bend::standalone::build_loops(
             s3_core::bend::standalone::OPERANDS.source, None,
         ),
@@ -49,7 +52,7 @@ fn native_helper(dir: &str, mode: &str) {
         _ => unreachable!(),
     }.unwrap_or_else(|e| die(&e));
     let mode = mode.strip_suffix("-loops").unwrap_or(mode);
-    let out = if matches!(mode, "scan" | "operands") { format!("{dir}/{mode}") } else { format!("{dir}/walk-{mode}") };
+    let out = if matches!(mode, "scan" | "operands" | "emitter") { format!("{dir}/{mode}") } else { format!("{dir}/walk-{mode}") };
     super::publish_image(&out, &image);
     eprintln!("s3 stages: built {out}");
 }
@@ -60,9 +63,14 @@ pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
     if let [mode, flag, dir] = args {
-        if matches!(mode.as_str(), "--operands" | "--scan" | "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
+        if matches!(mode.as_str(), "--operands" | "--emitter" | "--scan" | "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
             fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
-            native_helper(dir, &mode[2..]);
+            if matches!(mode.as_str(), "--emitter" | "--operands") {
+                native_helper(dir, "operands");
+                native_helper(dir, "emitter");
+            } else {
+                native_helper(dir, &mode[2..]);
+            }
             return;
         }
     }
@@ -78,6 +86,7 @@ pub fn bootstrap(args: &[String]) {
     let native_walk = minimal && cfg!(all(target_os = "linux", target_arch = "x86_64"));
     if native_walk {
         native_helper(dir, "operands");
+        native_helper(dir, "emitter");
         native_helper(dir, "refine");
         native_helper(dir, "plan");
         native_helper(dir, "unit");

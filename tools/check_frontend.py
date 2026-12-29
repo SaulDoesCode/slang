@@ -59,9 +59,8 @@ with TemporaryDirectory() as directory:
     for data in [b"-2147483648\n0\n", b"42\n-3\n", b"-19\n-2\n"]:
         assert check_output([image], input=data) == check_output([cli, "run", program], input=data)
 
-    # Rebuild the reader using its own executable. Compare the production
-    # refiner too, keeping every other compiler stage identical.
-    check_call([cli, "stages", "--operands", "-o", folder])
+    # Both programs must be able to participate in their own rebuild.
+    check_call([cli, "stages", "--emitter", "-o", folder])
     reader = folder / "operands"
     assert "INTERP" not in check_output(["readelf", "-l", reader]).decode()
     source = folder / "reader.s"
@@ -71,6 +70,21 @@ with TemporaryDirectory() as directory:
     staged = [cli, "standalone", "--stages", folder, "--loops"]
     check_call([*staged, source, "-o", image])
     assert image.read_bytes() == reader.read_bytes()
+    emitter = folder / "emitter"
+    assert "INTERP" not in check_output(["readelf", "-l", emitter]).decode()
+    source.write_text("".join((bend / f"loop-{part}.s").read_text()
+                              for part in ("link", "runtime", "emit")))
+    check_call([*staged, source, "-o", image])
+    assert image.read_bytes() == emitter.read_bytes()
+    for text in ["", "'λ ~name~' >", "65 66 67 a l a -1 x [l] x~ >",
+                 "a <_ b <_ a~ b~ > b~ a~ > -2147483648 2147483647 >",
+                 "{ i~ 3 == <-? // a i~ x [l] i~ a -1 l= x~ > i; go.. } go$ 4 5 a l 0 i# go."]:
+        source.write_text(text)
+        check_call([*embedded, source, "-o", image])
+        seed = image.read_bytes()
+        check_call([*staged, source, "-o", image])
+        assert image.read_bytes() == seed, text
+
     check_call([*embedded, refiner, "-o", image])
     expected = image.read_bytes()
     samples = [[], []]
@@ -81,7 +95,7 @@ with TemporaryDirectory() as directory:
             if trial:
                 samples[i].append(1000 * (perf_counter() - start))
             assert image.read_bytes() == expected
-    print("Identical reader and refiner. Refiner compilation, embedded / staged",
+    print("Identical reader, emitter and refiner. Refiner compilation, embedded / staged",
           " / ".join(f"{median(values):.3f} ms" for values in samples))
     for bad in ["{body", "1 :private#", "⟨x⟩private", "2147483648 >", "1 2 3 >", "args~ >"]:
         source.write_text(bad)

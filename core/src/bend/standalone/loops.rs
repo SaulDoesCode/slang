@@ -8,12 +8,22 @@ pub const OPERANDS: llvm::Stage = llvm::Stage {
     source: concat!(include_str!("../spans.s"), "\n", include_str!("../operands.s")),
 };
 
-fn read_operands(src: &str, stages: Option<&std::path::Path>) -> Result<VecDeque<String>, String> {
+pub const EMITTER: llvm::Stage = llvm::Stage {
+    name: "emitter",
+    source: concat!(
+        include_str!("../loop-link.s"),
+        include_str!("../loop-runtime.s"),
+        include_str!("../loop-emit.s"),
+    ),
+};
+
+fn read_pairs(src: &str, stages: Option<&std::path::Path>) -> Result<(String, String), String> {
     use std::fmt::Write;
     let mut bytes = String::new();
     for b in src.bytes() {
         write!(bytes, "{b} ").unwrap();
     }
+    let source = if stages.is_some() { bytes.clone() } else { String::new() };
     // Supply vocabulary as data. Slang compares names against the same
     // byte tape, including when compiling its own reader.
     let mut cells = src.len();
@@ -37,7 +47,24 @@ fn read_operands(src: &str, stages: Option<&std::path::Path>) -> Result<VecDeque
     let output = llvm::run_stage(stages, OPERANDS, input).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
-    decode_rows(src, &output)
+    Ok((source, output))
+}
+
+// Carry numeric pairs directly to Slang. The emitter resolves all source
+// spans, symbols, instruction encodings, relocations and ELF fields.
+fn emit(dir: &std::path::Path, source: String, pairs: &str) -> Result<Vec<u8>, String> {
+    let commands = [
+        "//", "<_", ">", "<--", "+", "-", "*", "%", "<<", "<<=",
+        ">>", ">>=", "==", "l", "[l]", "l=", "/l", "#l", "=", "l-",
+    ].map(|word| CMD_WORDS.iter().position(|&w| w == word).unwrap().to_string()).join(" ");
+    let tape = pairs.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+    let input = VecDeque::from([commands, source, tape]);
+    let output = llvm::run_stage(Some(dir), EMITTER, input).map_err(|e| match e {
+        llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
+    })?;
+    let image = output.split_ascii_whitespace().map(|b| b.parse::<u8>())
+        .collect::<Result<Vec<_>, _>>().map_err(|_| "invalid Slang emitter output")?;
+    super::checked_image(image)
 }
 
 fn decode_rows(src: &str, output: &str) -> Result<VecDeque<String>, String> {
@@ -73,7 +100,11 @@ fn decode_rows(src: &str, output: &str) -> Result<VecDeque<String>, String> {
 
 
 pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
-    let mut rows = read_operands(src, stages)?;
+    let (source, pairs) = read_pairs(src, stages)?;
+    if let Some(dir) = stages {
+        return emit(dir, source, &pairs);
+    }
+    let mut rows = decode_rows(src, &pairs)?;
     rows.push_front(rows.len().to_string());
     rows.push_back("0".into());
     let stage = llvm::Stage {
@@ -98,6 +129,10 @@ mod tests {
     use super::*;
     // The old adapter remains an independent test oracle only.
     use crate::rt::{parse_plain, Cmd as Instruction, Interner, Op, Part, Sym, RESERVED, S_EQ};
+
+    fn read_operands(src: &str, stages: Option<&std::path::Path>) -> Result<VecDeque<String>, String> {
+        decode_rows(src, &read_pairs(src, stages)?.1)
+    }
 
     struct Tokens {
         names: Interner,

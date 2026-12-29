@@ -3,7 +3,7 @@
 mod fold;
 mod indexed;
 mod loops;
-pub use loops::{build_loops, OPERANDS};
+pub use loops::{build_loops, EMITTER, OPERANDS};
 mod series;
 pub(super) mod walk;
 use super::{
@@ -1107,6 +1107,10 @@ fn link(stages: Option<&std::path::Path>, stage: llvm::Stage, rows: VecDeque<Str
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
+    checked_image(bytes)
+}
+
+fn checked_image(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if bytes.len() < 120
         || !bytes.starts_with(b"\x7fELF")
         || u64::from_le_bytes(bytes[96..104].try_into().unwrap()) != bytes.len() as u64
