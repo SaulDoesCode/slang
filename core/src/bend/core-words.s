@@ -86,7 +86,19 @@
   32 blankByte# chars keyword #l } libraryHeader$
 { chars headerEnd #l checkHeader.
   1 indexingLibrary# libraryWords. fileBytes l- } readDefinitions$
-{ linePath~ libraryPath# libraryHeader.
+{Only inline the line traversal protocol installed with this
+ compiler. The named numeric folds below inspect their individual
+ bodies and remain available when the file has been edited.} //
+{ referenceAt~ referenceSize~ == <-? //
+  extras referenceAt~ installedByte [l] fileBytes referenceAt~ localByte [l]
+  installedByte~ localByte~ == <-! //
+  referenceAt; compareLineSource.. } compareLineSource$
+{ extras referenceSize #l fileBytes localSize #l
+  referenceSize~ localSize~ == <-! //
+  0 referenceAt# compareLineSource.
+  referenceAt~ referenceSize~ == <-! //
+  1 installedLine# } checkLineSource$
+{ linePath~ libraryPath# libraryHeader. checkLineSource.
   {0 \( _line.s~ 1 \= \) <-?} //
   48 32 92 40 32 95 108 105 110 101 46 115 126 32 49 32 92 61 32 92 41 32 60 45 63 chars l
   {0 \( 1 _line.s# 0 _lv# std/core.s.} //
@@ -453,9 +465,34 @@
   last~ question~ == testGuard.? //
   last~ bang~ == testGuard.? //
   cursor~ 1 - =~ cursor# } inspectGuard$
+{A filter keeps the original item. For sum and product, the
+ discarded items become the respective identity. Count and
+ printing use a separate Boolean result for each predicate.} //
+{ literalTag~ kind# 1 argument# } keepOne$
+{ itemAt~ lineBase~ - =~ itemOffset#
+  flagBase~ itemOffset~ + =~ filterSlot# } printFlag$
+{ 2 callArity# takeInputs. emitFirst. 0 pairAt# emitPair. predicate.
+  itemAt~ filterSlot# consumerMode~ printing~ == printFlag.? //
+  branchTag~ kind# filterSlot~ argument# saveRecord.
+  loadTag~ kind# itemAt~ argument#
+  consumerMode~ printing~ == keepOne.? //
+  consumerMode~ counting~ == keepOne.? //
+  saveRecord. storeTag~ kind# filterSlot~ argument# saveRecord.
+  alternativeTag~ kind# filterSlot~ argument# saveRecord.
+  literalTag~ kind# 0 argument# consumerMode~ multiplying~ == keepOne.? //
+  saveRecord. storeTag~ kind# filterSlot~ argument# saveRecord.
+  joinTag~ kind# filterSlot~ argument# saveRecord.
+  1 filterReady# 0 kind# } filterChoice$
+{ iterating~ 0 == <-? //
+  iterating~ filtering~ == <-! //
+  iterationDepth~ 1 + =~ callbackDepth#
+  callbackDepth~ expansionDepth~ == <-! //
+  cursor~ 1 + =~ comparisonEnd#
+  comparisonEnd~ count~ == filterChoice.? // } finalPredicate$
 { callArity~ 2 == badCore.! //
   readOperator. coreToken. escaped. last~ 41 == badCore.! //
   nextspan. start~ length~ == badCore.! //
+  finalPredicate. kind~ 0 == <-? //
   inspectGuard. simpleGuard~ 0 == guardedValues.? //
   simpleGuard~ 0 == <-? //
   pendingArms~ 0 >> badFrame.? //
@@ -566,6 +603,175 @@
   commandTag~ kind# lengthOp~ commandBase~ - =~ argument# saveRecord.
   callTag~ kind# foldLoop~ argument# saveRecord.
   restoreLine. loadTag~ kind# foldTotal~ argument# } reduceList$
+{A literal map or fold snapshots the active numeric line once.
+ A callback sees just its item, or the running result and the next
+ item. Each invocation gets a new quotation scope. The iterator
+ stack shares the reader's frame buffer with nested choices.} //
+{ chars mapName #l 109 97 112 chars l
+  chars foldName #l 102 111 108 100 chars l
+  chars filterName #l 102 105 108 116 101 114 chars l
+  chars sumName #l 115 117 109 chars l
+  chars productName #l 112 114 111 100 117 99 116 chars l
+  chars countName #l 99 111 117 110 116 chars l
+  1 mapping# 2 folding# 3 filtering#
+  1 printing# 2 summing# 3 multiplying# 4 counting#
+  0 iterationTop# 0 iterating# 0 protectedLine# } lineNames$
+{ chars right #l intern. argument~ indexes l } hideScratch$
+{The library drains the line into a queue. Its temporary names
+ must never appear to retain earlier values after that pass.} //
+{ 1 protectedLine#
+  chars left #l 95 108 118 chars l hideScratch.   {_lv} //
+  chars left #l 95 113 chars l hideScratch.       {_q} //
+  chars left #l 95 100 chars l hideScratch.       {_d} //
+  chars left #l 95 118 chars l hideScratch.       {_v} //
+  chars left #l 95 78 chars l hideScratch.        {_N} //
+  chars left #l 95 99 chars l hideScratch.        {_c} //
+  chars left #l 95 82 chars l hideScratch.        {_R} //
+  chars left #l 95 97 chars l hideScratch.        {_a} //
+  chars left #l 95 98 chars l hideScratch. } protectLine$  {_b} //
+{ iterationTop~ frames l iterating~ frames l iterationDepth~ frames l
+  callbackFrom~ frames l callbackTo~ frames l lineBase~ frames l
+  lineLimit~ frames l itemAt~ frames l consumerMode~ frames l flagBase~ frames l
+  frames iterationTop #l } saveIteration$
+{ iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldFlagBase [l] oldFlagBase~ flagBase#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldConsumer [l] oldConsumer~ consumerMode#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldItemAt [l] oldItemAt~ itemAt#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldLineLimit [l] oldLineLimit~ lineLimit#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldLineBase [l] oldLineBase~ lineBase#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldCallbackTo [l] oldCallbackTo~ callbackTo#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldCallbackFrom [l] oldCallbackFrom~ callbackFrom#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldIterationDepth [l] oldIterationDepth~ iterationDepth#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldIteration [l] oldIteration~ iterating#
+  iterationTop~ 1 - =~ iterationTop# frames iterationTop~ oldIterationTop [l] oldIterationTop~ iterationTop# } restoreIteration$
+{ mapping~ iteratorKind# } mapBody$
+{ folding~ iteratorKind# } foldBody$
+{ filtering~ iteratorKind# } filterBody$
+{ mapName~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 == mapBody.? //
+  filterName~ keyword# 6 wordSize# tokenIs. matchedWord~ 1 == filterBody.? //
+  foldName~ keyword# 4 wordSize# tokenIs. matchedWord~ 1 == foldBody.? // } iteratorWord$
+{ printing~ lineConsumer# } printResult$
+{ summing~ lineConsumer# } sumResult$
+{ multiplying~ lineConsumer# } productResult$
+{ counting~ lineConsumer# } countResult$
+{ width~ 1 == printResult.? // } matchPrint$
+{ 0 lineConsumer# cursor~ count~ == <-? //
+  fetch. greaterByte~ first~ == matchPrint.? //
+  sumName~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 == sumResult.? //
+  productName~ keyword# 7 wordSize# tokenIs. matchedWord~ 1 == productResult.? //
+  countName~ keyword# 5 wordSize# tokenIs. matchedWord~ 1 == countResult.? // } inspectConsumer$
+{ loadTag~ kind# lineBase~ argument# saveRecord. } runningValue$
+{ outputItem~ lineBase~ - =~ itemOffset#
+  flagBase~ itemOffset~ + =~ argument# } itemFlag$
+{ outputItem~ lineLimit~ == <-? //
+  printItemTag~ kind# 0 argument# iterating~ filtering~ == itemFlag.? // saveRecord.
+  loadTag~ kind# outputItem~ argument# saveRecord.
+  outputItem; printItems.. } printItems$
+{ startLineTag~ kind# 0 argument# saveRecord.
+  lineBase~ outputItem# printItems. } printLine$
+{ outputItem~ lineLimit~ == <-? //
+  runningValue. loadTag~ kind# outputItem~ argument# saveRecord.
+  commandTag~ kind# lineCommand~ argument# saveRecord.
+  resultTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# lineBase~ argument# saveRecord.
+  outputItem; accumulateLine.. } accumulateLine$
+{ multiplyOp~ commandBase~ - =~ lineCommand# 1 identityValue# } productLine$
+{ literalTag~ kind# identityValue~ argument# saveRecord. } emptyValue$
+{ addOp~ commandBase~ - =~ lineCommand# 0 identityValue#
+  lineConsumer~ multiplying~ == productLine.? //
+  lineBase~ lineLimit~ == emptyValue.? //
+  lineBase~ lineLimit~ == <-? //
+  lineBase~ 1 + =~ outputItem# accumulateLine. runningValue. } reduceLine$
+{ literalTag~ kind# lineLimit~ lineBase~ - =~ argument# saveRecord. } countLine$
+{ lineLimit~ lineBase~ == <-? //
+  lineBase~ 1 + =~ lineLimit# } foldedLine$
+{ prefixEnd~ savedPrefix# lineBase~ prefixSlot# lineLimit~ prefixEnd# restoreSlots.
+  savedPrefix~ prefixEnd# } restoreItems$
+{ pendingArms~ 0 >> restoreItems.? //
+  pendingArms~ 0 >> <-? //
+  lineBase~ prefixSlot# lineLimit~ prefixEnd# restoreSlots. } returnLine$
+{ cursor; } skipConsumer$
+{ 0 argument# } clearedCondition$
+{ lineConsumer~ counting~ == sumResult.? // } countMatches$
+{ lineBase~ lineLimit~ == keepOne.? // } emptyFold$
+{ iterating~ folding~ == foldedLine.? //
+  inspectConsumer. iterating~ filtering~ == countMatches.? //
+  {Printing leaves a load at the end of the tape. Close it with
+   the condition record before another word collects its inputs.} //
+  lineConsumer~ printing~ == printLine.? //
+  {The traversal ends on an empty queue. An empty fold exits
+   on the initial depth test before entering the queue.} //
+  0 argument# iterating~ folding~ == emptyFold.? //
+  lineConsumer~ summing~ == clearedCondition.? //
+  lineConsumer~ multiplying~ == clearedCondition.? //
+  lineConditionTag~ kind# saveRecord. changesGuard.
+  lineConsumer~ 0 == returnLine.? //
+  lineConsumer~ summing~ == reduceLine.? //
+  lineConsumer~ multiplying~ == reduceLine.? //
+  lineConsumer~ counting~ == countLine.? //
+  lineConsumer~ 0 >> skipConsumer.? //
+  0 iterating# iterationTop~ 0 >> restoreIteration.? // } finishIteration$
+{ 0 filterReady# iterating~ folding~ == runningValue.? //
+  loadTag~ kind# itemAt~ argument# saveRecord.
+  cursor~ 1 - =~ cursor# callbackFrom~ pos# callbackTo~ length# expandQuote. cursor; } callItem$
+{ itemAt~ lineLimit~ << callItem.? //
+  itemAt~ lineLimit~ << <-? //
+  finishIteration. } nextItem$
+{ lineBase~ argument# } storeRunning$
+{ readLine. lineCells~ 2 == badFrame.! //
+  0 pairAt# emitPair.
+  storeTag~ kind# itemAt~ argument# iterating~ folding~ == storeRunning.? //
+  saveRecord. } saveItem$
+{Even an empty map or a singleton fold must resolve its callback.
+ Compile one unreachable iteration with a fresh scratch item.
+ The false edge preserves the caller's real result slots.} //
+{ literalTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# itemAt~ argument# saveRecord. } dummyItem$
+{ fresh. assigned~ itemAt~ == badFrame.! //
+  literalTag~ kind# 0 argument# saveRecord. 1 argument# saveRecord.
+  commandTag~ kind# equalOp~ commandBase~ - =~ argument# saveRecord.
+  branchTag~ kind# itemAt~ argument# saveRecord.
+  dummyItem. callItem. } checkSkipped$
+{ dummyItem. alternativeTag~ kind# itemAt~ argument# saveRecord.
+  dummyItem. joinTag~ kind# itemAt~ argument# saveRecord.
+  finishIteration. } finishSkipped$
+{ filterReady~ 1 == badFrame.! // } requirePredicate$
+{ itemAt; nextItem. } continueIteration$
+{ 1 skippedItem# } skipItemResult$
+{ 0 skippedItem# itemAt~ lineLimit~ == skipItemResult.? //
+  iterating~ filtering~ == requirePredicate.? //
+  iterating~ filtering~ == saveItem.! //
+  itemAt~ lineLimit~ == finishSkipped.? //
+  skippedItem~ 1 == <-? //
+  continueIteration. } resumeIteration$
+{ itemAt; } advanceItem$
+{ itemAt~ lineLimit~ << advanceItem.? // } initialValue$
+{ flagCursor~ lineLimit~ == <-? //
+  fresh. flagCursor; reserveFlags.. } reserveFlags$
+{ inspectConsumer. lineConsumer~ consumerMode# consumerMode~ 0 == badFrame.? //
+  nextSlot~ flagBase# lineBase~ flagCursor#
+  consumerMode~ printing~ == reserveFlags.? // } filterOutput$
+{ protectedLine~ 0 == protectLine.? //
+  iterating~ 0 >> saveIteration.? //
+  iteratorKind~ iterating# expansionDepth~ iterationDepth#
+  singleFrom~ callbackFrom# singleTo~ callbackTo#
+  0 callArity# takeInputs.
+  savedStart~ lineBase# nextSlot~ lineLimit# lineBase~ itemAt#
+  iterating~ folding~ == initialValue.? //
+  0 consumerMode# 0 flagBase# cursor;
+  iterating~ filtering~ == filterOutput.? //
+  itemAt~ lineLimit~ == checkSkipped.? //
+  itemAt~ lineLimit~ << callItem.? // } beginIteration$
+{ 0 iteratorKind# installedLine~ 0 == <-? //
+  first~ openBrace~ == <-! //
+  cursor~ 1 + =~ operatorAt# operatorAt~ count~ >>= <-? //
+  quoteRange. cursor; fetch. iteratorWord.
+  iteratorKind~ 0 >> beginIteration.? //
+  iteratorKind~ 0 >> <-? //
+  cursor~ 1 - =~ cursor# fetch. } tryIteration$
+{ 1 itemReady# } readyItem$
+{ 0 itemReady# iterating~ 0 == <-? //
+  expansionDepth~ iterationDepth~ == readyItem.? // } checkIteration$
+
 { hasWords~ 0 == <-? //
   findWord. boundWord~ 0 == <-? //
   callArity~ compoundArity~ == expandWord.? //

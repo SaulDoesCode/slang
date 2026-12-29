@@ -7,4 +7,5 @@ core/src/bend/core-words.s
 core/src/bend/slangc.s
 @core/src/bend/vocabulary.txt
 +core/std/core.s
++core/std/line.s
 !assemble.

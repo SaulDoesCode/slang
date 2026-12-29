@@ -119,6 +119,13 @@ with TemporaryDirectory() as tmp:
     assert execute(scoped, program) == app.read_bytes()
     quoted = (root / "examples/quoted-branches.s").read_bytes()
     assert execute(scoped, quoted) == execute(compiler, quoted)
+    (work / "std").mkdir()
+    copyfile(work / "core/std/line.s", work / "std/line.s")
+    iterations = (root / "examples/line-iterations.s").read_bytes()
+    image = execute(scoped, iterations)
+    assert image == execute(compiler, iterations)
+    (work / "std/line.s").unlink()
+    assert execute(install("iterations", image), b"3\n").split() == b"4 7 11 6".split()
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
     # Exhaust every byte value, especially 100 through 109 and
     # 200 through 209, where the middle digit must remain a zero.
@@ -131,7 +138,7 @@ with TemporaryDirectory() as tmp:
     for builder_image in (package, scoped_builder):
         packed = execute(builder_image, prefix + b"+bytes.s\n" + end)
         assert packed == table.removesuffix(b"assemble.\n") + rows + b"assemble.\n"
-    for bad in [b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
+    for bad in [prefix + b"+bytes.s\n" * 3 + end, b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
                 manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:
         execute(package, bad, fail=True)

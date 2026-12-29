@@ -2,7 +2,9 @@
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   selectAction. handled~ 1 == <-? //
   tryImport. importing~ 1 == <-? //
-  libraryContext. first~ tokenLead#
+  libraryContext. 0 iteratorKind# libraryTop~ 0 == tryIteration.? //
+  iteratorKind~ 0 >> <-? //
+  first~ tokenLead#
   tokenLead~ openBrace~ == quoteOperand.? //
   tokenLead~ openBrace~ == <-? //
   tokenLead~ apostrophe~ == quoteOperand.? //
@@ -37,6 +39,7 @@
 { cursor~ currentToken# count~ scopeLimit#
   currentToken~ scopeLimit~ == resumeWord.? //
   currentToken~ scopeLimit~ == <-? //
+  fetch. tryIteration. iteratorKind~ 0 >> <-? //
   componentToken. cursor; } expandStep$
 { 1 pendingExport# compileExport. } exportStep$
 { 0 atEnd# cursor~ count~ == endScope.? //
@@ -47,7 +50,9 @@
 { pendingArms~ nextArm# nextArm~ 1 == startAlternative.? //
   nextArm~ 2 == finishChoice.? //
   nextArm~ 3 == finishUnless.? // } resumeChoice$
-{ expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
+{ checkIteration. itemReady~ 1 == resumeIteration.? //
+  itemReady~ 1 == <-? //
+  expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
   stepDepth~ 0 == scopeStep.? // } readStep$
 { 0 readyArm# } deferChoice$
 { finished~ 1 == <-? //
@@ -71,7 +76,8 @@
   chars dropStart #l 100 114 111 112 chars l
   chars privateStart #l 112 114 105 118 97 116 101 chars l
   coreEnabled~ 1 == readCore.? //
-  lineEnabled~ 1 == readLineLibrary.? //
+  0 installedLine# lineEnabled~ 1 == readLineLibrary.? //
+  extras l- 0 iterating# installedLine~ 1 == lineNames.? //
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
   openScope. walkScopes. checkSelectors. } scopedSource$

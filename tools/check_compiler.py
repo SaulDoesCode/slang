@@ -34,7 +34,11 @@ with TemporaryDirectory() as temp:
         install(work / "slangc", supplied.read_bytes())
         (work / "slangc.s").write_bytes(supplied.with_suffix(".s").read_bytes())
     else:
-        check_call([cli, "stages", "--compiler", "-o", work])
+        # Start with the installed CLI seed, then package the current
+        # compiler and both libraries with the Slang source builder.
+        check_call([cli, "stages", "--compiler", "-o", work / "seed"])
+        for prior, dest in [(work / "seed", work / "first"), (work / "first", work)]:
+            check_call(["sh", root / "tools/rebuild.sh", prior / "slangc", dest])
     compiler = work / "slangc"
     source = (work / "slangc.s").read_bytes()
     seed = compiler.read_bytes()
@@ -209,6 +213,50 @@ with TemporaryDirectory() as temp:
     stats = (root / "examples/list-stats.s").read_bytes()
     execute(compiler, stats, 2)
     line.write_bytes(definitions)
+    iterations = (root / "examples/line-iterations.s").read_bytes()
+    for threshold in (-1, 0, 2, 4, 7):
+        compare_program(iterations, f"{threshold}\n".encode())
+    for body in [
+        "1 2 3 {inc} map > 5 6 {inc} map >",
+        "-2147483648 0 2147483647 {} map >",
+        "1 2 3 {inc} map {add} fold >",
+        "1 2 3 {inc} map 2 add add add >",
+        "1 2 3 {inc} map count >",
+        "1 2 3 {1 gt} filter product >",
+        "1 2 3 {2 ge} filter count >",
+        "1 2 3 {dup 3 lt} filter >",
+        "1 2 3 {9 gt} filter >",
+        "1 2 3 {9 gt} filter product >",
+        "1 2 3 {inc} map {2 eq} filter sum >",
+        "3 -4 5 {dup 0 lt {neg} when} map >",
+        "2 4 {dup {inc} map add} map >",
+        "3 -1 {dup 0 gt {dup {inc} map add} {neg} if} map >",
+        "{inc} map > {add} fold > 3 {add} fold >",
+        "{0 gt} filter > {0 gt} filter sum > {0 gt} filter product >",
+        "7 {2147483647 inc add add} fold >",
+        "9 x# 1 2 {:x@ :x~ inc} map > x~ >",
+        "{1 frame :x@ :x~ {inc} map endframe} 'calc' >< 1 2 lt 7 calc? inc! >",
+        "{1 frame :x@ :x~ 2 {add} fold endframe} 'calc' >< 1 2 lt 7 calc? inc! >",
+        "{1 frame :x@ :x~ row l :x~ inc endframe} 'save' >< "
+        "3 row l 1 2 {save} map > row lsum >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    for bad in [
+        "{missing} map >", "{missing} filter >", "7 {missing} fold >",
+        "1 2 {dup} map >", "1 2 {inc} filter >", "1 2 {inc} fold >",
+        "1 2 {0 gt} filter inc >", "1 2 {missing} map >",
+        "7 _q# 1 2 {inc} map > _q~ >",
+    ]:
+        execute(compiler, ("std/line.s. " + bad).encode(), 2)
+    for bad in (b"2147483647 {inc} map >", b"2147483647 1 {add} fold >"):
+        install(app, execute(compiler, b"std/line.s. " + bad))
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    changed = definitions.replace(b"_map1..?", b"_filter1..?", 1)
+    assert changed != definitions
+    line.write_bytes(changed)
+    execute(compiler, b"std/line.s. 1 2 {inc} map >", 2)
+    line.write_bytes(definitions)
+    print("Line iteration, runtime predicates, nested callbacks, skips and mutations passed")
     for sample in (b"2 3 7\n", b"-4 -3 -8\n", b"-5 0 8 8\n", b"7\n"):
         compare_program(stats, sample)
     for body in [

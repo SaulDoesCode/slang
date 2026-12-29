@@ -123,7 +123,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ maximumTag~ >> reject.? //
+  rawTag~ lineConditionTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -732,12 +732,24 @@
   printed~ target# mark. } firstNumber$
 { 72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
   firstNumber. advance. } printNumber$
-{ 72 141 149 224 255 95 0 73 57 213 image l badLabel~ target# above.
-  65 137 200 image l firstNumber.
-  reserve. label~ positive#
+{ reserve. label~ positive#
   65 198 69 0 32 73 255 197 68 137 192 133 192 15 137 image l positive~ target# relative.
   65 198 69 0 45 73 255 197 247 216 image l positive~ target# mark.
-  digitsLabel~ target# invoke. advance. } printPair$
+  digitsLabel~ target# invoke. advance. } followingNumber$
+{ 72 141 149 224 255 95 0 73 57 213 image l badLabel~ target# above.
+  65 137 200 image l firstNumber. followingNumber. } printPair$
+{ 72 141 149 255 255 95 0 73 57 213 image l badLabel~ target# above.
+  10 octet# putByte. advance. } startLine$
+{ load. 133 192 image l reserve. label~ skipItem# skipItem~ target# equal. } testItem$
+{ skipItem~ target# mark. } afterItem$
+{ arg~ printFlagSlot# printFlagSlot~ 0 >> testItem.? //
+  advance. kind~ loadTag~ == reject.! //
+  72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
+  load. 65 137 192 image l followingNumber.
+  printFlagSlot~ 0 >> afterItem.? // } printItem$
+{ 198 133 image l conditionOffset~ value# dword. arg~ image l } setLineCondition$
+{ trackCondition~ 1 == setLineCondition.? // advance. } lineCondition$
+
 { 137 195 image l publishstatusLabel~ target# jump. advance. } exitStatus$
 
 {Dispatch once per expression. Further literals after a pair
@@ -979,6 +991,12 @@
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
 { kind~ statementTag#
+  statementTag~ lineConditionTag~ == lineCondition.? //
+  statementTag~ lineConditionTag~ == <-? //
+  statementTag~ startLineTag~ == startLine.? //
+  statementTag~ startLineTag~ == <-? //
+  statementTag~ printItemTag~ == printItem.? //
+  statementTag~ printItemTag~ == <-? //
   statementTag~ liveUnlessTag~ == liveUnless.? //
   statementTag~ liveUnlessTag~ == <-? //
   statementTag~ alternativeTag~ == alternativeBody.? //

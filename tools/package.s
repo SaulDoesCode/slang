@@ -1,6 +1,6 @@
 {Build a complete compiler source from a manifest on stdin.
  Copy files beneath the working directory verbatim. Use & for a
- group of paths, @ for the vocabulary and + for library bytes,
+ group of paths, @ for the vocabulary and + for core and optional line bytes,
  and finish with the entry call after !. A lone ! closes an
  unmodified source list. Publish only at the end.} //
 { {invalid source package} > 2 <-- } malformed$
@@ -29,7 +29,10 @@
 { 102 105 114 115 116 83 108 111 116 35 10 source l } endReserved$
 { 99 111 109 109 97 110 100 115 32 108 10 source l } endCommands$
 { 99 104 97 114 115 32 108 10 source l } endVocabulary$
-{ 102 105 108 101 66 121 116 101 115 32 108 10 source l } endLibrary$
+{ 102 105 108 101 66 121 116 101 115 32 108 10 source l } endCore$
+{ 101 120 116 114 97 115 32 108 10 source l } endLine$  {extras l} //
+{ libraryNumber~ 1 == endCore.? //
+  libraryNumber~ 2 == endLine.? // } endLibrary$
 { column~ 0 == <-? //
   mode~ libraryMark~ == endLibrary.? //
   mode~ vocabularyMark~ == endVocabulary.? //
@@ -101,6 +104,7 @@
   contents l- copyPath. contents byte_load contents fileSize #l
   fileSize~ 0 == malformed.? // 0 fileAt# } readPart$
 { haveTable~ 1 == malformed.! //
+  libraryNumber; libraryNumber~ 2 >> malformed.? //
   packBytes. endRow. } library$
 { lineEnd~ extent~ == <-? //
   manifest lineEnd~ lineByte [l] lineByte~ newline~ == <-? //
@@ -153,6 +157,6 @@
   cursor; package.. } package$
 
 settings. manifest byte_stdin manifest extent #l
-0 cursor# 0 column# 0 haveTable# 0 complete# package.
+0 cursor# 0 column# 0 haveTable# 0 complete# 0 libraryNumber# package.
 complete~ 1 == malformed.! //
 source byte_stdout
