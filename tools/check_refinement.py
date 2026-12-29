@@ -98,6 +98,18 @@ with TemporaryDirectory() as directory:
         compare(weights, rows)
         rows[-1][-1] ^= 1
         compare(weights, rows)
+    # A third distinct row in one old class must restart the hashed
+    # pass from the original labels. Interleave other classes so a
+    # partially assigned ID would change the eventual output order.
+    for width in [64, 127, 256]:
+        weights = [(i % 3, 0) for i in range(18)]
+        rows = [[0] * width for _ in weights]
+        rows[3][-1] = 1
+        rows[6][-1] = 2
+        compare(weights, rows)
+        for _ in range(3):
+            rows = [[rng.randrange(len(weights)) for _ in range(width)] for _ in weights]
+            compare(weights, rows)
     print("Signed weights, bucket collisions, ordered edges and recursive classes agree")
 
     # The 65th pass uses raw successors. Each twin must become distinct.

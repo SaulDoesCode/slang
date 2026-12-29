@@ -766,18 +766,26 @@ When the current line has a runtime length, the specializer can still compile co
 
 ### Repeated transition columns
 
-After a split with at least four passes left in the original budget, the refiner uses the first and last target to select one candidate column. It removes a column only after comparing all raw targets. A collision can leave redundancy, but cannot merge distinct transitions. The retained columns stay in source order. When only one remains, the state index addresses its cell directly. Widths of 64 or more first compare each row with the first member of its weight class using projected targets. A mismatch resumes normal refinement with unchanged labels and budget.
+After a split with at least four passes left in the original budget, the refiner uses the first and last target to select one candidate column. It removes a column only after comparing all raw targets. A collision can leave redundancy, but cannot merge distinct transitions. The retained columns stay in source order. When only one remains, the state index addresses its cell directly. At widths of 64 or more, compare successor classes directly. The first two distinct rows of each previous class are its representatives. Tentative group IDs stay separate from the old labels. If a third variant appears in any class, discard the tentative IDs and let the hashed pass process the original partition. A completed split consumes the original cell count once. A stable pass ends refinement.
 
 Run `git show 8576e95:examples/standalone-refine.s > target/prior-columns.s` then `REFINE_BASELINE=target/prior-columns.s python3 tools/bench_refinement.py`. Both sources use the current release CLI. The following figures are the medians of three runs, each using nine alternating complete executions after warmup. Every result matched the specialized stage.
 
 | 2,048 states | Before (ms) | After (ms) |
 | --- | ---: | ---: |
-| 8 repeated columns | 4.816 | 4.054 |
-| 8 alternating columns | 14.984 | 6.571 |
-| 256 repeated columns, stable | 11.601 | 8.087 |
-| 256 distinct permutations, stable | 22.352 | 16.077 |
+| 8 repeated columns | 5.134 | 4.468 |
+| 8 alternating columns | 14.152 | 6.572 |
+| 256 repeated columns, stable | 12.572 | 8.238 |
+| 256 distinct permutations, stable | 18.733 | 15.683 |
 
-The wide stable check can add a pass if the final cell breaks equivalence. Measure this case before changing the specialized default.
+A separate comparison rotates each executable through all three timing positions. All graphs have 256 distinct columns. The early split changes the first cell of the first repeated class. The late split changes the very last cell.
+
+| Wide graph | Before (ms) | After (ms) | Specialized (ms) |
+| --- | ---: | ---: | ---: |
+| Early split | 31.334 | 28.463 | 17.404 |
+| Late split | 33.642 | 27.765 | 19.182 |
+| Stable | 21.880 | 19.456 | 16.266 |
+
+One late-split run regressed from 33.74 to 36.99 ms. The specialized helper remains the default. The checks also interleave classes with a third variant to exercise recovery after tentative IDs have already been assigned.
 
 ### Stable list lengths in numeric loops
 

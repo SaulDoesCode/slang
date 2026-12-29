@@ -14,7 +14,7 @@ before = Path(os.environ.get("REFINE_BASELINE", source)).read_text()
 after = source.read_text()
 
 
-def graph(width, chain, distinct=False):
+def graph(width, chain, distinct=False, split=None):
     count = 2048
     weights = [int(i % 1024 == 1023) if chain else i % 2 for i in range(count)]
     rows = ["refine", str(width), " ".join(["0"] * count), " ".join(map(str, weights))]
@@ -24,6 +24,10 @@ def graph(width, chain, distinct=False):
             # Every column is a different permutation. All states with
             # equal parity still have the same projected successors.
             row = [(i + column) % count for column in range(width)]
+            if split == "early" and i == 2:
+                row[0] ^= 1
+            if split == "late" and i == count - 1:
+                row[-1] ^= 1
             rows.append(" ".join(map(str, row)) + " ")
         elif distinct:
             row = [target, i] * (width // 2)
@@ -65,6 +69,25 @@ with TemporaryDirectory() as directory:
                         samples[index].append(elapsed)
             layout = ("alternating" if chain else "distinct") if distinct else "repeated"
             print(f"{label} width {width} {layout} before {median(samples[0]):.3f} ms after {median(samples[1]):.3f} ms")
+
+    # Rotate the complete programs through all three timing positions.
+    # A change to one cell makes the initial partition unstable.
+    full = [*images, folder / "walk-refine"]
+    for split in ["early", "late", None]:
+        data = graph(256, False, True, split)
+        expected = check_output([full[2]], input=data, timeout=5)
+        samples = [[], [], []]
+        for trial in range(10):
+            for order in range(3):
+                i = (trial + order) % 3
+                start = perf_counter()
+                output = check_output([full[i]], input=data, timeout=5)
+                elapsed = (perf_counter() - start) * 1000
+                assert output == expected, (split, i)
+                if trial:
+                    samples[i].append(elapsed)
+        print(f"wide {split or 'stable'} before / after / specialized",
+              " / ".join(f"{median(t):.3f} ms" for t in samples))
 
     # Separate the cost of indexed access from graph construction.
     # Each trial checks the final value, including the no-op writes on misses.

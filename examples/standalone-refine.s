@@ -163,9 +163,10 @@
   0 liveCells# 0 base# compact.
   kept~ width# } prune$
 
-{A wide stable partition needs no new IDs. Compare each row to
- the first row of its current class, following labels directly.
- A mismatch abandons the check. No labels have been changed.} //
+{For wide graphs, compare successor classes directly. Retain at most
+ two representatives per old class. A third variant abandons this
+ attempt and lets the normal hashed partition handle the original
+ labels. Keep tentative IDs separate until every row has passed.} //
 { cursor~ rowEnd~ == <-? //
   edges cursor~ leftEdge [l]
   edges other~ rightEdge [l]
@@ -173,35 +174,50 @@
   labels rightEdge~ rightClass [l]
   leftClass~ rightClass~ == <-! //
   cursor; other; sameRow.. } sameRow$
-{ rowStart~ heads classId~ l= } firstRow$
-{ previousRow~ other# rowStart~ cursor# sameRow.
+{ projected representative~ existing [l] existing~ projected l } reuseWide$
+{ firstRow~ older state~ l=
+  state~ heads classId~ l=
+  nextGroups~ projected l nextGroups; } insertWide$
+{ 1 abandoned# } abandon$
+{ representative~ 0 << insertWide.? //
+  representative~ 0 << <-? //
+  representative~ width~ * =~ other# rowStart~ cursor# sameRow.
+  cursor~ rowEnd~ == reuseWide.? //
   cursor~ rowEnd~ == <-? //
-  1 changed# } testRow$
+  representative~ firstRow~ == abandon.! //
+  abandoned~ 1 == <-? //
+  older representative~ secondRow [l]
+  secondRow~ representative# matchWide.. } matchWide$
 { state~ states~ == <-? //
   labels state~ classId [l]
-  heads classId~ previousRow [l]
+  heads classId~ firstRow [l]
   rowStart~ width~ + =~ rowEnd#
-  previousRow~ 0 << firstRow.? //
-  previousRow~ 0 >>= testRow.? //
-  changed~ 1 == <-? //
-  rowEnd~ rowStart# state; stableRows.. } stableRows$
+  firstRow~ representative# matchWide.
+  abandoned~ 1 == <-? //
+  rowEnd~ rowStart# state; wideRows.. } wideRows$
+{ state~ states~ == <-? //
+  projected state~ nextLabel [l] nextLabel~ labels state~ l=
+  state; acceptRows.. } acceptRows$
 { 0 state# groups~ entries# clearHeads.
-  0 state# 0 rowStart# 0 changed# stableRows. } checkStable$
+  projected l- 0 nextGroups# 0 abandoned#
+  0 state# 0 rowStart# wideRows.
+  abandoned~ 1 == <-? //
+  1 completed#
+  nextGroups~ groups~ == <-? //
+  0 state# acceptRows. nextGroups~ groups# } directPartition$
 
+{ projected l- 0 cursor# project. partition. } hashedPartition$
 { groups~ 1 == <-? //
   groups~ states~ == <-? //
   groups~ before#
-  projected l- 0 cursor# project. partition.
+  0 completed#
+  width~ 64 >>= directPartition.? //
+  completed~ 0 == hashedPartition.? //
   groups~ before~ == <-? //
   budget~ cells~ - =~ budget#
   budget~ cells~ << exact.? //
   budget~ cells~ << <-? //
   prune. refine.. } refine$
-{ groups~ 1 == <-? //
-  groups~ states~ == <-? //
-  1 changed#
-  width~ 64 >>= checkStable.? //
-  changed~ 1 == refine.? // } minimize$
 { state~ states~ == <-? //
   labels state~ label [l] label~ >
   state; report.. } report$
@@ -223,5 +239,5 @@ size~ states~ == invalid.! //
 cells~ liveCells# 0 considered#
 1048576 budget#
 1 initial# partition.
-0 initial# minimize.
+0 initial# refine.
 0 state# report.
