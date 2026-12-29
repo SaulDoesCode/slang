@@ -28,7 +28,7 @@
   reserve. label~ ioerrorLabel#
   reserve. label~ exitLabel# } runtimeLabels$
 
-{ runtimeLabels.
+{ runtimeLabels. 0 binaryOutput#
   184 9 0 0 0 image l  {mov eax,9} //
   49 255 image l  {xor edi,edi} //
   190 0 16 96 0 image l  {mov esi,0x601000} //
@@ -47,6 +47,7 @@
   184 9 0 0 0 49 255 190 0 0 0 4 186 3 0 0 0 65 186 34 0 0 0 73 199 192 255 255 255 255 69 49 201 15 5 72 133 192 image l
   ioerrorLabel~ target# negative. 73 137 196 image l } prelude$
 
+{ 133 219 116 2 255 199 image l } errorToStderr$  {test ebx,ebx / jz +2 / inc edi} //
 {
   49 219 image l  {Normal exit uses status zero even with no output.} //
   publishstatusLabel~ target# mark.
@@ -137,12 +138,12 @@
   89 image l  {pop rcx} //
   readyLabel~ target# mark.
   65 15 182 23 image l  {movzx edx,BYTE PTR [r15]} //
-  73 255 199 image l  {inc r15} //
+  73 255 199 248 image l  {inc r15, clear carry for a real byte} //
   195 image l  {ret} //
   {EOF terminates a final decimal just like LF. At the start of a
   required integer it fails the first-digit check.} //
   eofLabel~ target# mark.
-  89 186 10 0 0 0 195 image l  {pop rcx, mov edx,10, ret} //
+  89 186 10 0 0 0 249 195 image l  {pop rcx, synthesize LF, set carry for EOF}  //
   spaceLabel~ target# mark.
   128 250 32 image l  {cmp dl,32} //
   badLabel~ target# unequal.
@@ -184,6 +185,7 @@
   187 2 0 0 0 image l  {mov ebx,2} //
   flushLabel~ target# mark.
   191 1 0 0 0 image l  {mov edi,1} //
+  binaryOutput~ 1 == errorToStderr.? //
   184 1 0 0 0 image l  {mov eax,1} //
   15 5 image l  {syscall} //
   72 131 248 252 image l  {cmp rax,-4} //

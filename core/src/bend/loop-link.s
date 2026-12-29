@@ -67,5 +67,5 @@
   image pos~ byte [l] byte~ > pos; publish.. } publish$
 { sites refs #l 0 ref# relocate.
   image extent #l extent~ value#
-  fileSize~ patch# write32. memorySize~ patch# write32.
-  0 pos# publish. } link$
+  fileSize~ patch# write32. memorySize~ patch# write32. } finishImage$
+{ finishImage. 0 pos# publish. } link$

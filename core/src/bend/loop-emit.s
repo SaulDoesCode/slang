@@ -11,8 +11,8 @@
   rawCommand~ commandBase~ + =~ opcode#
   opcode~ commands commandIndex~ l=
   commandIndex; tagCommands.. } tagCommands$
-{ line <_ {~line~} commands /l commands commandCount #l
-  commandCount~ 20 == reject.! //
+{ commands commandCount #l
+  commandCount~ 22 == reject.! //
   0 commandIndex# tagCommands.
   commands 0 commentOp [l]     commands 1 inputOp [l]
   commands 2 printOp [l]       commands 3 exitOp [l]
@@ -24,7 +24,9 @@
   commands 14 readOp [l]       commands 15 writeOp [l]
   commands 16 splitOp [l]      commands 17 lengthOp [l]
   commands 18 sameOp [l]       commands 19 clearOp [l]
-  } readCommands$
+  commands 20 byteInputOp [l]  commands 21 byteOutputOp [l]
+  } mapCommands$
+{ line <_ {~line~} commands /l mapCommands. } readCommands$
 
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with its script ID instead of clearing every slot.} //
@@ -245,7 +247,35 @@
 { advance. kind~ inputKind#
   inputKind~ interpolateTag~ == consumeLine.? //
   inputKind~ interpolateTag~ == readNumber.! // } readInput$
+{Binary streams use the same input cursor as decimal rows. Carry
+ distinguishes EOF from a real newline, including after a refill.} //
+{ resize. reserve. label~ readMore# reserve. label~ inputDone#
+  69 49 192 image l                   {xor r8d,r8d} //
+  readMore~ target# mark. getbyteLabel~ target# invoke.
+  inputDone~ target# below.
+  checkCapacity. 137 208 image l storeCell.
+  readMore~ target# jump. inputDone~ target# mark.
+  68 137 133 image l lengthAddress. advance. } readBytes$
+
+{Reserve the entire output range before copying. A malformed cell
+ takes the failure path without publishing a prefix of the image.} //
+{ 1 binaryOutput# reserve. label~ copyMore# reserve. label~ copyDone#
+  139 141 image l lengthAddress.     {mov ecx,length} //
+  73 141 84 13 0 image l             {lea rdx,[r13+rcx]} //
+  72 141 133 0 0 96 0 image l        {lea rax,[rbp+0x600000]} //
+  72 57 194 image l badLabel~ target# above.
+  69 49 192 image l copyMore~ target# mark.
+  65 57 200 image l copyDone~ target# equal.
+  67 139 132 132 image l baseAddress.
+  61 255 0 0 0 image l badLabel~ target# above.
+  65 136 69 0 73 255 197 image l     {mov [r13],al / inc r13} //
+  65 255 192 image l copyMore~ target# jump.
+  copyDone~ target# mark. advance. } writeBytes$
 { pending~ symbol# locate. kind~ listKind#
+  listKind~ byteInputOp~ == readBytes.? //
+  listKind~ byteInputOp~ == <-? //
+  listKind~ byteOutputOp~ == writeBytes.? //
+  listKind~ byteOutputOp~ == <-? //
   listKind~ clearOp~ == clearList.? //
   listKind~ clearOp~ == <-? //
   listKind~ nameTag~ == listLength.? //
@@ -358,3 +388,12 @@
   statementTag~ nameTag~ == expression.! // } statement$
 { kind~ 0 == <-? //
   statement. compile.. } compile$
+
+{ tape extentCells #l
+header. prelude.
+{test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
+133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
+pinned checkWidth #l
+0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+advance. compile. current~ 0 == reject.! //
+runtime. } compileImage$

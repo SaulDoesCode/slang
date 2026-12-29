@@ -34,6 +34,14 @@ fn compile_object(ir: &str, object: &str) {
 
 fn native_helper(dir: &str, mode: &str) {
     let image = match mode {
+        "compiler" => {
+            let source = s3_core::bend::standalone::compiler_source();
+            let image = s3_core::bend::standalone::build_loops(&source, None)
+                .unwrap_or_else(|e| die(&e));
+            fs::write(format!("{dir}/slangc.s"), source).unwrap_or_else(|e| die(&e.to_string()));
+            super::publish_image(&format!("{dir}/slangc"), &image);
+            return;
+        }
         "emitter" => s3_core::bend::standalone::build_loops(
             s3_core::bend::standalone::EMITTER.source, None,
         ),
@@ -67,7 +75,7 @@ pub fn bootstrap(args: &[String]) {
     use std::io::Write;
     use std::process::Stdio;
     if let [mode, flag, dir] = args {
-        if matches!(mode.as_str(), "--operands" | "--emitter" | "--scan" | "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
+        if matches!(mode.as_str(), "--operands" | "--emitter" | "--compiler" | "--scan" | "--unit" | "--weighted" | "--plan" | "--refine" | "--refine-loops") && flag == "-o" {
             fs::create_dir_all(dir).unwrap_or_else(|e| die(&e.to_string()));
             if matches!(mode.as_str(), "--emitter" | "--operands") {
                 native_helper(dir, "operands");

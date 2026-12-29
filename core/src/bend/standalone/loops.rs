@@ -12,55 +12,84 @@ pub const OPERANDS: llvm::Stage = llvm::Stage {
     ),
 };
 
+macro_rules! compiler {
+    ($driver:literal) => {
+        concat!(
+            include_str!("../spans.s"),
+            include_str!("../operands.s"),
+            include_str!("../loop-link.s"),
+            include_str!("../loop-runtime.s"),
+            include_str!("../loop-emit.s"),
+            include_str!($driver),
+        )
+    };
+}
+
 pub const EMITTER: llvm::Stage = llvm::Stage {
     name: "loops",
-    source: concat!(
-        include_str!("../spans.s"),
-        include_str!("../operands.s"),
-        include_str!("../loop-link.s"),
-        include_str!("../loop-runtime.s"),
-        include_str!("../loop-emit.s"),
-        include_str!("../loops.s"),
-    ),
+    source: compiler!("../loops.s"),
 };
 
-fn source_input(src: &str) -> Result<VecDeque<String>, String> {
-    use std::fmt::Write;
-    let mut bytes = String::new();
-    for b in src.bytes() {
-        write!(bytes, "{b} ").unwrap();
-    }
-    // Supply vocabulary as data. Slang compares names against the same
-    // byte tape, including when compiling its own reader.
-    let mut cells = src.len();
-    let mut append = |word: &str, code: i32| {
-        write!(bytes, "{code} {} ", word.len()).unwrap();
-        for b in word.bytes() {
-            write!(bytes, "{b} ").unwrap();
-        }
-        cells += 2 + word.len();
+// The last two commands belong only to the freestanding loop profile.
+fn words() -> impl Iterator<Item = &'static str> {
+    CMD_WORDS.iter().copied().chain(["byte_stdin", "byte_stdout"])
+}
+
+fn vocabulary() -> Vec<i32> {
+    let mut cells = Vec::new();
+    let mut append = |word: &str, code| {
+        cells.extend([code, word.len() as i32]);
+        cells.extend(word.bytes().map(i32::from));
     };
     for word in RESERVED {
         append(word, -1);
     }
-    for (index, word) in CMD_WORDS.iter().enumerate() {
+    for (index, word) in words().enumerate() {
         append(word, -2 - index as i32);
     }
-    if cells > 524288 {
+    cells
+}
+
+// Order matches mapCommands. Look up positions at installation time.
+fn commands() -> String {
+    [
+        "//", "<_", ">", "<--", "+", "-", "*", "%", "<<", "<<=",
+        ">>", ">>=", "==", "l", "[l]", "l=", "/l", "#l", "=", "l-",
+        "byte_stdin", "byte_stdout",
+    ].map(|word| words().position(|w| w == word).unwrap().to_string()).join(" ")
+}
+
+pub fn compiler_source() -> String {
+    use std::fmt::Write;
+    let mut source = compiler!("../slangc.s").to_owned();
+    writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
+    writeln!(source, "{} commands l", commands()).unwrap();
+    for row in vocabulary().chunks(32) {
+        for cell in row {
+            write!(source, "{cell} ").unwrap();
+        }
+        source.push_str("chars l\n");
+    }
+    source.push_str("assemble.\n");
+    source
+}
+
+fn source_input(src: &str) -> Result<VecDeque<String>, String> {
+    use std::fmt::Write;
+    let table = vocabulary();
+    if src.len() + table.len() > 524288 {
         return Err("loop source and vocabulary exceed 524288 byte cells".into());
+    }
+    let mut bytes = String::new();
+    for cell in src.bytes().map(i32::from).chain(table) {
+        write!(bytes, "{cell} ").unwrap();
     }
     Ok(VecDeque::from([src.len().to_string(), RESERVED.len().to_string(), bytes]))
 }
 
 pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     let mut input = source_input(src)?;
-    // Order matches readCommands in loop-emit.s. Never pass a command's
-    // position as a permanent opcode across vocabulary changes.
-    let commands = [
-        "//", "<_", ">", "<--", "+", "-", "*", "%", "<<", "<<=",
-        ">>", ">>=", "==", "l", "[l]", "l=", "/l", "#l", "=", "l-",
-    ].map(|word| CMD_WORDS.iter().position(|&w| w == word).unwrap().to_string()).join(" ");
-    input.push_front(commands);
+    input.push_front(commands());
     let output = llvm::run_stage(stages, EMITTER, input).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;

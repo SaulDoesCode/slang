@@ -250,10 +250,13 @@
   63 question#   33 bang#     64 atSign#      92 escape#
   96 grave#     123 openBrace# 126 tilde#
   16384 slotLimit# 128 literalLimit#
-  257 bucketCount# 0 bucket# initialize.
-  sourceLength <_ firstSlot <_ firstSlot~ nextSlot#
-  line <_ {~line~} chars /l chars extent #l
+  257 bucketCount# 0 bucket# initialize. } prepareOperands$
+{ firstSlot~ nextSlot# chars extent #l
   sourceLength~ position# vocabulary.
   0 pos# sourceLength~ length# 0 nested# 0 started#
   collect. readscope.
-  kinds total #l 0 item# 0 body# 1 nested# emitrows. } readOperands$
+  kinds total #l 0 item# 0 body# 1 nested# emitrows. } parseSource$
+{ prepareOperands.
+  inputLength <_ reservedCount <_
+  inputLength~ sourceLength# reservedCount~ firstSlot#
+  line <_ {~line~} chars /l parseSource. } readOperands$
