@@ -108,6 +108,41 @@ with TemporaryDirectory() as temp:
         execute(compiler, ("std/core.s. " + bad).encode(), 2)
     print("Unframed words, lexical dependencies, private bindings and active lines passed")
 
+    # Load the actual declarations from disk. A changed word keeps
+    # its spelling but must produce the result of its new body.
+    math = work / "std" / "math.s"
+    math.parent.mkdir()
+    library_math = (root / "core/std/math.s").read_bytes()
+    distance = (root / "examples/bounded-distance.s").read_bytes()
+    execute(compiler, distance, 2)
+    math.write_bytes(library_math)
+    for body in [
+        "7 3 sq add >", "4 9 2 lerp >", "2 4 9 2 lerp mul >",
+        "-9 floor > 7 ceil > -3 frac >",
+        "0 sign > -9 sign > 8 sign >",
+        "7 2 4 clamp > -7 2 4 clamp > 3 2 4 clamp >",
+        "{1 frame :x@ :x~ sq endframe} 'square' >< 9 square >",
+    ]:
+        compare_program(("std/math.s. " + body).encode())
+    for data in [b"-3\n4\n", b"0\n0\n", b"123\n-45\n", b"-2147483648\n2147483647\n"]:
+        compare_program(distance, data)
+    for body in ["2 sqrt >", "5 gcd >", "9 round >", "5 1 lerp >", "2 4 hypotenuse >"]:
+        execute(compiler, ("std/math.s. " + body).encode(), 2)
+    execute(compiler, b"std/core.s. 2 sq >", 2)
+    install(app, execute(compiler, b"std/math.s. 46341 sq >"))
+    execute(app, b"", 2)
+    square = b"std/math.s. 5 sq >"
+    for incompatible in [library_math + b"\n1 >", library_math.replace(b"dup mul", b"dup missing"),
+                         library_math.replace(b"std/line.s.", b"unknown.s."),
+                         library_math.replace(b"dup mul", b"sq"), b"\xff"]:
+        math.write_bytes(incompatible)
+        execute(compiler, square, 2)
+    math.write_bytes(library_math.replace(b"dup mul", b"dup add"))
+    install(app, execute(compiler, square))
+    math.unlink()
+    assert int(execute(app, b"")) == 10
+    print("Source math, compound words, unsupported bodies and source removal passed")
+
     # One argument with a single dot is a repeat count in Slang.
     # Use the pass form for unary calls. Pops bind right to left.
     core = "std/core.s. "

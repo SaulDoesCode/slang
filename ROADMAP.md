@@ -3,7 +3,7 @@
 ## Next compiler session
 
 1. **Unify the compiler source lists.** The Slang builder now rebuilds the scanner, operand reader and emitter. Move shared file groups into reusable source units so edits cannot leave one of the compiler paths behind.
-2. **Compile compound Slang library words.** Share lowering between user and library definitions. Start with nested dependencies, then quoted `if`, `when` and `unless`. Reject cycles and unresolved execution before publishing a binary.
+2. **Compile quoted branches.** [Compound words and source math](BACKENDS.md#compound-words-and-source-math) now share the active line. Extend the reader to paired literal quotations selected by `if`, `when` and `unless`. Check both result lines and inactive branches before publishing an image.
 3. **Preserve the condition through calls.** A word between `?` and `!` can change the live condition. Support this case and early returns from numeric frames. Investigate the interpreter's second lookup of repeated private and imported names.
 4. **Keep loop values in registers.** The [signed reduction](examples/remainder-sum.s) still loads and stores the accumulator and counters each iteration. Check overflow exits, bindings and [alternating timings](tools/bench_remainder.py). Extend the separate law checker to correlated variable divisors.
 
@@ -21,6 +21,7 @@ Read [Writing Slang](STYLE.md) before changing library code. Use the public word
 
 - [Direct compilation](BACKENDS.md#direct-source-to-elf) works from one previous Linux x86-64 `slangc` and plain sources. Run `sh tools/rebuild.sh path/to/slangc target/front` and `python3 tools/check_rebuild.py target/front/slangc`. The compiler, import checker, scanner, operand reader and emitter matched across two successive rebuilds with an empty PATH. The initial hosted seed and general standalone backend remain separate.
 - [Core control flow](core/src/bend/core-words.s) reads arithmetic, stack words, `abs`, `min`, `max` and comparisons from [core.s](core/std/core.s). Changing a predicate, operator or dependency in the source changes the compiled behavior. Unknown, cyclic and mismatched dependencies fail even on an inactive arm.
+- [Source math](examples/bounded-distance.s) compiles actual `std/math.s` declarations from the compiler working directory. Unframed words resolve earlier dependencies and have private bindings. Run `SLANGC=target/front/slangc python3 tools/check_compiler.py` for interpreter agreement, substitution and failure cases.
 - [Numeric frames](examples/frames.s) pass multiple numbers through scripts, words and exports. [Ordered pairs](examples/ordered-pair.s) return two values across a conditional swap. Global counted calls and same-name memory and numeric bindings agree with the interpreter. Private repeated calls fail lookup in the interpreter and are rejected by the direct reader.
 - [The branch example](examples/branch-divisor.s) proves positivity through subtraction and both paths. [The residue example](examples/residue-divisor.s) follows related values through copies and checked arithmetic. [Compiler checks](tools/check_compiler.py) cover periods 2 through 16, interior zeros, independent sources, rebinding, overflow and all 31 positive signed power-of-two moduli. [Measurements](BACKENDS.md#derived-divisors) cover four million signed offsets.
 

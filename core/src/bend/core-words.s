@@ -10,20 +10,23 @@
   bodyStart~ 1 + =~ aliasAt# chars aliasAt~ delimiter [l]
   delimiter~ 40 == openingAlias.? //
   delimiter~ 41 == closingAlias.? // } frameAlias$
+{ findWord. boundWord~ 0 == badCore.! // } uniqueDefinition$
 { last~ apostrophe~ == badCore.! //
   left; right~ 1 - =~ right# left~ definitionLeft# intern. width~ definitionSize#
   nextspan. start~ left# pos~ right# bounds.
   width~ 2 == badCore.! //
   first~ greaterByte~ == badCore.! //
   last~ less~ == badCore.! //
-  0 0 limits l bodyStart~ limits l 0 limits l bodyEnd~ limits l 0 limits l argument~ limits l
+  indexingLibrary~ 1 == uniqueDefinition.? //
+  0 0 limits l bodyStart~ limits l sourceArity~ limits l bodyEnd~ limits l 0 limits l argument~ limits l
   frameAlias. } indexWord$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds.
   first~ apostrophe~ == indexWord.? //
   start~ 1 + =~ bodyStart# pos~ 1 - =~ bodyEnd#
   indexCore.. } indexCore$
-{ chars coreStart #l fileBytes fileLength #l
+{ 0 indexingLibrary# 0 sourceArity#
+  chars coreStart #l fileBytes fileLength #l
   0 fileAt# appendFile. chars coreEnd #l
   0 frameWidthBytes# 0 endWidthBytes#
   0 explicitLocal# coreStart~ pos# coreEnd~ length# indexCore.
@@ -37,6 +40,51 @@
   start~ left# pos~ right# bounds. } coreToken$
 { width~ 2 == badCore.! //
   first~ escape~ == badCore.! // } escaped$
+{A source library has a fixed load guard followed by comments
+ and literal declarations. Check its header token by token before
+ indexing any definitions. Never execute top-level file contents.} //
+{ keyword~ headerEnd~ == <-? //
+  chars keyword~ headerByte [l] headerByte~ blankByte~ == <-? //
+  keyword; headerWord.. } headerWord$
+{ keyword~ headerEnd~ >>= <-? //
+  keyword~ headerFrom# headerWord. keyword~ headerFrom~ - =~ wordSize#
+  keyword~ 1 + =~ nextHeader# headerFrom~ keyword#
+  coreToken. tokenIs. matchedWord~ 1 == badCore.! //
+  nextHeader~ keyword# checkHeader.. } checkHeader$
+{ first~ escape~ == <-! //
+  last~ 40 == <-! //
+  width~ 2 == <-! //
+  0 sourceArity# } escapedFrame$
+{ start~ left# pos~ right# bounds. escapedFrame. } inspectFrame$
+{ compoundArity~ sourceArity# pos~ afterDefinition# length~ libraryEnd#
+  bodyStart~ pos# bodyEnd~ length# nextspan. nextspan.
+  start~ length~ << inspectFrame.? //
+  afterDefinition~ pos# libraryEnd~ length#
+  coreToken. first~ apostrophe~ == badCore.! //
+  indexWord. } libraryDefinition$
+{ afterBodyToken~ pos# libraryDefinition. } beginDefinition$
+{ escaped. last~ 41 == badCore.! //
+  nextspan. start~ length~ == badCore.! // } closeLibrary$
+{ coreToken. first~ libraryLead#
+  libraryLead~ escape~ == closeLibrary.? //
+  libraryLead~ escape~ == <-? //
+  libraryLead~ openBrace~ == badCore.! //
+  start~ 1 + =~ bodyStart# pos~ 1 - =~ bodyEnd#
+  pos~ afterBodyToken# coreToken. 0 comment#
+  width~ 2 == commentCheck.? //
+  comment~ 0 == beginDefinition.? //
+  libraryWords.. } libraryWords$
+{ mathPath~ left# left~ 10 + =~ right# fileName. loadFile.
+  required. coreToken. width~ 2 == badCore.! //
+  0 comment# commentCheck. comment~ 1 == badCore.! //
+  {Guard and import from std/math.s, with a single space between tokens.} //
+  32 blankByte# chars keyword #l
+  {0 \( _math.s~ 1 \= \) <-?} //
+  48 32 92 40 32 95 109 97 116 104 46 115 126 32 49 32 92 61 32 92 41 32 60 45 63 chars l
+  {0 \( 1 _math.s# std/line.s.} //
+  32 48 32 92 40 32 49 32 95 109 97 116 104 46 115 35 32 115 116 100 47 108 105 110 101 46 115 46 chars l
+  chars headerEnd #l checkHeader.
+  1 indexingLibrary# libraryWords. fileBytes l- } readMath$
 { 1 supported# } supportedOp$
 { first~ escape~ == badCore.! //
   left; bounds. 1 wantCommand# find.

@@ -794,6 +794,22 @@ target/front/slangc < examples/core-arithmetic.s > target/front/balance.new &&
 printf '17\n' | target/front/balance
 ```
 
+### Compound words and source math
+
+An unframed definition such as `{dup mul} 'square' ><` operates on the current line. The reader saves its caller's position and private bindings, resolves only declarations visible when the definition was read and restores the caller after expansion. Recursive dependencies and unknown operations fail before output. Source expansion and script nesting share the 64-frame limit.
+
+The [bounded distance example](examples/bounded-distance.s) combines two of its own words with declarations from [math.s](core/std/math.s). Compile from a directory containing `std/math.s`, such as the repository's `core` directory. This source is needed only at compile time.
+
+```sh
+(cd core && ../target/front/slangc < ../examples/bounded-distance.s > ../target/front/distance.new) &&
+    chmod +x target/front/distance.new && mv target/front/distance.new target/front/distance
+printf '%s\n' -3 4 | target/front/distance
+```
+
+The result is 25 followed by −1. The compiler validates the library guard, the declared line prelude and literal word declarations. It compiles the numeric dependencies it can resolve from core and math, including `sq`, `sign`, `clamp`, integer `lerp`, `frac`, `floor` and `ceil`. General line combinators, quotation execution and fractional arithmetic remain outside this profile. A program that calls an unsupported body fails during compilation. Altering the body of `sq` in a test copy changes the result without changing the word name.
+
+Run `SLANGC=target/front/slangc python3 tools/check_compiler.py` to test an existing rebuilt compiler and its companion source against the interpreter. Without `SLANGC`, the check installs the compiler with the hosted CLI.
+
 ### Derived divisors
 
 [The emitter](core/src/bend/loop-emit.s) tracks inclusive signed bounds. Checked addition and subtraction clamp their interval endpoints without overflowing the compiler. Emitted arithmetic still traps on overflow. Each comparison narrows operands separately on both edges. The join keeps the enclosing interval of the first returned number. [The page example](examples/branch-divisor.s) needs no divisor check for `position~ 3 max 2 sub`. Changing 3 to 2 makes zero reachable and restores the check.
