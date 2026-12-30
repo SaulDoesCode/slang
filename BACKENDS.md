@@ -912,6 +912,34 @@ taskset -c 2 python3 tools/bench_remainder.py --compile target/front/slangc.s ta
 
 The optional `--reference` takes a matching executable. The local comparison used rustc 1.90 with `-C opt-level=3 -C overflow-checks=yes --emit=llvm-ir,link`, a fixed threshold per program, a byte slice passed through `black_box` on each pass, a non-inlined iterator filter, increment and signed 32-bit sum, and buffered output. At 127 the optimized IR tested the byte's sign and used `llvm.sadd.with.overflow.i32` for the sum. The final Rust loop used `movzbl`, `test`, `jns` and a checked accumulation. Slang's direct ELF used a 32-bit indexed list load into `r10d`, a signed comparison and separate overflow branches for the increment and sum. It has no LLVM intermediate stage.
 
+#### Thresholds read from bindings
+
+A direct threshold lookup can share the pass with a single unary arithmetic word from core. The compiler resolves its declaration and checks its write slot against the lookup. Changing the destination of `inc` to the threshold in a copied library forces separate passes. Stack operations, frames and compound callbacks keep the original pass boundary for this case. A mixed numeric and memory binding still uses the checked memory path.
+
+The writer scan visits every script. Lists filled exclusively by byte reads have values in 0 through 255. An append, indexed write or numeric split anywhere invalidates that bound for the affected list. In a measured register loop, addition and subtraction keep the overflow branch if either endpoint could overflow. A miss and a hit share the final index increment. The verified list length bounds that increment.
+
+The same 320-pass workload now reads `cutoff~`. The baseline is `00829c6`. Each value is a median in milliseconds from 11 rotating runs after three warmups on CPU 2. All outputs matched. The Rust executable is an external comparison only.
+
+| Threshold | Hits | Baseline | Updated | Checked Rust |
+|---|---:|---:|---:|---:|
+| 0 | 255/256 | 58.091 | 14.688 | 12.360 |
+| 127 | 128/256 | 55.466 | 15.922 | 13.291 |
+| 247 | 8/256 | 48.196 | 16.958 | 9.642 |
+
+```sh
+for level in 0 127 247
+do
+    taskset -c 2 python3 tools/bench_remainder.py --filtered "$level" --threshold-slot target/previous/slangc target/front/slangc
+done
+taskset -c 2 python3 tools/bench_remainder.py --signal target/previous/slangc target/front/slangc
+taskset -c 2 python3 tools/bench_remainder.py --lists target/previous/slangc target/front/slangc
+taskset -c 2 python3 tools/bench_remainder.py --compile target/front/slangc.s target/previous/slangc target/front/slangc
+```
+
+For the optional `--reference` run, rustc 1.90 used the flags above. Pass a signed 32-bit threshold through `black_box` once outside the loop. Pass the byte slice through `black_box` each time and call a non-inlined function that widens each byte to a signed word, filters, increments and sums. At 127 the optimized IR used `zext`, a signed comparison, `add nuw nsw` and `llvm.sadd.with.overflow.i32`. The Rust executable used `movzbl`, `cmp`, `jge`, `inc` and a checked accumulation. Slang emitted an indexed 32-bit list load, `cmp`, `jle`, an unchecked increment and one `jo` for the sum. The first hit still follows the checked path.
+
+Signal execution was 2.886 and 2.768 ms. List statistics took 7.520 and 6.058 ms. Compiling the same final compiler source took 43.306 and 41.229 ms and produced identical ELF files. The ranges overlapped on these three controls. At threshold 127 the baseline ranged from 45.546 to 169.567 ms, updated Slang from 12.691 to 31.238 ms and checked Rust from 10.310 to 26.747 ms.
+
 ### Line library definitions
 
 The reader indexes the working copy of `std/line.s` and checks each declaration's tokens against its installed counterpart. It propagates a mismatch through the recursive script helpers and the fold dependencies of `sum` and `product`. An edit to `_filter1` leaves an independent map available. A change to `_drain1` affects both map and filter. Spacing between tokens and comments between declarations can change. The installed library is trusted when building the compiler. The four named list folds still interpret their own definitions independently. Executables run with the library removed.

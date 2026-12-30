@@ -4,7 +4,7 @@
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 82048 conditionOffset# 2097152 listBytes#
-  -2147483648 leastInteger# 2147483647 greatestInteger# 6 roleFields#
+  -2147483648 leastInteger# 2147483647 greatestInteger# 7 roleFields#
   16 domainLimit#
   3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
@@ -35,7 +35,7 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
-  0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
@@ -47,7 +47,8 @@
 { leastInteger~ lower# greatestInteger~ upper# 0 operandSlot# 0 operandFacts# } unrestricted$
 { symbol~ roleFields~ * =~ roleAt#
   roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ lowerAt#
-  roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# roleAt~ 5 + =~ factsAt# } roleRow$
+  roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# roleAt~ 5 + =~ factsAt#
+  roleAt~ 6 + =~ listSourceAt# } roleRow$
 { 0 roles generationAt~ l= } forgetRange$
 { generation~ roles generationAt~ l=
   lower~ roles lowerAt~ l= upper~ roles upperAt~ l=
@@ -155,8 +156,23 @@
   precedingValue~ symbol# memoryStore~ storage# noteWriter. } noteTarget$
 { precedingKind~ popTag~ == noteMemory.? //
   precedingKind~ popTag~ == noteNumber.! // } noteAssignment$
+{A list name immediately precedes a writer, except for indexed
+ updates whose one index operand is a load or a literal. Inspect
+ all scripts, including later writers. Clearing adds no values.} //
+{ arg~ lastName# } noteName$
+{ lastName~ symbol# symbolCheck. roleRow.
+  -1 roles listSourceAt~ l= } numericCells$
+{ lastName~ symbol# symbolCheck. roleRow.
+  roles listSourceAt~ :source [l] :source~ 0 << <-? //
+  1 roles listSourceAt~ l= } byteCells$
 { 1 trackCondition# } needCondition$
 { advance. kind~ 0 == <-? //
+  kind~ nameTag~ == noteName.? //
+  kind~ appendOp~ == numericCells.? //
+  kind~ splitOp~ == numericCells.? //
+  kind~ writeOp~ == numericCells.? //
+  kind~ byteInputOp~ == byteCells.? //
+  kind~ byteLoadOp~ == byteCells.? //
   kind~ liveUnlessTag~ == needCondition.? //
   kind~ memoryTag~ == noteMemory.? //
   kind~ storeTag~ == noteAssignment.? //
@@ -167,7 +183,7 @@
   kind~ readOp~ == noteTarget.? //
   kind~ lengthOp~ == noteLength.? //
   kind~ precedingKind# arg~ precedingValue# scanWriters.. } scanWriters$
-{ 0 precedingKind# scanWriters. 0 posCell# } planBanks$
+{ 0 lastName# 0 precedingKind# scanWriters. 0 posCell# } planBanks$
 {A straight numeric loop can use r8d through r11d, esi and edi.
  The arithmetic emitter keeps eax, ecx and edx as scratch. The
  retired literal buffer maps register numbers to scalar slots.} //
@@ -227,10 +243,16 @@
   unrestricted. advance. storeAs. } bindParameter$
 { registerTarget. 255 image l destinationCode~ image l } incrementRegister$
 { 255 133 image l emitSlot. } incrementSlot$
-{ arg~ symbol# numericStore~ storage# destination.
-  registerLoop~ 1 == incrementRegister.? //
+{Only the final increment of a measured register loop advances
+ the verified index. Its upper bound is the list capacity.} //
+{ iteratorNext~ target# mark. incrementRegister. } nextMeasuredItem$
+{ registerLoop~ 1 == incrementRegister.? //
   registerLoop~ 0 == incrementSlot.? //
-  overflow. ensureFlag. remember. advance. } increment$
+  overflow. } checkedIncrement$
+{ arg~ symbol# numericStore~ storage# destination.
+  measuredLoop~ 1 == nextMeasuredItem.? //
+  measuredLoop~ 0 == checkedIncrement.? //
+  ensureFlag. remember. advance. } increment$
 
 {A script is callable only after its last instruction. No register
  holding a cached length survives an arbitrary call.} //
@@ -396,13 +418,14 @@
  first hit the map may still have unchecked bindings. Only the
  path through a complete callback can enter the register loop.
  The index is strictly below the list length on both paths.} //
-{ incrementSlot. body~ target# jump. } retryChecked$
-{ incrementRegister. loopTest~ target# jump. } retryRegister$
-{ reserve. label~ hitLabel#
+{ 15 image l inverse~ 16 + =~ missCode# missCode~ image l
+  iteratorNext~ target# relative. advance. } skipToIncrement$
+{ measuredLoop~ 1 == skipToIncrement.? //
+  measuredLoop~ 1 == <-? //
+  reserve. label~ hitLabel#
   15 image l direct~ 16 + =~ hitCode# hitCode~ image l
   hitLabel~ target# relative. arg~ symbol# slot.
-  registerLoop~ 0 == retryChecked.? //
-  registerLoop~ 1 == retryRegister.? //
+  incrementSlot. body~ target# jump.
   hitLabel~ target# mark. advance. } skipMiss$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
@@ -427,7 +450,7 @@
   conditionalStore~ 0 == guardedAction.? //
   advance. commentOp~ expected# consume. } comparison$
 {Clamp the mathematical endpoints before evaluating them in
- the compiler. The emitted operation still checks every overflow.
+ the compiler. Remember clipping at either end of the interval.
  A bound describes only results that reach the next instruction.} //
 { greatestInteger~ endpoint# 1 clipped# } clipHigh$
 { leastInteger~ endpoint# 1 clipped# } clipLow$
@@ -447,12 +470,15 @@
   rhs~ 0 << subtractingNegative.? //
   clipped~ 1 == <-? //
   lhs~ rhs~ - =~ endpoint# } differenceEndpoint$
-{ 1 200 image l overflow.
-  leftLow~ lhs# rightLow~ rhs# sumEndpoint. endpoint~ lower#
-  leftHigh~ lhs# rightHigh~ rhs# sumEndpoint. endpoint~ upper# } plus$
-{ 41 200 image l overflow.
-  leftLow~ lhs# rightHigh~ rhs# differenceEndpoint. endpoint~ lower#
-  leftHigh~ lhs# rightLow~ rhs# differenceEndpoint. endpoint~ upper# } minus$
+{ measuredLoop~ 0 == overflow.? //
+  measuredLoop~ 0 == <-? //
+  lowClipped~ clipped~ + =~ :unsafeEnds# :unsafeEnds~ 0 >> overflow.? // } checkEndpoints$
+{ 1 200 image l
+  leftLow~ lhs# rightLow~ rhs# sumEndpoint. endpoint~ lower# clipped~ lowClipped#
+  leftHigh~ lhs# rightHigh~ rhs# sumEndpoint. endpoint~ upper# checkEndpoints. } plus$
+{ 41 200 image l
+  leftLow~ lhs# rightHigh~ rhs# differenceEndpoint. endpoint~ lower# clipped~ lowClipped#
+  leftHigh~ lhs# rightLow~ rhs# differenceEndpoint. endpoint~ upper# checkEndpoints. } minus$
 { rightLow~ -1 == <-! //
   0 lhs# leftHigh~ rhs# differenceEndpoint. endpoint~ lower#
   leftLow~ rhs# differenceEndpoint. endpoint~ upper# } negateRange$
@@ -1026,8 +1052,13 @@
 {R8D holds the ordinal, R9D the list length and R10D the item.
  After the first pass every back edge has tested the next index
  against the invariant length. Keep the checked arithmetic path.} //
-{ 71 139 148 132 image l iteratorBase~ value# dword.
-  extras 2 itemSlot [l] itemSlot~ symbol# remember. } loadIteratorItem$
+{ 0 lower# 255 upper# 0 operandFacts# saveRange. } byteRange$
+{ 1 measuredLoop# reserve. label~ iteratorNext#
+  71 139 148 132 image l iteratorBase~ value# dword.
+  iteratorList~ symbol# roleRow. roles listSourceAt~ :source [l]
+  extras 2 itemSlot [l] itemSlot~ symbol# remember.
+  :source~ 1 == <-! //
+  roleRow. byteRange. } loadIteratorItem$
 { 1 registerLoop# forgetRanges.
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ loopTest# loopTest~ target# jump.
@@ -1044,7 +1075,7 @@
   inverse~ 16 + =~ continueCode# continueCode~ image l
   loopAgain~ target# relative.
   137 transferCode# 0 registerIndex# transferRegisters.
-  0 registerLoop# advance. kind~ endTag~ == reject.! // } endRegisterLoop$
+  0 measuredLoop# 0 registerLoop# advance. kind~ endTag~ == reject.! // } endRegisterLoop$
 { current~ 0 == reject.? //
   arg~ current~ == reject.! //
   registerLoop~ closingLoop#
@@ -1177,7 +1208,7 @@ badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 argumentCountSlot~ 0 >> specializeLaw.? //

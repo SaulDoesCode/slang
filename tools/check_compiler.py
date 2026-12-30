@@ -521,6 +521,34 @@ with TemporaryDirectory() as temp:
     install(app, execute(compiler, slot_filter))
     assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
     assert bytes.fromhex("47 8b 94 84 00 00 00 00") in app.read_bytes()
+    # Only the accumulation can overflow in the hot byte loop.
+    # A numeric writer anywhere in the program invalidates that proof.
+    indexed_load = bytes.fromhex("47 8b 94 84 00 00 00 00")
+    checked_add = bytes.fromhex("01 c8 0f 80")
+    def hot_loop(image):
+        start = image.index(indexed_load)
+        return image[start:image.index(bytes.fromhex("45 39 c8"), start)]
+
+    loop = hot_loop(app.read_bytes())
+    assert loop.count(checked_add) == 1
+    assert loop.count(bytes.fromhex("41 ff c0")) == 1  # one shared increment of r8d
+    for write in (b"2147483647 row l", b"2147483647 row 1 l=",
+                  b"1 at# 2147483647 row at~ l="):
+        mutated = slot_filter.replace(b"1 cutoff#", write + b" 1 cutoff#")
+        install(app, execute(compiler, mutated))
+        assert hot_loop(app.read_bytes()).count(checked_add) == 2
+        assert execute(app, b"\x02\x03", 2).startswith(b"integer overflow")
+    for setup in (b"7 row l row byte_stdin", b"row byte_stdin row l- 2 2147483647 row l",
+                  b"row byte_stdin input <_ {~input~} row /l"):
+        image = execute(compiler, slot_filter.replace(b"row byte_stdin", setup))
+        assert hot_loop(image).count(checked_add) == 2
+    # An overflowing literal addition or subtraction still needs its
+    # lower or upper endpoint checked on the second iteration.
+    checked_count = pipeline.replace(b"1 gt", b"0 ge").replace(b"sum", b"count")
+    for operation in (b"2147483646 add", b"-2147483646 sub", b"neg 2147483647 sub"):
+        install(app, execute(compiler, checked_count.replace(b"inc", operation)))
+        assert execute(app, b"\x00\x02", 2).startswith(b"integer overflow")
+    print("Measured byte ranges, indexed writes, split rows and checked sums passed")
     for op in ("gt", "ge", "lt", "le", "eq"):
         for callback in ("inc", "dec", "neg"):
             compare_program(f"std/line.s. 2 cutoff# 0 1 2 0 3 2 1 2 row l row spill "

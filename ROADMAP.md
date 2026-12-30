@@ -7,7 +7,8 @@
 2. **Broaden frame results.** Optional folds now feed `gather` and chains of fixed-arity, single-result numeric frames when enough prefix values are present. Extend this to consumers returning multiple values. Preserve the checked shape and mutation tests in [the compiler suite](tools/check_compiler.py).
 
 3. **Move the remaining bootstrap code to ordinary Slang.** The CLI now supplies bundled core to its first diagnostic. Its compiler and emitter use the same prelude and library rows as the Slang builder. [The bootstrap notes](BACKENDS.md#direct-source-to-elf) describe the older-seed route and native file loads. Next migrate shared reader arithmetic while keeping an upgrade route for plain seeds.
-4. **Close the filtered traversal gap.** [The first-hit loop](BACKENDS.md#filtered-map-measurements) handles a literal comparison followed by a map. Extend it to a threshold read from a provably stable binding. Preserve the pass boundary when a callback can write that binding. Use the byte input range to eliminate redundant checks and measure against the checked reference. Parsing more library bodies independently of the template remains open.
+
+4. **Analyze complete map bodies.** [Measured filter loops](BACKENDS.md#thresholds-read-from-bindings) handle a direct threshold lookup and one installed unary arithmetic word. Reuse the record chain to check writes through compound maps and named frames. Preserve the separate pass for unresolved effects and the checked first hit. Byte-only inputs now remove safe overflow checks. Further work includes parsing more line definitions independently of the template.
 
 ## Deferred library and database work
 
