@@ -195,7 +195,12 @@
 { resultCount~ 0 << <-? //
   readLine. 0 inputCells# writeResults. } finishResults$
 
-{ beginTag~ tape l owner~ tape l } startScript$
+{An early scalar exit always has one value. Initialize presence
+ on every call, including calls following an empty fallthrough.} //
+{ limits resultSlot~ :presence [l]
+  literalTag~ tape l 1 tape l storeTag~ tape l :presence~ tape l } expectValue$
+{ beginTag~ tape l owner~ tape l
+  resultCount~ optionalValue~ == expectValue.? // } startScript$
 {The scanner already gives each spelling a slot. Use that slot
  to find the end of a completed signature in limits. Scripts and
  words have separate entries because they can share a spelling.

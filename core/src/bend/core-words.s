@@ -1017,9 +1017,9 @@
   inspectConsumer. 0 identityValue#
   lineConsumer~ multiplying~ == emptyProduct.? //
   runReduction. } runFold$
-{ startLineTag~ kind# 0 argument# saveRecord.
-  printItemTag~ kind# foldLength~ argument# saveRecord.
-  loadTag~ kind# foldTotal~ argument# saveRecord. } printFold$
+{ printItemTag~ kind# foldLength~ argument# saveRecord.
+  loadTag~ kind# foldTotal~ argument# saveRecord. } printOptional$
+{ startLineTag~ kind# 0 argument# saveRecord. printOptional. } printFold$
 { literalTag~ kind# 0 argument#
   lineConsumer~ multiplying~ == keepOne.? //
   saveRecord. storeTag~ kind# foldTotal~ argument# saveRecord. } absentFold$
@@ -1029,12 +1029,25 @@
 { loadTag~ kind# foldLength~ argument# saveRecord.
   literalTag~ kind# 0 argument# saveRecord.
   commandTag~ kind# equalOp~ commandBase~ - =~ argument# saveRecord.
-  branchTag~ kind# foldTotal~ argument# saveRecord.
+  branchTag~ kind# selectedSlot~ argument# saveRecord. } testAbsence$
+{ foldTotal~ selectedSlot# testAbsence.
   absentFold. alternativeTag~ kind# foldTotal~ argument# saveRecord.
   presentFold. joinFold. } selectFold$
 {Keep the length and total together in the signature. A zero
  total alone cannot distinguish an empty line from a sum of zero.} //
-{ requireLineExit. limits resultSlot #l
+{A scalar early return already owns its value slot. On fallthrough
+ copy the optional result into it. The length must be private to
+ this frame even when forwarding another frame's result.} //
+{ resultCount~ 1 == badFrame.! //
+  loadTag~ kind# foldTotal~ argument# saveRecord.
+  storeTag~ kind# resultSlot~ argument# saveRecord.
+  resultSlot~ foldTotal#
+  loadTag~ kind# foldLength~ argument# saveRecord.
+  fresh. assigned~ foldLength#
+  storeTag~ kind# foldLength~ argument# saveRecord.
+  0 resultCount# } mergeScalarExit$
+{ resultCount~ 0 >> mergeScalarExit.? //
+  requireLineExit. limits resultSlot #l
   foldLength~ limits l foldTotal~ limits l optionalValue~ resultCount# } returnOptional$
 { prefixCells~ 0 == returnOptional.? // } finalFold$
 { prefixCells~ 0 >> <-? //
@@ -1057,15 +1070,62 @@
 { callResult~ foldList# includePrefix.
   callCount~ nonemptyLine~ == rememberPrefix.? //
   consumeSpill. } resumeList$
-{ readLine. lineCells~ 0 == badFrame.! //
+{The caller's prefix is already a contiguous run of snapshots
+ made by takeInputs. Reduce it in source order before combining
+ the optional last item. An absent item contributes the identity.} //
+{ 0 flagBase# 0 iterating# printLine. printOptional.
+  foldLength~ argument# lineConditionTag~ kind# saveRecord. changesGuard. } printWithPrefix$
+{ selectFold. finishSpill.
+  lineConsumer~ counting~ == countLine.? //
+  lineConsumer~ counting~ == reduceLine.! //
+  loadTag~ kind# foldTotal~ argument# saveRecord.
+  lineConsumer~ counting~ == sumResult.? //
+  selectReduction. commandTag~ kind# reductionCommand~ argument# saveRecord.
+  resultTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# lineBase~ argument# saveRecord. runningValue. } reduceWithPrefix$
+{ loadTag~ kind# sourceSlot~ argument# saveRecord.
+  storeTag~ kind# selectedSlot~ argument# saveRecord. } assignSelected$
+{ testAbsence. whenAbsent~ sourceSlot# assignSelected.
+  alternativeTag~ kind# selectedSlot~ argument# saveRecord.
+  whenPresent~ sourceSlot# assignSelected.
+  joinTag~ kind# selectedSlot~ argument# saveRecord. } selectByPresence$
+{With a nonempty prefix a unary frame always has an input. Invoke
+ it once on the last available value. Only an absent fold replaces
+ the last prefix slot. Keep the original presence for the next word.} //
+{ lineConsumer~ 0 >> <-? //
+  cursor~ count~ == badFrame.? //
+  0 explicitLocal# 0 kind# classify.
+  kind~ nameTag~ == badFrame.! //
+  explicitLocal~ 0 == badFrame.! //
+  findWord. boundWord~ 0 == badFrame.? //
+  completedScript~ 0 == badFrame.? //
+  callArity~ 1 == badFrame.! //
+  callCount~ 1 == badFrame.! //
+  keepsCondition~ 1 == badFrame.! //
+  lineLimit~ 1 - =~ :top#
+  :top~ whenAbsent# foldTotal~ whenPresent#
+  callInputs~ selectedSlot# selectByPresence.
+  callTag~ kind# completedScript~ argument# saveRecord.
+  callResult~ whenAbsent# :top~ whenPresent#
+  :top~ selectedSlot# selectByPresence.
+  callResult~ foldTotal# cursor; inspectConsumer. consumeTop.. } consumeTop$
+{ savedStart~ lineBase# nextSlot~ lineLimit# consumeTop.
+  lineConsumer~ printing~ == printWithPrefix.? //
+  lineConsumer~ printing~ == reduceWithPrefix.! //
+  cursor; } consumeWithPrefix$
+{ readLine.
   limits callResult~ :lengthSlot [l]
   callResult~ 1 + =~ :totalAt# limits :totalAt~ :totalSlot [l]
   :lengthSlot~ foldLength# :totalSlot~ foldTotal# 0 prefixCells#
-  inspectConsumer. lineConsumer~ multiplying~ == selectFold.? //
+  inspectConsumer.
+  lineCells~ 0 >> consumeWithPrefix.? //
+  lineCells~ 0 >> <-? //
+  lineConsumer~ multiplying~ == selectFold.? //
   returnFold. } resumeOptional$
 { 1 receivingLine# cursor;
-  callCount~ optionalValue~ == resumeOptional.? //
-  callCount~ optionalValue~ == resumeList.! // } resumeLine$
+  callCount~ receivedShape#
+  receivedShape~ optionalValue~ == resumeOptional.? //
+  receivedShape~ optionalValue~ == resumeList.! // } resumeLine$
 { collected~ clearTarget# emptyList. } clearCollected$
 { 0 prefixCells# } uncertainLength$
 { completedPass~ filtering~ == uncertainLength.? //

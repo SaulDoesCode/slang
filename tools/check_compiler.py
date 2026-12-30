@@ -401,6 +401,29 @@ with TemporaryDirectory() as temp:
         "4 3 row l 2 row spill {change} fold > row spill >",
     ]:
         compare_program(("std/line.s. " + body).encode())
+    unary = optional + "{1 frame :value@ :value~ inc endframe} 'raise' >< "
+    for consume in (">", "sum >", "product >", "count >"):
+        for call in ("total", "total raise", "total raise raise"):
+            compare_program((unary + f"8 9 3 {call} {consume} 4 6 row l 5 7 4 {call} {consume} "
+                             f"row l- 5 5 row l 2 3 {call} {consume} row l- 7 1 {call} {consume}").encode())
+    compare_program((optional.replace("row spill", "99 seen# row spill")
+                     + "7 seen# seen~ 3 total > seen~ >").encode())
+    early = "std/line.s. {1 frame :x@ 99 :x~ 0 lt <-? // 88 :x~ 0 eq <-? // "
+    compare_program((early + "row spill {sub} fold endframe} 'fallback' >< "
+                     "1 fallback > 0 fallback > 3 1 fallback > 4 6 row l 8 5 fallback > -4 fallback >").encode())
+    compare_program((optional + "{1 frame :x@ 7 :x~ 0 lt <-? // :x~ total endframe} 'maybe' >< "
+                     "1 maybe > -1 maybe > 5 5 row l 2 maybe > -3 maybe >").encode())
+    for bad in [
+        early.replace("99", "99 2").replace("88", "88 3") + "row spill {sub} fold endframe} 'bad' >< 1 bad >",
+        unary + "1 total raise >", unary + "2 1 total raise", unary + "2 1 total inc >",
+        optional + "{1 frame :x@ :x~ :x~ endframe} 'pair' >< 2 1 total pair >",
+        optional + "{2 frame :x@ :y@ :x~ :y~ add endframe} 'both' >< 2 1 total both >",
+    ]:
+        execute(compiler, bad.encode(), 2)
+    for overflow in ["2147483647 1 1 total sum >", "2147483647 1 total raise >",
+                     "1 row l 1 -2147483648 -1 1 total product >", "2147483647 row l 0 1 total raise >"]:
+        install(app, execute(compiler, (unary + overflow).encode()))
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
     for bad in ("1 total inc >", "1 total 2 add >", "1 total"):
         execute(compiler, (optional + bad).encode(), 2)
     print("Gather, aliases, named predicates, seeded folds and variable frame results passed")
