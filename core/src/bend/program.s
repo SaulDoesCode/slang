@@ -105,7 +105,344 @@
   leadingComment~ 0 == restorePrelude.? //
   leadingComment~ 0 == <-? //
   preludeToken.. } preludeToken$
-{ loadVocabulary. 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
+{Entry laws use the same scanner, operand tags and arithmetic as
+ ordinary code. Keep normalized numeric records in frames until
+ both the declaration and the call site have been checked.} //
+{ {unsupported law clause} > 2 <-- } badLaw$
+{ {law counterexample} > 2 <-- } counterexample$
+{ {law excludes every case} > 2 <-- } emptyLaw$
+{ {law proof budget exceeded} > 2 <-- } lawBudget$
+{ {undefined law input} > 2 <-- } missingInput$
+{ chars lawMarker #l 108 97 119 chars l
+  chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
+  chars argcMarker #l 97 114 103 99 126 chars l
+  65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
+  0 proofEpoch# 0 proofSlots# 1 cycleLength#
+  0 declaredTest# 0 declarationCount# } lawNames$
+{ lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
+{ cursor~ count~ == <-? //
+  fetch. lawWord. matchedWord~ 1 == <-? //
+  cursor; detectLaw.. } detectLaw$
+{ preludeToken. start~ length~ == badLaw.? //
+  start~ left# pos~ right# bounds. } lawToken$
+{ lawToken. first~ openBrace~ == badLaw.! //
+  left~ 1 + =~ clauseFrom# right~ 1 - =~ clauseTo# } lawQuote$
+{ 0 kind# classify. } lawClass$
+{ coreToken. lawClass. kind~ literalTag~ == badLaw.! // } lawInteger$
+{ lawClass. kind~ commandTag~ == badLaw.! //
+  argument~ commandBase~ + =~ lawOp# } lawCommand$
+{ 1 arithmeticOp# } arithmeticWord$
+{ 1 comparisonOp# } proofComparison$
+{ 0 arithmeticOp# 0 comparisonOp#
+  lawOp~ addOp~ == arithmeticWord.? //
+  lawOp~ subtractOp~ == arithmeticWord.? //
+  lawOp~ multiplyOp~ == arithmeticWord.? //
+  lawOp~ remainderOp~ == arithmeticWord.? //
+  lawOp~ lessOp~ == proofComparison.? //
+  lawOp~ greaterOp~ == proofComparison.? //
+  lawOp~ equalOp~ == proofComparison.? //
+  lawOp~ atMostOp~ == proofComparison.? //
+  lawOp~ atLeastOp~ == proofComparison.? //
+  arithmeticOp~ comparisonOp~ + =~ :recognized#
+  :recognized~ 0 == badLaw.? // } numericOperator$
+
+{Only an immediate positive modulus turns argc into a periodic
+ input. Never truncate a period to fit the checking budget.} //
+{ cycleCandidate~ caseLimit~ >> lawBudget.? //
+  cycleCandidate~ modulus~ % =~ :rest#
+  :rest~ 0 == <-? //
+  cycleCandidate~ cycleLength~ + =~ cycleCandidate# extendCycle.. } extendCycle$
+{ argument~ 1 << badLaw.? //
+  argument~ caseLimit~ >> lawBudget.? //
+  argument~ modulus# cycleLength~ cycleCandidate# extendCycle.
+  cycleCandidate~ cycleLength# } includePeriod$
+{ kind~ frames l argument~ frames l } lawRecord$
+{ loadTag~ kind# answerSlot~ argument# } readAnswer$
+{ readingEntry~ 0 == badLaw.? //
+  depthInClause~ 0 == badLaw.! //
+  loadTag~ kind# argumentCountSlot~ argument# 1 argcPending# } readCount$
+{ 0 kind# classify. kind~ resultTag~ == readAnswer.? // } ordinaryTerm$
+{ depthInClause~ 2 >>= badLaw.? //
+  lawRecord. depthInClause; } numberTerm$
+{ depthInClause~ 1 == badLaw.! //
+  argcPending~ 1 == badLaw.? //
+  lawRecord. 0 depthInClause# } assignTerm$
+{ lawOp~ remainderOp~ == badLaw.! //
+  0 argcPending# } checkModulus$
+{ depthInClause~ 2 == badLaw.! //
+  argument~ commandBase~ + =~ lawOp# numericOperator.
+  argcPending~ 1 == checkModulus.? //
+  comparisonOp~ comparisonSeen#
+  lawRecord. 0 depthInClause# } applyTerm$
+{ kind~ literalTag~ == badLaw.! //
+  includePeriod. } literalPeriod$
+{ argcPending~ 1 == literalPeriod.? // } pendingPeriod$
+{ argcMarker~ keyword# 5 wordSize# tokenIs.
+  matchedWord~ 1 == readCount.? //
+  matchedWord~ 1 == <-? //
+  ordinaryTerm.
+  depthInClause~ 1 == pendingPeriod.? // } readTerm$
+{ comparisonSeen~ 1 == badLaw.? //
+  readTerm. kind~ termKind#
+  termKind~ literalTag~ == numberTerm.? //
+  termKind~ literalTag~ == <-? //
+  termKind~ loadTag~ == numberTerm.? //
+  termKind~ loadTag~ == <-? //
+  termKind~ storeTag~ == assignTerm.? //
+  termKind~ storeTag~ == <-? //
+  termKind~ commandTag~ == badLaw.! //
+  applyTerm. } numericTerm$
+{ 0 comparisonSeen# 0 depthInClause# 0 argcPending# } startClause$
+{ nextspan. start~ length~ == <-? //
+  start~ left# pos~ right# bounds. numericTerm. readClause.. } readClause$
+{ ⟨resume outerEnd⟩private
+  pos~ resume# length~ outerEnd#
+  clauseFrom~ pos# clauseTo~ length# startClause. readClause.
+  depthInClause~ 0 == badLaw.! //
+  resume~ pos# outerEnd~ length# } parseClause$
+
+{Use a separate binding epoch for every precondition, predicate
+ and entry. Temporaries from an earlier tuple are never inputs.} //
+{ proofSlots~ nextSlot~ >>= <-? //
+  0 kinds l 0 arguments l proofSlots; reserveProof.. } reserveProof$
+{ proofValue~ kinds proofSlot~ l=
+  proofEpoch~ arguments proofSlot~ l= } bindProof$
+{ arguments proofSlot~ :written [l]
+  :written~ proofEpoch~ == missingInput.! //
+  kinds proofSlot~ :value [l] :value~ proofValue# } readProof$
+{ 1 admitted# } admit$
+{ lhs~ rhs~ << admit.? // } compareLess$
+{ lhs~ rhs~ >> admit.? // } compareGreater$
+{ lhs~ rhs~ == admit.? // } compareEqual$
+{ lhs~ rhs~ <<= admit.? // } compareAtMost$
+{ lhs~ rhs~ >>= admit.? // } compareAtLeast$
+{ 0 admitted#
+  lawOp~ lessOp~ == compareLess.? //
+  lawOp~ greaterOp~ == compareGreater.? //
+  lawOp~ equalOp~ == compareEqual.? //
+  lawOp~ atMostOp~ == compareAtMost.? //
+  lawOp~ atLeastOp~ == compareAtLeast.? // } testPoint$
+{ 0 clipped#
+  lawOp~ addOp~ == sumEndpoint.? //
+  lawOp~ subtractOp~ == differenceEndpoint.? //
+  lawOp~ multiplyOp~ == productPoint.? //
+  lawOp~ remainderOp~ == remainderPoint.? //
+  clipped~ 1 == badLaw.? //
+  endpoint~ proofValue# answerSlot~ proofSlot# bindProof. } computePoint$
+{ proofValue~ lhs# } setLeft$
+{ proofValue~ rhs# } setRight$
+{ proofDepth~ 0 == setLeft.? //
+  proofDepth~ 1 == setRight.? //
+  proofDepth; } pushPoint$
+{ recordValue~ proofSlot# readProof. pushPoint. } lookupPoint$
+{ recordValue~ proofValue# pushPoint. } literalPoint$
+{ lhs~ proofValue# recordValue~ proofSlot# bindProof. 0 proofDepth# } storePoint$
+{ recordValue~ commandBase~ + =~ lawOp# numericOperator.
+  arithmeticOp~ 1 == computePoint.? //
+  comparisonOp~ 1 == testPoint.? //
+  0 proofDepth# } operatePoint$
+{ frames recordAt~ recordKind [l] recordAt;
+  frames recordAt~ recordValue [l] recordAt; } proofRecord$
+{ proofFuel~ 0 == lawBudget.? //
+  proofFuel~ 1 - =~ proofFuel# } chargeProof$
+{ recordAt~ recordEnd~ == <-? //
+  chargeProof. proofRecord.
+  recordKind~ literalTag~ == literalPoint.? //
+  recordKind~ loadTag~ == lookupPoint.? //
+  recordKind~ storeTag~ == storePoint.? //
+  recordKind~ commandTag~ == operatePoint.? //
+  evaluateClause.. } evaluateClause$
+
+{Each region has ordered axes in bindings. Each axis stores its
+ slot, lower bound, upper bound and current coordinate. The last
+ axis advances fastest, the same ordering used at the call site.} //
+{ bindings axisAt~ axisSlot [l] axisAt;
+  bindings axisAt~ axisLow [l] axisAt;
+  bindings axisAt~ axisHigh [l] axisAt;
+  bindings axisAt~ coordinate [l] axisAt; } readAxis$
+{ axisAt~ axesEnd~ == <-? //
+  readAxis. axisSlot~ proofSlot# coordinate~ proofValue# bindProof.
+  bindAxes.. } bindAxes$
+{ proofEpoch; axesFrom~ axisAt# bindAxes. 0 proofDepth# } newTuple$
+{ newTuple. 0 recordAt# scriptEnd~ recordEnd# evaluateClause.
+  answerSlot~ proofSlot# readProof. proofValue~ lhs#
+  declaredLimit~ rhs# declaredTest~ lawOp# testPoint.
+  admitted~ 0 == counterexample.? // 1 hasWitness# } checkPromise$
+{ newTuple. guardFrom~ recordAt# guardEnd~ recordEnd# evaluateClause. } checkRequirement$
+{ coordinate~ 1 + =~ :next# axisAt~ 1 - =~ :at#
+  :next~ bindings :at~ l= } advancePoint$
+{ axisAt~ axesFrom~ == <-? //
+  axisAt~ 4 - =~ axisAt# readAxis.
+  axisAt~ 1 - =~ :pointAt#
+  coordinate~ axisHigh~ << advancePoint.? //
+  coordinate~ axisHigh~ << <-? //
+  axisLow~ bindings :pointAt~ l=
+  axisAt~ 4 - =~ axisAt# advanceAxes.. } advanceAxes$
+{ casesLeft~ 0 == <-? //
+  1 admitted# guardFrom~ guardEnd~ << checkRequirement.? //
+  admitted~ 1 == checkPromise.? //
+  admitted~ limits l axesEnd~ axisAt# advanceAxes.
+  casesLeft~ 1 - =~ casesLeft# enumerateRegion.. } enumerateRegion$
+{ nextspan. start~ length~ == <-? //
+  axisCount~ axisLimit~ == lawBudget.? //
+  start~ left# pos~ right# bounds. lawClass.
+  kind~ nameTag~ == badLaw.! //
+  argument~ proofSlot# reserveProof.
+  arguments proofSlot~ :seen [l] :seen~ proofEpoch~ == badLaw.? //
+  proofEpoch~ arguments proofSlot~ l=
+  lawInteger. argument~ :low# lawInteger. argument~ :high#
+  :high~ :low~ << badLaw.? //
+  :high~ lhs# :low~ rhs# differenceEndpoint.
+  clipped~ 1 == lawBudget.? //
+  endpoint~ caseLimit~ >>= lawBudget.? //
+  endpoint; caseCount~ endpoint~ * =~ caseCount#
+  caseCount~ caseLimit~ >> lawBudget.? //
+  proofSlot~ bindings l :low~ bindings l :high~ bindings l :low~ bindings l
+  axisCount; readAxes.. } readAxes$
+{ ⟨outerEnd resume⟩private
+  pos~ resume# length~ outerEnd#
+  clauseFrom~ pos# clauseTo~ length#
+  bindings regionBase #l regionBase~ axesFrom#
+  proofEpoch; 0 axisCount# 1 caseCount# readAxes.
+  axisCount~ 0 == badLaw.? //
+  bindings regionLimit #l regionLimit~ axesEnd#
+  resume~ pos# outerEnd~ length# } parseAxes$
+{ declaredTest~ lawOp~ == badLaw.! //
+  declaredLimit~ argumentLimit~ == badLaw.! // } samePromise$
+{ coreToken. lawClass. kind~ callTag~ == badLaw.! //
+  argument~ scriptId~ == badLaw.! //
+  coreToken. lawClass. kind~ resultTag~ == badLaw.! //
+  lawInteger. argument~ argumentLimit#
+  coreToken. lawCommand. numericOperator. comparisonOp~ 1 == badLaw.! //
+  declaredTest~ 0 >> samePromise.? //
+  lawOp~ declaredTest# argumentLimit~ declaredLimit#
+  nextspan. start~ length~ == badLaw.! // } promise$
+{ ⟨outerEnd resume⟩private
+  pos~ resume# length~ outerEnd#
+  clauseFrom~ pos# clauseTo~ length# promise.
+  resume~ pos# outerEnd~ length# } parsePromise$
+{ parseClause. comparisonSeen~ 1 == badLaw.! //
+  lawQuote. lawToken. } guardedLaw$
+{ lawQuote. parseAxes.
+  frames guardFrom #l lawQuote. lawToken.
+  requiresMarker~ keyword# 8 wordSize# tokenIs.
+  matchedWord~ 1 == guardedLaw.? //
+  lawWord. matchedWord~ 1 == badLaw.! //
+  frames guardEnd #l parsePromise. reserveProof.
+  axesFrom~ limits l axesEnd~ limits l caseCount~ limits l
+  0 hasWitness# caseCount~ casesLeft# enumerateRegion.
+  hasWitness~ 0 == emptyLaw.? // declarationCount; } region$
+{ lawToken. first~ openBrace~ == <-! //
+  left~ 1 + =~ inner# right~ 1 - =~ limit#
+  inner~ index# limit~ right# checkText.
+  region. regions.. } regions$
+
+{An admission index is built from one whole tuple in one region.
+ A region can use a different axis order. A miss tries the next
+ complete region, never individual axes from different regions.} //
+{ 0 inRegion# } outsideRegion$
+{ axisAt~ axesEnd~ == <-? //
+  readAxis. axisSlot~ proofSlot# readProof.
+  proofValue~ axisLow~ << outsideRegion.? //
+  proofValue~ axisHigh~ >> outsideRegion.? //
+  inRegion~ 0 == <-? //
+  axisHigh~ axisLow~ - =~ :span# :span;
+  proofValue~ axisLow~ - =~ :digit#
+  admissionIndex~ :span~ * =~ admissionIndex#
+  admissionIndex~ :digit~ + =~ admissionIndex#
+  projectAxes.. } projectAxes$
+{ regionAt~ admissionIndex~ + =~ :at#
+  limits :at~ :hit [l] :hit~ admitted# } readAdmission$
+{ regionAt~ regionEnd~ == <-? //
+  chargeProof. limits regionAt~ :from [l] regionAt;
+  limits regionAt~ :to [l] regionAt;
+  limits regionAt~ :size [l] regionAt;
+  :from~ axisAt# :to~ axesEnd# 0 admissionIndex# 1 inRegion#
+  projectAxes. inRegion~ 1 == readAdmission.? //
+  admitted~ 1 == <-? //
+  regionAt~ :size~ + =~ regionAt# coveredPoint.. } coveredPoint$
+{ 0 completeCoverage# } missTuple$
+{ sampleCount~ cycleLength~ == <-? //
+  proofEpoch; argumentCountSlot~ proofSlot# sampleCount~ proofValue# bindProof.
+  entryFrom~ recordAt# entryEnd~ recordEnd# 0 proofDepth# evaluateClause.
+  0 regionAt# 0 admitted# coveredPoint.
+  admitted~ 0 == missTuple.? //
+  sampleCount; checkCycle.. } checkCycle$
+
+{Publish the same normalized operations that were checked.
+ Preserve the call and all its assignments. Only the comparison
+ and discarded output arm may disappear after full coverage.} //
+{ resultTag~ tape l 0 tape l storeTag~ tape l answerSlot~ tape l } captureAnswer$
+{ recordAt~ recordEnd~ == <-? //
+  proofRecord. recordKind~ tape l recordValue~ tape l
+  recordKind~ commandTag~ == captureAnswer.? //
+  emitClause.. } emitClause$
+{ lawQuote. lawToken. last~ dollar~ == badLaw.! //
+  stem. argument~ scriptId# parseClause.
+  comparisonSeen~ 1 == badLaw.? //
+  frames scriptEnd #l scriptEnd~ 0 == badLaw.? //
+  beginTag~ tape l scriptId~ tape l
+  0 recordAt# scriptEnd~ recordEnd# emitClause.
+  endTag~ tape l 0 tape l } lawScript$
+{ width~ 2 == badLaw.! //
+  first~ 62 == badLaw.! //
+  last~ armSense~ == badLaw.! //
+  lawToken. 0 comment# commentCheck. width~ 2 == badLaw.! //
+  comment~ 1 == badLaw.! // } armPrint$
+{ lawQuote. clauseFrom~ :textFrom# clauseTo~ :textTo#
+  :textTo~ :textFrom~ - =~ :size#
+  :size~ 1 << badLaw.? //
+  :size~ literalLimit~ >> badLaw.? //
+  :textFrom~ index# :textTo~ right# checkText.
+  lawToken. armPrint.
+  :size~ textTag~ + =~ armTag# :textFrom~ armText# } readArm$
+{ armTag~ tape l armText~ tape l printOp~ op# loopCommand. } emitArm$
+{ literalTag~ tape l 0 tape l storeTag~ tape l choiceSlot~ tape l } closeArm$
+{ loadTag~ tape l answerSlot~ tape l literalTag~ tape l declaredLimit~ tape l
+  declaredTest~ op# loopCommand.
+  branchTag~ tape l choiceSlot~ tape l } liveLawTest$
+{ closeArm. alternativeTag~ tape l choiceSlot~ tape l
+  emitArm. closeArm. joinTag~ tape l choiceSlot~ tape l } falseArm$
+{ nextspan. start~ length~ == <-? //
+  start~ left# pos~ right# bounds. ordinaryTerm.
+  kind~ loadTag~ == badLaw.! // recordPair.
+  coreToken. lawCommand. lawOp~ printOp~ == badLaw.! //
+  recordPair. printBindings.. } printBindings$
+{ fresh. assigned~ choiceSlot#
+  completeCoverage~ 1 == liveLawTest.! //
+  question~ armSense# readArm. emitArm.
+  bang~ armSense# readArm.
+  completeCoverage~ 1 == falseArm.! //
+  printBindings. } lawOutput$
+{ last~ dot~ == <-! //
+  lawClass. kind~ callTag~ == badLaw.! //
+  argument~ scriptId~ == badLaw.! //
+  1 foundCall# } entryCall$
+{ firstTerm~ 0 == lawToken.? //
+  0 firstTerm# 0 foundCall# entryCall. foundCall~ 1 == <-? //
+  numericTerm. entryTerms.. } entryTerms$
+{ 1 readingEntry# startClause. frames entryFrom #l
+  1 firstTerm# entryTerms.
+  depthInClause~ 0 == badLaw.! //
+  comparisonSeen~ 1 == badLaw.? //
+  frames entryEnd #l reserveProof. limits regionEnd #l
+  1 completeCoverage# 0 sampleCount# checkCycle.
+  entryFrom~ recordAt# entryEnd~ recordEnd# emitClause.
+  callTag~ tape l scriptId~ tape l
+  lawToken. lawClass. kind~ resultTag~ == badLaw.! //
+  lawInteger. argument~ argumentLimit#
+  coreToken. lawCommand. samePromise. lawOutput. } lawEntry$
+{ 0 pos# sourceLength~ length# 0 explicitLocal# 0 readingEntry#
+  fresh. assigned~ argumentCountSlot# fresh. assigned~ answerSlot#
+  lawScript. regions. declarationCount~ 0 == badLaw.? //
+  lawEntry. frames l- } compileLaws$
+{ 0 pos# sourceLength~ length# 0 nested# 0 started#
+  collect. lawNames. detectLaw.
+  cursor~ count~ << compileLaws.? //
+  argumentCountSlot~ 0 >> <-? //
+  0 cursor# ordinaryRecords. } readPlainProgram$
+
+{ loadVocabulary. 0 argumentCountSlot# 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
   -1 returnedLine# -1 variableLine# -2 nonemptyLine# -3 optionalValue#
   importWords.
   {The standard library prelude selects static using clauses.} //
@@ -119,7 +456,7 @@
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
   0 inspectAt# inspectSource.
-  scoped~ 0 == ordinarySource.? //
+  scoped~ 0 == readPlainProgram.? //
   scoped~ 1 == scopedSource.? // } readProgram$
 
 {Both input protocols resolve the complete source before linking.} //

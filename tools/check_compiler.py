@@ -66,6 +66,48 @@ with TemporaryDirectory() as temp:
         install(app, execute(compiler, raw))
         assert execute(app, data) == expected, raw
 
+    def law_source(name):
+        return (root / f"examples/law-{name}.s").read_text()
+
+    def check_law(source, period, covered):
+        # Changing just the discarded arm must leave the entire image intact.
+        image = execute(compiler, source.encode())
+        changed = execute(compiler, source.replace("{overflow}", "{different}").encode())
+        assert (image == changed) == covered, source
+        install(app, image)
+        example.write_text(source)
+        for argc in range(2 * period):
+            args = ["x"] * argc
+            expected = check_output([cli, "run", example, *args], cwd=work, timeout=5)
+            assert check_output([app, *args], cwd=work, env={"PATH": ""}, timeout=5) == expected, (source, argc)
+
+    for name, period in [("derived", 6), ("strips", 20), ("mixed", 12), ("product", 12),
+                         ("product-regions", 12), ("scaled", 12), ("interval", 12), ("remainder", 12)]:
+        check_law(law_source(name), period, True)
+    derived = law_source("derived")
+    visible = derived.replace("{x~ y~ -}", "{x~ y~ - =~ observed#}") + "observed~ >"
+    check_law(visible, 6, True)
+    check_law(visible.replace("99 raw#", "99 raw# 55 x#"), 6, False)
+    check_law(derived.replace("x 1 11", "x 1 10"), 6, False)
+    check_law(derived.replace("raw~ 1 +", "raw~ 3 +"), 6, False)
+    check_law(law_source("product-regions").replace("x 3 4", "x 3 3"), 12, False)
+    # The axes individually cover every input but the two strips omit cross pairs.
+    check_law(law_source("strips").replace("x 0 1 y 0 4", "x 0 1 y 0 2")
+              .replace("y 0 4 x 2 3", "y 3 4 x 2 3"), 20, False)
+    for invalid in [
+        derived.replace("=~ 6 <<", "=~ 4 <<", 1),
+        derived.replace("=~ y~ <<", "=~ -6 <<"),
+        derived.replace("x 1 11 y", "x 1 11 x"),
+        derived.replace("x~ raw~ - =~ y#", ""),
+        derived.replace("{x~ y~ -}", "{unknown~ y~ -}"),
+        derived.replace("gap. =~ 6 << {fits}", "gap. =~ 5 << {fits}"),
+        derived.replace("argc~ 6", "argc~ 65537"),
+        derived.replace("raw~ 1 +", "raw~ 2147483647 +"),
+        law_source("remainder").replace("fast~ 1 +", "fast~ 2 - =~ mid# mid~ mid~ *"),
+    ]:
+        execute(compiler, invalid.encode(), 2)
+    print("Law regions, guarded tuples, visible writes, rebindings and variable divisors passed")
+
     compare_program((root / "examples/private.s").read_bytes())
     for program in [
         "{ ⟨tally⟩private tally; tally~ > } step$ step. step.",

@@ -267,9 +267,9 @@
   257 bucketCount# 0 bucket# initialize. } prepareOperands$
 { firstSlot~ nextSlot# chars extent #l
   sourceLength~ position# vocabulary. } loadVocabulary$
+{ readscope. kinds total #l 0 item# 0 body# 1 nested# emitrows. } ordinaryRecords$
 { 0 pos# sourceLength~ length# 0 nested# 0 started#
-  collect. readscope.
-  kinds total #l 0 item# 0 body# 1 nested# emitrows. } ordinarySource$
+  collect. ordinaryRecords. } ordinarySource$
 { loadVocabulary. ordinarySource. } parseSource$
 { prepareOperands.
   inputLength <_ reservedCount <_

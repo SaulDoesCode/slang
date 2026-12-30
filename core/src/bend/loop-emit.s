@@ -1105,6 +1105,11 @@
   94 186 23 0 0 0 image l
   reportError~ target# mark. 187 2 0 0 0 137 223 image l
   writeLabel~ target# jump. } bindingFailure$
+{Linux places argc at the initial stack pointer. Slang counts
+ only user arguments. No call has moved the stack yet.} //
+{ argumentCountSlot~ symbol# numericStore~ storage# destination.
+  139 4 36 255 200 image l  {mov eax,[rsp] / dec eax} //
+  save. } loadArgumentCount$
 { tape extentCells #l
 header. prelude.
 badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
@@ -1114,5 +1119,6 @@ pinned checkWidth #l
 frames l- 0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
+argumentCountSlot~ 0 >> loadArgumentCount.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. scoped~ 1 == bindingFailure.? // } compileImage$
