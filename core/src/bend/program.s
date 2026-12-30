@@ -79,13 +79,14 @@
   chars sameStart #l 115 97 109 101 chars l
   chars dropStart #l 100 114 111 112 chars l
   chars privateStart #l 112 114 105 118 97 116 101 chars l
-  coreEnabled~ 1 == readCore.? //
-  0 installedLine# lineEnabled~ 1 == readLineLibrary.? //
-  extras l- 0 spilling# 0 iterating# installedLine~ 1 == lineNames.? //
+  0 checkingLine# coreEnabled~ 1 == readCore.? //
+  0 installedLine# lineEnabled~ 1 == lineNames.? //
+  lineEnabled~ 1 == readLineLibrary.? //
+  extras l- 0 spilling# 0 iterating#
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
   openScope. walkScopes. checkSelectors.
-  scripts l- known l- } scopedSource$
+  scripts l- known l- arrays l- } scopedSource$
 { 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
 { 1 lineEnabled# keyword~ linePath# enableCore. } enableLine$
 { 1 mathEnabled# keyword~ mathPath# enableCore. } enableMath$

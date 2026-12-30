@@ -14,14 +14,52 @@
 { 0 0 limits l bodyStart~ limits l sourceArity~ limits l
   bodyEnd~ limits l 0 limits l argument~ limits l
   endSignature. signatureEnd~ known argument~ l= } indexSource$
+{The working library supplies the definitions. Compare each one
+ to its installed token sequence, retaining the dependencies of
+ matching bodies. During reading, arrays holds one eligibility
+ flag per spelling and roles holds pairs of caller and callee.} //
+{ checkedSlots~ nextSlot~ >>= <-? //
+  0 arrays l checkedSlots; reserveChecks.. } reserveChecks$
+{ intern. reserveChecks. checkedWord~ roles l argument~ roles l } noteDependency$
+{ last~ dot~ == <-! //
+  shorten. last~ dot~ == <-! //
+  shorten. noteDependency. } helperDependency$
+{ first~ 95 == <-! //  {_helper.. or _helper..?} //
+  last~ question~ == shorten.? //
+  helperDependency. } scriptDependency$
+{ foldName~ keyword# 4 wordSize# tokenIs.
+  matchedWord~ 1 == noteDependency.? //
+  matchedWord~ 0 == scriptDependency.? // } lineDependency$
+{ localNext~ pos# callResult~ length# nextspan.
+  start~ localFrom# pos~ localNext#
+  templateNext~ pos# bodyEnd~ length# nextspan.
+  start~ left# pos~ right# pos~ templateNext#
+  left~ right~ == <-? //
+  bounds. localFrom~ keyword# localNext~ localFrom~ - =~ wordSize#
+  tokenIs. matchedWord~ 1 == <-! //
+  lineDependency. compareBody.. } compareBody$
+{ findWord. boundWord~ 0 == <-? //
+  callArity~ sourceArity~ == <-! //
+  argument~ checkedWord# reserveChecks.
+  callInputs~ localNext# bodyStart~ templateNext# compareBody.
+  left~ right~ == <-! //
+  localFrom~ callResult~ == <-! //
+  1 arrays checkedWord~ l= } checkBody$
+{ ⟨resumeFrom resumeTo⟩private
+  pos~ resumeFrom# length~ resumeTo#
+  checkBody.
+  resumeFrom~ pos# resumeTo~ length# } checkDeclaration$
+{ checkingLine~ 1 == checkDeclaration.? //
+  checkingLine~ 1 == <-? //
+  indexingLibrary~ 1 == uniqueDefinition.? //
+  indexSource. frameAlias. } registerWord$
 { last~ apostrophe~ == badCore.! //
   left; right~ 1 - =~ right# left~ definitionLeft# intern. width~ definitionSize#
   nextspan. start~ left# pos~ right# bounds.
   width~ 2 == badCore.! //
   first~ greaterByte~ == badCore.! //
   last~ less~ == badCore.! //
-  indexingLibrary~ 1 == uniqueDefinition.? //
-  indexSource. frameAlias. } indexWord$
+  registerWord. } indexWord$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds.
   first~ apostrophe~ == indexWord.? //
@@ -66,7 +104,10 @@
   coreToken. first~ apostrophe~ == badCore.! //
   indexWord. } libraryDefinition$
 { lineEnabled~ 0 == badCore.? //
-  stem. uniqueDefinition. listHelper~ sourceArity# indexSource. } indexHelper$
+  stem. listHelper~ sourceArity#
+  checkingLine~ 1 == checkDeclaration.? //
+  checkingLine~ 1 == <-? //
+  uniqueDefinition. indexSource. } indexHelper$
 { last~ definitionSuffix# definitionSuffix~ dollar~ == indexHelper.? //
   definitionSuffix~ dollar~ == <-? //
   afterBodyToken~ pos# libraryDefinition. } beginDefinition$
@@ -87,24 +128,38 @@
   32 blankByte# chars keyword #l } libraryHeader$
 { chars headerEnd #l checkHeader.
   1 indexingLibrary# libraryWords. fileBytes l- } readDefinitions$
-{Only inline the line traversal protocol installed with this
- compiler. The named numeric folds below inspect their individual
- bodies and remain available when the file has been edited.} //
+{Reject a changed dependency transitively. The installed library
+ uses mutually recursive helpers, so propagate mismatches until
+ no more callers change. The emitter later reuses both lists.} //
+{ arrays callerId~ :valid [l] :valid~ 0 == <-? //
+  0 arrays callerId~ l= 1 changedChecks# } invalidateCaller$
+{ dependencyAt~ dependencyEnd~ == <-? //
+  roles dependencyAt~ callerId [l] dependencyAt;
+  roles dependencyAt~ :callee [l] dependencyAt;
+  arrays :callee~ :valid [l] :valid~ 0 == invalidateCaller.? //
+  checkDependencies.. } checkDependencies$
+{ 0 changedChecks# 0 dependencyAt# checkDependencies.
+  changedChecks~ 0 == <-? //
+  propagateChanges.. } propagateChanges$
 { referenceAt~ referenceSize~ == <-? //
-  extras referenceAt~ installedByte [l] fileBytes referenceAt~ localByte [l]
-  installedByte~ localByte~ == <-! //
-  referenceAt; compareLineSource.. } compareLineSource$
-{ extras referenceSize #l fileBytes localSize #l
-  referenceSize~ localSize~ == <-! //
-  0 referenceAt# compareLineSource.
-  referenceAt~ referenceSize~ == <-! //
-  1 installedLine# } checkLineSource$
-{ linePath~ libraryPath# libraryHeader. checkLineSource.
+  extras referenceAt~ :byte [l] :byte~ chars l
+  referenceAt; appendTemplate.. } appendTemplate$
+{ extras referenceSize #l referenceSize~ 0 == <-? //
+  chars :from #l 0 referenceAt# appendTemplate. chars :to #l
+  :from~ pos# :to~ length#
+  required. coreToken. headerStart~ keyword# checkHeader.
+  1 checkingLine# 0 checkedSlots# libraryWords. 0 checkingLine#
+  roles dependencyEnd #l propagateChanges. roles l-
+  1 installedLine# } verifyLine$
+{ tokenIs. matchedWord~ 0 == <-? //
+  intern. argument~ checkedSlots~ >>= badCore.? //
+  arrays argument~ :valid [l] :valid~ 0 == badCore.? // } lineWord$
+{ linePath~ libraryPath# libraryHeader. keyword~ headerStart#
   {0 \( _line.s~ 1 \= \) <-?} //
   48 32 92 40 32 95 108 105 110 101 46 115 126 32 49 32 92 61 32 92 41 32 60 45 63 chars l
   {0 \( 1 _line.s# 0 _lv# std/core.s.} //
   32 48 32 92 40 32 49 32 95 108 105 110 101 46 115 35 32 48 32 95 108 118 35 32 115 116 100 47 99 111 114 101 46 115 46 chars l
-  readDefinitions.
+  readDefinitions. verifyLine.
   {The counted iterator \&&& and its ordinal n~.} //
   chars iteratorStart #l 92 38 38 38 chars l
   chars ordinalStart #l 110 126 chars l } readLineLibrary$
@@ -695,9 +750,9 @@
 { mapping~ iteratorKind# } mapBody$
 { folding~ iteratorKind# } foldBody$
 { filtering~ iteratorKind# } filterBody$
-{ mapName~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 == mapBody.? //
-  filterName~ keyword# 6 wordSize# tokenIs. matchedWord~ 1 == filterBody.? //
-  foldName~ keyword# 4 wordSize# tokenIs. matchedWord~ 1 == foldBody.? // } iteratorWord$
+{ mapName~ keyword# 3 wordSize# lineWord. matchedWord~ 1 == mapBody.? //
+  filterName~ keyword# 6 wordSize# lineWord. matchedWord~ 1 == filterBody.? //
+  foldName~ keyword# 4 wordSize# lineWord. matchedWord~ 1 == foldBody.? // } iteratorWord$
 { printing~ lineConsumer# } printResult$
 { summing~ lineConsumer# } sumResult$
 { multiplying~ lineConsumer# } productResult$
@@ -705,9 +760,9 @@
 { width~ 1 == printResult.? // } matchPrint$
 { 0 lineConsumer# cursor~ count~ == <-? //
   fetch. greaterByte~ first~ == matchPrint.? //
-  sumName~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 == sumResult.? //
-  productName~ keyword# 7 wordSize# tokenIs. matchedWord~ 1 == productResult.? //
-  countName~ keyword# 5 wordSize# tokenIs. matchedWord~ 1 == countResult.? // } inspectConsumer$
+  sumName~ keyword# 3 wordSize# lineWord. matchedWord~ 1 == sumResult.? //
+  productName~ keyword# 7 wordSize# lineWord. matchedWord~ 1 == productResult.? //
+  countName~ keyword# 5 wordSize# lineWord. matchedWord~ 1 == countResult.? // } inspectConsumer$
 { loadTag~ kind# lineBase~ argument# saveRecord. } runningValue$
 { outputItem~ lineBase~ - =~ itemOffset#
   flagBase~ itemOffset~ + =~ argument# } itemFlag$
@@ -862,7 +917,7 @@
   explicitLocal~ 0 == badFrame.! //
   findWord. boundWord~ 0 == badFrame.! //
   argument~ copyList# cursor; cursor~ count~ == badFrame.? //
-  fetch. gatherName~ keyword# 6 wordSize# tokenIs.
+  fetch. gatherName~ keyword# 6 wordSize# lineWord.
   matchedWord~ 1 == badFrame.! //
   copyList~ foldList~ == clearCopy.! //
   copyList~ foldList~ == appendSpill.! //
@@ -929,7 +984,7 @@
 { cursor~ 1 + =~ :operatorAt# :operatorAt~ count~ >>= <-? //
   fetch. first~ openBrace~ == <-! //
   cursor; fetch. cursor~ 1 - =~ cursor#
-  foldName~ keyword# 4 wordSize# tokenIs. matchedWord~ 0 == <-? //
+  foldName~ keyword# 4 wordSize# lineWord. matchedWord~ 0 == <-? //
   0 pairAt# emitPair. fresh. assigned~ seedSlot#
   storeTag~ kind# seedSlot~ argument# saveRecord. } saveSeed$
 { readLine. lineCells~ prefixCells# 0 seedSlot#
@@ -938,8 +993,8 @@
   seedSlot~ 0 == prependLine.? // } includePrefix$
 { takeList. cursor; includePrefix. consumeSpill. } beginSpill$
 { 0 foundSpill# installedLine~ 0 == <-? //
-  spillName~ keyword# 5 wordSize# tokenIs. matchedWord~ foundSpill#
-  gatherName~ keyword# 6 wordSize# tokenIs. matchedWord~ foundGather#
+  spillName~ keyword# 5 wordSize# lineWord. matchedWord~ foundSpill#
+  gatherName~ keyword# 6 wordSize# lineWord. matchedWord~ foundGather#
   foundSpill~ foundGather~ + =~ foundSpill#
   foundSpill~ 0 == <-? //
   protectedLine~ 0 == protectLine.? //

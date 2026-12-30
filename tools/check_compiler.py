@@ -262,11 +262,36 @@ with TemporaryDirectory() as temp:
     for bad in (b"2147483647 {inc} map >", b"2147483647 1 {add} fold >"):
         install(app, execute(compiler, b"std/line.s. " + bad))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
-    changed = definitions.replace(b"_map1..?", b"_filter1..?", 1)
-    assert changed != definitions
-    line.write_bytes(changed)
+    # Eligible operations depend on their own definitions and reachable
+    # helpers. Preserve the original executable across unrelated edits.
+    mapped = b"std/line.s. 1 2 3 row l row spill {inc} map sum >"
+    mapped_image = execute(compiler, mapped)
+    for old, new in [
+        (b"{map, filter, fold, scan} //", b"{transformations} //\n{new note} //"),
+        (b"_map1..?", b" \n  _map1..?  "),
+        (b"_filter1..?", b"unknown..?"),
+        (b"_pour1..?", b"_pour..?"),
+        (b"{_max} fold", b"{_min} fold"),
+    ]:
+        changed = definitions.replace(old, new, 1)
+        assert changed != definitions
+        line.write_bytes(changed)
+        assert execute(compiler, mapped) == mapped_image
+    for old, new in [
+        (b"_map1..?", b"_filter1..?"), (b"_map1..?", b"_map..?"),
+        (b"_map1$", b"missing$"), (b"_drain1..?", b"absent..?"),
+        (b"_spill1..?", b"_spill..?"), (b"_fold1..?", b"unknown..?"),
+        (b"{0 {_add} fold}", b"{1 {_add} fold}"), (b"'sum'", b"'other'"),
+    ]:
+        changed = definitions.replace(old, new, 1)
+        assert changed != definitions
+        line.write_bytes(changed)
+        execute(compiler, mapped, 2)
+    line.write_bytes(definitions.replace(b"_map1..?", b"_map..?", 1))
     execute(compiler, b"std/line.s. 1 2 {inc} map >", 2)
+    compare_program(b"std/line.s. 1 2 3 row l row spill {1 gt} filter count >")
     line.write_bytes(definitions)
+    print("Line declarations, shared helpers, unrelated edits and changed recursion passed")
     print("Line iteration, runtime predicates, nested callbacks, skips and mutations passed")
     signal = (root / "examples/signal-window.s").read_bytes()
     for data in (b"0\n\n", b"2\n-9\n", b"2\n-4 0 2 -7 3\n", b"200\n17 2 4\n"):
