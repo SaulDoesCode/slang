@@ -2,7 +2,7 @@
 
 ## Next compiler session
 
-1. **Carry proofs through numeric choices.** [Repeated calls](examples/law-sequence.s) now replay prior writes and core arithmetic across printed comparisons of one promise. A final `if` can return values. Next let a numeric choice feed another checked site and include user-defined numeric frames in the proof trace.
+1. **Extend proof replay beyond straight-line choices.** [Choice feedback](examples/law-feedback.s) now carries a selected result through direct numeric frames and into the next checked call. Next handle nested choices and conditional frames without losing the path that supplied each value.
 
 2. **Return composed lines through more frames.** An optional fold and a sufficient prefix can now feed chains of fixed-arity frames that return multiple numbers. Next carry the resulting prefix and optional tail through an enclosing frame. Keep [the mutation and alias tests](tools/check_compiler.py).
 

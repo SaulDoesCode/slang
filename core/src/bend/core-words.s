@@ -426,8 +426,8 @@
   outputSlot; storeArm.. } storeArm$
 {Only the outer choice belongs to the law. Inner choices save
  and restore branchRecord as they enter and leave each arm.} //
-{ recordCount~ hitEnd# } endProvenArm$
-{ recordCount~ testEnd# } endProvenChoice$
+{ recordCount~ hitEnd# lastRecord~ trueTail# } endProvenArm$
+{ recordCount~ testEnd# lastRecord~ choiceJoin# } endProvenChoice$
 { readLine. lineCells~ 0 == badFrame.? //
   lineCells~ shape# nextSlot~ outputBase#
   outputBase~ arguments branchRecord~ l=

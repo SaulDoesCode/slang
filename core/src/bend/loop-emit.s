@@ -1172,7 +1172,8 @@
 { 0 completeCoverage# } keepLawTest$
 { lawSlot~ argumentCountSlot~ == <-? //
   lawSlot~ symbol# symbolCheck. roleRow.
-  roles bankAt~ :bank [l] :bank~ numericStore~ == keepLawTest.! // } checkLawBank$
+  roles bankAt~ :bank [l] :bank~ mixedStore~ == keepLawTest.? //
+  :bank~ 0 == keepLawTest.? // } checkLawBank$
 { lawFrom~ lawUntil~ == <-? //
   frames lawFrom~ :tag [l] lawFrom;
   frames lawFrom~ lawSlot [l] lawFrom;
@@ -1213,7 +1214,7 @@
   rootRecords~ lawRead# rootRecords~ lawWrite#
   entryFrom~ lawFrom# regionEnd~ siteAt# specializeSites.
   lastTest~ testAt# lastHit~ hitAt# lastEnd~ hitEnd# afterLast~ testEnd#
-  entryEnd~ lawUntil# checkLawReads.
+  entryEnd~ lawUntil# lastCovered~ 1 == checkLawReads.? //
   lastCovered~ completeCoverage~ * =~ :elide# :elide~ 1 == keepHit.? //
   extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
 

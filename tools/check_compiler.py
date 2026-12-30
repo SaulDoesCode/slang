@@ -172,6 +172,25 @@ with TemporaryDirectory() as temp:
     check_law(final_choice, 4, True, ("{91}", "{92}"))
     for malformed in ("missing~ inc", "x~ unknown", "x~ 1 inc", "x~ add"):
         execute(compiler, sequence.replace("x~ 1 add", malformed).encode(), 2)
+    feedback = law_source("feedback")
+    second_arm = ("{missB}", "{other}")
+    check_law(feedback, 3, True, ("{99}", "{98}"))
+    check_law(feedback, 3, True, second_arm)
+    check_law(feedback.replace("3 mod", "4 mod"), 4, False, second_arm)
+    check_law(feedback.replace("if x#", "if :held# :held~ x#"), 3, True, second_arm)
+    check_law(feedback.replace("if x#", "if x# 15 x#"), 3, False, second_arm)
+    check_law(feedback.replace("std/core.s.", "std/core.s. 18 x@"), 3, False, second_arm)
+    check_law(feedback.replace("{x~ twice}", "{x~}").replace("if x#", "if twice x#"),
+              3, True, second_arm)
+    binary = feedback.replace("1 frame :v@ :v~ 2", "2 frame :b@ :v@ :v~ :b~")
+    check_law(binary.replace("x~ twice", "x~ 2 twice"), 3, True, second_arm)
+    visible = feedback.replace(":v~ 2 mul", ":v~ seen# :v~ 2 mul")
+    check_law(visible.replace("if x#", "if x# seen~ x#") + "seen~ >", 3, True, second_arm)
+    check_law(feedback.replace("{x~ twice}", "{x~ 2 lt {1} {3} if}"), 3, False, second_arm)
+    check_law(feedback.replace("{second} >? // {missB} >! //", "{x~ inc} {100} if >"),
+              3, True, ("{100}", "{101}"))
+    execute(compiler, feedback.replace("{99}", "{unknown~}").encode(), 2)
+    print("Choice feedback through unary and binary frames, writes and mixed inputs passed")
     print("Repeated law sites, prior writes, core arithmetic and later misses passed")
     print("Scoped law continuations, numeric choices, private slots and memory precedence passed")
 

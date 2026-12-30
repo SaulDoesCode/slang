@@ -59,13 +59,13 @@
   expansionDepth~ stepDepth# stepDepth~ 0 >> expandStep.? //
   stepDepth~ 0 == scopeStep.? // } readStep$
 { 0 readyArm# } deferChoice$
-{ finished~ 1 == <-? //
-  cursor~ lawStart~ == <-? //
-  pendingArms~ readyArm#
+{ pendingArms~ readyArm#
   expansionDepth~ guardDepth~ == deferChoice.! //
   readyArm~ 0 >> resumeChoice.? //
-  readyArm~ 0 == readStep.? //
-  walkScopes.. } walkScopes$
+  readyArm~ 0 == readStep.? // } advanceScope$
+{ finished~ 1 == <-? //
+  cursor~ lawStart~ == <-? //
+  advanceScope. walkScopes.. } walkScopes$
 { frameCount~ frameLimit~ == <-? //
   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
 {Each frame saves six reader fields, the active path and eight
@@ -523,13 +523,14 @@
   declaredTest~ operationId# declaredTest~ commandBase~ - =~ coreCommand#
   cursor~ 1 - =~ cursor# guardedValues. cursor;
   quotedChoice~ 1 == badLaw.! //
-  branchRecord~ lawBranch# recordCount~ hitAt# provenCondition. } selectLawValue$
+  branchRecord~ lawBranch# recordCount~ hitAt# provenCondition.
+  lastRecord~ trueStart# } selectLawValue$
 {Look ahead without declaring names or consuming the surrounding
  scope. Only another comparison of this script can extend the
  chain. An ordinary dotted call remains with the scope reader.} //
 { width~ 2 << <-? //
   shorten. 0 wantCommand# find. code~ scriptId~ == <-! //
-  cursor; fetch. width~ 2 == <-! //
+  cursor~ nextCall# cursor; fetch. width~ 2 == <-! //
   first~ equals~ == <-! //
   last~ tilde~ == <-! //
   cursor~ 3 + =~ cursor# fetch.
@@ -553,15 +554,68 @@
   callTag~ kind# scriptId~ argument# lawRecord.
   fetch. left~ pos# sourceLength~ length# lawToken.
   startClause. 1 haveAnswer# } anotherSite$
-{ lawOutput. skipLaw.
-  cursor~ :resume# 0 nextSite# findSite. :resume~ cursor#
-  nextSite~ 1 == anotherSite.? // } printLawValue$
+{The ordinary reader has already emitted the choice. Trace its
+ selected arm and continuation in execution order. Reverse the
+ same operand chains used by the emitter. A direct numeric
+ frame contributes its input bindings, writes and results.} //
+{ 0 completeCoverage# } unprovedStep$
+{ loadTag~ traceKind# } traceParameter$
+{ storeTag~ traceKind# } traceMemory$
+{ savedKind~ traceKind# checkEffect. conditionStable~ 0 == unprovedStep.? //
+  savedKind~ popTag~ == traceParameter.? //
+  savedKind~ parameterTag~ == traceParameter.? //
+  savedKind~ memoryTag~ == traceMemory.? //
+  savedValue~ fileBytes l traceKind~ fileBytes l } traceOperand$
+{ traceFrameAt~ 0 << <-? //
+  kinds traceFrameAt~ savedKind [l] arguments traceFrameAt~ savedValue [l]
+  traceOperand. completeCoverage~ 0 == <-? //
+  bodies traceFrameAt~ :prior [l] :prior~ traceFrameAt# traceFrame.. } traceFrame$
+{ savedValue~ argument# findScript.
+  scriptFound~ 0 == unprovedStep.? //
+  completeCoverage~ 0 == <-? //
+  callArity~ 1 << unprovedStep.? //
+  keepsCondition~ 0 == unprovedStep.? //
+  completeCoverage~ 0 == <-? //
+  declared~ 1 - =~ :body# limits :body~ :tail [l]
+  :tail~ traceFrameAt# traceFrame. } traceInvocation$
+{ traceAt~ traceStop~ == <-? //
+  traceAt~ 0 << badLaw.? //
+  kinds traceAt~ savedKind [l] arguments traceAt~ savedValue [l]
+  savedKind~ :step# :step~ callTag~ == traceInvocation.? //
+  :step~ callTag~ == traceOperand.! //
+  completeCoverage~ 0 == <-? //
+  bodies traceAt~ :prior [l] :prior~ traceAt# traceChain.. } traceChain$
+{ traceSize~ 0 == <-? //
+  traceSize~ 1 - =~ traceSize# fileBytes traceSize~ :cell [l]
+  :cell~ frames l appendTrace.. } appendTrace$
+{ fileBytes l- 1 conditionStable#
+  lastRecord~ traceAt# choiceJoin~ traceStop# traceChain.
+  trueTail~ traceAt# trueStart~ traceStop# traceChain.
+  fileBytes traceSize #l completeCoverage~ 1 == appendTrace.? //
+  fileBytes l- 0 proofSlots# } traceChoice$
+{ pendingArms~ 0 == <-? //
+  advanceScope. finishLawArms.. } finishLawArms$
+{ cursor~ nextCall~ == <-? //
+  finished~ 1 == badLaw.? //
+  cursor~ nextCall~ >> badLaw.? //
+  advanceScope. readContinuation.. } readContinuation$
+{ cursor~ :resume# 0 nextSite# findSite. :resume~ cursor# } lookForSite$
+{ selectLawValue. finishLawArms. lookForSite.
+  nextSite~ 0 == <-? //
+  readContinuation. readLine. lineCells~ 0 == badLaw.! //
+  {Nested choices and iterations may have used the end of frames
+   for scratch storage. Never interpret that storage as proof code.} //
+  frames :top #l :top~ entryEnd~ == unprovedStep.! //
+  anotherSite. traceChoice. } chooseLawValue$
+{ lawOutput. skipLaw. lookForSite.
+  nextSite~ 1 == anotherSite.? //
+  nextSite~ 0 == exposeAnswer.? // } printLawValue$
 { lawEntry. skipLaw. 0 selectsValue# inspectLawChoice.
-  selectsValue~ 1 == selectLawValue.? //
-  selectsValue~ 1 == <-? //
-  printLawValue. nextSite~ 0 == exposeAnswer.? //
+  selectsValue~ :choice# :choice~ 1 == chooseLawValue.? //
+  :choice~ 0 == printLawValue.? //
   nextSite~ 0 == <-? //
   readSite.. } readSite$
+
 { nesting~ 0 == badLaw.! //
   frameAt~ 0 == badLaw.! //
   readLine. lineCells~ 0 == badLaw.! //
