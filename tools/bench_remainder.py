@@ -8,10 +8,11 @@ import argparse
 
 parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
-parser.add_argument("--reference", type=Path, help="equivalent executable reading count and start")
+parser.add_argument("--reference", type=Path, help="equivalent scalar or seeded-fold executable")
 workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
+workloads.add_argument("--seeded", action="store_true", help="32 left folds with a numeric prefix")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
 workloads.add_argument("--compile", type=Path, metavar="SOURCE",
                        help="time compilation only and require identical ELF output")
@@ -21,7 +22,11 @@ source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
-    parser.error("--reference expects the scalar reduction input")
+    parser.error("--reference supports the scalar and seeded reductions")
+if args.seeded:
+    source = b"std/line.s. {7 row spill {sub} fold >} measure$ row byte_stdin 32 measure."
+    data = bytes(range(256)) * 128
+    expected = f"\n {7 - sum(data)}".encode() * 32
 if args.pipeline:
     source = (b"std/line.s. {row spill {inc} map sum > row spill {127 gt} filter count >} "
               b"measure$ row byte_stdin 32 measure.")

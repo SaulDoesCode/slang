@@ -898,10 +898,20 @@
   iterating~ mapping~ == copyItem.! //
   fresh. assigned~ collected# itemAt~ lineBase# 0 consumerMode# 0 flagBase#
   itemAt~ 1 + =~ lineLimit#
-  iterating~ folding~ == firstSpill.? //
   iterating~ folding~ == <-! //
+  seedSlot~ 0 == firstSpill.? //
   foldTotal~ lineBase# } spillBody$
-{ cursor~ count~ == badFrame.? //
+{A frame can lend its current list to its caller. The caller
+ consumes it immediately. A callback that can enter a second
+ frame still takes the usual snapshot before visiting any item.} //
+{ arity~ 0 == badFrame.? //
+  resultCount~ 0 == badFrame.! // } requireLineExit$
+{ nonemptyLine~ resultCount# } guaranteedLine$
+{ requireLineExit. foldList~ resultSlot# variableLine~ resultCount#
+  prefixCells~ 0 >> guaranteedLine.? //
+  finishSpill. } returnSpill$
+{ cursor~ count~ == returnSpill.? //
+  cursor~ count~ == <-? //
   first~ followingLead#
   followingLead~ openBrace~ == gatherSpill.! //
   followingLead~ openBrace~ == <-! //
@@ -914,9 +924,19 @@
   lineConsumer~ multiplying~ == sumSpill.? //
   lineConsumer~ counting~ == countSpill.? //
   cursor; } consumeSpill$
-{ takeList. readLine. lineCells~ prefixCells#
-  prefixCells~ 0 >> prependLine.? //
-  cursor; consumeSpill. } beginSpill$
+{An immediate fold can start from one saved numeric argument.
+ Earlier maps and filters still see a prefix as part of their input.} //
+{ cursor~ 1 + =~ :operatorAt# :operatorAt~ count~ >>= <-? //
+  fetch. first~ openBrace~ == <-! //
+  cursor; fetch. cursor~ 1 - =~ cursor#
+  foldName~ keyword# 4 wordSize# tokenIs. matchedWord~ 0 == <-? //
+  0 pairAt# emitPair. fresh. assigned~ seedSlot#
+  storeTag~ kind# seedSlot~ argument# saveRecord. } saveSeed$
+{ readLine. lineCells~ prefixCells# 0 seedSlot#
+  prefixCells~ 0 == <-? //
+  prefixCells~ 2 == saveSeed.? //
+  seedSlot~ 0 == prependLine.? // } includePrefix$
+{ takeList. cursor; includePrefix. consumeSpill. } beginSpill$
 { 0 foundSpill# installedLine~ 0 == <-? //
   spillName~ keyword# 5 wordSize# tokenIs. matchedWord~ foundSpill#
   gatherName~ keyword# 6 wordSize# tokenIs. matchedWord~ foundGather#
@@ -931,28 +951,46 @@
  starts at one. For any nonempty fold the first item replaces
  this initial value before the callback can read it.} //
 { 1 identityValue# } emptyProduct$
-{ inspectConsumer. 0 identityValue#
+{ loadTag~ kind# seedSlot~ argument# saveRecord.
+  storeTag~ kind# foldTotal~ argument# saveRecord. runIterator.
+  {The seed contributes one value even when the list was empty.
+   Consumers only need the presence flag after the loop.} //
+  fresh. assigned~ seedPresence# keepOne. saveRecord.
+  storeTag~ kind# seedPresence~ argument# saveRecord. } seededFold$
+{ seedSlot~ 0 >> seededFold.? //
+  seedSlot~ 0 >> <-? //
+  inspectConsumer. 0 identityValue#
   lineConsumer~ multiplying~ == emptyProduct.? //
   runReduction. } runFold$
 { startLineTag~ kind# 0 argument# saveRecord.
   printItemTag~ kind# foldLength~ argument# saveRecord.
   loadTag~ kind# foldTotal~ argument# saveRecord. } printFold$
-{ literalTag~ kind# 0 argument# saveRecord.
-  storeTag~ kind# foldTotal~ argument# saveRecord. } zeroCount$
+{ literalTag~ kind# 0 argument#
+  lineConsumer~ multiplying~ == keepOne.? //
+  saveRecord. storeTag~ kind# foldTotal~ argument# saveRecord. } absentFold$
+{ loadTag~ kind# foldTotal~ argument#
+  lineConsumer~ counting~ == keepOne.? //
+  saveRecord. storeTag~ kind# foldTotal~ argument# saveRecord. } presentFold$
 { loadTag~ kind# foldLength~ argument# saveRecord.
   literalTag~ kind# 0 argument# saveRecord.
   commandTag~ kind# equalOp~ commandBase~ - =~ argument# saveRecord.
   branchTag~ kind# foldTotal~ argument# saveRecord.
-  zeroCount. alternativeTag~ kind# foldTotal~ argument# saveRecord.
-  keepOne. saveRecord. storeTag~ kind# foldTotal~ argument# saveRecord.
-  joinFold. } countFold$
+  absentFold. alternativeTag~ kind# foldTotal~ argument# saveRecord.
+  presentFold. joinFold. } selectFold$
+{Keep the length and total together in the signature. A zero
+ total alone cannot distinguish an empty line from a sum of zero.} //
+{ requireLineExit. limits resultSlot #l
+  foldLength~ limits l foldTotal~ limits l optionalValue~ resultCount# } returnOptional$
+{ prefixCells~ 0 == returnOptional.? // } finalFold$
 { prefixCells~ 0 >> <-? //
   cursor~ count~ == badFrame.? //
   last~ pound~ == badFrame.! // } requireFoldValue$
-{ inspectConsumer.
+{ cursor~ count~ == finalFold.? //
+  resultCount~ optionalValue~ == <-? //
+  inspectConsumer.
   lineConsumer~ 0 == requireFoldValue.? //
   lineConsumer~ printing~ == printFold.? //
-  lineConsumer~ counting~ == countFold.? //
+  lineConsumer~ counting~ == selectFold.? //
   foldLength~ argument#
   lineConsumer~ summing~ == clearedCondition.? //
   lineConsumer~ multiplying~ == clearedCondition.? //
@@ -960,6 +998,19 @@
   lineConsumer~ 0 >> skipConsumer.? //
   lineConsumer~ printing~ == <-? //
   loadTag~ kind# foldTotal~ argument# saveRecord. } returnFold$
+{ 1 prefixCells# } rememberPrefix$
+{ callResult~ foldList# includePrefix.
+  callCount~ nonemptyLine~ == rememberPrefix.? //
+  consumeSpill. } resumeList$
+{ readLine. lineCells~ 0 == badFrame.! //
+  limits callResult~ :lengthSlot [l]
+  callResult~ 1 + =~ :totalAt# limits :totalAt~ :totalSlot [l]
+  :lengthSlot~ foldLength# :totalSlot~ foldTotal# 0 prefixCells#
+  inspectConsumer. lineConsumer~ multiplying~ == selectFold.? //
+  returnFold. } resumeOptional$
+{ 1 receivingLine# cursor;
+  callCount~ optionalValue~ == resumeOptional.? //
+  callCount~ optionalValue~ == resumeList.! // } resumeLine$
 { collected~ clearTarget# emptyList. } clearCollected$
 { 0 prefixCells# } uncertainLength$
 { completedPass~ filtering~ == uncertainLength.? //
@@ -990,11 +1041,15 @@
   storeTag~ kind# foldTotal~ argument# saveRecord. } countOutput$
 { itemAt~ foldItem# combineItem. } reduceOutput$
 { finishSpill. loadTag~ kind# foldTotal~ argument# saveRecord. cursor; } returnCombined$
+{ seedSlot~ 0 == joinFold.? // } finishFoldBody$
+{ seedPresence~ foldLength# } includeSeed$
+{ seedSlot~ 0 >> includeSeed.? //
+  returnFold. } completeFold$
 { iterating~ filtering~ == requirePredicate.? //
   iterating~ folding~ == saveItem.? //
   iterating~ mapping~ == finishMap.? //
   consumerMode~ counting~ == countOutput.? //
-  iterating~ folding~ == joinFold.? //
+  iterating~ folding~ == finishFoldBody.? //
   lastRecord~ scanRecord# scanCalls.
   lastRecord~ callbackRecord# recordCount~ callbackCount#
   callerRecord~ lastRecord# callerCount~ recordCount#
@@ -1021,7 +1076,7 @@
   iterating~ completedPass# 0 iterating# 0 spilling#
   consumerMode~ 0 >> returnCombined.? //
   consumerMode~ 0 >> <-? //
-  completedPass~ folding~ == returnFold.? //
+  completedPass~ folding~ == completeFold.? //
   completedPass~ folding~ == nextSpill.! // } resumeSpill$
 { spilling~ activeSpill#
   activeSpill~ 1 == resumeSpill.? //

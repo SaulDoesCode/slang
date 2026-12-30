@@ -315,7 +315,27 @@ with TemporaryDirectory() as temp:
         "19 4 calc add > 2 3 row l 19 4 calc add >",
     ]:
         compare_program(("std/line.s. " + body).encode())
-    print("Gather, aliases, named predicates, seeded folds and numeric consumers passed")
+    frames = (root / "examples/line-frames.s").read_bytes()
+    for data in (b"0\n\n", b"2\n-1 4 3 0\n", b"-1\n5\n"):
+        compare_program(frames, data)
+    optional = "std/line.s. {1 frame :arg@ row spill {sub} fold endframe} 'total' >< "
+    for consume in (">", "sum >", "product >", "count >", "answer# answer~ >"):
+        compare_program((optional + f"3 total {consume} 4 6 row l 9 total {consume}").encode())
+    for body in [
+        "{1 frame :arg@ row spill endframe} 'items' >< 1 2 3 row l 9 4 items >",
+        "{1 frame :arg@ row spill endframe} 'items' >< 3 4 5 row l 22 2 items {sub} fold >",
+        "{1 frame :arg@ row spill {3 add} map endframe} 'plus' >< "
+        "2 3 row l 3 plus row gather row spill >",
+        "{1 frame :arg@ :arg~ row spill endframe} 'seed' >< 2 seed {add} fold inc >",
+        "{1 frame :arg@ row spill {1 gt} filter endframe} 'select' >< "
+        "2 3 0 4 row l 4 select row gather row spill > 1 row l 7 select count >",
+        "{2 frame :x@ :y@ row l- :x~ :y~ add endframe} 'change' >< "
+        "4 3 row l 2 row spill {change} fold > row spill >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    for bad in ("1 total inc >", "1 total 2 add >", "1 total"):
+        execute(compiler, (optional + bad).encode(), 2)
+    print("Gather, aliases, named predicates, seeded folds and variable frame results passed")
     for bad in ("spill >", "row spill {bad} map >", "row spill {sub} fold inc >",
                 "0 row spill {1 gt} filter {sub} fold inc >", "row spill :dest gather",
                 "row spill 5 gather", "1 2 gather", "row spill missing gatherMore",
@@ -333,6 +353,7 @@ with TemporaryDirectory() as temp:
     # exceed the limit. Check both paths with the same interpreter.
     occupied = " ".join(f"bank{i} l-" for i in range(31))
     for init in ("row l-", "1 row l", "-4 2 0 3 11 row l"):
+        compare_program(f"std/line.s. {occupied} {init} 7 row spill {{sub}} fold >".encode())
         for transform in ("{inc} map", "{dup mul} map", "{2 gt} filter", "{4 le} filter"):
             for consumer in ("sum", "product", "count"):
                 compare_program(f"std/line.s. {occupied} {init} row spill "

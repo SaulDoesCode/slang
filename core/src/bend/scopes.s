@@ -192,7 +192,8 @@
   resultSlot~ returnSlot# lineCells~ pairAt# returnValues.
   resultSlot~ resultCount~ + =~ resultEnd#
   resultEnd~ returnSlot~ == badFrame.! // } writeResults$
-{ readLine. 0 inputCells# writeResults. } finishResults$
+{ resultCount~ 0 << <-? //
+  readLine. 0 inputCells# writeResults. } finishResults$
 
 { beginTag~ tape l owner~ tape l } startScript$
 {The scanner already gives each spelling a slot. Use that slot
@@ -396,11 +397,19 @@
 { returnIndex~ callCount~ == <-? //
   loadTag~ kind# callResult~ returnIndex~ + =~ argument# saveRecord.
   returnIndex; receive.. } receive$
+{A negative result count describes a line that must be consumed
+ at the call site. Only a complete statement can resume traversal.} //
+{ expansionDepth~ 0 >> badFrame.? //
+  pendingArms~ 0 >> badFrame.? //
+  returnedLine~ kind# } passLine$
 { argument~ invoked# kind~ invocationKind# takeInputs.
   invocationKind~ kind# callArity~ 1 == requirePass.? //
   callInputs~ callArity~ + =~ incoming# passValues.
   callTag~ kind# invoked~ argument# saveRecord.
-  restoreLine. 0 returnIndex# receive. 0 kind# } numericCall$
+  restoreLine. 0 kind#
+  callCount~ 0 << passLine.? //
+  callCount~ 0 << <-? //
+  0 returnIndex# receive. 0 kind# } numericCall$
 { kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$

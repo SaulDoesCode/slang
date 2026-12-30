@@ -17,7 +17,9 @@
   classify. kind~ callTag~ == tryLibrary.? //
   importing~ 1 == <-? //
   libraryTop~ 1 == badImport.? //
-  applyBindings. checkAction.
+  0 receivingLine# applyBindings. checkAction.
+  kind~ returnedLine~ == resumeLine.? //
+  receivingLine~ 1 == <-? //
   kind~ 0 >> saveRecord.? //
   cursor; } readStatement$
 {Only numeric data, pops and declared words can enter an unframed
@@ -103,6 +105,7 @@
   leadingComment~ 0 == <-? //
   preludeToken.. } preludeToken$
 { loadVocabulary. 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
+  -1 returnedLine# -1 variableLine# -2 nonemptyLine# -3 optionalValue#
   importWords.
   {The standard library prelude selects static using clauses.} //
   chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l

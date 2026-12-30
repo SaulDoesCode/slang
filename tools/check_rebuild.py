@@ -141,7 +141,11 @@ with TemporaryDirectory() as tmp:
     check_stages(stages, energy, scoped)
     gathered = execute(scoped, energy)
     assert gathered == execute(compiler, energy)
+    frames = (root / "examples/line-frames.s").read_bytes()
+    check_stages(stages, frames, scoped)
+    returned = execute(scoped, frames)
     (work / "std/line.s").unlink()
+    assert execute(install("frames", returned), b"2\n-1 4 3 0\n") == b"\n 2 4 3\n -5\n 9"
     assert execute(install("energy", gathered), b"2\n-4 0 2 -7 3\n") == b"\n -4 -7 3\n 74 3"
     assert execute(install("signal", pipeline), b"2\n-4 0 2 -7 3\n").split() == [b"74", b"-2"]
     assert execute(install("iterations", image), b"3\n").split() == b"4 7 11 6".split()
