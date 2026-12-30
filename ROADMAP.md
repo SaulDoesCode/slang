@@ -4,7 +4,7 @@
 
 1. **Extend proof replay beyond straight-line choices.** [Choice feedback](examples/law-feedback.s) now carries a selected result through direct numeric frames and into the next checked call. Next handle nested choices and conditional frames without losing the path that supplied each value.
 
-2. **Return composed lines through more frames.** An optional fold and a sufficient prefix can now feed chains of fixed-arity frames that return multiple numbers. Next carry the resulting prefix and optional tail through an enclosing frame. Keep [the mutation and alias tests](tools/check_compiler.py).
+2. **Join variable-length exits.** [Enclosing frames](examples/line-return.s) can now forward a fixed prefix and an optional tail across calls. Next reconcile an early return and a composed fallthrough when their shapes agree. Continue rejecting incompatible exits.
 
 3. **Move the remaining bootstrap code to ordinary Slang.** The CLI, Slang builder, installed diagnostic and [native import checker](tools/check-imports-native.s) use core. The checker and compiler share token restoration and a traversal limit. Arithmetic in shared scanner and reader files still has to compile in the [plain profile](BACKENDS.md#direct-source-to-elf). Migrate the shared sources with an explicit older-seed upgrade path.
 

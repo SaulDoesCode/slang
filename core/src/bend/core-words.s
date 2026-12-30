@@ -1154,8 +1154,16 @@
   callResult~ whenAbsent# prefixInput~ whenPresent#
   prefixInput~ selectedSlot# selectResults.
   selectedSlot~ lineLimit# whenPresent~ foldTotal# } receiveResults$
+{The prefix is a fixed interval of saved values. Its length
+ is known even when the last value is absent. Record that
+ interval beside the optional result for the enclosing caller.} //
+{ requireLineExit. limits resultSlot #l
+  foldLength~ limits l foldTotal~ limits l
+  lineBase~ limits l lineLimit~ limits l
+  composedLine~ resultCount# } returnComposed$
 { lineConsumer~ 0 >> <-? //
-  cursor~ count~ == badFrame.? //
+  cursor~ count~ == returnComposed.? //
+  cursor~ count~ == <-? //
   inspectGather. gathersResult~ 1 == <-? //
   0 explicitLocal# 0 kind# classify.
   kind~ nameTag~ == badFrame.! //
@@ -1172,28 +1180,40 @@
   callTag~ kind# completedScript~ argument# saveRecord.
   receiveResults. cursor; inspectConsumer. consumeTop.. } consumeTop$
 { consumeTop.
+  resultCount~ composedLine~ == <-? //
   gathersResult~ 1 == gatherOptional.? //
   gathersResult~ 1 == <-? //
   lineConsumer~ printing~ == printWithPrefix.? //
   lineConsumer~ printing~ == reduceWithPrefix.! //
   cursor; } consumeWithPrefix$
 
+{Snapshot the returned prefix alongside the caller's own saved
+ values before any later call can reuse the callee's slots.} //
+{ returnedAt~ returnedEnd~ == <-? //
+  loadTag~ kind# returnedAt~ argument# saveRecord.
+  fresh. storeTag~ kind# assigned~ argument# saveRecord.
+  returnedAt; copyReturned.. } copyReturned$
+{ callResult~ 2 + =~ :field# limits :field~ :from [l]
+  :field; limits :field~ :to [l]
+  :from~ returnedAt# :to~ returnedEnd# copyReturned.
+  nextSlot~ lineLimit# } includeReturned$
 { readLine.
   limits callResult~ :lengthSlot [l]
   callResult~ 1 + =~ :totalAt# limits :totalAt~ :totalSlot [l]
   :lengthSlot~ foldLength# :totalSlot~ foldTotal# 0 prefixCells#
   savedStart~ lineBase# nextSlot~ lineLimit#
+  receivedShape~ composedLine~ == includeReturned.? //
   inspectConsumer. inspectGather.
   gathersResult~ 1 == gatherOptional.? //
   gathersResult~ 1 == <-? //
-  lineCells~ 0 >> consumeWithPrefix.? //
-  lineCells~ 0 >> <-? //
+  lineLimit~ lineBase~ >> consumeWithPrefix.? //
+  lineLimit~ lineBase~ >> <-? //
   lineConsumer~ multiplying~ == selectFold.? //
   returnFold. } resumeOptional$
 { 1 receivingLine# cursor;
   callCount~ receivedShape#
-  receivedShape~ optionalValue~ == resumeOptional.? //
-  receivedShape~ optionalValue~ == resumeList.! // } resumeLine$
+  receivedShape~ optionalValue~ <<= resumeOptional.? //
+  receivedShape~ optionalValue~ >> resumeList.? // } resumeLine$
 { collected~ clearTarget# emptyList. } clearCollected$
 { 0 prefixCells# } uncertainLength$
 { completedPass~ filtering~ == uncertainLength.? //

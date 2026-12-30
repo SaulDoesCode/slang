@@ -527,6 +527,20 @@ with TemporaryDirectory() as temp:
         execute(compiler, (multi + bad).encode(), 2)
     install(app, execute(compiler, (multi + "2147483647 1 total pair count >").encode()))
     assert execute(app, b"", 2).startswith(b"integer overflow")
+    returned = (root / "examples/line-return.s").read_bytes()
+    compare_program(returned)
+    wrappers = returned.split(b"3 wrap >")[0]
+    for end in (b">", b"sum >", b"product >", b"count >", b"dest gather dest spill >",
+                b"pair >", b"pair pair sum >"):
+        use = b"9 3 wrap " + end + b" "
+        compare_program(wrappers + use + b"8 3 row l " + use + b"row l- 4 4 row l " + use)
+    compare_program(wrappers + b"7 seen# seen~ 3 wrap row gather row spill > "
+                    b"4 wrap > row l- 2 wrap >")
+    for invalid in (b"3 wrap", b"3 wrap :bad gather", b"3 wrap inc >"):
+        execute(compiler, wrappers + invalid, 2)
+    execute(compiler, wrappers.replace(b"2 :v~ samples", b"9 :v~ 0 lt <-? // 2 :v~ samples")
+            + b"3 wrap >", 2)
+    print("Enclosing frame prefixes, present zero, missing tails and aliased gather passed")
     print("Multi-result frame chains, prefix growth, source mutation and optional tails passed")
     unary = optional + "{1 frame :value@ :value~ inc endframe} 'raise' >< "
     for consume in (">", "sum >", "product >", "count >"):
