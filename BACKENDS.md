@@ -728,7 +728,9 @@ The launcher starts the tools and installs completed files. [Slang](tools/packag
 
 The default installer prepends `std/core.s.` to the compiler source to select the scoped reader. The new compiler must reproduce itself before installation. If the seed emits a different first image, the next two images must match. A failed comparison or a stage that fails to compile leaves the installed files alone. The hosted CLI seed packages core alone. The Slang builder also packages the line library.
 
-For a seed that understands private bindings and file loads but lacks the core prelude, build once without the prelude. The `--plain` source now contains private names too. The plain mode skips the convergence check. Use the resulting compiler for the normal build.
+The [builder](tools/package.s) uses named arithmetic and comparisons. A seed must understand `std/core.s.`, private bindings and file loads. For a seed predating the core prelude, first use the installer and sources at `27ca8c3` to build an intermediate compiler. The current `--plain` mode omits the prelude from the compiler source only and skips the convergence check. The installed diagnostic uses the [same prelude](tools/core-prelude.s) and packages the two libraries without an embedded vocabulary. The initial CLI diagnostic still reads unprefixed Slang sources.
+
+With 61 alternating launches pinned to CPU 2, the previous and updated diagnostic medians for `17 >` were 0.480 and 0.557 ms. For `law-product-regions.s` they were 0.545 and 0.530 ms. Both include protocol input and numeric output. Removing the duplicate vocabulary gave no consistent speedup.
 
 ```sh
 sh tools/rebuild.sh target/seed/slangc target/plain --plain
@@ -740,6 +742,21 @@ sh tools/rebuild.sh target/plain/slangc target/front
 Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
 The freestanding loop profile has three byte operations. `data byte_stdin` replaces a list with the remaining bytes from the shared input cursor. `data byte_stdout` appends the contents to the output buffer, checking each value is in 0 through 255. A program using binary output sends its buffer to stderr on a nonzero exit. `data byte_load` replaces path bytes in the list with file contents. It uses Linux `openat2` beneath the working directory with symlinks disabled. It preserves unread stdin bytes.
+
+### Numeric laws in slangc
+
+Run the [variable divisor example](examples/law-remainder.s) from the repository root.
+
+```sh
+target/front/slangc < examples/law-remainder.s > target/front/gap.new &&
+    chmod +x target/front/gap.new && mv target/front/gap.new target/front/gap
+target/front/gap a b c
+SLANGC=target/front/slangc python3 tools/check_compiler.py
+```
+
+The compiler checks one numeric script, one or more literal domains with the same promise, optional `requires` clauses and an entry ending in the promised call and comparison. Each output arm prints a literal. Numeric lookups followed by `>` can observe writes after the call. The script runs even when the comparison disappears. A counterexample or an empty guarded domain rejects the declaration. A valid declaration with incomplete coverage retains both arms and the runtime comparison.
+
+Each domain indexes complete tuples in its own axis order. For example, the two [strips](examples/law-strips.s) list their axes in opposite orders. The checker enumerates every admitted point and replays entry assignments across the common period of the `argc~` remainders. It never combines individual axes from separate regions. `argc~` must be reduced immediately by a positive literal. Derived divisors must stay positive throughout the cycle. The bounds are 16 axes, 65,536 tuples per domain, a 65,536-step common cycle and a shared budget of eight million record evaluations and region probes. Storage limits still apply. The existing conservative product check requires both factors to lie between −46,340 and 46,340. Nested calls and general scoped law declarations remain outside this profile.
 
 ### Scoped scripts and literal imports
 
@@ -783,7 +800,7 @@ Each positive frame starts with a literal argument count and an immediate bindin
 
 A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. Global procedures accept zero, literal and computed counts. Negative counts fail at runtime. A unary frame needs an argument after consuming the count. A literal zero skips the second lookup for a private or imported name. Positive local counts fail that lookup in the interpreter, even if a global script shares the spelling. The reader rejects positive and dynamic local counts. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
 
-The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. A conditional return with `<-?` or `<-!` puts the numbers below the comparison into the same result slots as fallthrough. Every exit must return the same positive number of values. Parameterized recursion and dynamic replacement remain outside this profile.
+The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. A conditional return with `<-?` or `<-!` puts the numbers below the comparison into the same result slots as fallthrough. Fixed-width exits must agree. A single scalar early return can also share a result slot with an optional fold at fallthrough. Parameterized recursion and dynamic replacement remain outside this profile.
 
 ### Standard library definitions in slangc
 
@@ -867,7 +884,33 @@ The last map or filter can share a loop with an immediate `sum`, `product` or `c
 
 Each list holds up to 524,288 cells. An eligible final transform and reduction need no additional list and can run with all 32 list slots occupied. Earlier passes, input snapshots and numeric prefixes can still require extra slots.
 
-[Returning a line](examples/line-frames.s) works at an unconditional numeric frame exit. A final `spill` or a mapped or filtered line can feed the caller's `gather`, traversal or reduction. A final fold that might be empty carries its original length and total across the call, so an empty result remains distinct from zero. The caller can use the same consumers as a local fold on an otherwise empty line. Ambiguous arithmetic, guarded calls returning a variable line and mixed return shapes are rejected. An immediate fold with one numeric prefix initializes the accumulator directly without allocating a prefix list.
+[Returning a line](examples/line-frames.s) lets the caller continue a traversal. A final `spill` or a mapped or filtered line can feed the caller's `gather`, traversal or reduction. A final fold that might be empty carries its original length and total across the call, so an empty result remains distinct from zero. A scalar early return sets presence even after a previous empty call. Printing, summing, multiplying and counting can consume earlier caller values followed by the optional result. For example, `8 9 3 total raise >` with a unary `total` returning an optional fold and a unary `raise` incrementing the top item prints `8 10` on absence and `8 9 1` on a zero fold. This requires a nonempty prefix and a numeric frame that takes one value, returns one and preserves the condition. Ambiguous arithmetic, guarded calls returning variable lines and incompatible exit shapes are rejected. An immediate fold with one numeric prefix initializes the accumulator directly without allocating a prefix list.
+
+### Filtered map measurements
+
+A comparison of the saved item and a literal can guard the next map directly. On a miss the loop advances without evaluating the map or updating the reduction. A later first match still checks every external lookup before the loop can keep values in registers. Mutating calls retain source snapshots. A callback with a conditional load finishes before the reduction so a late missing binding takes precedence over an earlier sum overflow.
+
+The [benchmark](tools/bench_remainder.py) reads 32,768 bytes cycling from 0 to 255. Each of 320 passes keeps bytes above the threshold, increments each hit and sums the results. These are medians of 11 rotating runs after three warmups on CPU 2. Times include process launch and I/O. Every output was checked. The cloud machine had substantial scheduling variation.
+
+| Threshold | Hits | Before, ms | Fused, ms | Checked Rust, ms |
+|---|---:|---:|---:|---:|
+| 0 | 255/256 | 78.618 | 27.248 | 21.070 |
+| 127 | 128/256 | 57.216 | 16.026 | 10.462 |
+| 247 | 8/256 | 52.417 | 17.101 | 10.085 |
+
+```sh
+for level in 0 127 247
+do
+    taskset -c 2 python3 tools/bench_remainder.py --filtered "$level" target/previous/slangc target/front/slangc
+done
+taskset -c 2 python3 tools/bench_remainder.py --compile target/front/slangc.s target/before/slangc target/front/slangc
+```
+
+`previous` is the compiler at `27ca8c3`. `before` is `216a664`. Compiling the same final compiler source took 24.189 and 24.758 ms with `before` and `front` and produced identical executables. The separate signal workload took 2.178 and 2.171 ms with `previous` and `front`.
+
+The optional `--reference` takes a matching executable. The local comparison used rustc 1.90 with `-C opt-level=3 -C overflow-checks=yes --emit=llvm-ir,link`, a fixed threshold per program, a byte slice passed through `black_box` on each pass, a non-inlined iterator filter, increment and signed 32-bit sum, and buffered output. At 127 the optimized IR tested the byte's sign and used `llvm.sadd.with.overflow.i32` for the sum. The final Rust loop used `movzbl`, `test`, `jns` and a checked accumulation. Slang's direct ELF used a 32-bit indexed list load into `r10d`, a signed comparison and separate overflow branches for the increment and sum. It has no LLVM intermediate stage.
+
+### Line library definitions
 
 The reader indexes the working copy of `std/line.s` and checks each declaration's tokens against its installed counterpart. It propagates a mismatch through the recursive script helpers and the fold dependencies of `sum` and `product`. An edit to `_filter1` leaves an independent map available. A change to `_drain1` affects both map and filter. Spacing between tokens and comments between declarations can change. The installed library is trusted when building the compiler. The four named list folds still interpret their own definitions independently. Executables run with the library removed.
 
