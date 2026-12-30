@@ -439,16 +439,50 @@ with TemporaryDirectory() as temp:
     pipeline = b"std/line.s. row byte_stdin row spill {1 gt} filter {inc} map sum >"
     install(app, execute(compiler, pipeline))
     assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
+    # A miss before the first hit cannot establish callback bindings.
+    # A miss after it must preserve the total in the register loop.
+    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in app.read_bytes()
+    for op in ("gt", "ge", "lt", "le", "eq"):
+        filtered = f"std/line.s. 0 1 2 0 3 2 1 2 row l row spill {{2 {op}}} filter {{inc}} map sum >"
+        compare_program(filtered.encode())
+    lazy = b"std/line.s. row byte_stdin row spill {2 gt} filter {late~ add} map sum > 8 late#"
+    install(app, execute(compiler, lazy))
+    assert execute(app, bytes([1, 0, 2])) == b"\n 0"
+    assert execute(app, bytes([1, 0, 2, 4]), 2) == b"uninitialized binding\n"
     print("Runtime spill chains, fold order, source snapshots and 524288 inputs passed")
     # Use all 32 list slots. A second list for the transform would
     # exceed the limit. Check both paths with the same interpreter.
     occupied = " ".join(f"bank{i} l-" for i in range(31))
     for init in ("row l-", "1 row l", "-4 2 0 3 11 row l"):
         compare_program(f"std/line.s. {occupied} {init} 7 row spill {{sub}} fold >".encode())
-        for transform in ("{inc} map", "{dup mul} map", "{2 gt} filter", "{4 le} filter"):
+        for transform in ("{inc} map", "{dup mul} map", "{2 gt} filter", "{4 le} filter",
+                          "{0 gt} filter {inc} map", "{2 le} filter {dup mul} map"):
             for consumer in ("sum", "product", "count"):
                 compare_program(f"std/line.s. {occupied} {init} row spill "
                                 f"{transform} {consumer} >".encode())
+    for body in [
+        "7 1 10 row l row spill {6 gt} filter {inc} map row gather row spill >",
+        "2 0 -1 4 row l row spill {0 gt} filter {dup mul} map {9 gt} filter >",
+        "1 2 row l row spill {3 gt} filter {2147483647 add} map product >",
+        "2 3 5 row l row spill {1 gt} filter {dup {inc} map add} map sum >",
+        "{1 frame :x@ :x~ row 1 l= :x~ endframe} 'touch' >< "
+        "3 6 4 row l row spill {3 gt} filter {touch} map sum > row spill >",
+        "{1 frame :x@ :x~ > :x~ endframe} 'tap' >< "
+        "2 3 row l row spill {2 gt} filter {tap} map sum >",
+        "1 2 3 row l 5 value# row spill {1 gt} filter {dup value@ inc} map sum > value~ >",
+        # A map write must not change the preceding filter's threshold.
+        "1 2 3 row l 0 value# row spill {value~ gt} filter {dup 9 value@ add} map sum > value~ >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    for body, error in [
+        ("1 2147483647 row l row spill {0 gt} filter {inc} map count >", b"integer overflow"),
+        ("1 2147483647 row l row spill {inc 0 gt} filter {late~ add} map sum > 7 late#", b"integer overflow"),
+        ("2147483647 1 0 row l row spill {-1 gt} filter {dup 0 eq {late~ add} when} map sum > 7 late#",
+         b"uninitialized binding"),
+    ]:
+        install(app, execute(compiler, ("std/line.s. " + body).encode()))
+        assert execute(app, b"", 2).startswith(error)
+    print("Filtered maps, full list banks, snapshots and failure precedence passed")
     fused = execute(compiler, b"std/line.s. row byte_stdin row spill {inc} map sum >")
     # The indexed register load reads the original list at displacement zero.
     assert bytes.fromhex("47 8b 94 84 00 00 00 00") in fused

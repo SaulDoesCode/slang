@@ -535,7 +535,8 @@
  on the first item. A call, choice, print or nested traversal
  keeps its original boundary and finishes before reduction.} //
 { 1 numericRecord# } allowRecord$
-{ inspectRecord~ 0 << <-? //
+{ inspectRecord~ passBoundary~ == <-? //
+  inspectRecord~ 0 << <-? //
   kinds inspectRecord~ passKind [l] 0 numericRecord#
   passKind~ literalTag~ == allowRecord.? //
   passKind~ loadTag~ == allowRecord.? //
@@ -549,14 +550,27 @@
 { spillConsumer~ summing~ << <-? //
   spillConsumer~ counting~ >> <-? //
   lastRecord~ inspectRecord# checkPass.
-  inspectRecord~ 0 >>= <-? //
+  inspectRecord~ passBoundary~ == <-! //
   spillConsumer~ consumerMode# } tryReduction$
 { spilling~ 0 == <-? //
   iterationDepth~ 0 >> <-? //
   tryReduction. } filterReduction$
 { iterationDepth~ 0 >> <-? //
   consumerMode~ 0 == collectItem.? // } collectMatch$
+{Only move a comparison across the next callback when its
+ entire input is the saved item and a literal. Any extra record
+ can introduce a lookup, a write or an earlier checked failure.} //
+{ spilling~ 1 == <-! //
+  iterationDepth~ 0 == <-! //
+  spillConsumer~ 0 == <-! //
+  lineCells~ 4 == <-! //
+  recordCount~ simpleTestSize~ == <-! //
+  fileBytes 0 :rightKind [l] :rightKind~ literalTag~ == <-! //
+  fileBytes 2 :leftKind [l] :leftKind~ loadTag~ == <-! //
+  fileBytes 3 :source [l] :source~ itemAt~ == <-! //
+  lastRecord~ simpleTest# } rememberTest$
 { 2 callArity# takeInputs. emitFirst. 0 pairAt# emitPair. predicate.
+  rememberTest.
   filterReduction.
   itemAt~ filterSlot# consumerMode~ printing~ == printFlag.? //
   branchTag~ kind# filterSlot~ argument# saveRecord.
@@ -951,6 +965,8 @@
   0 recordCount# -1 lastRecord#
   iteratorSlots. foldItem~ itemAt#
   iterating~ mapping~ == copyItem.! //
+  -1 simpleTest# -1 passBoundary#
+  recordCount~ 3 + =~ simpleTestSize#
   fresh. assigned~ collected# itemAt~ lineBase# 0 consumerMode# 0 flagBase#
   itemAt~ 1 + =~ lineLimit#
   iterating~ folding~ == <-! //
@@ -1160,7 +1176,25 @@
 { seedPresence~ foldLength# } includeSeed$
 { seedSlot~ 0 >> includeSeed.? //
   returnFold. } completeFold$
+{The filter has already been lowered normally. For a following
+ map keep its comparison but replace the two collection arms.
+ Only matches enter the real map callback. The ordinary checks
+ still decide whether the reduction can run in this same loop.} //
+{ simpleTest~ 0 << <-? //
+  cursor~ 1 + =~ :next# :next~ count~ >>= <-? //
+  fetch. first~ openBrace~ == <-! //
+  quoteRange. cursor; fetch. mapName~ keyword# 3 wordSize# lineWord.
+  cursor~ 1 - =~ cursor# matchedWord~ 0 == <-? //
+  cursor~ 2 + =~ cursor#
+  singleFrom~ callbackFrom# singleTo~ callbackTo#
+  inspectConsumer. lineConsumer~ spillConsumer#
+  simpleTest~ lastRecord# simpleTestSize~ recordCount#
+  skipItemTag~ kind# foldIndex~ argument# saveRecord.
+  lastRecord~ passBoundary# 0 prefixCells#
+  mapping~ iterating# callItem. } mapMatches$
 { iterating~ filtering~ == requirePredicate.? //
+  iterating~ filtering~ == mapMatches.? //
+  expansionDepth~ 0 >> <-? //
   iterating~ folding~ == saveItem.? //
   iterating~ mapping~ == finishMap.? //
   consumerMode~ counting~ == countOutput.? //

@@ -133,7 +133,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ lineConditionTag~ >> reject.? //
+  rawTag~ skipItemTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -392,6 +392,18 @@
 { kind~ conditionKind# conditionKind~ iteratorExitTag~ == iteratorExit.? //
   conditionKind~ iteratorExitTag~ == <-? //
   trackCondition~ 1 == saveCondition.? // } recordCondition$
+{On a miss go straight to the next measured item. Before the
+ first hit the map may still have unchecked bindings. Only the
+ path through a complete callback can enter the register loop.
+ The index is strictly below the list length on both paths.} //
+{ incrementSlot. body~ target# jump. } retryChecked$
+{ incrementRegister. loopTest~ target# jump. } retryRegister$
+{ reserve. label~ hitLabel#
+  15 image l direct~ 16 + =~ hitCode# hitCode~ image l
+  hitLabel~ target# relative. arg~ symbol# slot.
+  registerLoop~ 0 == retryChecked.? //
+  registerLoop~ 1 == retryRegister.? //
+  hitLabel~ target# mark. advance. } skipMiss$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
   kind~ lessOp~ == isLess.? //
@@ -401,7 +413,9 @@
   inverse~ 0 == reject.? //
   57 200 image l advance.
   recordCondition.
-  kind~ guardKind# guardKind~ branchTag~ == branch.? //
+  kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
+  guardKind~ skipItemTag~ == <-? //
+  guardKind~ branchTag~ == branch.? //
   guardKind~ branchTag~ == <-? //
   0 conditionalStore#
   kind~ incYesTag~ == ifIncrement.? //
@@ -946,6 +960,9 @@
   1 iteratorDone# finalIncrement. } iteratorStep$
 { iteratorList~ 0 == <-? //
   arg~ iteratorIndex~ == plainStep.? // } checkedExtremum$
+{ iteratorList~ 0 == <-? //
+  advance. kind~ skipItemTag~ == <-! //
+  arg~ iteratorIndex~ == plainStep.? // } checkedFilter$
 { advance. iteratorList~ 0 >> protectIterator.? //
   iteratorList~ 0 >> iteratorStep.? //
   iteratorDone~ 1 == <-? //
@@ -965,6 +982,11 @@
   kind~ remainderOp~ == plainStep.? //
   kind~ minimumTag~ == checkedExtremum.? //
   kind~ maximumTag~ == checkedExtremum.? //
+  kind~ equalOp~ == checkedFilter.? //
+  kind~ lessOp~ == checkedFilter.? //
+  kind~ greaterOp~ == checkedFilter.? //
+  kind~ atMostOp~ == checkedFilter.? //
+  kind~ atLeastOp~ == checkedFilter.? //
   scalarStep~ 0 == declineLoop.? //
   eligible~ 0 == <-? //
   scalarSteps.. } scalarSteps$
@@ -1016,6 +1038,9 @@
  edge. Reuse its signed condition for the backward jump after
  comparing r8d and r9d. Publish all live bindings on exit.} //
 { loopTest~ target# mark. 69 57 200 15 image l
+  {An item predicate can replace the last condition. Measured
+   iterators always exit on equality at their own header.} //
+  iteratorList~ 0 >> isEqual.? //
   inverse~ 16 + =~ continueCode# continueCode~ image l
   loopAgain~ target# relative.
   137 transferCode# 0 registerIndex# transferRegisters.
