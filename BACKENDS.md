@@ -721,12 +721,21 @@ sh tools/rebuild.sh target/front/slangc target/second
 sh tools/rebuild.sh target/second/slangc target/third
 cmp target/second/slangc target/third/slangc
 cmp target/second/check-imports target/third/check-imports
-python3 tools/check_rebuild.py target/seed/slangc
+python3 tools/check_rebuild.py target/third/slangc --match-seed
 ```
 
 The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources), [operands](tools/operands.sources) and [loops](tools/loops.sources). An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
 
-The isolated test runs the binaries with an empty PATH. It also prepends `std/core.s.` to the builder and the complete compiler source to select the scoped reader. The scoped builder must reproduce all five sources. The scoped compiler must reproduce its own image twice and produce the original plain compiler, module example and quoted example byte for byte. It verifies Unicode scanner spans and operand records, then runs the rebuilt diagnostic emitter on the complete compiler source and compares the resulting ELF with direct compilation. An old emitter can produce a different first image. The test allows that bootstrap pass and requires two matching rebuilds. The hosted seed packages core alone. The Slang builder also packages the line library from the second `+` entry. Pass `target/third/slangc --match-seed` to the isolated test to check the finished compiler and its source against the self-rebuilt installation. For the full compiler suite run `SLANGC=target/third/slangc python3 tools/check_compiler.py`. Without `SLANGC`, that test starts with the installed CLI and runs the builder twice.
+The default installer prepends `std/core.s.` to the compiler source to select the scoped reader. The new compiler must reproduce itself before installation. If the seed emits a different first image, the next two images must match. A failed comparison or a stage that fails to compile leaves the installed files alone. The hosted CLI seed packages core alone. The Slang builder also packages the line library.
+
+For an older seed that can compile [the builder](tools/package.s) and load files but cannot read the scoped compiler source, build once without the prelude. The plain mode skips the convergence check. Use the resulting compiler for the normal build.
+
+```sh
+sh tools/rebuild.sh target/seed/slangc target/plain --plain
+sh tools/rebuild.sh target/plain/slangc target/front
+```
+
+[The isolated test](tools/check_rebuild.py) runs the compiler binaries with an empty PATH. It compares all five packaged sources, two scoped rebuilds, the plain compiler and examples. It verifies Unicode scanner spans and operand records, then compares the diagnostic emitter's output for the plain compiler with direct compilation. It also exercises the installer in all three modes and breaks the last stage to check that a failed install preserves existing files. Use `--match-seed` to compare the supplied compiler and its companion source with the rebuilt pair. For the full suite run `SLANGC=target/third/slangc python3 tools/check_compiler.py`. Without `SLANGC`, the suite starts with the hosted CLI seed and runs the installer.
 
 Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
@@ -844,7 +853,19 @@ samples spill {sub} fold >
 
 On a fixed line, `map` and `fold` expose their results as ordinary numeric operands. Each callback returns one number. An empty fold returns no value and leaves the condition true. A singleton passes through untouched. The compiler still resolves the body of a skipped call. A filter keeps the original value if the callback ends with `lt`, `le`, `gt`, `ge` or `eq`. A fixed-line filter must feed `>`, `sum`, `product` or `count`.
 
-On a runtime line, begin with a list name and `spill` on an otherwise empty line. Chain maps and filters before the same four consumers or finish with a fold followed by `>`. The compiler emits one counted loop per callback. A framed call can clear, append to or overwrite the input list, so the reader emits an input snapshot in that case. Each map or filter writes a temporary list before the following operation starts. These lists count toward the limit of 32 lists per program. Each list holds up to 524,288 cells.
+`spill` appends the list's values to any numeric prefix. A predicate can end in an unframed declared word that resolves to a comparison. `gather` replaces the named list with the values on a fixed or runtime line, even if it is empty. A destination can also be the input. The replacement takes effect after the line is read. [Sample energy](examples/sample-energy.s) saves a selection for reuse and includes an initial zero in its fold.
+
+```slang
+samples spill {audible} filter selected gather
+selected spill {square} map energy gather
+0 energy spill {add} fold total#
+```
+
+A runtime fold with a guaranteed first value can feed an ordinary numeric word. A filter can remove every value, including a prefix. When the fold might be empty, `>` prints an empty line for that case, `name#` stores zero, `sum` returns zero and `product` returns one. `count` distinguishes absence from a single result. The compiler rejects a use such as `row spill {sub} fold inc` when it cannot guarantee a value.
+
+The last map or filter can share a loop with an immediate `sum`, `product` or `count`. The reader checks the expanded callback before choosing that loop. Straight-line numeric operations evaluate the callback even for a count. Framed calls, output, conditional execution and nested traversals that require other records retain the separate pass. This lets a late callback error precede an earlier item's reduction overflow. A framed callback can change its source, so the loop reads a snapshot. Mixed numeric and memory bindings keep the normal binding lookup even when the reduction shares the loop.
+
+Each list holds up to 524,288 cells. An eligible final transform and reduction need no additional list and can run with all 32 list slots occupied. Earlier passes, input snapshots and numeric prefixes can still require extra slots.
 
 The line traversal depends on the library installed when the compiler was built. The compiler compares the working copy of `std/line.s` with the packaged bytes before using this lowering. Even a comment change disables it. The four named list folds still check their own definitions independently. The resulting executable needs neither library file at runtime.
 
@@ -888,6 +909,32 @@ taskset -c 2 python3 tools/bench_remainder.py --signal target/third/slangc
 | Signal example, 32,765 samples | Rebuilt Slang | 5.245 | 2.055–17.180 |
 
 The scalar ranges overlap. The Rust reference covers only the scalar workload. Disassembly of all four list loops showed indexed loads into R10D. The signal example checks both the filtered energy and the left subtraction.
+
+### Single-pass reductions and compiler lookup
+
+The following comparison used Linux x86-64 on CPU 2, three warmups and eleven measured runs per executable with rotating order. Each run includes launch and I/O. Each output was checked. Set `before` to the compiler from `1134017`, `fused` to `caebbe9` and `after` to `f66c908`. The first four commands time execution only. The last times compilation of the same source and requires identical ELF output on every run.
+
+```sh
+before=target/before/slangc
+fused=target/fused/slangc
+after=target/third/slangc
+taskset -c 2 python3 tools/bench_remainder.py --pipeline "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --signal "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --lists "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py "$before" "$after" --reference target/control/ref
+taskset -c 2 python3 tools/bench_remainder.py --compile "$after.s" "$fused" "$after"
+```
+
+| Execution workload | `1134017` median ms (range) | `f66c908` median ms (range) |
+| --- | ---: | ---: |
+| 32 map sums and filter counts over 32,768 bytes | 9.837 (8.327–14.228) | 6.170 (4.839–7.214) |
+| Signal window, 32,765 signed values | 2.357 (1.989–2.509) | 2.039 (1.871–2.540) |
+| Four list folds, 32 passes over 32,768 values | 5.871 (4.972–7.194) | 5.271 (4.149–7.718) |
+| Four million signed remainders | 4.202 (3.590–5.272) | 4.349 (3.302–6.678) |
+
+The map and filter workload took 37.3% less time at the median. The signal ranges overlap. Both compilers emitted identical list and scalar binaries, so those differences measure run-to-run variation. The existing optimized Rust scalar reference took 4.721 ms (3.902–5.184). Its optimized LLVM IR uses `and i32` with 7 and `llvm.sadd.with.overflow.i32`. Both machine-code loops mask with 7 and check overflow after addition. There was no equivalent Rust reference for the other workloads. In the generated Slang square-and-sum loop, the indexed load reads the original list into R10D and both multiplication and addition retain overflow branches.
+
+**Compiler time.** Indexing completed declarations by spelling reduced the median time for `slangc.s` from 34.952 ms (24.497–43.079) at `caebbe9` to 24.617 ms (20.092–31.446) at `f66c908`. A separate run measured 32.595 and 19.693 ms respectively. The reader keeps different entries for a dotted script and a word with the same spelling. A word still sees only the declarations available at its definition.
 
 ### Freestanding import checks
 
