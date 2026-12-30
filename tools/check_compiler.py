@@ -365,6 +365,23 @@ with TemporaryDirectory() as temp:
         "3 1 4 row l row spill {dup {inc} map add} map sum >",
     ]:
         compare_program(("std/line.s. " + body).encode())
+    # A later callback failure takes precedence over overflow of
+    # the earlier sum. These branches must retain their second pass.
+    for transform in ("{dup 0 eq {late~ add} when} map",
+                      "{dup 0 eq {late~ add} when 0 ge} filter"):
+        body = f"std/line.s. 2147483647 1 0 row l row spill {transform} sum > 7 late#"
+        install(app, execute(compiler, body.encode()))
+        assert execute(app, b"", 2) == b"uninitialized binding\n"
+    for body in [
+        "{1 frame :x@ :x~ > :x~ endframe} 'tap' >< 2 3 row l row spill {tap} map sum >",
+        "{1 frame :x@ :x~ row 1 l= :x~ endframe} 'touch' >< "
+        "3 6 row l row spill {touch} map sum > row spill >",
+        "1 2 3 row l 4 value# row spill {value~ add dup value@} map sum > value~ >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    mixed = b"std/line.s. 1 2 3 row l 5 value# row spill {dup value@ inc} map sum > value~ >"
+    assert bytes.fromhex("45 39 c8 0f") not in execute(compiler, mixed)
+    compare_program(mixed)
     print("Single-pass maps and filters, capacity, errors and effectful fallbacks passed")
     for sample in (b"2 3 7\n", b"-4 -3 -8\n", b"-5 0 8 8\n", b"7\n"):
         compare_program(stats, sample)

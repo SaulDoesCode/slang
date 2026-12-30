@@ -129,7 +129,11 @@ with TemporaryDirectory() as tmp:
     signal = (root / "examples/signal-window.s").read_bytes()
     pipeline = execute(scoped, signal)
     assert pipeline == execute(compiler, signal)
+    energy = (root / "examples/sample-energy.s").read_bytes()
+    gathered = execute(scoped, energy)
+    assert gathered == execute(compiler, energy)
     (work / "std/line.s").unlink()
+    assert execute(install("energy", gathered), b"2\n-4 0 2 -7 3\n") == b"\n -4 -7 3\n 74 3"
     assert execute(install("signal", pipeline), b"2\n-4 0 2 -7 3\n").split() == [b"74", b"-2"]
     assert execute(install("iterations", image), b"3\n").split() == b"4 7 11 6".split()
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
