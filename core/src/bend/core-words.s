@@ -938,8 +938,8 @@
   findWord. boundWord~ 0 == badFrame.! //
   argument~ copyList# cursor; cursor~ count~ == badFrame.? //
   fetch. gatherName~ keyword# 6 wordSize# lineWord.
-  matchedWord~ 1 == badFrame.! //
-  copyList~ foldList~ == clearCopy.! //
+  matchedWord~ 1 == badFrame.! // } gatherTarget$
+{ gatherTarget. copyList~ foldList~ == clearCopy.! //
   copyList~ foldList~ == appendSpill.! //
   finishSpill. cursor; } gatherSpill$
 { fresh. assigned~ foldLength# measureList. finishSpill.
@@ -1111,35 +1111,65 @@
   alternativeTag~ kind# selectedSlot~ argument# saveRecord.
   whenPresent~ sourceSlot# assignSelected.
   joinTag~ kind# selectedSlot~ argument# saveRecord. } selectByPresence$
-{With a nonempty prefix a unary frame always has an input. Invoke
- it once on the last available value. Only an absent fold replaces
- the last prefix slot. Keep the original presence for the next word.} //
+{The caller's values are already saved. Clear even an aliased
+ destination now, then append only the values actually present.} //
+{ itemAt~ lineLimit~ == <-? //
+  collectItem. itemAt; gatherSaved.. } gatherSaved$
+{ gatherTarget. clearCopy. copyList~ collected#
+  lineBase~ itemAt# gatherSaved.
+  foldLength~ selectedSlot# testAbsence.
+  alternativeTag~ kind# selectedSlot~ argument# saveRecord.
+  foldTotal~ itemAt# collectItem.
+  joinTag~ kind# selectedSlot~ argument# saveRecord.
+  finishSpill. cursor; } gatherOptional$
+{ 0 gathersResult# lineConsumer~ 0 >> <-? //
+  cursor~ 1 + =~ :next# :next~ count~ >>= <-? //
+  cursor; fetch. gatherName~ keyword# 6 wordSize# lineWord.
+  matchedWord~ gathersResult# cursor~ 1 - =~ cursor# fetch. } inspectGather$
+
+{An absent fold takes every argument from the prefix. A present
+ fold is the rightmost argument and shifts the others one slot.
+ Both paths call the frame once. The shortest line must suffice.} //
+{ inputsLeft~ 0 == <-? //
+  prefixInput~ 1 - =~ prefixInput#
+  prefixInput~ whenAbsent# selectByPresence.
+  prefixInput~ whenPresent# selectedSlot;
+  inputsLeft~ 1 - =~ inputsLeft# selectInputs.. } selectInputs$
 { lineConsumer~ 0 >> <-? //
   cursor~ count~ == badFrame.? //
+  inspectGather. gathersResult~ 1 == <-? //
   0 explicitLocal# 0 kind# classify.
   kind~ nameTag~ == badFrame.! //
   explicitLocal~ 0 == badFrame.! //
   findWord. boundWord~ 0 == badFrame.? //
   completedScript~ 0 == badFrame.? //
-  callArity~ 1 == badFrame.! //
+  callArity~ 1 << badFrame.? //
+  lineLimit~ lineBase~ - =~ :available#
+  callArity~ :available~ >> badFrame.? //
   callCount~ 1 == badFrame.! //
   keepsCondition~ 1 == badFrame.! //
-  lineLimit~ 1 - =~ :top#
-  :top~ whenAbsent# foldTotal~ whenPresent#
-  callInputs~ selectedSlot# selectByPresence.
+  lineLimit~ prefixInput# foldTotal~ whenPresent#
+  callInputs~ selectedSlot# callArity~ inputsLeft# selectInputs.
   callTag~ kind# completedScript~ argument# saveRecord.
-  callResult~ whenAbsent# :top~ whenPresent#
-  :top~ selectedSlot# selectByPresence.
+  callResult~ whenAbsent# prefixInput~ whenPresent#
+  prefixInput~ selectedSlot# selectByPresence.
+  prefixInput~ 1 + =~ lineLimit#
   callResult~ foldTotal# cursor; inspectConsumer. consumeTop.. } consumeTop$
-{ savedStart~ lineBase# nextSlot~ lineLimit# consumeTop.
+{ consumeTop.
+  gathersResult~ 1 == gatherOptional.? //
+  gathersResult~ 1 == <-? //
   lineConsumer~ printing~ == printWithPrefix.? //
   lineConsumer~ printing~ == reduceWithPrefix.! //
   cursor; } consumeWithPrefix$
+
 { readLine.
   limits callResult~ :lengthSlot [l]
   callResult~ 1 + =~ :totalAt# limits :totalAt~ :totalSlot [l]
   :lengthSlot~ foldLength# :totalSlot~ foldTotal# 0 prefixCells#
-  inspectConsumer.
+  savedStart~ lineBase# nextSlot~ lineLimit#
+  inspectConsumer. inspectGather.
+  gathersResult~ 1 == gatherOptional.? //
+  gathersResult~ 1 == <-? //
   lineCells~ 0 >> consumeWithPrefix.? //
   lineCells~ 0 >> <-? //
   lineConsumer~ multiplying~ == selectFold.? //

@@ -450,6 +450,27 @@ with TemporaryDirectory() as temp:
         "4 3 row l 2 row spill {change} fold > row spill >",
     ]:
         compare_program(("std/line.s. " + body).encode())
+    consumers = optional + (
+        "{2 frame :right@ :left@ :left~ :right~ sub endframe} 'diff' >< "
+        "{3 frame :c@ :b@ :a@ :a~ :b~ sub :c~ sub endframe} 'three' >< "
+    )
+    for chain in ("", "diff ", "three ", "diff diff "):
+        for end in (">", "count >", "sum >", "product >", "dest gather dest spill >"):
+            expression = f"1 2 3 4 5 total {chain}{end} "
+            compare_program((consumers + "9 dest l " + expression + "2 3 row l " + expression
+                             + "row l- 5 5 row l " + expression).encode())
+    for use in [
+        "9 dest l 1 total dest gather dest spill > 5 5 row l 2 total row gather row spill >",
+        "8 9 1 total diff row gather row spill > 4 6 row l 8 9 1 total diff row gather row spill >",
+        "1 2 3 4 5 total row gather row spill > 5 total row gather row spill >",
+    ]:
+        compare_program((consumers + use).encode())
+    for bad in ("9 1 total diff >", "8 9 1 total three >", "8 9 1 total diff diff >",
+                "1 total :dest gather", "1 total diff gather"):
+        execute(compiler, (consumers + bad).encode(), 2)
+    install(app, execute(compiler, (consumers + "2147483647 -1 1 total diff >").encode()))
+    assert execute(app, b"", 2).startswith(b"integer overflow")
+    print("Optional gather, source aliases and fixed-arity consumers passed")
     unary = optional + "{1 frame :value@ :value~ inc endframe} 'raise' >< "
     for consume in (">", "sum >", "product >", "count >"):
         for call in ("total", "total raise", "total raise raise"):

@@ -4,7 +4,8 @@
 
 1. **Extend the checked call site.** [Numeric laws](BACKENDS.md#numeric-laws-in-slangc) now cover nested calls, scoped continuations and numeric `if` results. Next carry evidence between separate call sites and allow stable inputs computed by ordinary scoped words. Keep testing mixed memory bindings and aliases.
 
-2. **Return lines to more callers.** [Optional folds](examples/line-frames.s) now support scalar early exits, caller prefixes and chains of unary numeric frames. Next handle `gather` on optional results and consumers with multiple fixed arguments when the caller supplies enough values. Test prefix order, source mutation and absent results separately.
+2. **Broaden frame results.** Optional folds now feed `gather` and chains of fixed-arity, single-result numeric frames when enough prefix values are present. Extend this to consumers returning multiple values. Preserve the checked shape and mutation tests in [the compiler suite](tools/check_compiler.py).
+
 3. **Move the remaining bootstrap code to ordinary Slang.** The installed diagnostic and the builder use the core prelude. The CLI's initial embedded diagnostic still compiles shared sources without it. Give that seed access to core before using named arithmetic throughout the shared reader. Keep the older-seed upgrade path documented.
 4. **Close the filtered traversal gap.** [The first-hit loop](BACKENDS.md#filtered-map-measurements) handles a literal comparison followed by a map. Extend it to a threshold read from a provably stable binding. Preserve the pass boundary when a callback can write that binding. Use the byte input range to eliminate redundant checks and measure against the checked reference. Parsing more library bodies independently of the template remains open.
 
