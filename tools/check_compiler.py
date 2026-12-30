@@ -84,6 +84,32 @@ with TemporaryDirectory() as temp:
     for name, period in [("derived", 6), ("strips", 20), ("mixed", 12), ("product", 12),
                          ("product-regions", 12), ("scaled", 12), ("interval", 12), ("remainder", 12)]:
         check_law(law_source(name), period, True)
+    check_law(law_source("call"), 16, True)
+    nested = law_source("nested")
+    check_law(nested, 8, True)
+    check_law(nested.replace("x 0 7", "x 0 6"), 8, False)
+    check_law(nested.replace("x#\ncurve.", "x# 9 x#\ncurve."), 8, False)
+    # A helper with no arithmetic can write without replacing the result.
+    check_law(nested.replace("{pair.", "{42 flag#} mark$\n{pair. mark.") + "flag~ >", 8, True)
+
+    def call_chain(depth):
+        helpers = ["{x~ 1 +} step1$"]
+        helpers.extend(f"{{step{i}.}} step{i+1}$" for i in range(1, depth))
+        return " ".join(helpers) + (
+            f" {{bounded}} {{x 0 2}} {{step{depth}. =~ 4 <<}} law "
+            f"argc~ 3 % =~ x# step{depth}. =~ 4 << {{fits}} >? // {{overflow}} >! //"
+        )
+
+    check_law(call_chain(16), 3, True)
+    for invalid in [
+        call_chain(17), nested.replace("115", "114"),
+        nested.replace("square.", "missing."), nested.replace("square.", "pair."),
+        nested.replace("square.", "curve."), nested.replace("square.", "2 square."),
+        nested.replace("x~ x~ *", "=~ x~ *"), nested.replace("x~ x~ *", "missing~ x~ *"),
+        nested.replace("square$", "square$ {x~ 1 +} square$"),
+    ]:
+        execute(compiler, invalid.encode(), 2)
+    print("Nested calls, repeated writes, depth limit and unresolved calls passed")
     derived = law_source("derived")
     visible = derived.replace("{x~ y~ -}", "{x~ y~ - =~ observed#}") + "observed~ >"
     check_law(visible, 6, True)

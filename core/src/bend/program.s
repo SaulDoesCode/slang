@@ -157,7 +157,23 @@
   argument~ modulus# cycleLength~ cycleCandidate# extendCycle.
   cycleCandidate~ cycleLength# } includePeriod$
 { kind~ frames l argument~ frames l } lawRecord$
-{ loadTag~ kind# answerSlot~ argument# } readAnswer$
+{ haveAnswer~ 0 == missingInput.? //
+  loadTag~ kind# answerSlot~ argument# } readAnswer$
+{ storeTag~ kind# answerSlot~ argument# lawRecord. 1 haveAnswer# } saveAnswer$
+{ resultTag~ kind# 0 argument# lawRecord. saveAnswer. } arithmeticAnswer$
+{The three cells immediately before a numeric script signature
+ locate its proof records and its result. A helper that only
+ writes bindings leaves the caller's last arithmetic result alone.} //
+{ requireScript. declared~ firstSignature~ << badLaw.? //
+  declared~ 3 - =~ :at#
+  limits :at~ calleeFrom [l] :at;
+  limits :at~ calleeEnd [l] :at;
+  limits :at~ calleeAnswer [l] } numericScript$
+{ loadTag~ kind# calleeAnswer~ argument# lawRecord. saveAnswer. } receiveAnswer$
+{ readingScript~ 1 == badLaw.! //
+  depthInClause~ 0 == badLaw.! //
+  numericScript. callTag~ kind# completedScript~ argument# lawRecord.
+  calleeAnswer~ 0 >> receiveAnswer.? // } nestedCall$
 { readingEntry~ 0 == badLaw.? //
   depthInClause~ 0 == badLaw.! //
   loadTag~ kind# argumentCountSlot~ argument# 1 argcPending# } readCount$
@@ -173,7 +189,8 @@
   argument~ commandBase~ + =~ lawOp# numericOperator.
   argcPending~ 1 == checkModulus.? //
   comparisonOp~ comparisonSeen#
-  lawRecord. 0 depthInClause# } applyTerm$
+  lawRecord. arithmeticOp~ 1 == arithmeticAnswer.? //
+  0 depthInClause# } applyTerm$
 { kind~ literalTag~ == badLaw.! //
   includePeriod. } literalPeriod$
 { argcPending~ 1 == literalPeriod.? // } pendingPeriod$
@@ -190,9 +207,11 @@
   termKind~ loadTag~ == <-? //
   termKind~ storeTag~ == assignTerm.? //
   termKind~ storeTag~ == <-? //
+  termKind~ callTag~ == nestedCall.? //
+  termKind~ callTag~ == <-? //
   termKind~ commandTag~ == badLaw.! //
   applyTerm. } numericTerm$
-{ 0 comparisonSeen# 0 depthInClause# 0 argcPending# } startClause$
+{ 0 haveAnswer# 0 comparisonSeen# 0 depthInClause# 0 argcPending# } startClause$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds. numericTerm. readClause.. } readClause$
 { ⟨resume outerEnd⟩private
@@ -228,7 +247,7 @@
   lawOp~ multiplyOp~ == productPoint.? //
   lawOp~ remainderOp~ == remainderPoint.? //
   clipped~ 1 == badLaw.? //
-  endpoint~ proofValue# answerSlot~ proofSlot# bindProof. } computePoint$
+  endpoint~ proofValue# } computePoint$
 { proofValue~ lhs# } setLeft$
 { proofValue~ rhs# } setRight$
 { proofDepth~ 0 == setLeft.? //
@@ -245,12 +264,30 @@
   frames recordAt~ recordValue [l] recordAt; } proofRecord$
 { proofFuel~ 0 == lawBudget.? //
   proofFuel~ 1 - =~ proofFuel# } chargeProof$
-{ recordAt~ recordEnd~ == <-? //
+{Each active proof call holds a return cursor and a limit. The
+ root counts as one of the sixteen calls. All calls share fuel
+ and the tuple's visible bindings. Reuse the stack across tuples.} //
+{ 0 0 bodies l } growReturns$
+{ returnDepth~ 15 == lawBudget.? //
+  bodies :size #l returnTop~ :size~ == growReturns.? //
+  recordAt~ bodies returnTop~ l= returnTop;
+  recordEnd~ bodies returnTop~ l= returnTop; returnDepth;
+  recordValue~ argument# numericScript.
+  calleeFrom~ recordAt# calleeEnd~ recordEnd# } enterProof$
+{ returnTop~ 2 - =~ returnTop# returnDepth~ 1 - =~ returnDepth#
+  bodies returnTop~ :resume [l] :resume~ recordAt#
+  returnTop~ 1 + =~ :at# bodies :at~ :limit [l] :limit~ recordEnd# } resumeProof$
+{ recordAt~ recordEnd~ == <-! //
+  returnDepth~ 0 == <-? //
+  resumeProof. unwindProof.. } unwindProof$
+{ unwindProof. recordAt~ recordEnd~ == <-? //
   chargeProof. proofRecord.
   recordKind~ literalTag~ == literalPoint.? //
   recordKind~ loadTag~ == lookupPoint.? //
   recordKind~ storeTag~ == storePoint.? //
   recordKind~ commandTag~ == operatePoint.? //
+  recordKind~ resultTag~ == pushPoint.? //
+  recordKind~ callTag~ == enterProof.? //
   evaluateClause.. } evaluateClause$
 
 {Each region has ordered axes in bindings. Each axis stores its
@@ -264,8 +301,8 @@
   readAxis. axisSlot~ proofSlot# coordinate~ proofValue# bindProof.
   bindAxes.. } bindAxes$
 { proofEpoch; axesFrom~ axisAt# bindAxes. 0 proofDepth# } newTuple$
-{ newTuple. 0 recordAt# scriptEnd~ recordEnd# evaluateClause.
-  answerSlot~ proofSlot# readProof. proofValue~ lhs#
+{ newTuple. scriptFrom~ recordAt# scriptEnd~ recordEnd# evaluateClause.
+  scriptAnswer~ proofSlot# readProof. proofValue~ lhs#
   declaredLimit~ rhs# declaredTest~ lawOp# testPoint.
   admitted~ 0 == counterexample.? // 1 hasWitness# } checkPromise$
 { newTuple. guardFrom~ recordAt# guardEnd~ recordEnd# evaluateClause. } checkRequirement$
@@ -365,25 +402,31 @@
 { sampleCount~ cycleLength~ == <-? //
   proofEpoch; argumentCountSlot~ proofSlot# sampleCount~ proofValue# bindProof.
   entryFrom~ recordAt# entryEnd~ recordEnd# 0 proofDepth# evaluateClause.
-  0 regionAt# 0 admitted# coveredPoint.
+  firstRegion~ regionAt# 0 admitted# coveredPoint.
   admitted~ 0 == missTuple.? //
   sampleCount; checkCycle.. } checkCycle$
 
 {Publish the same normalized operations that were checked.
  Preserve the call and all its assignments. Only the comparison
  and discarded output arm may disappear after full coverage.} //
-{ resultTag~ tape l 0 tape l storeTag~ tape l answerSlot~ tape l } captureAnswer$
 { recordAt~ recordEnd~ == <-? //
   proofRecord. recordKind~ tape l recordValue~ tape l
-  recordKind~ commandTag~ == captureAnswer.? //
   emitClause.. } emitClause$
-{ lawQuote. lawToken. last~ dollar~ == badLaw.! //
-  stem. argument~ scriptId# parseClause.
-  comparisonSeen~ 1 == badLaw.? //
-  frames scriptEnd #l scriptEnd~ 0 == badLaw.? //
-  beginTag~ tape l scriptId~ tape l
-  0 recordAt# scriptEnd~ recordEnd# emitClause.
-  endTag~ tape l 0 tape l } lawScript$
+{ answerSlot~ scriptAnswer# } numericAnswer$
+{ 0 explicitLocal# stem. argument~ scriptId#
+  findScript. scriptFound~ 1 == badLaw.? //
+  fresh. assigned~ answerSlot# frames scriptFrom #l
+  parseClause. comparisonSeen~ 1 == badLaw.? //
+  frames scriptEnd #l scriptEnd~ scriptFrom~ == badLaw.? //
+  0 scriptAnswer# haveAnswer~ 1 == numericAnswer.? //
+  scriptId~ owner# startScript.
+  scriptFrom~ recordAt# scriptEnd~ recordEnd# emitClause.
+  scriptFrom~ limits l scriptEnd~ limits l scriptAnswer~ limits l
+  0 conditionStable# stopScript. } lawScript$
+{ lawQuote. lawToken.
+  last~ dollar~ == <-! //
+  lawScript. lawScripts.. } lawScripts$
+
 { width~ 2 == badLaw.! //
   first~ 62 == badLaw.! //
   last~ armSense~ == badLaw.! //
@@ -429,13 +472,18 @@
   1 completeCoverage# 0 sampleCount# checkCycle.
   entryFrom~ recordAt# entryEnd~ recordEnd# emitClause.
   callTag~ tape l scriptId~ tape l
+  scriptAnswer~ answerSlot# 1 haveAnswer#
   lawToken. lawClass. kind~ resultTag~ == badLaw.! //
   lawInteger. argument~ argumentLimit#
   coreToken. lawCommand. samePromise. lawOutput. } lawEntry$
 { 0 pos# sourceLength~ length# 0 explicitLocal# 0 readingEntry#
-  fresh. assigned~ argumentCountSlot# fresh. assigned~ answerSlot#
-  lawScript. regions. declarationCount~ 0 == badLaw.? //
-  lawEntry. frames l- } compileLaws$
+  clearModule. 0 indexedSlots# 0 returnTop# 0 returnDepth#
+  fresh. assigned~ argumentCountSlot# limits firstSignature #l
+  1 readingScript# 0 scriptAnswer# lawScripts. 0 readingScript#
+  scriptAnswer~ 0 == badLaw.? //
+  clauseFrom~ 1 - =~ pos# limits firstRegion #l
+  fresh. assigned~ answerSlot# regions. declarationCount~ 0 == badLaw.? //
+  lawEntry. frames l- bodies l- scripts l- known l- } compileLaws$
 { 0 pos# sourceLength~ length# 0 nested# 0 started#
   collect. lawNames. detectLaw.
   cursor~ count~ << compileLaws.? //
