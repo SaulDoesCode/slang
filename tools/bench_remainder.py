@@ -12,13 +12,19 @@ parser.add_argument("--reference", type=Path, help="equivalent executable readin
 workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
+workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
-if args.reference and (args.lists or args.signal):
+if args.reference and (args.lists or args.signal or args.pipeline):
     parser.error("--reference expects the scalar reduction input")
+if args.pipeline:
+    source = (b"std/line.s. {row spill {inc} map sum > row spill {127 gt} filter count >} "
+              b"measure$ row byte_stdin 32 measure.")
+    data = bytes(range(256)) * 128
+    expected = f"\n {sum(data) + len(data)}\n {len(data) // 2}".encode() * 32
 if args.signal:
     source = (root / "examples/signal-window.s").read_bytes()
     groups = 6553

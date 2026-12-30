@@ -914,6 +914,7 @@
 { arg~ iteratorIndex~ == declineLoop.! //
   advance. kind~ tailTag~ == declineLoop.! // } finalIncrement$
 { kind~ tailTag~ == declineLoop.? //
+  kind~ memoryTag~ == checkIteratorStore.? //
   kind~ storeTag~ == checkIteratorStore.? // } protectIterator$
 { kind~ incrementTag~ == <-! //
   1 iteratorDone# finalIncrement. } iteratorStep$
@@ -926,6 +927,9 @@
   0 scalarStep#
   kind~ loadTag~ == scalarAccess.? //
   kind~ storeTag~ == scalarAccess.? //
+  {A memory-only pop uses the same slot as a numeric write.
+   planRegister still rejects any mixed binding.} //
+  kind~ memoryTag~ == scalarAccess.? //
   kind~ incrementTag~ == scalarAccess.? //
   kind~ literalTag~ == plainStep.? //
   kind~ resultTag~ == plainStep.? //

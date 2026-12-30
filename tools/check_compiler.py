@@ -317,6 +317,43 @@ with TemporaryDirectory() as temp:
     install(app, execute(compiler, pipeline))
     assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
     print("Runtime spill chains, fold order, source snapshots and 524288 inputs passed")
+    # Use all 32 list slots. A second list for the transform would
+    # exceed the limit. Check both paths with the same interpreter.
+    occupied = " ".join(f"bank{i} l-" for i in range(31))
+    for init in ("row l-", "1 row l", "-4 2 0 3 11 row l"):
+        for transform in ("{inc} map", "{dup mul} map", "{2 gt} filter", "{4 le} filter"):
+            for consumer in ("sum", "product", "count"):
+                compare_program(f"std/line.s. {occupied} {init} row spill "
+                                f"{transform} {consumer} >".encode())
+    fused = execute(compiler, b"std/line.s. row byte_stdin row spill {inc} map sum >")
+    # The indexed register load reads the original list at displacement zero.
+    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in fused
+    install(app, fused)
+    assert int(execute(app, bytes(range(256)) * 2048)) == 128 * 257 * 2048
+    square = execute(compiler, b"std/line.s. row byte_stdin row spill {dup mul} map sum >")
+    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in square
+    install(app, square)
+    data = bytes(range(256)) * 64
+    assert int(execute(app, data)) == sum(x * x for x in data)
+    for body in ["1 2 3 row l row spill {} map sum >",
+                 "1 2 3 row l row spill {drop 4} map product >",
+                 "1 2 3 row l row spill {dup mul} map {1 gt} filter sum >"]:
+        compare_program(("std/line.s. " + body).encode())
+    # Count still evaluates every callback. A later error cannot
+    # disappear when the earlier numeric results are discarded.
+    for body in ("1 2147483647 row l row spill {inc} map count >",
+                 "2147483647 1 row l row spill {0 gt} filter sum >",
+                 "1 0 row l row spill {3 swap mod} map count >"):
+        install(app, execute(compiler, ("std/line.s. " + body).encode()))
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    for body in [
+        "{1 frame :x@ row l- :x~ endframe} 'erase' >< "
+        "2 3 7 row l row spill {erase 2 gt} filter sum > row lsum >",
+        "1 -2 3 row l row spill {dup 0 lt {neg} when} map product >",
+        "3 1 4 row l row spill {dup {inc} map add} map sum >",
+    ]:
+        compare_program(("std/line.s. " + body).encode())
+    print("Single-pass maps and filters, capacity, errors and effectful fallbacks passed")
     for sample in (b"2 3 7\n", b"-4 -3 -8\n", b"-5 0 8 8\n", b"7\n"):
         compare_program(stats, sample)
     for body in [
@@ -748,6 +785,12 @@ with TemporaryDirectory() as temp:
     ]:
         raw = (core + body).encode()
         assert register_test not in execute(compiler, raw)
+        compare_program(raw)
+    for initial in ("", "99 value# "):
+        body = ("{ i~ bound~ == <-? // i~ value@ i; go.. } go$ "
+                "0 i# 4 bound# " + initial + "go. value~ >")
+        raw = (core + body).encode()
+        assert (register_test in execute(compiler, raw)) == (not initial)
         compare_program(raw)
     lazy = (core + "{ i~ bound~ == <-? // x~ i~ + =~ x# i; go.. } go$ "
             "0 i# bound <_ go. 7 x# x~ >").encode()
