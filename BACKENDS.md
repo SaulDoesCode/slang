@@ -709,7 +709,7 @@ S3=target/debug/s3 python3 tools/check_refinement.py
 
 The [Slang compiler](core/src/bend/loops.s) combines the [scanner](core/src/bend/spans.s), [operand reader](core/src/bend/operands.s), [emitter](core/src/bend/loop-emit.s), [Linux runtime](core/src/bend/loop-runtime.s) and [linker](core/src/bend/loop-link.s). The reader interns the outer scope before script bodies and compares every byte on a name hash collision. Signed tag and value pairs stay in a list. Text operands refer back to the UTF-8 input. The emitter checks command eligibility, script order, tail calls, slot initialization and input aliases. The linker patches relative branches before publishing a single executable segment.
 
-Use plain names, brace literals and single-quoted text for this profile. For example, `'λ ~name~' >` prints the tildes literally. A quoted script can precede its definition name. The reader rejects ambiguous tildes in script names and nested quoted text, where outer interpolation could change the source before the script runs. The diagnostic `--loops` reader excludes private declarations, prefixed quotations, escaped commands and composite interpolations. Use the direct compiler below for scoped programs. The source is data throughout scanning and never runs during compilation.
+Use plain names, brace literals and single-quoted text for this profile. For example, `'λ ~name~' >` prints the tildes literally. A quoted script can precede its definition name. The reader rejects ambiguous tildes in script names and nested quoted text, where outer interpolation could change the source before the script runs. The diagnostic `--loops` reader shares [the program reader](core/src/bend/program.s) with `slangc`, including private declarations and unresolved-name checks. The installed `loops` stage has the packaged libraries. The earliest hosted diagnostic build only has the reader and vocabulary. Use `--stages target/front --loops` for programs with the library prelude. The source is data throughout scanning and never runs during compilation.
 
 ### Direct source to ELF
 
@@ -724,18 +724,18 @@ cmp target/second/check-imports target/third/check-imports
 python3 tools/check_rebuild.py target/third/slangc --match-seed
 ```
 
-The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources), [operands](tools/operands.sources) and [loops](tools/loops.sources). An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
+The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources) and [operands](tools/operands.sources). The [diagnostic emitter](tools/loops.sources) shares [the scope reader group](tools/scopes.parts) with the compiler. It takes command numbers and vocabulary from its input rows. An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
 
 The default installer prepends `std/core.s.` to the compiler source to select the scoped reader. The new compiler must reproduce itself before installation. If the seed emits a different first image, the next two images must match. A failed comparison or a stage that fails to compile leaves the installed files alone. The hosted CLI seed packages core alone. The Slang builder also packages the line library.
 
-For an older seed that can compile [the builder](tools/package.s) and load files but cannot read the scoped compiler source, build once without the prelude. The plain mode skips the convergence check. Use the resulting compiler for the normal build.
+For a seed that understands private bindings and file loads but lacks the core prelude, build once without the prelude. The `--plain` source now contains private names too. The plain mode skips the convergence check. Use the resulting compiler for the normal build.
 
 ```sh
 sh tools/rebuild.sh target/seed/slangc target/plain --plain
 sh tools/rebuild.sh target/plain/slangc target/front
 ```
 
-[The isolated test](tools/check_rebuild.py) runs the compiler binaries with an empty PATH. It compares all five packaged sources, two scoped rebuilds, the plain compiler and examples. It verifies Unicode scanner spans and operand records, then compares the diagnostic emitter's output for the plain compiler with direct compilation. It also exercises the installer in all three modes and breaks the last stage to check that a failed install preserves existing files. Use `--match-seed` to compare the supplied compiler and its companion source with the rebuilt pair. For the full suite run `SLANGC=target/third/slangc python3 tools/check_compiler.py`. Without `SLANGC`, the suite starts with the hosted CLI seed and runs the installer.
+[The isolated test](tools/check_rebuild.py) runs the compiler binaries with an empty PATH. It compares all five packaged sources, two scoped rebuilds, the plain compiler and examples. It verifies Unicode scanner spans and operand records, then compares diagnostic and direct builds of the compiler with and without the prelude, the emitter itself, a literal module, numeric frames and line programs. It also exercises the installer in all three modes and breaks the last stage to check that a failed install preserves existing files. Use `--match-seed` to compare the supplied compiler and its companion source with the rebuilt pair. For the full suite run `SLANGC=target/third/slangc python3 tools/check_compiler.py`. Without `SLANGC`, the suite starts with the hosted CLI seed and runs the installer.
 
 Use a fresh output path. Shell redirection truncates an existing file before compilation begins. On rejection the compiler exits with status 2, writes a diagnostic to stderr and leaves stdout empty.
 
@@ -867,13 +867,17 @@ The last map or filter can share a loop with an immediate `sum`, `product` or `c
 
 Each list holds up to 524,288 cells. An eligible final transform and reduction need no additional list and can run with all 32 list slots occupied. Earlier passes, input snapshots and numeric prefixes can still require extra slots.
 
-The line traversal depends on the library installed when the compiler was built. The compiler compares the working copy of `std/line.s` with the packaged bytes before using this lowering. Even a comment change disables it. The four named list folds still check their own definitions independently. The resulting executable needs neither library file at runtime.
+[Returning a line](examples/line-frames.s) works at an unconditional numeric frame exit. A final `spill` or a mapped or filtered line can feed the caller's `gather`, traversal or reduction. A final fold that might be empty carries its original length and total across the call, so an empty result remains distinct from zero. The caller can use the same consumers as a local fold on an otherwise empty line. Ambiguous arithmetic, guarded calls returning a variable line and mixed return shapes are rejected. An immediate fold with one numeric prefix initializes the accumulator directly without allocating a prefix list.
+
+The reader indexes the working copy of `std/line.s` and checks each declaration's tokens against its installed counterpart. It propagates a mismatch through the recursive script helpers and the fold dependencies of `sum` and `product`. An edit to `_filter1` leaves an independent map available. A change to `_drain1` affects both map and filter. Spacing between tokens and comments between declarations can change. The installed library is trusted when building the compiler. The four named list folds still interpret their own definitions independently. Executables run with the library removed.
 
 ### Derived divisors
 
 [The emitter](core/src/bend/loop-emit.s) tracks inclusive signed bounds. Checked addition and subtraction clamp their interval endpoints without overflowing the compiler. Emitted arithmetic still traps on overflow. Each comparison narrows operands separately on both edges. The join keeps the enclosing interval of the first returned number. [The page example](examples/branch-divisor.s) needs no divisor check for `position~ 3 max 2 sub`. Changing 3 to 2 makes zero reachable and restores the check.
 
 [The seven-position cycle](examples/residue-divisor.s) uses a shifted value times its successor plus one. The emitter tracks every possible residue for periods up to 16. Copies share source identity. Independent inputs cannot share a proof just because they use the same period. Overwrites, calls and unsupported products discard affected facts. [Disjoint strides](examples/disjoint-strides.s) chooses one of two signed ranges that exclude zero. For disjoint branches with at most 16 possible integers in total, the compiler retains both ranges and assigns a fresh identity to the join. The square of a stride from −4 through −2 or 2 through 4 is positive. Rebinding the stride to zero restores the check. Larger choices fall back to the enclosing interval. The broader standalone law checker has separate domains.
+
+[Paired periods](examples/paired-periods.s) takes the same input modulo six and four. The emitter checks twelve corresponding positions, including the wraparound of both sequences. Copies of the original value keep their identity when the source is overwritten. Separate reads, mixed bindings and cycles exceeding the 16-point budget cannot supply this proof. The generated code retains the runtime guard whenever the divisor can be zero.
 
 A proven power-of-two modulus uses the low bits even for negative dividends. The emitter preserves initialization checks for variable divisors and saves earlier reads of the arithmetic destination before writing it. It also loads the second operand directly into ECX and skips redundant presence-byte stores.
 
@@ -935,6 +939,27 @@ taskset -c 2 python3 tools/bench_remainder.py --compile "$after.s" "$fused" "$af
 The map and filter workload took 37.3% less time at the median. The signal ranges overlap. Both compilers emitted identical list and scalar binaries, so those differences measure run-to-run variation. The existing optimized Rust scalar reference took 4.721 ms (3.902–5.184). Its optimized LLVM IR uses `and i32` with 7 and `llvm.sadd.with.overflow.i32`. Both machine-code loops mask with 7 and check overflow after addition. There was no equivalent Rust reference for the other workloads. In the generated Slang square-and-sum loop, the indexed load reads the original list into R10D and both multiplication and addition retain overflow branches.
 
 **Compiler time.** Indexing completed declarations by spelling reduced the median time for `slangc.s` from 34.952 ms (24.497–43.079) at `caebbe9` to 24.617 ms (20.092–31.446) at `f66c908`. A separate run measured 32.595 and 19.693 ms respectively. The reader keeps different entries for a dotted script and a word with the same spelling. A word still sees only the declarations available at its definition.
+
+### Seeded fold measurements
+
+Run the following with `before` pointing to the `120492e` installation and `after` to `f1d32a8`. The reference is optional. It reads the same bytes, starts a checked signed subtraction at seven on each of 32 passes and prints one result per pass.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --seeded "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --compile "$after.s" "$before" "$after"
+```
+
+On Linux x86-64, three warmups and eleven rotating measurements per executable included launch and I/O. The seeded workload processes 32,768 bytes per pass. Compilation was timed separately on identical source and every ELF matched.
+
+| Workload | `120492e` median ms (range) | `f1d32a8` median ms (range) |
+| --- | ---: | ---: |
+| Seeded left subtraction | 10.364 (7.594–71.253) | 2.461 (2.289–3.694) |
+| Map sums and filter counts | 7.347 (4.918–12.204) | 6.435 (5.119–9.596) |
+| Signal window | 2.102 (1.183–2.709) | 2.219 (1.871–2.846) |
+| Four list folds | 5.448 (4.337–6.936) | 5.670 (4.070–7.432) |
+| Compile `slangc.s` | 21.641 (19.550–36.387) | 22.967 (19.360–28.528) |
+
+Only the seeded workload changed executable instructions among these four runtime benchmarks. An earlier seeded comparison measured 7.908 and 2.553 ms. The Rust reference used `rustc 1.90.0 -C opt-level=3 -C target-cpu=native` with a black-box input slice at each pass. It measured 4.138 ms (3.083–10.415) in the final run and 3.002 ms (1.742–6.666) earlier. The ranges overlap. Its LLVM IR used `llvm.ssub.with.overflow.i32`. Both executables used `sub` followed by `jo`. Rust read bytes directly. Slang expanded input bytes into signed list cells and reused the original list in the fold.
 
 ### Freestanding import checks
 
