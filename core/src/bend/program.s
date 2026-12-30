@@ -60,6 +60,7 @@
   stepDepth~ 0 == scopeStep.? // } readStep$
 { 0 readyArm# } deferChoice$
 { finished~ 1 == <-? //
+  cursor~ lawStart~ == <-? //
   pendingArms~ readyArm#
   expansionDepth~ guardDepth~ == deferChoice.! //
   readyArm~ 0 >> resumeChoice.? //
@@ -85,8 +86,7 @@
   extras l- 0 spilling# 0 iterating#
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
-  openScope. walkScopes. checkSelectors.
-  scripts l- known l- arrays l- } scopedSource$
+  openScope. } beginScopes$
 { 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
 { 1 lineEnabled# keyword~ linePath# enableCore. } enableLine$
 { 1 mathEnabled# keyword~ mathPath# enableCore. } enableMath$
@@ -127,7 +127,7 @@
   start~ left# pos~ right# bounds. } lawToken$
 { lawToken. first~ openBrace~ == badLaw.! //
   left~ 1 + =~ clauseFrom# right~ 1 - =~ clauseTo# } lawQuote$
-{ 0 kind# classify. } lawClass$
+{ 0 explicitLocal# 0 kind# classify. explicitLocal~ 0 == badLaw.! // } lawClass$
 { coreToken. lawClass. kind~ literalTag~ == badLaw.! // } lawInteger$
 { lawClass. kind~ commandTag~ == badLaw.! //
   argument~ commandBase~ + =~ lawOp# } lawCommand$
@@ -177,7 +177,11 @@
 { readingEntry~ 0 == badLaw.? //
   depthInClause~ 0 == badLaw.! //
   loadTag~ kind# argumentCountSlot~ argument# 1 argcPending# } readCount$
-{ 0 kind# classify. kind~ resultTag~ == readAnswer.? // } ordinaryTerm$
+{ explicitLocal~ 0 == badLaw.! // } badLocalTerm$
+{ 0 explicitLocal# 0 kind# classify.
+  readingEntry~ 1 == applyBindings.? //
+  readingEntry~ 0 == badLocalTerm.? //
+  kind~ resultTag~ == readAnswer.? // } ordinaryTerm$
 { depthInClause~ 2 >>= badLaw.? //
   lawRecord. depthInClause; } numberTerm$
 { depthInClause~ 1 == badLaw.! //
@@ -223,12 +227,13 @@
 {Use a separate binding epoch for every precondition, predicate
  and entry. Temporaries from an earlier tuple are never inputs.} //
 { proofSlots~ nextSlot~ >>= <-? //
-  0 kinds l 0 arguments l proofSlots; reserveProof.. } reserveProof$
-{ proofValue~ kinds proofSlot~ l=
-  proofEpoch~ arguments proofSlot~ l= } bindProof$
-{ arguments proofSlot~ :written [l]
+  0 0 fileBytes l proofSlots; reserveProof.. } reserveProof$
+{ proofSlot~ 2 * =~ valueAt# valueAt~ 1 + =~ epochAt# } proofAddress$
+{ proofAddress. proofValue~ fileBytes valueAt~ l=
+  proofEpoch~ fileBytes epochAt~ l= } bindProof$
+{ proofAddress. fileBytes epochAt~ :written [l]
   :written~ proofEpoch~ == missingInput.! //
-  kinds proofSlot~ :value [l] :value~ proofValue# } readProof$
+  fileBytes valueAt~ :value [l] :value~ proofValue# } readProof$
 { 1 admitted# } admit$
 { lhs~ rhs~ << admit.? // } compareLess$
 { lhs~ rhs~ >> admit.? // } compareGreater$
@@ -266,17 +271,16 @@
   proofFuel~ 1 - =~ proofFuel# } chargeProof$
 {Each active proof call holds a return cursor and a limit. The
  root counts as one of the sixteen calls. All calls share fuel
- and the tuple's visible bindings. Reuse the stack across tuples.} //
-{ 0 0 bodies l } growReturns$
+ and the tuple's visible bindings. At the top level the scope
+ stack is idle. The proof records follow its reserved cells.} //
 { returnDepth~ 15 == lawBudget.? //
-  bodies :size #l returnTop~ :size~ == growReturns.? //
-  recordAt~ bodies returnTop~ l= returnTop;
-  recordEnd~ bodies returnTop~ l= returnTop; returnDepth;
+  recordAt~ frames returnTop~ l= returnTop;
+  recordEnd~ frames returnTop~ l= returnTop; returnDepth;
   recordValue~ argument# numericScript.
   calleeFrom~ recordAt# calleeEnd~ recordEnd# } enterProof$
 { returnTop~ 2 - =~ returnTop# returnDepth~ 1 - =~ returnDepth#
-  bodies returnTop~ :resume [l] :resume~ recordAt#
-  returnTop~ 1 + =~ :at# bodies :at~ :limit [l] :limit~ recordEnd# } resumeProof$
+  frames returnTop~ :resume [l] :resume~ recordAt#
+  returnTop~ 1 + =~ :at# frames :at~ :limit [l] :limit~ recordEnd# } resumeProof$
 { recordAt~ recordEnd~ == <-! //
   returnDepth~ 0 == <-? //
   resumeProof. unwindProof.. } unwindProof$
@@ -290,13 +294,13 @@
   recordKind~ callTag~ == enterProof.? //
   evaluateClause.. } evaluateClause$
 
-{Each region has ordered axes in bindings. Each axis stores its
+{Each region has ordered axes in frames. Each axis stores its
  slot, lower bound, upper bound and current coordinate. The last
  axis advances fastest, the same ordering used at the call site.} //
-{ bindings axisAt~ axisSlot [l] axisAt;
-  bindings axisAt~ axisLow [l] axisAt;
-  bindings axisAt~ axisHigh [l] axisAt;
-  bindings axisAt~ coordinate [l] axisAt; } readAxis$
+{ frames axisAt~ axisSlot [l] axisAt;
+  frames axisAt~ axisLow [l] axisAt;
+  frames axisAt~ axisHigh [l] axisAt;
+  frames axisAt~ coordinate [l] axisAt; } readAxis$
 { axisAt~ axesEnd~ == <-? //
   readAxis. axisSlot~ proofSlot# coordinate~ proofValue# bindProof.
   bindAxes.. } bindAxes$
@@ -307,13 +311,13 @@
   admitted~ 0 == counterexample.? // 1 hasWitness# } checkPromise$
 { newTuple. guardFrom~ recordAt# guardEnd~ recordEnd# evaluateClause. } checkRequirement$
 { coordinate~ 1 + =~ :next# axisAt~ 1 - =~ :at#
-  :next~ bindings :at~ l= } advancePoint$
+  :next~ frames :at~ l= } advancePoint$
 { axisAt~ axesFrom~ == <-? //
   axisAt~ 4 - =~ axisAt# readAxis.
   axisAt~ 1 - =~ :pointAt#
   coordinate~ axisHigh~ << advancePoint.? //
   coordinate~ axisHigh~ << <-? //
-  axisLow~ bindings :pointAt~ l=
+  axisLow~ frames :pointAt~ l=
   axisAt~ 4 - =~ axisAt# advanceAxes.. } advanceAxes$
 { casesLeft~ 0 == <-? //
   1 admitted# guardFrom~ guardEnd~ << checkRequirement.? //
@@ -325,8 +329,8 @@
   start~ left# pos~ right# bounds. lawClass.
   kind~ nameTag~ == badLaw.! //
   argument~ proofSlot# reserveProof.
-  arguments proofSlot~ :seen [l] :seen~ proofEpoch~ == badLaw.? //
-  proofEpoch~ arguments proofSlot~ l=
+  proofAddress. fileBytes epochAt~ :seen [l] :seen~ proofEpoch~ == badLaw.? //
+  proofEpoch~ fileBytes epochAt~ l=
   lawInteger. argument~ :low# lawInteger. argument~ :high#
   :high~ :low~ << badLaw.? //
   :high~ lhs# :low~ rhs# differenceEndpoint.
@@ -334,15 +338,15 @@
   endpoint~ caseLimit~ >>= lawBudget.? //
   endpoint; caseCount~ endpoint~ * =~ caseCount#
   caseCount~ caseLimit~ >> lawBudget.? //
-  proofSlot~ bindings l :low~ bindings l :high~ bindings l :low~ bindings l
+  proofSlot~ frames l :low~ frames l :high~ frames l :low~ frames l
   axisCount; readAxes.. } readAxes$
 { ⟨outerEnd resume⟩private
   pos~ resume# length~ outerEnd#
   clauseFrom~ pos# clauseTo~ length#
-  bindings regionBase #l regionBase~ axesFrom#
+  frames regionBase #l regionBase~ axesFrom#
   proofEpoch; 0 axisCount# 1 caseCount# readAxes.
   axisCount~ 0 == badLaw.? //
-  bindings regionLimit #l regionLimit~ axesEnd#
+  frames regionLimit #l regionLimit~ axesEnd#
   resume~ pos# outerEnd~ length# } parseAxes$
 { declaredTest~ lawOp~ == badLaw.! //
   declaredLimit~ argumentLimit~ == badLaw.! // } samePromise$
@@ -413,7 +417,8 @@
   proofRecord. recordKind~ tape l recordValue~ tape l
   emitClause.. } emitClause$
 { answerSlot~ scriptAnswer# } numericAnswer$
-{ 0 explicitLocal# stem. argument~ scriptId#
+{ 0 explicitLocal# stem. badLocalTerm. resolve. assigned~ 0 >> badLaw.? //
+  argument~ scriptId#
   findScript. scriptFound~ 1 == badLaw.? //
   fresh. assigned~ answerSlot# frames scriptFrom #l
   parseClause. comparisonSeen~ 1 == badLaw.? //
@@ -428,7 +433,7 @@
   lawScript. lawScripts.. } lawScripts$
 
 { width~ 2 == badLaw.! //
-  first~ 62 == badLaw.! //
+  first~ greaterByte~ == badLaw.! //
   last~ armSense~ == badLaw.! //
   lawToken. 0 comment# commentCheck. width~ 2 == badLaw.! //
   comment~ 1 == badLaw.! // } armPrint$
@@ -439,24 +444,27 @@
   :textFrom~ index# :textTo~ right# checkText.
   lawToken. armPrint.
   :size~ textTag~ + =~ armTag# :textFrom~ armText# } readArm$
-{ armTag~ tape l armText~ tape l printOp~ op# loopCommand. } emitArm$
-{ literalTag~ tape l 0 tape l storeTag~ tape l choiceSlot~ tape l } closeArm$
-{ loadTag~ tape l answerSlot~ tape l literalTag~ tape l declaredLimit~ tape l
-  declaredTest~ op# loopCommand.
-  branchTag~ tape l choiceSlot~ tape l } liveLawTest$
-{ closeArm. alternativeTag~ tape l choiceSlot~ tape l
-  emitArm. closeArm. joinTag~ tape l choiceSlot~ tape l } falseArm$
-{ nextspan. start~ length~ == <-? //
-  start~ left# pos~ right# bounds. ordinaryTerm.
-  kind~ loadTag~ == badLaw.! // recordPair.
-  coreToken. lawCommand. lawOp~ printOp~ == badLaw.! //
-  recordPair. printBindings.. } printBindings$
+{The definition bodies go directly on the tape. The entry and
+ both arms belong to the enclosing scope's pending records.} //
+{ recordAt~ recordEnd~ == <-? //
+  proofRecord. recordKind~ kind# recordValue~ argument# saveRecord.
+  appendEntry.. } appendEntry$
+{ commandTag~ kind# op~ commandBase~ - =~ argument# saveRecord. } entryCommand$
+{ armTag~ kind# armText~ argument# saveRecord. printOp~ op# entryCommand. } emitArm$
+{ literalTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# choiceSlot~ argument# saveRecord. } closeArm$
+{ readAnswer. saveRecord. literalTag~ kind# declaredLimit~ argument# saveRecord.
+  declaredTest~ op# entryCommand.
+  branchTag~ kind# choiceSlot~ argument# saveRecord. } liveLawTest$
+{ closeArm. alternativeTag~ kind# choiceSlot~ argument# saveRecord.
+  emitArm. closeArm. joinTag~ kind# choiceSlot~ argument# saveRecord. } falseArm$
+{ lineConditionTag~ kind# 1 argument# saveRecord. } provenCondition$
+
 { fresh. assigned~ choiceSlot#
-  completeCoverage~ 1 == liveLawTest.! //
-  question~ armSense# readArm. emitArm.
-  bang~ armSense# readArm.
-  completeCoverage~ 1 == falseArm.! //
-  printBindings. } lawOutput$
+  recordCount~ testAt# liveLawTest.
+  recordCount~ hitAt# question~ armSense# readArm. emitArm. provenCondition.
+  recordCount~ hitEnd# bang~ armSense# readArm. falseArm.
+  recordCount~ testEnd# } lawOutput$
 { last~ dot~ == <-! //
   lawClass. kind~ callTag~ == badLaw.! //
   argument~ scriptId~ == badLaw.! //
@@ -470,24 +478,61 @@
   comparisonSeen~ 1 == badLaw.? //
   frames entryEnd #l reserveProof. limits regionEnd #l
   1 completeCoverage# 0 sampleCount# checkCycle.
-  entryFrom~ recordAt# entryEnd~ recordEnd# emitClause.
-  callTag~ tape l scriptId~ tape l
+  entryFrom~ recordAt# entryEnd~ recordEnd# appendEntry.
+  callTag~ kind# scriptId~ argument# saveRecord.
   scriptAnswer~ answerSlot# 1 haveAnswer#
   lawToken. lawClass. kind~ resultTag~ == badLaw.! //
   lawInteger. argument~ argumentLimit#
   coreToken. lawCommand. samePromise. lawOutput. } lawEntry$
-{ 0 pos# sourceLength~ length# 0 explicitLocal# 0 readingEntry#
-  clearModule. 0 indexedSlots# 0 returnTop# 0 returnDepth#
+{ cursor~ count~ == <-? //
+  fetch. left~ pos~ >>= <-? //
+  cursor; skipLaw.. } skipLaw$
+{ cursor~ count~ == <-? //
+  fetch. width~ 2 == <-! //
+  0 kind# resultCheck. kind~ resultTag~ == <-! //
+  readAnswer. saveRecord. cursor; } exposeAnswer$
+{ nesting~ 0 == badLaw.! //
+  frameAt~ 0 == badLaw.! //
+  readLine. lineCells~ 0 == badLaw.! //
+  fileBytes l- fetch. left~ pos# sourceLength~ length#
+  0 explicitLocal# 0 readingEntry# 0 returnTop# 0 returnDepth#
   fresh. assigned~ argumentCountSlot# limits firstSignature #l
+  frames firstBodyRecord #l
   1 readingScript# 0 scriptAnswer# lawScripts. 0 readingScript#
   scriptAnswer~ 0 == badLaw.? //
   clauseFrom~ 1 - =~ pos# limits firstRegion #l
   fresh. assigned~ answerSlot# regions. declarationCount~ 0 == badLaw.? //
-  lawEntry. frames l- bodies l- scripts l- known l- } compileLaws$
+  lawEntry. fileBytes l- 0 owner# -1 lawStart#
+  skipLaw. exposeAnswer. walkScopes. } compileLaws$
+
+{Walk back from the first declaration to its group of literal
+ scripts. The normal reader handles everything on either side.
+ A comment between two definitions is part of the same group.} //
+{ cursor~ 1 - =~ cursor# fetch. } previousToken$
+{ cursor~ scopeStart~ <<= <-? //
+  previousToken. 0 comment# width~ 2 == commentCheck.? //
+  last~ dollar~ == <-? //
+  comment~ 1 == <-? //
+  lawStart~ 0 >>= <-? //
+  previousTokenInLaw.. } previousTokenInLaw$
+{ 1 isScript# } markScript$
+{ cursor~ lawStart# } startGroup$
+{ previousTokenInLaw. cursor~ scopeStart~ <<= <-? //
+  0 isScript# last~ dollar~ == markScript.? //
+  isScript~ comment~ + =~ :pair# :pair~ 0 == <-? //
+  previousToken. first~ openBrace~ == <-! //
+  isScript~ 1 == startGroup.? //
+  findGroup.. } findGroup$
+{ cursor~ scopeStart# detectLaw.
+  cursor~ count~ << findGroup.? //
+  scopeStart~ cursor# } locateLaw$
+{ beginScopes. locateLaw. walkScopes.
+  lawStart~ 0 >>= compileLaws.? //
+  endCell~ rootRecords# checkSelectors. scripts l- known l- arrays l- } scopedSource$
 { 0 pos# sourceLength~ length# 0 nested# 0 started#
-  collect. lawNames. detectLaw.
-  cursor~ count~ << compileLaws.? //
-  argumentCountSlot~ 0 >> <-? //
+  collect. detectLaw.
+  cursor~ count~ << useScopes.? //
+  scoped~ 1 == <-? //
   0 cursor# ordinaryRecords. } readPlainProgram$
 
 { loadVocabulary. 0 argumentCountSlot# 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
@@ -503,9 +548,9 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  0 inspectAt# inspectSource.
+  -1 lawStart# lawNames. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //
-  scoped~ 1 == scopedSource.? // } readProgram$
+  starts l- ends l- scoped~ 1 == scopedSource.? // } readProgram$
 
 {Both input protocols resolve the complete source before linking.} //
 { ordinaryContinuation. 0 remaining# 0 offsetInSource# validateSource.

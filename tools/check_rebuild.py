@@ -113,6 +113,9 @@ with TemporaryDirectory() as tmp:
         assert execute(scoped_builder, manifest) == raw
     for sample in (scoped_source, diagnostics[-1], program, b"std/core.s. {inc} 'next' >< 5 next >"):
         check_stages(stages, sample, scoped)
+    law = (root / "examples/law-scoped.s").read_bytes()
+    check_stages(stages, law, scoped)
+    assert execute(install("curve", execute(scoped, law)), b"") == b"\n fits\n 2\n 14\n 6\n 14"
     for bad in (b"std/core.s. unknown.", b"{ :a~ > } f$ f.", b"\xff"):
         header, rows = stage_rows(bad)
         failed = run([stages["loops"]], input=header + rows, cwd=work,

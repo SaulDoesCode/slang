@@ -133,6 +133,21 @@ with TemporaryDirectory() as temp:
     ]:
         execute(compiler, invalid.encode(), 2)
     print("Law regions, guarded tuples, visible writes, rebindings and variable divisors passed")
+    scoped_law = law_source("scoped")
+    check_law(scoped_law, 16, True)
+    check_law(scoped_law.replace(":sample~ x#", "19 x#"), 16, False)
+    check_law(scoped_law.replace("7 twice", "20 x@ 7 twice"), 16, False)
+    check_law(scoped_law.replace("7 twice", "20 :x@ 7 twice"), 16, True)
+    check_law(scoped_law + "3 x# square. observed~ >", 16, True)
+    check_law("std/core.s. 9 first@ " + nested, 8, False)
+    check_law("std/core.s. 9 foo@ 2 foo# " + nested + "foo~ >", 8, True)
+    for invalid in [
+        scoped_law + "missing.", scoped_law.replace("7 twice", "7 unknown"),
+        scoped_law.replace(":sample~ x#", ":unknown~ x#"),
+        scoped_law.replace("square.", ":square."), scoped_law.replace("curve.", "bad."),
+    ]:
+        execute(compiler, invalid.encode(), 2)
+    print("Scoped law continuations, private slots and memory precedence passed")
 
     compare_program((root / "examples/private.s").read_bytes())
     for program in [

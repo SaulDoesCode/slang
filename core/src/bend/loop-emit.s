@@ -1135,15 +1135,45 @@
 { argumentCountSlot~ symbol# numericStore~ storage# destination.
   139 4 36 255 200 image l  {mov eax,[rsp] / dec eax} //
   save. } loadArgumentCount$
+{A memory binding takes precedence over a numeric assignment.
+ Wait for the full writer scan before trusting any load in the
+ entry or its callees. An unrelated mixed slot is harmless.} //
+{ 0 completeCoverage# } keepLawTest$
+{ lawSlot~ argumentCountSlot~ == <-? //
+  lawSlot~ symbol# symbolCheck. roleRow.
+  roles bankAt~ :bank [l] :bank~ numericStore~ == keepLawTest.! // } checkLawBank$
+{ lawFrom~ lawUntil~ == <-? //
+  frames lawFrom~ :tag [l] lawFrom;
+  frames lawFrom~ lawSlot [l] lawFrom;
+  :tag~ loadTag~ == checkLawBank.? //
+  completeCoverage~ 0 == <-? //
+  checkLawReads.. } checkLawReads$
+{ lawRead~ lawReadEnd~ == <-? //
+  tape lawRead~ :cell [l] :cell~ tape lawWrite~ l=
+  lawRead; lawWrite; keepCells.. } keepCells$
+{ recordOffset~ 2 * =~ :delta#
+  rootRecords~ :delta~ + =~ cellOffset# } rootOffset$
+{ completeCoverage~ 0 == <-? //
+  firstBodyRecord~ lawFrom# scriptEnd~ lawUntil# checkLawReads.
+  entryFrom~ lawFrom# entryEnd~ lawUntil# checkLawReads.
+  completeCoverage~ 0 == <-? //
+  {Keep the call, the true arm including its condition, and the
+   entire continuation. No linked offsets exist at this point.} //
+  testAt~ recordOffset# rootOffset. cellOffset~ lawWrite#
+  hitAt~ recordOffset# rootOffset. cellOffset~ lawRead#
+  hitEnd~ recordOffset# rootOffset. cellOffset~ lawReadEnd# keepCells.
+  testEnd~ recordOffset# rootOffset. cellOffset~ lawRead#
+  extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
 { tape extentCells #l
 header. prelude.
 badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-frames l- 0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
-argumentCountSlot~ 0 >> loadArgumentCount.? //
+argumentCountSlot~ 0 >> specializeLaw.? //
+frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. scoped~ 1 == bindingFailure.? // } compileImage$
