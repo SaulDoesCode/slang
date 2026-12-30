@@ -483,7 +483,7 @@
   scriptAnswer~ answerSlot# 1 haveAnswer#
   lawToken. lawClass. kind~ resultTag~ == badLaw.! //
   lawInteger. argument~ argumentLimit#
-  coreToken. lawCommand. samePromise. lawOutput. } lawEntry$
+  coreToken. lawCommand. samePromise. } lawEntry$
 { cursor~ count~ == <-? //
   fetch. left~ pos~ >>= <-? //
   cursor; skipLaw.. } skipLaw$
@@ -491,6 +491,20 @@
   fetch. width~ 2 == <-! //
   0 kind# resultCheck. kind~ resultTag~ == <-! //
   readAnswer. saveRecord. cursor; } exposeAnswer$
+{ coreEnabled~ 0 == <-? //
+  cursor~ 1 + =~ :next# :next~ count~ >>= <-? //
+  fetch. first~ openBrace~ == <-! //
+  cursor; fetch. cursor~ 1 - =~ cursor#
+  first~ openBrace~ == <-! //
+  1 selectsValue# } inspectLawChoice$
+{ recordCount~ testAt#
+  readAnswer. saveRecord.
+  literalTag~ kind# declaredLimit~ argument# saveRecord.
+  declaredTest~ operationId# declaredTest~ commandBase~ - =~ coreCommand#
+  cursor~ 1 - =~ cursor# guardedValues. cursor;
+  quotedChoice~ 1 == badLaw.! //
+  branchRecord~ lawBranch# recordCount~ hitAt# provenCondition. } selectLawValue$
+{ lawOutput. skipLaw. exposeAnswer. } printLawValue$
 { nesting~ 0 == badLaw.! //
   frameAt~ 0 == badLaw.! //
   readLine. lineCells~ 0 == badLaw.! //
@@ -503,7 +517,10 @@
   clauseFrom~ 1 - =~ pos# limits firstRegion #l
   fresh. assigned~ answerSlot# regions. declarationCount~ 0 == badLaw.? //
   lawEntry. fileBytes l- 0 owner# -1 lawStart#
-  skipLaw. exposeAnswer. walkScopes. } compileLaws$
+  skipLaw. 0 selectsValue# inspectLawChoice.
+  selectsValue~ 1 == selectLawValue.? //
+  selectsValue~ 0 == printLawValue.? //
+  walkScopes. } compileLaws$
 
 {Walk back from the first declaration to its group of literal
  scripts. The normal reader handles everything on either side.
@@ -548,7 +565,7 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  -1 lawStart# lawNames. 0 inspectAt# inspectSource.
+  -1 lawStart# -1 lawBranch# lawNames. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //
   starts l- ends l- scoped~ 1 == scopedSource.? // } readProgram$
 

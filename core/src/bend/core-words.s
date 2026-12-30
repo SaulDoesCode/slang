@@ -424,11 +424,16 @@
   pairAt~ 2 - =~ pairAt# emitPair.
   storeTag~ kind# outputSlot~ argument# saveRecord.
   outputSlot; storeArm.. } storeArm$
+{Only the outer choice belongs to the law. Inner choices save
+ and restore branchRecord as they enter and leave each arm.} //
+{ recordCount~ hitEnd# } endProvenArm$
+{ recordCount~ testEnd# } endProvenChoice$
 { readLine. lineCells~ 0 == badFrame.? //
   lineCells~ shape# nextSlot~ outputBase#
   outputBase~ arguments branchRecord~ l=
   lineCells~ pairAt# returnSlots.
   outputBase~ outputSlot# lineCells~ pairAt# storeArm.
+  branchRecord~ lawBranch~ == endProvenArm.? //
   alternativeTag~ kind# outputBase~ argument# saveRecord. } trueResults$
 { outputAt~ outputSlot~ == <-? //
   loadTag~ kind# outputAt~ argument# saveRecord.
@@ -436,6 +441,7 @@
 { readLine. lineCells~ shape~ == badFrame.! //
   outputBase~ outputSlot# lineCells~ pairAt# storeArm.
   joinTag~ kind# outputBase~ argument# saveRecord.
+  branchRecord~ lawBranch~ == endProvenChoice.? //
   outputBase~ outputAt# joinedValues. 0 kind# } falseResults$
 { limits quoteLimit #l } outerWords$
 { wordCutoff~ quoteLimit# } wordCutoffForQuote$

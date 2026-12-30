@@ -1153,6 +1153,13 @@
   lawRead; lawWrite; keepCells.. } keepCells$
 { recordOffset~ 2 * =~ :delta#
   rootRecords~ :delta~ + =~ cellOffset# } rootOffset$
+{ lawSlot~ symbol# symbolCheck. roleRow.
+  roles bankAt~ :bank [l] :bank~ 0 == unresolved.? // } requireLawWriter$
+{ lawRead~ lawReadEnd~ == <-? //
+  tape lawRead~ :tag [l] lawRead;
+  tape lawRead~ lawSlot [l] lawRead;
+  :tag~ loadTag~ == requireLawWriter.? //
+  checkDiscarded.. } checkDiscarded$
 { completeCoverage~ 0 == <-? //
   firstBodyRecord~ lawFrom# scriptEnd~ lawUntil# checkLawReads.
   entryFrom~ lawFrom# entryEnd~ lawUntil# checkLawReads.
@@ -1162,7 +1169,7 @@
   testAt~ recordOffset# rootOffset. cellOffset~ lawWrite#
   hitAt~ recordOffset# rootOffset. cellOffset~ lawRead#
   hitEnd~ recordOffset# rootOffset. cellOffset~ lawReadEnd# keepCells.
-  testEnd~ recordOffset# rootOffset. cellOffset~ lawRead#
+  testEnd~ recordOffset# rootOffset. cellOffset~ lawReadEnd# checkDiscarded.
   extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
 { tape extentCells #l
 header. prelude.

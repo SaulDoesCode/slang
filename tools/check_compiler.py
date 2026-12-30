@@ -69,10 +69,10 @@ with TemporaryDirectory() as temp:
     def law_source(name):
         return (root / f"examples/law-{name}.s").read_text()
 
-    def check_law(source, period, covered):
+    def check_law(source, period, covered, arm=("{overflow}", "{different}")):
         # Changing just the discarded arm must leave the entire image intact.
         image = execute(compiler, source.encode())
-        changed = execute(compiler, source.replace("{overflow}", "{different}").encode())
+        changed = execute(compiler, source.replace(*arm).encode())
         assert (image == changed) == covered, source
         install(app, image)
         example.write_text(source)
@@ -147,7 +147,15 @@ with TemporaryDirectory() as temp:
         scoped_law.replace("square.", ":square."), scoped_law.replace("curve.", "bad."),
     ]:
         execute(compiler, invalid.encode(), 2)
-    print("Scoped law continuations, private slots and memory precedence passed")
+    choice = law_source("choice")
+    arms = ("{42}", "{37}")
+    check_law(choice, 8, True, arms)
+    check_law(choice.replace("x 0 7", "x 0 6"), 8, False, arms)
+    check_law(choice.replace("argc~ 8", "argc~ 9"), 9, False, arms)
+    check_law(choice.replace("{observed~ twice}", "{x~ 4 lt {3} {7} if}"), 8, True, arms)
+    for bad in ("{missing~}", "{absent}", "{1 2}", "{}"):
+        execute(compiler, choice.replace("{42}", bad).encode(), 2)
+    print("Scoped law continuations, numeric choices, private slots and memory precedence passed")
 
     compare_program((root / "examples/private.s").read_bytes())
     for program in [
