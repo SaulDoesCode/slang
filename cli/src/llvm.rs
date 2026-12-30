@@ -43,7 +43,7 @@ fn native_helper(dir: &str, mode: &str) {
             return;
         }
         "emitter" => s3_core::bend::standalone::build_loops(
-            s3_core::bend::standalone::EMITTER.source, None,
+            &s3_core::bend::standalone::emitter_source(), None,
         ),
         "operands" => s3_core::bend::standalone::build_loops(
             s3_core::bend::standalone::OPERANDS.source, None,

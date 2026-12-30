@@ -99,9 +99,27 @@ with TemporaryDirectory() as directory:
         parts = ["reader", "emitter", "modules", "scopes"]
         pieces = [root / part for group in parts
                   for part in (root / f"tools/{group}.parts").read_text().splitlines()]
-        source.write_text("".join(p.read_text() for p in [*pieces, bend / "loops.s"]) + "diagnose.\n")
+        source_text = (root / "tools/core-prelude.s").read_text()
+        source_text += "".join(p.read_text() for p in [*pieces, bend / "loops.s"])
+        for library, name in (("core", "fileBytes"), ("line", "extras")):
+            data = (root / f"core/std/{library}.s").read_bytes()
+            for start in range(0, len(data), 32):
+                row = " ".join(map(str, data[start:start + 32]))
+                source_text += f"{row} {name} l\n"
+        source.write_text(source_text + "diagnose.\n")
     check_call([*staged, source, "-o", image])
     assert image.read_bytes() == emitter.read_bytes()
+
+    if not supplied:
+        # Both routes resolve core. Reading a working copy of std/line.s
+        # additionally requires the installed stage's byte_load instruction.
+        path = root / "examples/law-choice.s"
+        check_call([*embedded, path, "-o", image])
+        boot = image.read_bytes()
+        check_call([*staged, path, "-o", image])
+        assert boot == image.read_bytes()
+        check_call([*staged, root / "examples/list-stats.s", "-o", image], cwd=root / "core")
+        check_call([*staged, source, "-o", image])
 
     # Use only the rebuilt compiler for the next generation and the timed
     # builds. A missing compiler must fail without replacing the output.

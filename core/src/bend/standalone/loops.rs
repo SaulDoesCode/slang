@@ -42,10 +42,36 @@ macro_rules! compiler {
     };
 }
 
+// Retain the raw diagnostic for consumers of the plain stage API.
 pub const EMITTER: llvm::Stage = llvm::Stage {
     name: "loops",
     source: concat!(compiler!("../loops.s"), "diagnose.\n"),
 };
+
+const PRELUDE: &str = include_str!("../../../../tools/core-prelude.s");
+
+// The interpreter must use the bundled library even when invoked from a
+// directory with its own std/core.s. Installed stages use the normal import.
+fn diagnostic(prelude: &str) -> String {
+    let mut source = prelude.to_owned();
+    source.push_str(compiler!("../loops.s"));
+    pack_libraries(&mut source);
+    source.push_str("diagnose.\n");
+    source
+}
+
+pub fn emitter_source() -> String {
+    diagnostic(PRELUDE)
+}
+
+fn emitter(external: bool) -> llvm::Stage {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if external {
+        return EMITTER;
+    }
+    let source = SOURCE.get_or_init(|| diagnostic(include_str!("../../../std/core.s")));
+    llvm::Stage { source, ..EMITTER }
+}
 
 // The last three commands belong only to the freestanding loop profile.
 fn words() -> impl Iterator<Item = &'static str> {
@@ -78,7 +104,8 @@ fn commands() -> String {
 
 pub fn compiler_source() -> String {
     use std::fmt::Write;
-    let mut source = compiler!("../slangc.s").to_owned();
+    let mut source = PRELUDE.to_owned();
+    source.push_str(compiler!("../slangc.s"));
     writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
     writeln!(source, "{} commands l", commands()).unwrap();
     for row in vocabulary().chunks(32) {
@@ -87,16 +114,25 @@ pub fn compiler_source() -> String {
         }
         source.push_str("chars l\n");
     }
-    // Package the unmodified library alongside the vocabulary. Slang
-    // discovers the declarations and interprets their operand forms.
-    for row in include_bytes!("../../../std/core.s").chunks(32) {
-        for byte in row {
-            write!(source, "{byte} ").unwrap();
-        }
-        source.push_str("fileBytes l\n");
-    }
+pack_libraries(&mut source);
     source.push_str("assemble.\n");
     source
+}
+
+// Same library rows as tools/package.s, in tools/compiler.sources order.
+fn pack_libraries(source: &mut String) {
+    use std::fmt::Write;
+    for (bytes, list) in [
+        (&include_bytes!("../../../std/core.s")[..], "fileBytes"),
+        (&include_bytes!("../../../std/line.s")[..], "extras"),
+    ] {
+        for row in bytes.chunks(32) {
+            for byte in row {
+                write!(source, "{byte} ").unwrap();
+            }
+            writeln!(source, "{list} l").unwrap();
+        }
+    }
 }
 
 fn source_input(src: &str) -> Result<VecDeque<String>, String> {
@@ -115,7 +151,7 @@ fn source_input(src: &str) -> Result<VecDeque<String>, String> {
 pub fn build_loops(src: &str, stages: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
     let mut input = source_input(src)?;
     input.push_front(commands());
-    let output = llvm::run_stage(stages, EMITTER, input).map_err(|e| match e {
+    let output = llvm::run_stage(stages, emitter(stages.is_some()), input).map_err(|e| match e {
         llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
     })?;
     let image = output.split_ascii_whitespace().map(|b| b.parse::<u8>())
