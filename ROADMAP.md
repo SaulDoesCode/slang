@@ -4,7 +4,7 @@
 
 1. **Carry proofs through numeric choices.** [Repeated calls](examples/law-sequence.s) now replay prior writes and core arithmetic across printed comparisons of one promise. A final `if` can return values. Next let a numeric choice feed another checked site and include user-defined numeric frames in the proof trace.
 
-2. **Broaden frame results.** Optional folds now feed `gather` and chains of fixed-arity, single-result numeric frames when enough prefix values are present. Extend this to consumers returning multiple values. Preserve the checked shape and mutation tests in [the compiler suite](tools/check_compiler.py).
+2. **Return composed lines through more frames.** An optional fold and a sufficient prefix can now feed chains of fixed-arity frames that return multiple numbers. Next carry the resulting prefix and optional tail through an enclosing frame. Keep [the mutation and alias tests](tools/check_compiler.py).
 
 3. **Move the remaining bootstrap code to ordinary Slang.** The CLI now supplies bundled core to its first diagnostic. Its compiler and emitter use the same prelude and library rows as the Slang builder. [The bootstrap notes](BACKENDS.md#direct-source-to-elf) describe the older-seed route and native file loads. Next migrate shared reader arithmetic while keeping an upgrade route for plain seeds.
 

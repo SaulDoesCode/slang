@@ -489,6 +489,26 @@ with TemporaryDirectory() as temp:
     install(app, execute(compiler, (consumers + "2147483647 -1 1 total diff >").encode()))
     assert execute(app, b"", 2).startswith(b"integer overflow")
     print("Optional gather, source aliases and fixed-arity consumers passed")
+    multi = consumers + (
+        "{1 frame :x@ :x~ :x~ inc endframe} 'pair' >< "
+        "{2 frame :b@ :a@ :a~ :b~ :a~ endframe} 'spread' >< "
+    )
+    for chain in ("pair", "pair pair", "pair diff", "spread", "spread spread", "spread diff diff"):
+        for end in (">", "sum >", "count >", "product >", "dest gather dest spill >"):
+            use = f"2 7 1 total {chain} {end} "
+            compare_program((multi + use + "8 3 row l " + use + "row l- 4 4 row l " + use).encode())
+    compare_program((multi + "2 1 total pair row gather row spill > "
+                     "8 3 1 total spread row gather row spill >").encode())
+    compare_program((multi + "{1 frame :x@ 99 seen# :x~ 3 endframe} 'change' >< "
+                     "7 seen# 8 3 row l seen~ 1 total change > seen~ > "
+                     "row l- 2 seen# seen~ 1 total change > seen~ >").encode())
+    execute(compiler, (multi + "{1 frame :x@ row l- :x~ 3 endframe} 'erase' >< "
+                       "8 3 row l 2 1 total erase >").encode(), 2)
+    for bad in ("1 total pair >", "2 1 total spread >", "2 1 total pair three >"):
+        execute(compiler, (multi + bad).encode(), 2)
+    install(app, execute(compiler, (multi + "2147483647 1 total pair count >").encode()))
+    assert execute(app, b"", 2).startswith(b"integer overflow")
+    print("Multi-result frame chains, prefix growth, source mutation and optional tails passed")
     unary = optional + "{1 frame :value@ :value~ inc endframe} 'raise' >< "
     for consume in (">", "sum >", "product >", "count >"):
         for call in ("total", "total raise", "total raise raise"):
@@ -504,7 +524,7 @@ with TemporaryDirectory() as temp:
     for bad in [
         early.replace("99", "99 2").replace("88", "88 3") + "row spill {sub} fold endframe} 'bad' >< 1 bad >",
         unary + "1 total raise >", unary + "2 1 total raise", unary + "2 1 total inc >",
-        optional + "{1 frame :x@ :x~ :x~ endframe} 'pair' >< 2 1 total pair >",
+        optional + "{1 frame :x@ :x~ :x~ endframe} 'pair' >< 1 total pair >",
         optional + "{2 frame :x@ :y@ :x~ :y~ add endframe} 'both' >< 2 1 total both >",
     ]:
         execute(compiler, bad.encode(), 2)

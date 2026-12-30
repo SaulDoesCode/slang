@@ -1140,6 +1140,18 @@
   prefixInput~ whenAbsent# selectByPresence.
   prefixInput~ whenPresent# selectedSlot;
   inputsLeft~ 1 - =~ inputsLeft# selectInputs.. } selectInputs$
+{The two possible lines differ by one value. For results a b c,
+ absence yields a b c and presence yields the last saved prefix
+ value followed by a b c. Keep the final c as the optional tail.
+ Reuse consumed slots before growing the contiguous prefix.} //
+{ whenAbsent~ resultsEnd~ == <-? //
+  selectedSlot~ nextSlot~ == fresh.? //
+  selectByPresence. whenAbsent~ whenPresent#
+  selectedSlot; whenAbsent; selectResults.. } selectResults$
+{ callResult~ callCount~ + =~ resultsEnd#
+  callResult~ whenAbsent# prefixInput~ whenPresent#
+  prefixInput~ selectedSlot# selectResults.
+  selectedSlot~ lineLimit# whenPresent~ foldTotal# } receiveResults$
 { lineConsumer~ 0 >> <-? //
   cursor~ count~ == badFrame.? //
   inspectGather. gathersResult~ 1 == <-? //
@@ -1151,15 +1163,12 @@
   callArity~ 1 << badFrame.? //
   lineLimit~ lineBase~ - =~ :available#
   callArity~ :available~ >> badFrame.? //
-  callCount~ 1 == badFrame.! //
+  callCount~ 1 << badFrame.? //
   keepsCondition~ 1 == badFrame.! //
   lineLimit~ prefixInput# foldTotal~ whenPresent#
   callInputs~ selectedSlot# callArity~ inputsLeft# selectInputs.
   callTag~ kind# completedScript~ argument# saveRecord.
-  callResult~ whenAbsent# prefixInput~ whenPresent#
-  prefixInput~ selectedSlot# selectByPresence.
-  prefixInput~ 1 + =~ lineLimit#
-  callResult~ foldTotal# cursor; inspectConsumer. consumeTop.. } consumeTop$
+  receiveResults. cursor; inspectConsumer. consumeTop.. } consumeTop$
 { consumeTop.
   gathersResult~ 1 == gatherOptional.? //
   gathersResult~ 1 == <-? //
