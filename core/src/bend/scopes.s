@@ -235,9 +235,8 @@
 { 0 arity# 0 inputBase# 0 resultSlot# 0 resultCount# 0 wordName#
   0 activePath# 0 nextExport# 0 exportEnd# 0 codeFrom# 0 codeTo#
   0 importingPath# 0 actionId# 0 parameter# 0 dispatch# } clearModule$
-{ nesting~ 64 >>= invalid.? //
-  nesting; cursor~ frames frameAt~ l= frameAt;
-  count~ frames frameAt~ l= frameAt;
+{ nesting~ frameLimit~ >>= invalid.? //
+  nesting; saveTokens.
   owner~ frames frameAt~ l= frameAt;
   bindingBase~ frames frameAt~ l= frameAt;
   lastRecord~ frames frameAt~ l= frameAt;
@@ -258,8 +257,6 @@
   resultCount~ frames frameAt~ l= frameAt;
   clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
-{ frameAt~ 0 == invalid.? //
-  frameAt~ 1 - =~ frameAt# frames frameAt~ restored [l] } restoreField$
 { bindingBase~ bindingEnd#
   restoreField. restored~ resultCount#
   restoreField. restored~ resultSlot#
@@ -279,8 +276,7 @@
   restoreField. restored~ lastRecord#
   restoreField. restored~ bindingBase#
   restoreField. restored~ owner#
-  restoreField. restored~ count#
-  restoreField. restored~ cursor#
+  restoreTokens.
   nesting~ 1 - =~ nesting# } ascend$
 { 1 finished# } doneReading$
 { 1 atEnd# } endScope$

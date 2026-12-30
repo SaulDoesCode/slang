@@ -1,3 +1,4 @@
+tools/core-prelude.s
 &tools/reader.parts
 &tools/modules.parts
 tools/check-imports-native.s

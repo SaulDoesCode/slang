@@ -103,7 +103,7 @@ with TemporaryDirectory() as tmp:
     # Exercise the complete compiler through the scoped reader.
     # Also exercise older seeds that require a source without the prelude.
     prelude = b"std/core.s.\n"
-    assert builder.startswith(prelude) and diagnostics[-1].startswith(prelude)
+    assert all(raw.startswith(prelude) for raw in (builder, checker, diagnostics[-1]))
     table = execute(package, b"@core/src/bend/vocabulary.txt\n!diagnose.").removesuffix(b"diagnose.\n")
     assert table in source and table not in diagnostics[-1]
     scoped_source = prelude + source

@@ -66,14 +66,14 @@
   readyArm~ 0 >> resumeChoice.? //
   readyArm~ 0 == readStep.? //
   walkScopes.. } walkScopes$
-{ frameCount~ 64 == <-? //
+{ frameCount~ frameLimit~ == <-? //
   0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 frames l frameCount; reserveFrames.. } reserveFrames$
 {Each frame saves six reader fields, the active path and eight
  module fields followed by five call fields. The active
  path is at index six.} //
-{ 20 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
+{ beginTraversal. 20 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 choiceTop# 0 pendingArms# 0 guardDepth# -1 compoundArity# 0 expansionDepth# 0 wordCutoff#
-  0 indexedSlots# 0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
+  0 indexedSlots# 0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 finished#
   sourceLength~ programEnd# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
   62 greaterByte#

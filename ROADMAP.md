@@ -6,7 +6,7 @@
 
 2. **Return composed lines through more frames.** An optional fold and a sufficient prefix can now feed chains of fixed-arity frames that return multiple numbers. Next carry the resulting prefix and optional tail through an enclosing frame. Keep [the mutation and alias tests](tools/check_compiler.py).
 
-3. **Move the remaining bootstrap code to ordinary Slang.** The CLI now supplies bundled core to its first diagnostic. Its compiler and emitter use the same prelude and library rows as the Slang builder. [The bootstrap notes](BACKENDS.md#direct-source-to-elf) describe the older-seed route and native file loads. Next migrate shared reader arithmetic while keeping an upgrade route for plain seeds.
+3. **Move the remaining bootstrap code to ordinary Slang.** The CLI, Slang builder, installed diagnostic and [native import checker](tools/check-imports-native.s) use core. The checker and compiler share token restoration and a traversal limit. Arithmetic in shared scanner and reader files still has to compile in the [plain profile](BACKENDS.md#direct-source-to-elf). Migrate the shared sources with an explicit older-seed upgrade path.
 
 4. **Lower small numeric frames inside loops.** [Compound maps](BACKENDS.md#compound-filter-callbacks) and direct numeric frames now use the saved record chain to prove threshold stability. Remove the per-hit call for eligible frames and use byte bounds to prove safe products. Keep separate passes for unknown effects and threshold writes.
 

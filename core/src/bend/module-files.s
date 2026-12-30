@@ -5,6 +5,17 @@
 { {invalid module name} > 2 <-- } badModuleName$
 { {duplicate module name} > 2 <-- } duplicateName$
 { {expected literal import} > 2 <-- } badImport$
+{The compiler and the standalone graph checker save the same
+ token range in different frames. The first field to restore is
+ always the end of the range.} //
+{ 64 frameLimit# 0 frameAt# 0 activePath# } beginTraversal$
+{ cursor~ frames frameAt~ l= frameAt;
+  count~ frames frameAt~ l= frameAt; } saveTokens$
+{ frameAt~ 0 == invalid.? //
+  frameAt~ 1 - =~ frameAt# frames frameAt~ restored [l] } restoreField$
+{ restoreField. restored~ count#
+  restoreField. restored~ cursor# } restoreTokens$
+
 { 1 allowed# } allow$
 { pathByte~ 48 << <-? //
   pathByte~ 57 <<= allow.? //

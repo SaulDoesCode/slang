@@ -84,7 +84,25 @@ with TemporaryDirectory() as folder:
     inspect("{one} { {using} > } module")
     inspect(leaf + " {executed} {bad} w", "expected literal module declaration")
     inspect("{executed} {bad} w " + leaf, "expected literal module declaration")
-    print("Literal graph, shared imports, cycles and inert declarations passed")
+    # Resuming after a nested body must restore both the caller's
+    # cursor and its token limit, including a later invalid selection.
+    nested = "{pair.s} {both} {{leaf.s} {emit} {} using} using"
+    inspect("{one} {" + nested + " {pair.s} {both} {} using} module")
+    inspect("{one} {" + nested + " {leaf.s} {missing} {} using} module", "unknown export")
+    # Each uncached edge saves its continuation and the using body.
+    # The graph checker holds 64 such frames.
+    for depth in (32, 33):
+        (here / f"node{depth}.s").write_text("{item} {} module")
+        for index in reversed(range(depth)):
+            (here / f"node{index}.s").write_text(
+                "{item} {{node" + str(index + 1) + ".s} {item} {} using} module")
+        direct = run([checker], input=b"node0.s", cwd=here, capture_output=True,
+                     env={"PATH": ""}, timeout=5)
+        if depth == 32:
+            assert direct.returncode == 0 and direct.stdout.split() == [b"33", b"modules", b"checked"], direct
+        else:
+            assert direct.returncode == 2 and b"expected literal import" in direct.stdout, direct
+    print("Literal graph, restored continuations, depth limit, cycles and inert declarations passed")
 
     def compiled(program, dependency, inputs):
         source = here / "program.s"

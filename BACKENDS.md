@@ -952,10 +952,12 @@ taskset -c 2 python3 tools/bench_remainder.py --filtered 127 --threshold-slot --
 
 | Map | Baseline, ms | Updated, ms | Checked Rust, ms |
 |---|---:|---:|---:|
-| Inline | 64.754 | 15.016 | 12.843 |
-| Named frame | 130.599 | 73.094 | 14.462 |
+| Inline | 50.168 | 12.673 | 9.929 |
+| Named frame | 133.160 | 69.032 | 12.967 |
 
-These are execution medians with identical output checks. Scheduling varied considerably. For example, the named frame ranges were 92.867–189.030 and 50.680–136.169 ms. Both comparisons ran the same optimized Rust reference computing `2 * x + 1`. Its IR widened the byte, shifted it left, set the low bit and checked the sum. Its executable used `lea` and a checked accumulation. The inline Slang loop used `imul` with an overflow branch and a second overflow branch on the sum. The named frame still makes a call per hit.
+The final run used the rebuilt compiler, with the seed build finished before timing. Each execution median includes launch and I/O with identical output checks. The inline ranges were 41.109–74.677 and 10.431–22.964 ms. The named frame ranges were 88.358–193.879 and 44.745–98.957 ms. Both comparisons ran the same optimized Rust reference computing `2 * x + 1`. Its IR widened the byte, shifted it left, set the low bit and checked the sum. Its executable used `lea` and a checked accumulation. The inline Slang loop used `imul` with an overflow branch and a second overflow branch on the sum. The named frame still makes a call per hit.
+
+Compiling the same final compiler source produced identical executables in 32.771 and 33.626 ms. Compiling [the repeated-call example](examples/law-sequence.s) took 2.126 ms with the updated compiler. List statistics ran in 6.494 and 6.746 ms and the signal workload ran in 2.834 and 2.788 ms. The compiler, list and signal timing ranges overlapped.
 
 ### Line library definitions
 
@@ -1062,7 +1064,7 @@ printf 'examples/table.s\n' | target/front/check-imports
 
 The launcher builds the Slang source builder and supplies the checker manifest. The installed `slangc` compiles and links [the checker](tools/check-imports-native.s) without invoking the seed CLI. The executable reads one relative module path from stdin. It counts distinct files and checks every incoming selection. It shares [file loading, path checks and selection validation](core/src/bend/module-files.s) with the compiler. Module declarations and nested literal imports are inspected without executing their bodies. This check covers graph structure. Compiling the caller also verifies the selected implementations.
 
-[The module suite](tools/check_modules.py) runs both the hosted and freestanding checkers on the same graph fixtures. The freestanding reader uses the compiler's path restrictions and 64 traversal frames. The hosted checker remains available for its broader path handling.
+[The module suite](tools/check_modules.py) runs both the hosted and freestanding checkers on the same graph fixtures. The freestanding reader uses the compiler's path restrictions and 64 traversal frames. Both readers share the token cursor, range restoration and frame limit in [module-files.s](core/src/bend/module-files.s). The native checker uses the core prelude for its own arithmetic and tests. An uncached import suspends both the caller and its `using` body, so 32 nested uncached edges fit. The suite checks this boundary, a deeper rejection and a later invalid selection after returning from a nested module. The hosted checker remains available for its broader path handling.
 
 ### Diagnostic compiler stages
 
