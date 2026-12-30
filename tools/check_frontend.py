@@ -87,7 +87,19 @@ with TemporaryDirectory() as directory:
     assert "INTERP" not in check_output(["readelf", "-l", emitter]).decode()
     # The combined stage has no runtime dependency on the diagnostic reader.
     reader.unlink()
-    assemble("spans", "operands", "loop-link", "loop-runtime", "loop-emit", "loops")
+    if supplied and (Path(supplied) / "slangc").is_file():
+        # Recreate the packaged libraries from the actual stage manifest.
+        package = folder / "package"
+        package.write_bytes(check_output([Path(supplied).resolve() / "slangc"],
+                                         input=(root / "tools/package.s").read_bytes()))
+        package.chmod(0o700)
+        source.write_bytes(check_output([package], cwd=root,
+                                        input=(root / "tools/loops.sources").read_bytes()))
+    else:
+        parts = ["reader", "emitter", "modules", "scopes"]
+        pieces = [root / part for group in parts
+                  for part in (root / f"tools/{group}.parts").read_text().splitlines()]
+        source.write_text("".join(p.read_text() for p in [*pieces, bend / "loops.s"]) + "diagnose.\n")
     check_call([*staged, source, "-o", image])
     assert image.read_bytes() == emitter.read_bytes()
 
@@ -128,7 +140,11 @@ with TemporaryDirectory() as directory:
     source.write_text("1 > " * 12000)
     failed = run([*staged, source, "-o", image], capture_output=True, timeout=10)
     assert failed.returncode and image.read_bytes() == expected
-    for bad in ["{body", "1 :private#", "⟨x⟩private", "2147483648 >", "1 2 3 >", "args~ >"]:
+    source.write_text("{ ⟨value⟩private 7 value# value~ > } show$ 9 value# show. value~ >")
+    check_call([*staged, source, "-o", image])
+    assert check_output([image]).split() == [b"7", b"9"]
+    expected = image.read_bytes()
+    for bad in ["{body", "1 ::private#", "⟨x⟩private", "2147483648 >", "1 2 3 >", "args~ >"]:
         source.write_text(bad)
         for compiler in (embedded, staged):
             status = run([*compiler, source, "-o", image], capture_output=True, timeout=10)

@@ -274,4 +274,5 @@
 { prepareOperands.
   inputLength <_ reservedCount <_
   inputLength~ sourceLength# reservedCount~ firstSlot#
-  line <_ {~line~} chars /l parseSource. } readOperands$
+  line <_ {~line~} chars /l } readOperandInput$
+{ readOperandInput. parseSource. } readOperands$

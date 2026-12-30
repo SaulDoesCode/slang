@@ -12,7 +12,7 @@ pub const OPERANDS: llvm::Stage = llvm::Stage {
     ),
 };
 
-macro_rules! compiler {
+macro_rules! numeric_stage {
     ($driver:literal) => {
         concat!(
             include_str!("../spans.s"),
@@ -25,9 +25,26 @@ macro_rules! compiler {
     };
 }
 
+// Package the same Slang scope reader in the seed and diagnostic driver.
+macro_rules! compiler {
+    ($driver:literal) => {
+        concat!(
+            numeric_stage!("../module-spans.s"),
+            include_str!("../utf8.s"),
+            include_str!("../bindings.s"),
+            include_str!("../module-files.s"),
+            include_str!("../scopes.s"),
+            include_str!("../imports.s"),
+            include_str!("../core-words.s"),
+            include_str!("../program.s"),
+            include_str!($driver),
+        )
+    };
+}
+
 pub const EMITTER: llvm::Stage = llvm::Stage {
     name: "loops",
-    source: compiler!("../loops.s"),
+    source: concat!(compiler!("../loops.s"), "diagnose.\n"),
 };
 
 // The last three commands belong only to the freestanding loop profile.
@@ -61,16 +78,7 @@ fn commands() -> String {
 
 pub fn compiler_source() -> String {
     use std::fmt::Write;
-    let mut source = concat!(
-        compiler!("../module-spans.s"),
-        include_str!("../utf8.s"),
-        include_str!("../bindings.s"),
-        include_str!("../module-files.s"),
-        include_str!("../scopes.s"),
-        include_str!("../imports.s"),
-        include_str!("../core-words.s"),
-        include_str!("../slangc.s"),
-    ).to_owned();
+    let mut source = compiler!("../slangc.s").to_owned();
     writeln!(source, "{} firstSlot#", RESERVED.len()).unwrap();
     writeln!(source, "{} commands l", commands()).unwrap();
     for row in vocabulary().chunks(32) {
@@ -238,7 +246,8 @@ mod tests {
         for source in [
             include_str!("../../../../examples/standalone-refine.s"),
             OPERANDS.source,
-            EMITTER.source,
+            // The numeric operand protocol stops before private declarations.
+            numeric_stage!("../module-spans.s"),
             "1 abc# 2 adc# abc~ adc~ > 0 abc# abc~ >",
             "1 l# l~ > 2 row l row 0 first [l] first~ >",
             "' 42 > ' emit$ emit. 'λ ~name~' >",

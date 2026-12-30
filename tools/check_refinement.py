@@ -269,14 +269,13 @@ line <_ {~line~} values /l values count #l count~ >""")
         ("2 <--", 2, b""),
         ("2147483647 1 + =~ x# x~ >", 2, None),
         ("4 0 % =~ x# x~ >", 2, None),
-        ("missing~ >", 2, None),
     ]:
         sample.write_text(program)
         check_call([*build, sample, "-o", binary])
         result = run([binary], capture_output=True, timeout=2)
         assert result.returncode == status and (output is None or output == result.stdout), program
     last = binary.read_bytes()
-    for program in ["1 2 row l=", "1 2 3 row l-", "unknown.", "x <_ 1 x#", "1 0 / =~ x#", "1 2 + x#", "args~ >",
+    for program in ["missing~ >", "1 2 row l=", "1 2 3 row l-", "unknown.", "x <_ 1 x#", "1 0 / =~ x#", "1 2 + x#", "args~ >",
                     "1 1 == <-? //", "1 2", "{ loop. } loop$ loop.", "{hi} ~", "line <_ {~line~} row /l line~ >",
                     "x <_ x~ ~", "{ 1 > } a$ { 2 > } a$ a.", "1.5 >",
                     "1 x# x <_ {~x~} row /l", "x <_ {~other~} row /l",
@@ -286,7 +285,7 @@ line <_ {~line~} values /l values count #l count~ >""")
                     "{ 1 2 << again.? // } again$ again.",
                     "{ 1 > } a$ { a.. } b$ b.", "{ spin.. 1 > } spin$ spin.",
                     "1 2 + =~ x# x~ >_", "x@ l-", "local: l-", "name{value} l-",
-                    "1 :local#", "1 name# {oops} late$", "broken {tag", "x <_ {~x~~x~} a /l",
+                    "1 ::local#", "1 name# {oops} late$", "broken {tag", "x <_ {~x~~x~} a /l",
                     "{ 1 a~~# a~~ > } show$ show.", "{ '~value~' > } show$ show.",
                     "2147483648 >", "-2147483649 >", "1 2 / =~ x# x~ >"]:
         sample.write_text(program)

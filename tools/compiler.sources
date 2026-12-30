@@ -1,9 +1,7 @@
 &tools/reader.parts
 &tools/emitter.parts
 &tools/modules.parts
-core/src/bend/scopes.s
-core/src/bend/imports.s
-core/src/bend/core-words.s
+&tools/scopes.parts
 core/src/bend/slangc.s
 @core/src/bend/vocabulary.txt
 +core/std/core.s

@@ -4,9 +4,9 @@
 { {invalid private declaration} > 2 <-- } badDeclaration$
 { 1 scoped# } useScopes$
 { inspectAt~ sourceLength~ == <-? //
-  chars inspectAt~ leadByte [l]
-  leadByte~ colon~ == useScopes.? //
-  leadByte~ 226 == useScopes.? //
+  chars inspectAt~ :leadByte [l]
+  :leadByte~ colon~ == useScopes.? //
+  :leadByte~ 226 == useScopes.? //
   scoped~ 1 == <-? //
   inspectAt; inspectSource.. } inspectSource$
 
@@ -45,15 +45,16 @@
 
 {A declaration is the first token in a script. Delimiters are
  UTF-8 encodings of the two mathematical angle brackets.} //
-{ pos~ 3 + =~ pastAngle#
+{ ⟨pastAngle⟩private
+  pos~ 3 + =~ pastAngle#
   pastAngle~ length~ >> badDeclaration.? //
-  chars pos~ openingByte [l] openingByte~ 226 == badDeclaration.! //
-  pos; chars pos~ middleByte [l] middleByte~ 159 == badDeclaration.! //
-  pos; chars pos~ finalByte [l] finalByte~ angleEnd~ == badDeclaration.! //
+  chars pos~ :openingByte [l] :openingByte~ 226 == badDeclaration.! //
+  pos; chars pos~ :middleByte [l] :middleByte~ 159 == badDeclaration.! //
+  pos; chars pos~ :finalByte [l] :finalByte~ angleEnd~ == badDeclaration.! //
   pos; } angleBytes$
 { pos~ length~ == badDeclaration.? //
-  chars pos~ symbolByte [l]
-  symbolByte~ 226 == <-? //
+  chars pos~ :symbolByte [l]
+  :symbolByte~ 226 == <-? //
   pos; closeNames.. } closeNames$
 { nextspan. start~ length~ == <-? //
   start~ left# pos~ right# bounds.
@@ -61,7 +62,8 @@
   0 explicitLocal# 0 kind# classify. kind~ nameTag~ == badDeclaration.! //
   resolve. assigned~ 0 >> badDeclaration.? //
   newLocal. declarations.. } declarations$
-{ 168 angleEnd# angleBytes. pos~ namesFrom#
+{ ⟨namesFrom namesTo afterNames afterBody⟩private
+  168 angleEnd# angleBytes. pos~ namesFrom#
   closeNames. pos~ namesTo# 169 angleEnd# angleBytes.
   pos~ wordFrom# pos~ 7 + =~ pos# pos~ length~ >> badDeclaration.? //
   pos~ wordTo# 7 wordSize# privateStart~ keyword# keywordMatch.
@@ -110,11 +112,11 @@
   arity~ 0 == checkOutput.? //
   endCell~ 1 - =~ endCell# savedValue~ tape endCell~ l=
   endCell~ 1 - =~ endCell# savedKind~ tape endCell~ l=
-  bodies lastRecord~ previousRecord [l] previousRecord~ lastRecord#
+  bodies lastRecord~ :previousRecord [l] :previousRecord~ lastRecord#
   copyRecords.. } copyRecords$
 { resetIndex~ bindingEnd~ >>= <-? //
-  bindings resetIndex~ localSlot [l]
-  freshTag~ tape l localSlot~ tape l
+  bindings resetIndex~ :localSlot [l]
+  freshTag~ tape l :localSlot~ tape l
   resetIndex~ 2 + =~ resetIndex# resetSlots.. } resetSlots$
 {Numeric frames use one contiguous range of incoming slots and
  one result. A script can call only completed scripts, so a nested
@@ -136,8 +138,9 @@
   explicitLocal~ 0 == requireLocal.? //
   applyBindings. saveRecord.
   cursor; parameterIndex; bindInputs.. } bindInputs$
-{ coreEnabled~ 0 == <-? //
-  cursor~ 2 + =~ closingAt# closingAt~ count~ >>= <-? //
+{ ⟨firstBody⟩private
+  coreEnabled~ 0 == <-? //
+  cursor~ 2 + =~ firstBody# firstBody~ count~ >>= <-? //
   cursor; fetch. frameStart~ keyword# frameWidthBytes~ wordSize# tokenIs.
   cursor~ 1 - =~ cursor# matchedWord~ 1 == <-! //
   fetch. first~ zero~ << badFrame.? //
@@ -146,7 +149,7 @@
   kind~ literalTag~ == badFrame.! //
   argument~ count~ >> badFrame.? //
   argument~ arity#
-  cursor~ 2 + =~ firstBody# count~ 1 - =~ count# count~ cursor#
+  count~ 1 - =~ count# count~ cursor#
   fetch. endFrameStart~ keyword# endWidthBytes~ wordSize# tokenIs.
   matchedWord~ 1 == badFrame.! //
   firstBody~ cursor# arity~ 0 == <-? //
@@ -158,10 +161,10 @@
  The file buffer is free between import reads.} //
 { fresh. storeTag~ kind# assigned~ argument# saveRecord.
   loadTag~ fileBytes l assigned~ fileBytes l } captureResult$
-{ bodies lastRecord~ priorRecord [l] priorRecord~ lastRecord#
+{ bodies lastRecord~ :priorRecord [l] :priorRecord~ lastRecord#
   recordCount~ 1 - =~ recordCount# } unlinkValue$
-{ arguments lastRecord~ pendingValue [l]
-  pendingKind~ fileBytes l pendingValue~ fileBytes l
+{ arguments lastRecord~ :pendingValue [l]
+  pendingKind~ fileBytes l :pendingValue~ fileBytes l
   unlinkValue. 1 moreValues# } takeValue$
 { lastRecord~ 0 << <-? //
   kinds lastRecord~ pendingKind [l]
@@ -245,27 +248,29 @@
   resultCount~ frames frameAt~ l= frameAt;
   clearModule. bindingEnd~ bindingBase#
   child~ owner# inner~ pos# limit~ length# openScope. } descend$
+{ frameAt~ 0 == invalid.? //
+  frameAt~ 1 - =~ frameAt# frames frameAt~ restored [l] } restoreField$
 { bindingBase~ bindingEnd#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerResults [l] outerResults~ resultCount#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerSlot [l] outerSlot~ resultSlot#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerWord [l] outerWord~ wordName#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerArity [l] outerArity~ arity#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerInputs [l] outerInputs~ inputBase#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerDispatch [l] outerDispatch~ dispatch#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerParameter [l] outerParameter~ parameter#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerActionId [l] outerActionId~ actionId#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerImportingPath [l] outerImportingPath~ importingPath#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerCodeTo [l] outerCodeTo~ codeTo#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerCodeFrom [l] outerCodeFrom~ codeFrom#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerExportEnd [l] outerExportEnd~ exportEnd#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerNextExport [l] outerNextExport~ nextExport#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ outerActivePath [l] outerActivePath~ activePath#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ savedCount [l] savedCount~ recordCount#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ savedRecord [l] savedRecord~ lastRecord#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ savedBase [l] savedBase~ bindingBase#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ savedOwner [l] savedOwner~ owner#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ savedLimit [l] savedLimit~ count#
-  frameAt~ 1 - =~ frameAt# frames frameAt~ savedCursor [l] savedCursor~ cursor#
+  restoreField. restored~ resultCount#
+  restoreField. restored~ resultSlot#
+  restoreField. restored~ wordName#
+  restoreField. restored~ arity#
+  restoreField. restored~ inputBase#
+  restoreField. restored~ dispatch#
+  restoreField. restored~ parameter#
+  restoreField. restored~ actionId#
+  restoreField. restored~ importingPath#
+  restoreField. restored~ codeTo#
+  restoreField. restored~ codeFrom#
+  restoreField. restored~ exportEnd#
+  restoreField. restored~ nextExport#
+  restoreField. restored~ activePath#
+  restoreField. restored~ recordCount#
+  restoreField. restored~ lastRecord#
+  restoreField. restored~ bindingBase#
+  restoreField. restored~ owner#
+  restoreField. restored~ count#
+  restoreField. restored~ cursor#
   nesting~ 1 - =~ nesting# } ascend$
 { 1 finished# } doneReading$
 { 1 atEnd# } endScope$
@@ -280,28 +285,28 @@
 { beginTag~ kind# stem. applyDefinition. argument~ child# cursor; descend. readFrame. } script$
 {Each completed definition records its callable slot and optional
  word spelling. A word and a dotted script can share a spelling.} //
-{ declared~ 1 - =~ declared# limits declared~ storedWord [l] storedWord~ boundWord#
+{ declared~ 1 - =~ declared# limits declared~ :storedWord [l] :storedWord~ boundWord#
   declared~ 1 - =~ declared# limits declared~ callCount [l]
   declared~ 1 - =~ declared# limits declared~ callResult [l]
-  declared~ 1 - =~ declared# limits declared~ storedArity [l] storedArity~ callArity#
+  declared~ 1 - =~ declared# limits declared~ :storedArity [l] :storedArity~ callArity#
   declared~ 1 - =~ declared# limits declared~ callInputs [l]
   declared~ 1 - =~ declared# limits declared~ keepsCondition [l]
   declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
 { 0 scriptFound# argument~ indexedSlots~ >>= <-? //
-  scripts argument~ scriptSignature [l]
-  scriptSignature~ 0 == <-? //
-  scriptSignature~ declared# signature. 1 scriptFound# } findScript$
+  scripts argument~ :scriptSignature [l]
+  :scriptSignature~ 0 == <-? //
+  :scriptSignature~ declared# signature. 1 scriptFound# } findScript$
 {A replacement can call only words visible at its declaration.
  Reading the signature moves declared back to the start of its
  record. That position becomes the cutoff for the next expansion.} //
-{ wordSignature~ wordCutoff~ >> <-? //
-  wordSignature~ declared# signature. } earlierWord$
+{ declared~ wordCutoff~ >> <-? //
+  signature. } earlierWord$
 { 0 boundWord# argument~ indexedSlots~ >>= <-? //
-  known argument~ wordSignature [l]
-  wordSignature~ 0 == <-? //
+  known argument~ :entry [l]
+  :entry~ 0 == <-? //
+  :entry~ declared#
   expansionDepth~ 0 >> earlierWord.? //
-  expansionDepth~ 0 >> <-? //
-  wordSignature~ declared# signature. } findWord$
+  expansionDepth~ 0 == signature.? // } findWord$
 
 { tokenIs. matchedWord~ 1 == badFrame.? // } reserveWord$
 { frameStart~ keyword# frameWidthBytes~ wordSize# reserveWord.
@@ -321,9 +326,9 @@
   spellingId~ wordName# readFrame. arity~ 0 == badFrame.? // } framedWord$
 { inner~ pos# limit~ length# nextspan.
   start~ length~ == badFrame.? //
-  chars start~ initialByte [l]
-  initialByte~ 226 == framedWord.? //
-  initialByte~ 226 == <-? //
+  chars start~ :initialByte [l]
+  :initialByte~ 226 == framedWord.? //
+  :initialByte~ 226 == <-? //
   nextspan. tokenRange. frameStart~ keyword# frameWidthBytes~ wordSize# keywordMatch.
   matchedWord~ wordFrame# wordFrame~ 1 == framedWord.? //
   wordFrame~ 0 == compoundWord.? // } wordBody$

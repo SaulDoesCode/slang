@@ -101,13 +101,21 @@ with TemporaryDirectory() as tmp:
         previous = state
         print(f"Rebuilt builder, compiler, checker and three diagnostic stages, generation {generation+1} in {elapsed:.3f} ms")
     # Exercise the complete compiler through the scoped reader.
-    # Keep the plain inputs usable by older seeds and diagnostic stages.
+    # Also exercise older seeds that require a source without the prelude.
     prelude = b"std/core.s.\n"
     scoped_builder = install("scoped-package", execute(compiler, prelude + builder))
     for manifest, raw in zip(manifests, [source, checker, *diagnostics]):
         assert execute(scoped_builder, manifest) == raw
     scoped_source = prelude + source
     scoped = install("scoped-compiler", execute(compiler, scoped_source))
+    for sample in (scoped_source, diagnostics[-1], program, b"std/core.s. {inc} 'next' >< 5 next >"):
+        check_stages(stages, sample, scoped)
+    for bad in (b"std/core.s. unknown.", b"{ :a~ > } f$ f.", b"\xff"):
+        header, rows = stage_rows(bad)
+        failed = run([stages["loops"]], input=header + rows, cwd=work,
+                     capture_output=True, env={"PATH": ""}, timeout=5)
+        assert failed.returncode == 2 and b"127 69 76 70" not in failed.stdout
+        execute(scoped, bad, fail=True)
     for generation in range(2):
         next_image = execute(scoped, scoped_source)
         assert next_image == scoped.read_bytes()
@@ -130,6 +138,7 @@ with TemporaryDirectory() as tmp:
     pipeline = execute(scoped, signal)
     assert pipeline == execute(compiler, signal)
     energy = (root / "examples/sample-energy.s").read_bytes()
+    check_stages(stages, energy, scoped)
     gathered = execute(scoped, energy)
     assert gathered == execute(compiler, energy)
     (work / "std/line.s").unlink()

@@ -1,3 +1,4 @@
-{Compile from source bytes to a complete Linux executable in one pass
- through the stages. Only the final linked image crosses stdout.} //
-constants. readCommands. readOperands. compileImage. link.
+{The diagnostic protocol supplies its own command IDs and vocabulary.
+ Keep the packaged libraries and replace only the two input tables.} //
+{ constants. commands l- chars l-
+  readCommands. readOperandInput. buildProgram. link. } diagnose$
