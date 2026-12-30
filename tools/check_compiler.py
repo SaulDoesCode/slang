@@ -155,6 +155,24 @@ with TemporaryDirectory() as temp:
     check_law(choice.replace("{observed~ twice}", "{x~ 4 lt {3} {7} if}"), 8, True, arms)
     for bad in ("{missing~}", "{absent}", "{1 2}", "{}"):
         execute(compiler, choice.replace("{42}", bad).encode(), 2)
+    sequence = law_source("sequence")
+    def check_sites(source, coverage, period=4):
+        for suffix, covered in zip("ABC", coverage, strict=True):
+            check_law(source, period, covered, ("{miss" + suffix + "}", "{other}"))
+
+    check_sites(sequence, (True, True, True))
+    check_sites(sequence.replace("x~ 1 add", "=~ 1 add"), (True, True, True))
+    check_sites(sequence.replace("x~ 1 add", "x~ 2 add"), (True, True, False))
+    check_sites(sequence.replace("x~ 1 add", "x~ 6 add"), (True, False, False))
+    check_sites(sequence.replace("x~ 1 add", "argc~ 5 mod inc"), (True, True, True), 20)
+    check_sites(sequence.replace("std/core.s.", "std/core.s. 15 x@"), (False, False, False))
+    late_memory = sequence.replace("std/core.s.", "std/core.s. 20 z@").replace("x~ 1 add", "1 z# z~ inc")
+    check_sites(late_memory, (True, False, False))
+    final_choice = sequence.replace("{third} >? // {missC} >! //", "{x~ inc} {91} if >")
+    check_law(final_choice, 4, True, ("{91}", "{92}"))
+    for malformed in ("missing~ inc", "x~ unknown", "x~ 1 inc", "x~ add"):
+        execute(compiler, sequence.replace("x~ 1 add", malformed).encode(), 2)
+    print("Repeated law sites, prior writes, core arithmetic and later misses passed")
     print("Scoped law continuations, numeric choices, private slots and memory precedence passed")
 
     compare_program((root / "examples/private.s").read_bytes())

@@ -117,7 +117,7 @@
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
   65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
-  0 proofEpoch# 0 proofSlots# 1 cycleLength#
+  0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   0 declaredTest# 0 declarationCount# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
 { cursor~ count~ == <-? //
@@ -203,8 +203,28 @@
   matchedWord~ 1 == <-? //
   ordinaryTerm.
   depthInClause~ 1 == pendingPeriod.? // } readTerm$
+{A core arithmetic word consumes the complete active line here.
+ Decode the installed frame, including its actual write slot. A
+ later use of that slot must see the same value in both runs.} //
+{ literalTag~ kind# constantInput~ argument# numberTerm. } implicitConstant$
+{ ⟨resume outerEnd⟩private
+  readingEntry~ 0 == badLaw.? //
+  coreEnabled~ 0 == badLaw.? //
+  findWord. boundWord~ 0 == badLaw.? //
+  completedScript~ 0 == badLaw.! //
+  callInputs~ coreStart~ << badLaw.? //
+  callResult~ coreEnd~ >> badLaw.? //
+  pos~ resume# length~ outerEnd# coreFrame.
+  callArity~ depthInClause~ == badLaw.! //
+  arithmeticBody. resume~ pos# outerEnd~ length#
+  callArity~ 1 == implicitConstant.? //
+  commandTag~ kind# coreCommand~ argument# applyTerm.
+  readAnswer. numberTerm. storeTag~ kind# arithmeticSlot~ argument# assignTerm.
+  loadTag~ kind# arithmeticSlot~ argument# numberTerm. } entryArithmetic$
 { comparisonSeen~ 1 == badLaw.? //
   readTerm. kind~ termKind#
+  termKind~ nameTag~ == entryArithmetic.? //
+  termKind~ nameTag~ == <-? //
   termKind~ literalTag~ == numberTerm.? //
   termKind~ literalTag~ == <-? //
   termKind~ loadTag~ == numberTerm.? //
@@ -273,7 +293,7 @@
  root counts as one of the sixteen calls. All calls share fuel
  and the tuple's visible bindings. At the top level the scope
  stack is idle. The proof records follow its reserved cells.} //
-{ returnDepth~ 15 == lawBudget.? //
+{ returnDepth~ returnLimit~ == lawBudget.? //
   recordAt~ frames returnTop~ l= returnTop;
   recordEnd~ frames returnTop~ l= returnTop; returnDepth;
   recordValue~ argument# numericScript.
@@ -472,13 +492,13 @@
 { firstTerm~ 0 == lawToken.? //
   0 firstTerm# 0 foundCall# entryCall. foundCall~ 1 == <-? //
   numericTerm. entryTerms.. } entryTerms$
-{ 1 readingEntry# startClause. frames entryFrom #l
-  1 firstTerm# entryTerms.
+{ 0 sampleCount# checkCycle. } verifyEntry$
+{ frames newTerms #l 1 firstTerm# entryTerms.
   depthInClause~ 0 == badLaw.! //
   comparisonSeen~ 1 == badLaw.? //
-  frames entryEnd #l reserveProof. limits regionEnd #l
-  1 completeCoverage# 0 sampleCount# checkCycle.
-  entryFrom~ recordAt# entryEnd~ recordEnd# appendEntry.
+  frames entryEnd #l reserveProof.
+  completeCoverage~ 1 == verifyEntry.? //
+  newTerms~ recordAt# entryEnd~ recordEnd# appendEntry.
   callTag~ kind# scriptId~ argument# saveRecord.
   scriptAnswer~ answerSlot# 1 haveAnswer#
   lawToken. lawClass. kind~ resultTag~ == badLaw.! //
@@ -497,14 +517,51 @@
   cursor; fetch. cursor~ 1 - =~ cursor#
   first~ openBrace~ == <-! //
   1 selectsValue# } inspectLawChoice$
-{ recordCount~ testAt#
+{ fileBytes l- recordCount~ testAt#
   readAnswer. saveRecord.
   literalTag~ kind# declaredLimit~ argument# saveRecord.
   declaredTest~ operationId# declaredTest~ commandBase~ - =~ coreCommand#
   cursor~ 1 - =~ cursor# guardedValues. cursor;
   quotedChoice~ 1 == badLaw.! //
   branchRecord~ lawBranch# recordCount~ hitAt# provenCondition. } selectLawValue$
-{ lawOutput. skipLaw. exposeAnswer. } printLawValue$
+{Look ahead without declaring names or consuming the surrounding
+ scope. Only another comparison of this script can extend the
+ chain. An ordinary dotted call remains with the scope reader.} //
+{ width~ 2 << <-? //
+  shorten. 0 wantCommand# find. code~ scriptId~ == <-! //
+  cursor; fetch. width~ 2 == <-! //
+  first~ equals~ == <-! //
+  last~ tilde~ == <-! //
+  cursor~ 3 + =~ cursor# fetch.
+  first~ openBrace~ == <-! //
+  1 nextSite# } sameCallee$
+{ cursor~ 4 + =~ :arm# :arm~ count~ >>= <-? //
+  fetch. last~ :suffix# :suffix~ dot~ == sameCallee.? //
+  :suffix~ dot~ == <-? //
+  nextSite~ 1 == <-? //
+  first~ openBrace~ == <-? //
+  first~ apostrophe~ == <-? //
+  first~ greaterByte~ == <-? //
+  last~ atSign~ == <-? //
+  cursor; findSite.. } findSite$
+{Keep each proved print's record boundaries until the final
+ writer scan. A previous call belongs in the proof trace only.
+ Its executable record is already in the enclosing scope.} //
+{ testAt~ limits l hitAt~ limits l hitEnd~ limits l testEnd~ limits l
+  entryEnd~ limits l limits sitesEnd #l } saveSite$
+{ completeCoverage~ 1 == saveSite.? //
+  callTag~ kind# scriptId~ argument# lawRecord.
+  fetch. left~ pos# sourceLength~ length# lawToken.
+  startClause. 1 haveAnswer# } anotherSite$
+{ lawOutput. skipLaw.
+  cursor~ :resume# 0 nextSite# findSite. :resume~ cursor#
+  nextSite~ 1 == anotherSite.? // } printLawValue$
+{ lawEntry. skipLaw. 0 selectsValue# inspectLawChoice.
+  selectsValue~ 1 == selectLawValue.? //
+  selectsValue~ 1 == <-? //
+  printLawValue. nextSite~ 0 == exposeAnswer.? //
+  nextSite~ 0 == <-? //
+  readSite.. } readSite$
 { nesting~ 0 == badLaw.! //
   frameAt~ 0 == badLaw.! //
   readLine. lineCells~ 0 == badLaw.! //
@@ -516,10 +573,10 @@
   scriptAnswer~ 0 == badLaw.? //
   clauseFrom~ 1 - =~ pos# limits firstRegion #l
   fresh. assigned~ answerSlot# regions. declarationCount~ 0 == badLaw.? //
-  lawEntry. fileBytes l- 0 owner# -1 lawStart#
-  skipLaw. 0 selectsValue# inspectLawChoice.
-  selectsValue~ 1 == selectLawValue.? //
-  selectsValue~ 0 == printLawValue.? //
+  limits regionEnd #l regionEnd~ sitesEnd# frames entryFrom #l
+  {An entry calls the root script. Its sixteen levels include the root.} //
+  16 returnLimit# 1 readingEntry# 1 completeCoverage# 0 owner# -1 lawStart#
+  startClause. readSite. fileBytes l-
   walkScopes. } compileLaws$
 
 {Walk back from the first declaration to its group of literal

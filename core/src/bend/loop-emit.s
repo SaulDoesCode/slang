@@ -1191,17 +1191,32 @@
   tape lawRead~ lawSlot [l] lawRead;
   :tag~ loadTag~ == requireLawWriter.? //
   checkDiscarded.. } checkDiscarded$
-{ completeCoverage~ 0 == <-? //
-  firstBodyRecord~ lawFrom# scriptEnd~ lawUntil# checkLawReads.
-  entryFrom~ lawFrom# entryEnd~ lawUntil# checkLawReads.
-  completeCoverage~ 0 == <-? //
-  {Keep the call, the true arm including its condition, and the
-   entire continuation. No linked offsets exist at this point.} //
-  testAt~ recordOffset# rootOffset. cellOffset~ lawWrite#
+{Copy surviving records in source order. All offsets refer to
+ the original tape. No call or intervening write is duplicated.} //
+{ testAt~ recordOffset# rootOffset. cellOffset~ lawReadEnd# keepCells.
   hitAt~ recordOffset# rootOffset. cellOffset~ lawRead#
   hitEnd~ recordOffset# rootOffset. cellOffset~ lawReadEnd# keepCells.
-  testEnd~ recordOffset# rootOffset. cellOffset~ lawReadEnd# checkDiscarded.
+  testEnd~ recordOffset# rootOffset. cellOffset~ lawReadEnd# checkDiscarded. } keepHit$
+{ siteAt~ sitesEnd~ == <-? //
+  limits siteAt~ :field [l] :field~ testAt# siteAt;
+  limits siteAt~ :field [l] :field~ hitAt# siteAt;
+  limits siteAt~ :field [l] :field~ hitEnd# siteAt;
+  limits siteAt~ :field [l] :field~ testEnd# siteAt;
+  limits siteAt~ :field [l] :field~ lawUntil# siteAt;
+  checkLawReads. completeCoverage~ 0 == <-? //
+  keepHit. specializeSites.. } specializeSites$
+{ ⟨lastTest lastHit lastEnd afterLast lastCovered⟩private
+  testAt~ lastTest# hitAt~ lastHit# hitEnd~ lastEnd# testEnd~ afterLast#
+  completeCoverage~ lastCovered#
+  1 completeCoverage# firstBodyRecord~ lawFrom# scriptEnd~ lawUntil# checkLawReads.
+  completeCoverage~ 0 == <-? //
+  rootRecords~ lawRead# rootRecords~ lawWrite#
+  entryFrom~ lawFrom# regionEnd~ siteAt# specializeSites.
+  lastTest~ testAt# lastHit~ hitAt# lastEnd~ hitEnd# afterLast~ testEnd#
+  entryEnd~ lawUntil# checkLawReads.
+  lastCovered~ completeCoverage~ * =~ :elide# :elide~ 1 == keepHit.? //
   extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
+
 { tape extentCells #l
 header. prelude.
 badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
