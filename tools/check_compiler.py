@@ -1,6 +1,7 @@
 """Rebuild slangc twice without a host compiler or installed stages."""
 import os
 from pathlib import Path
+from math import lcm
 from statistics import median
 from subprocess import check_call, check_output, run
 from tempfile import TemporaryDirectory
@@ -789,6 +790,35 @@ with TemporaryDirectory() as temp:
     install(app, execute(compiler, (prefix + "k~ 2147483647 add 0 mul inc >").encode()))
     execute(app, b"5\n", 2)
     print("Correlated variable divisors, independent inputs and every residue through 16 passed")
+
+    paired = (root / "examples/paired-periods.s").read_bytes()
+    copied = paired.replace(b"sample~ 6", b"sample~ saved# sample~ 6").replace(
+        b"sample~ 4", b"sample <_ saved~ 4")
+    for raw in (paired, copied):
+        assert divisor_guard not in execute(compiler, raw)
+        for value in (-2147483648, *range(-12, 12), 2147483647):
+            compare_program(raw, f"{value}\n0\n".encode())
+    for change, data in [(b"sample <_ sample~ 4", b"3\n0\n"),
+                         (b"other <_ other~ 4", b"3\n0\n"),
+                         (b"sample~ 4", b"1\n")]:
+        raw = paired.replace(b"sample~ 4", change)
+        if raw == paired:
+            raw = raw.replace(b"7 sub", b"6 sub")
+        image = execute(compiler, raw)
+        assert image.count(divisor_guard) == 1
+        install(app, image)
+        assert execute(app, data, 2) == b"integer overflow or invalid divisor\n"
+    # Independently enumerate every period pair. A cycle longer than
+    # the row budget must not be truncated to its first 16 samples.
+    for a in range(2, 17):
+        for b in range(2, 17):
+            raw = (core + f"x <_ x~ {a} mod {a+1} sub x~ {b} mod 4 add mod "
+                   "width# 37 width~ mod >").encode()
+            period = lcm(a, b)
+            widths = [(i % a - a - 1) % (i % b + 4) for i in range(period)]
+            proven = period <= 16 and all(widths)
+            assert execute(compiler, raw).count(divisor_guard) == int(not proven), (a, b)
+    print("All 225 paired periods, overwritten sources and independent inputs passed")
 
     strides = (root / "examples/disjoint-strides.s").read_bytes()
     assert divisor_guard not in execute(compiler, strides)

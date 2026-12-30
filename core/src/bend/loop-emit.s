@@ -52,12 +52,22 @@
 { generation~ roles generationAt~ l=
   lower~ roles lowerAt~ l= upper~ roles upperAt~ l=
   operandFacts~ roles factsAt~ l= } saveRange$
-{ symbol~ operandSlot#
-  roles generationAt~ provenAt [l]
+{ roles generationAt~ provenAt [l]
   provenAt~ generation~ == <-! //
   roles lowerAt~ provenLow [l] roles upperAt~ provenHigh [l]
   provenLow~ lower# provenHigh~ upper#
-  roles factsAt~ rowRef [l] rowRef~ operandFacts# } readRange$
+  roles factsAt~ rowRef [l] rowRef~ operandFacts# } storedRange$
+{A negative identity denotes one stable value before taking a
+ remainder. Copies keep it. A new writer or control boundary
+ invalidates the slot through the existing range generation.
+ Positive identities belong to independent finite choices.} //
+{ symbol~ operandSlot# storedRange.
+  scoped~ 0 == <-? //
+  banks~ mixedStore~ == <-? //
+  operandFacts~ 0 == <-! //
+  lower~ upper~ == <-? //
+  sourceIdentity~ 1 - =~ sourceIdentity#
+  sourceIdentity~ operandFacts# saveRange. } readRange$
 { roles roleAt~ priorRole [l]
   priorRole~ 0 == <-? //
   priorRole~ role~ == reject.! // } checkRole$
@@ -480,11 +490,13 @@
  Stop building rows if the scratch list fills.} //
 { residue~ domainSize~ == <-? //
   residue~ fileBytes l residue; seedDomain.. } seedDomain$
+{ leftFacts~ originId# } useSourceIdentity$
 { rightLow~ rightHigh~ == <-! //
   rightLow~ 1 << <-? //
   rightLow~ domainLimit~ >> <-? //
   rightLow~ domainSize# rowStart~ operandFacts#
-  rowStart~ fileBytes l domainSize~ fileBytes l
+  rowStart~ originId# leftFacts~ 0 << useSourceIdentity.? //
+  originId~ fileBytes l domainSize~ fileBytes l
   0 residue# seedDomain. } remainderDomain$
 
 { 1 clipped# } loseDomain$
@@ -498,14 +510,15 @@
 { rhs~ 1 << loseDomain.? //
   clipped~ 1 == <-? //
   lhs~ rhs~ % =~ endpoint# } remainderPoint$
-{ leftFacts~ pointOffset~ + =~ pointAt#
+{ residue~ leftPeriod~ % =~ cycleIndex#
+  cycleIndex~ 2 + =~ pointOffset# leftFacts~ pointOffset~ + =~ pointAt#
   fileBytes pointAt~ leftPoint [l] leftPoint~ lhs# } readLeftPoint$
-{ rightFacts~ pointOffset~ + =~ pointAt#
+{ residue~ rightPeriod~ % =~ cycleIndex#
+  cycleIndex~ 2 + =~ pointOffset# rightFacts~ pointOffset~ + =~ pointAt#
   fileBytes pointAt~ rightPoint [l] rightPoint~ rhs# } readRightPoint$
 { endpoint~ lowestPoint# } newLow$
 { endpoint~ highestPoint# } newHigh$
 { residue~ domainSize~ == <-? //
-  residue~ 2 + =~ pointOffset#
   leftLow~ lhs# rightLow~ rhs#
   leftFacts~ 0 >> readLeftPoint.? //
   rightFacts~ 0 >> readRightPoint.? //
@@ -517,21 +530,34 @@
   endpoint~ lowestPoint~ << newLow.? //
   endpoint~ highestPoint~ >> newHigh.? //
   endpoint~ fileBytes l residue; evaluateDomain.. } evaluateDomain$
-{ leftFacts~ 0 == <-? //
-  fileBytes leftFacts~ leftGroup [l] leftGroup~ group# } leftDomain$
-{ rightFacts~ 0 == <-? //
+{ leftFacts~ 0 <<= <-? //
+  fileBytes leftFacts~ leftGroup [l] leftGroup~ group#
+  leftFacts~ 1 + =~ periodAt# fileBytes periodAt~ periodSize [l]
+  periodSize~ leftPeriod# } leftDomain$
+{ rightFacts~ 0 <<= <-? //
   fileBytes rightFacts~ rightGroup [l]
-  group~ 0 >> checkGroup.? //
-  rightGroup~ group# } rightDomain$
+  group~ 0 == checkGroup.! //
+  rightGroup~ group#
+  rightFacts~ 1 + =~ periodAt# fileBytes periodAt~ periodSize [l]
+  periodSize~ rightPeriod# } rightDomain$
+{Only a complete common cycle proves a bound. Search multiples
+ of the first period up to the same budget as a single row.} //
+{ domainSize~ domainLimit~ >> loseDomain.? //
+  clipped~ 1 == <-? //
+  domainSize~ rightPeriod~ % =~ periodRemainder#
+  periodRemainder~ 0 == <-? //
+  domainSize~ leftPeriod~ + =~ domainSize# commonPeriod.. } commonPeriod$
 { leftLow~ leftHigh~ == loseDomain.! // } constantLeft$
 { rightLow~ rightHigh~ == loseDomain.! // } constantRight$
-{ 0 group# 0 clipped# leftDomain. rightDomain.
+{ 0 group# 0 clipped# 1 leftPeriod# 1 rightPeriod#
+  leftDomain. rightDomain.
   group~ 0 == <-? //
-  leftFacts~ 0 == constantLeft.? //
-  rightFacts~ 0 == constantRight.? //
+  leftFacts~ 0 <<= constantLeft.? //
+  rightFacts~ 0 <<= constantRight.? //
   clipped~ 1 == <-? //
-  group~ 1 + =~ widthAt# fileBytes widthAt~ rowSize [l]
-  rowSize~ domainSize# group~ fileBytes l domainSize~ fileBytes l
+  leftPeriod~ domainSize# commonPeriod.
+  clipped~ 1 == <-? //
+  group~ fileBytes l domainSize~ fileBytes l
   greatestInteger~ lowestPoint# leastInteger~ highestPoint#
   0 residue# evaluateDomain.
   clipped~ 1 == <-? //
@@ -1085,7 +1111,7 @@ badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-frames l- 0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+frames l- 0 edgeTop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
