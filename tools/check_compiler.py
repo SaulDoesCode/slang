@@ -640,6 +640,33 @@ with TemporaryDirectory() as temp:
             compare_program((f"std/line.s. {scale}{occupied} 1 cutoff# 1 4 0 3 row l "
                              f"row spill {{cutoff~ gt}} filter {{{callback}}} map {consumer} >").encode())
 
+    # Keep the declaration in both sources, so byte equality also
+    # checks the loop's register layout, transfers and call removal.
+    inline_source = (b"std/line.s. {1 frame :v@ :v~ 2 mul endframe} 'scale' >< "
+                     b"127 cutoff# row byte_stdin row spill {cutoff~ gt} filter {scale inc} map sum >")
+    for body in (b"2 mul", b"3 add", b"2 sub", b"7 mod"):
+        named = inline_source.replace(b"2 mul", body)
+        direct = named.replace(b"scale inc", body + b" inc")
+        assert execute(compiler, named) == execute(compiler, direct)
+    image = execute(compiler, inline_source)
+    checked_product = bytes.fromhex("0f af c1 0f 80")
+    assert checked_product not in hot_loop(image)
+    assert hot_loop(image).count(checked_add) == 1
+    install(app, image)
+    assert int(execute(app, bytes(range(256)))) == sum(2*x + 1 for x in range(128, 256))
+    for body in (b":v~ mul", b"2147483647 mul"):
+        overflowing = inline_source.replace(b"2 mul", body)
+        if body == b":v~ mul":
+            overflowing = overflowing.replace(b"row byte_stdin", b"row byte_stdin 46341 row l")
+        install(app, execute(compiler, overflowing))
+        assert checked_product in hot_loop(app.read_bytes())
+        assert execute(app, bytes([128, 255]), 2).startswith(b"integer overflow")
+    # A side effect requires its original frame. The final binding
+    # is visible even when a later item misses the filter.
+    compare_program(inline_source.replace(b"row byte_stdin", b"135 137 1 row l")
+                    .replace(b":v~ 2 mul", b":v~ seen# :v~ 2 mul") + b" seen~ >")
+    print("Arithmetic frame inlining, exact hot loops and checked product bounds passed")
+
     # A write inside a frame can affect a later comparison. Reuse the
     # already lowered map after completing the filter in a separate loop.
     for change in ("9 cutoff#", "9 cutoff@", "9 row 1 l=", ":x~ >"):

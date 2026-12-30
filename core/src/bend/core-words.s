@@ -325,7 +325,54 @@
  the literals and lookups between the test and the guarded word.
  Match the complete return line before exposing any result.} //
 { 0 stableGuard# } changesGuard$
+{A single arithmetic frame can use the caller's saved input
+ directly. Match the complete body backwards from its result
+ store. Preserve the operator and the arithmetic destination
+ from the declaration. No caller record changes until it matches.} //
+{ candidateRecord~ 0 << <-? //
+  kinds candidateRecord~ candidateKind [l]
+  arguments candidateRecord~ candidateValue [l]
+  bodies candidateRecord~ :prior [l] :prior~ candidateRecord# } previousOperand$
+{ 0 pairAt# emitPair. } repeatInput$
+{ literalTag~ kind# inlineLiteral~ argument# saveRecord. } emitInlineLiteral$
+{ takeInputs. repeatInput.
+  inlineRight~ literalTag~ == emitInlineLiteral.? //
+  inlineRight~ loadTag~ == repeatInput.? //
+  commandTag~ kind# inlineCommand~ argument# saveRecord.
+  resultTag~ kind# 0 argument# saveRecord.
+  storeTag~ kind# inlineDestination~ argument# saveRecord.
+  restoreLine. loadTag~ kind# inlineDestination~ argument# saveRecord.
+  0 kind# 1 inlined# } emitInlineFrame$
+{ spilling~ 1 == <-! //
+  iterating~ mapping~ == <-! //
+  callArity~ 1 == <-! //
+  callCount~ 1 == <-! //
+  keepsCondition~ 1 == <-! //
+  declared~ 1 - =~ :body# limits :body~ :tail [l] :tail~ candidateRecord#
+  previousOperand. candidateKind~ storeTag~ == <-! //
+  candidateValue~ callResult~ == <-! //
+  previousOperand. candidateKind~ loadTag~ == <-! //
+  candidateValue~ inlineDestination#
+  previousOperand. candidateKind~ storeTag~ == <-! //
+  candidateValue~ inlineDestination~ == <-! //
+  previousOperand. candidateKind~ resultTag~ == <-! //
+  previousOperand. candidateKind~ commandTag~ == <-! //
+  candidateValue~ inlineCommand#
+  previousOperand. candidateKind~ inlineRight# candidateValue~ inlineLiteral#
+  previousOperand. candidateKind~ loadTag~ == <-! //
+  candidateValue~ :input#
+  {Only a fresh parameter slot can lose its assignment.} //
+  :input~ callInputs~ >> <-! //
+  previousOperand. candidateKind~ storeTag~ == <-! //
+  candidateValue~ :input~ == <-! //
+  previousOperand. candidateKind~ popTag~ == <-! //
+  candidateValue~ callInputs~ == <-! //
+  candidateRecord~ 0 >>= <-? //
+  inlineRight~ literalTag~ == emitInlineFrame.? //
+  inlineRight~ loadTag~ == <-! //
+  inlineLiteral~ :input~ == emitInlineFrame.? // } inspectInlineFrame$
 { keepsCondition~ 0 == changesGuard.? //
+  0 inlined# inspectInlineFrame. inlined~ 1 == <-? //
   completedScript~ argument# tailTag~ kind# numericCall. } invokeWord$
 { pairAt~ 0 == <-? //
   pairAt~ 2 - =~ pairAt# fresh. returnSlots.. } returnSlots$

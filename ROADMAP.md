@@ -8,7 +8,7 @@
 
 3. **Move the remaining bootstrap code to ordinary Slang.** The CLI, Slang builder, installed diagnostic and [native import checker](tools/check-imports-native.s) use core. The checker and compiler share token restoration and a traversal limit. Arithmetic in shared scanner and reader files still has to compile in the [plain profile](BACKENDS.md#direct-source-to-elf). Migrate the shared sources with an explicit older-seed upgrade path.
 
-4. **Lower small numeric frames inside loops.** [Compound maps](BACKENDS.md#compound-filter-callbacks) and direct numeric frames now use the saved record chain to prove threshold stability. Remove the per-hit call for eligible frames and use byte bounds to prove safe products. Keep separate passes for unknown effects and threshold writes.
+4. **Extend arithmetic map inlining to short expression chains.** [Single operations](BACKENDS.md#arithmetic-frames-in-native-maps) now reuse the caller's input and measured bounds. Next handle frames such as `2 mul inc` while preserving intermediate overflow, arithmetic destinations and visible writes.
 
 ## Deferred library and database work
 

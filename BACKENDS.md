@@ -961,6 +961,21 @@ The final run used the rebuilt compiler, with the seed build finished before tim
 
 Compiling the same final compiler source produced identical executables in 32.771 and 33.626 ms. Compiling [the repeated-call example](examples/law-sequence.s) took 2.126 ms with the updated compiler. List statistics ran in 6.494 and 6.746 ms and the signal workload ran in 2.834 and 2.788 ms. The compiler, list and signal timing ranges overlapped.
 
+#### Arithmetic frames in native maps
+
+The compiler matches a complete unary frame from the return store back to a fresh input binding. A literal or a second read of that input can supply the right operand. It copies the actual operator and destination into the caller. Additional writes, an inherited parameter slot or a changed condition leave the frame call intact. The measured loop can omit the product overflow branch when both operands are in 0 through 46340. The initial pass, unknown bounds and potentially overflowing products keep the check.
+
+Repeating the commands above against `45c549a` with the threshold in a binding gave these execution medians in ms. Each run checked the output of 320 passes over 32,768 bytes. The checked Rust reference used rustc 1.90 with `-C opt-level=3 -C overflow-checks=yes`, the same stdin and a runtime threshold.
+
+| Map | Before | After | Checked Rust |
+|---|---:|---:|---:|
+| Inline | 12.455 | 11.753 | 9.343 |
+| Named frame | 59.473 | 14.769 | 10.232 |
+
+The named frame ranges fell from 47.642–84.719 to 8.636–26.709 ms. With the declaration held constant, the direct and named forms produced identical ELF files. Slang emits x86-64 directly. The measured loop had `imul`, an increment by addition and a checked sum, with no call. Rust's optimized LLVM IR used `zext`, `shl`, `or disjoint` and `llvm.sadd.with.overflow.i32`. Its executable used `lea` followed by `add` and `jno`.
+
+Separate medians for list statistics were 6.964 and 7.389 ms, and for signal processing 2.132 and 2.056 ms. Compiling the same compiler source to identical executables took 32.143 and 27.673 ms. The ranges overlapped for all three comparisons.
+
 ### Line library definitions
 
 The reader indexes the working copy of `std/line.s` and checks each declaration's tokens against its installed counterpart. It propagates a mismatch through the recursive script helpers and the fold dependencies of `sum` and `product`. An edit to `_filter1` leaves an independent map available. A change to `_drain1` affects both map and filter. Spacing between tokens and comments between declarations can change. The installed library is trusted when building the compiler. The four named list folds still interpret their own definitions independently. Executables run with the library removed.

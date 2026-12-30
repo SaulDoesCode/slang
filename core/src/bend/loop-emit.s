@@ -495,11 +495,12 @@
   leftHigh~ 46340 >> <-? //
   rightHigh~ 46340 >> <-? //
   leftLow~ rightLow~ * =~ lower#
-  leftHigh~ rightHigh~ * =~ upper# } productRange$
-{ 15 175 193 image l overflow.
+  leftHigh~ rightHigh~ * =~ upper#
+  measuredLoop~ safeProduct# } productRange$
+{ 15 175 193 image l 0 safeProduct#
   rightHigh~ -1 == negateRange.? //
-  rightHigh~ -1 == <-? //
-  productRange. } multiply$
+  rightHigh~ -1 == productRange.! //
+  safeProduct~ 0 == overflow.? // } multiply$
 { 133 201 image l numericFailure~ target# nonpositive. } checkDivisor$
 { rightHigh~ 1 - =~ upper# } remainderBound$
 {Euclidean remainder modulo a positive power of two is the low
