@@ -124,7 +124,19 @@ with TemporaryDirectory() as temp:
         "{1 frame :x@ :x~} 'bad' >< 3 bad >",
     ]:
         execute(compiler, ("std/core.s. " + bad).encode(), 2)
-    print("Unframed words, lexical dependencies, private bindings and active lines passed")
+    # The scanner interns spellings, including those shared between
+    # dotted scripts and words. Exercise both sides of the same slot,
+    # across unrelated definitions and a cutoff in a nested expansion.
+    declarations = " ".join(f"{{{i}}} 'constant{i}' >< {{{i} >}} constant{i}$"
+                            for i in range(256))
+    indexed = ("std/core.s. {inc} 'step' >< {step step} 'pair' >< " + declarations
+               + " constant0. constant255. constant0 constant255 add pair >")
+    compare_program(indexed.encode())
+    for extra in ("{late} 'early' >< {inc} 'late' >< 3 early >",
+                  "{unknown} 'missing' >< 3 missing >", "unknown.",
+                  "{4} 'constant255' >< constant255 >"):
+        execute(compiler, ("std/core.s. " + declarations + " " + extra).encode(), 2)
+    print("Indexed script and word lookup, lexical dependencies and active lines passed")
 
     quoted = (root / "examples/quoted-branches.s").read_bytes()
     for value in [-11, -9, 0, 9, 10, 12]:

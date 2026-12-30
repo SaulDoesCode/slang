@@ -1,4 +1,4 @@
-"""Time signed scalar or list reductions, including launch, input and output."""
+"""Time generated programs or identical source-to-ELF builds with launch and I/O."""
 from pathlib import Path
 from statistics import median
 from subprocess import check_output
@@ -13,12 +13,14 @@ workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
+workloads.add_argument("--compile", type=Path, metavar="SOURCE",
+                       help="time compilation only and require identical ELF output")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
-if args.reference and (args.lists or args.signal or args.pipeline):
+if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
     parser.error("--reference expects the scalar reduction input")
 if args.pipeline:
     source = (b"std/line.s. {row spill {inc} map sum > row spill {127 gt} filter count >} "
@@ -41,11 +43,18 @@ if args.lists:
     expected = b"\n -1 1\n 0\n 1" * 32
 with TemporaryDirectory() as tmp:
     programs = {}
-    for index, compiler in enumerate(args.compilers):
-        app = Path(tmp) / f"sum{index}"
-        app.write_bytes(check_output([compiler.resolve()], input=source, env={"PATH": ""}, cwd=root / "core"))
-        app.chmod(0o700)
-        programs[app] = compiler
+    context = {"env": {"PATH": ""}, "cwd": root / "core"}
+    if args.compile:
+        data = args.compile.read_bytes()
+        programs = {compiler.resolve(): compiler for compiler in args.compilers}
+        expected = check_output([next(iter(programs))], input=data, timeout=10, **context)
+        assert expected.startswith(b"\x7fELF")
+    else:
+        for index, compiler in enumerate(args.compilers):
+            app = Path(tmp) / f"sum{index}"
+            app.write_bytes(check_output([compiler.resolve()], input=source, timeout=10, **context))
+            app.chmod(0o700)
+            programs[app] = compiler
     if args.reference:
         programs[args.reference.resolve()] = args.reference
     order = list(programs)
@@ -53,7 +62,7 @@ with TemporaryDirectory() as tmp:
     for iteration in range(14):
         for app in order:
             start = perf_counter()
-            output = check_output([app], input=data, timeout=10)
+            output = check_output([app], input=data, timeout=10, **(context if args.compile else {}))
             elapsed = (perf_counter() - start) * 1000
             assert output == expected, (app, output[:60])
             if iteration >= 3:

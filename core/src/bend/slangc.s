@@ -70,7 +70,7 @@
  path is at index six.} //
 { 20 frameWidth# 0 hasWords# 6 pathField# 0 frameCount# reserveFrames. clearModule. 0 inPath#
   0 choiceTop# 0 pendingArms# 0 guardDepth# -1 compoundArity# 0 expansionDepth# 0 wordCutoff#
-  0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
+  0 indexedSlots# 0 owner# 0 bindingBase# 0 bindingEnd# 0 nesting# 0 frameAt# 0 finished#
   sourceLength~ programEnd# 0 nested#
   {ASCII words used by literal action dispatch and private declarations.} //
   62 greaterByte#
@@ -82,7 +82,8 @@
   extras l- 0 spilling# 0 iterating# installedLine~ 1 == lineNames.? //
   mathEnabled~ 1 == readMath.? //
   programStart~ pos# programEnd~ length#
-  openScope. walkScopes. checkSelectors. } scopedSource$
+  openScope. walkScopes. checkSelectors.
+  scripts l- known l- } scopedSource$
 { 1 coreEnabled# 1 scoped# pos~ programStart# } enableCore$
 { 1 lineEnabled# keyword~ linePath# enableCore. } enableLine$
 { 1 mathEnabled# keyword~ mathPath# enableCore. } enableMath$

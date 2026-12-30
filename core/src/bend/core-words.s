@@ -12,7 +12,8 @@
   delimiter~ 41 == closingAlias.? // } frameAlias$
 { findWord. boundWord~ 0 == badCore.! // } uniqueDefinition$
 { 0 0 limits l bodyStart~ limits l sourceArity~ limits l
-  bodyEnd~ limits l 0 limits l argument~ limits l } indexSource$
+  bodyEnd~ limits l 0 limits l argument~ limits l
+  endSignature. signatureEnd~ known argument~ l= } indexSource$
 { last~ apostrophe~ == badCore.! //
   left; right~ 1 - =~ right# left~ definitionLeft# intern. width~ definitionSize#
   nextspan. start~ left# pos~ right# bounds.

@@ -192,9 +192,19 @@
 { readLine. 0 inputCells# writeResults. } finishResults$
 
 { beginTag~ tape l owner~ tape l } startScript$
+{The scanner already gives each spelling a slot. Use that slot
+ to find the end of a completed signature in limits. Scripts and
+ words have separate entries because they can share a spelling.
+ The emitter reuses both lists after the reader finishes.} //
+{ indexedSlots~ nextSlot~ >>= <-? //
+  0 scripts l 0 known l indexedSlots; growSignatures.. } growSignatures$
+{ growSignatures. limits signatureEnd #l } endSignature$
+{ signatureEnd~ known wordName~ l= } nameFrame$
 { endTag~ tape l 0 tape l owner~ limits l conditionStable~ limits l
   inputBase~ limits l arity~ limits l
-  resultSlot~ limits l resultCount~ limits l wordName~ limits l } stopScript$
+  resultSlot~ limits l resultCount~ limits l wordName~ limits l
+  endSignature. signatureEnd~ scripts owner~ l=
+  wordName~ 0 >> nameFrame.? // } stopScript$
 { arity~ 0 >> finishResults.? //
   owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
@@ -277,21 +287,22 @@
   declared~ 1 - =~ declared# limits declared~ callInputs [l]
   declared~ 1 - =~ declared# limits declared~ keepsCondition [l]
   declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
-{ 1 scriptFound# } matchedScript$
-{ declared~ 0 == <-? //
-  signature. completedScript~ argument~ == matchedScript.? //
-  scriptFound~ 1 == <-? //
-  lookupScript.. } lookupScript$
-{ limits declared #l 0 scriptFound# lookupScript. } findScript$
-{ declared~ 0 == <-? //
-  signature. boundWord~ argument~ == <-? //
-  lookupWord.. } lookupWord$
-{ wordCutoff~ declared# } visibleWords$
-{ 0 boundWord# limits declared #l
-  expansionDepth~ 0 >> visibleWords.? //
-  lookupWord.
-  boundWord~ argument~ == <-? //
-  0 boundWord# } findWord$
+{ 0 scriptFound# argument~ indexedSlots~ >>= <-? //
+  scripts argument~ scriptSignature [l]
+  scriptSignature~ 0 == <-? //
+  scriptSignature~ declared# signature. 1 scriptFound# } findScript$
+{A replacement can call only words visible at its declaration.
+ Reading the signature moves declared back to the start of its
+ record. That position becomes the cutoff for the next expansion.} //
+{ wordSignature~ wordCutoff~ >> <-? //
+  wordSignature~ declared# signature. } earlierWord$
+{ 0 boundWord# argument~ indexedSlots~ >>= <-? //
+  known argument~ wordSignature [l]
+  wordSignature~ 0 == <-? //
+  expansionDepth~ 0 >> earlierWord.? //
+  expansionDepth~ 0 >> <-? //
+  wordSignature~ declared# signature. } findWord$
+
 { tokenIs. matchedWord~ 1 == badFrame.? // } reserveWord$
 { frameStart~ keyword# frameWidthBytes~ wordSize# reserveWord.
   endFrameStart~ keyword# endWidthBytes~ wordSize# reserveWord.
@@ -304,7 +315,8 @@
  operates on the caller's line. Keep the source range with its
  declaration so later replacements cannot change its dependencies.} //
 { 0 0 limits l inner~ limits l compoundArity~ limits l
-  limit~ limits l 0 limits l spellingId~ limits l } compoundWord$
+  limit~ limits l 0 limits l spellingId~ limits l
+  endSignature. signatureEnd~ known spellingId~ l= } compoundWord$
 { fresh. assigned~ child# descend.
   spellingId~ wordName# readFrame. arity~ 0 == badFrame.? // } framedWord$
 { inner~ pos# limit~ length# nextspan.
