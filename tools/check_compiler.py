@@ -515,6 +515,16 @@ with TemporaryDirectory() as temp:
     for op in ("gt", "ge", "lt", "le", "eq"):
         filtered = f"std/line.s. 0 1 2 0 3 2 1 2 row l row spill {{2 {op}}} filter {{inc}} map sum >"
         compare_program(filtered.encode())
+    # A slot threshold, item, index, bound, destination and total fit
+    # in six registers. Verify a miss on either side of the first hit.
+    slot_filter = pipeline.replace(b"row spill {1 gt}", b"1 cutoff# row spill {cutoff~ gt}")
+    install(app, execute(compiler, slot_filter))
+    assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
+    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in app.read_bytes()
+    for op in ("gt", "ge", "lt", "le", "eq"):
+        for callback in ("inc", "dec", "neg"):
+            compare_program(f"std/line.s. 2 cutoff# 0 1 2 0 3 2 1 2 row l row spill "
+                            f"{{cutoff~ {op}}} filter {{{callback}}} map sum > cutoff~ >".encode())
     lazy = b"std/line.s. row byte_stdin row spill {2 gt} filter {late~ add} map sum > 8 late#"
     install(app, execute(compiler, lazy))
     assert execute(app, bytes([1, 0, 2])) == b"\n 0"
@@ -525,6 +535,8 @@ with TemporaryDirectory() as temp:
     occupied = " ".join(f"bank{i} l-" for i in range(31))
     for init in ("row l-", "1 row l", "-4 2 0 3 11 row l"):
         compare_program(f"std/line.s. {occupied} {init} 7 row spill {{sub}} fold >".encode())
+        compare_program(f"std/line.s. {occupied} {init} 2 cutoff# row spill "
+                        "{cutoff~ gt} filter {inc} map sum >".encode())
         for transform in ("{inc} map", "{dup mul} map", "{2 gt} filter", "{4 le} filter",
                           "{0 gt} filter {inc} map", "{2 le} filter {dup mul} map"):
             for consumer in ("sum", "product", "count"):
@@ -540,11 +552,16 @@ with TemporaryDirectory() as temp:
         "{1 frame :x@ :x~ > :x~ endframe} 'tap' >< "
         "2 3 row l row spill {2 gt} filter {tap} map sum >",
         "1 2 3 row l 5 value# row spill {1 gt} filter {dup value@ inc} map sum > value~ >",
+        "0 cutoff# 1 cutoff@ 1 2 3 row l row spill {cutoff~ gt} filter {inc} map sum > cutoff~ >",
+        "0 cutoff# 1 2 3 row l row spill {cutoff~ gt} filter {abs} map sum >",
+        "0 cutoff# 1 2 3 row l row spill {cutoff~ gt} filter {inc dec} map sum >",
         # A map write must not change the preceding filter's threshold.
         "1 2 3 row l 0 value# row spill {value~ gt} filter {dup 9 value@ add} map sum > value~ >",
     ]:
         compare_program(("std/line.s. " + body).encode())
     for body, error in [
+        ("1 2147483647 row l 0 cutoff# row spill {cutoff~ gt} filter {inc} map count >",
+         b"integer overflow"),
         ("1 2147483647 row l row spill {0 gt} filter {inc} map count >", b"integer overflow"),
         ("1 2147483647 row l row spill {inc 0 gt} filter {late~ add} map sum > 7 late#", b"integer overflow"),
         ("2147483647 1 0 row l row spill {-1 gt} filter {dup 0 eq {late~ add} when} map sum > 7 late#",
@@ -842,6 +859,16 @@ with TemporaryDirectory() as temp:
     install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
     install(app, execute(alternate, b"std/core.s. 9 4 add >"))
     assert execute(app, b"").split() == [b"5"]
+    # Same word spelling, different write slot. All three hits must
+    # be selected before inc starts overwriting the threshold.
+    line.write_bytes(definitions)
+    alias = library.replace(b"1 _R \\+ _R~", b"1 cutoff \\+ cutoff~", 1)
+    assert alias != library
+    install(alternate, execute(compiler, source.replace(packed(library), packed(alias))))
+    install(app, execute(alternate, b"std/line.s. 0 cutoff# 1 2 3 row l row spill "
+                                    b"{cutoff~ gt} filter {inc} map sum > cutoff~ >"))
+    line.unlink()
+    assert execute(app, b"").split() == [b"9", b"4"]
     for original, replacement, result in [
         (b"neg?", b"inc?", b"-2"),
         (b"0 \\<<", b"0 \\>>", b"-3"),

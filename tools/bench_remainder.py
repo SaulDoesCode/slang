@@ -9,6 +9,8 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
 parser.add_argument("--reference", type=Path, help="equivalent scalar or seeded-fold executable")
+parser.add_argument("--threshold-slot", action="store_true",
+                    help="read the filter threshold from a numeric binding")
 workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
@@ -29,8 +31,12 @@ if args.seeded:
     source = b"std/line.s. {7 row spill {sub} fold >} measure$ row byte_stdin 32 measure."
     data = bytes(range(256)) * 128
     expected = f"\n {7 - sum(data)}".encode() * 32
+if args.threshold_slot and args.filtered is None:
+    parser.error("--threshold-slot requires --filtered")
 if args.filtered is not None:
-    source = (f"std/line.s. {{row spill {{{args.filtered} gt}} filter {{inc}} map sum >}} "
+    setup = f"{args.filtered} cutoff# " if args.threshold_slot else ""
+    threshold = "cutoff~" if args.threshold_slot else str(args.filtered)
+    source = (f"std/line.s. {setup}{{row spill {{{threshold} gt}} filter {{inc}} map sum >}} "
               "measure$ row byte_stdin 320 measure.").encode()
     data = bytes(range(256)) * 128
     expected = f"\n {sum(x + 1 for x in data if x > args.filtered)}".encode() * 320

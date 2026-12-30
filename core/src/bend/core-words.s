@@ -563,15 +563,20 @@
   tryReduction. } filterReduction$
 { iterationDepth~ 0 >> <-? //
   consumerMode~ 0 == collectItem.? // } collectMatch$
-{Only move a comparison across the next callback when its
- entire input is the saved item and a literal. Any extra record
- can introduce a lookup, a write or an earlier checked failure.} //
+{A direct read of the same slot on each visit can fail only
+ on the first visit. Before moving it past the map, check the
+ callback's writes against the resolved slot.} //
+{ fileBytes 1 thresholdSlot [l] } rememberThreshold$
+{ -1 thresholdSlot# } literalTest$
 { spilling~ 1 == <-! //
   iterationDepth~ 0 == <-! //
   spillConsumer~ 0 == <-! //
   lineCells~ 4 == <-! //
   recordCount~ simpleTestSize~ == <-! //
-  fileBytes 0 :rightKind [l] :rightKind~ literalTag~ == <-! //
+  fileBytes 0 :rightKind [l] 0 thresholdSlot#
+  :rightKind~ loadTag~ == rememberThreshold.? //
+  :rightKind~ literalTag~ == literalTest.? //
+  thresholdSlot~ 0 == <-? //
   fileBytes 2 :leftKind [l] :leftKind~ loadTag~ == <-! //
   fileBytes 3 :source [l] :source~ itemAt~ == <-! //
   lastRecord~ simpleTest# } rememberTest$
@@ -1212,6 +1217,34 @@
 { seedPresence~ foldLength# } includeSeed$
 { seedSlot~ 0 >> includeSeed.? //
   returnFold. } completeFold$
+{Inspect a single unary arithmetic word from the installed core.
+ Resolve the actual declaration and its write slot. A replacement,
+ a stack operation, a compound body or an alias keeps two passes.} //
+{ singleFrom~ pos# singleTo~ length#
+  nextspan. start~ length~ == <-? //
+  start~ left# pos~ right# bounds. 0 wantCommand# find.
+  code~ 0 <<= <-? //
+  code~ argument# nextspan. start~ length~ == <-! //
+  findWord. boundWord~ 0 == <-? //
+  completedScript~ 0 == <-! //
+  callInputs~ coreStart~ << <-? //
+  callResult~ coreEnd~ >> <-? //
+  callInputs~ pos# callResult~ length# coreToken.
+  width~ 1 == <-! //
+  first~ zero~ - =~ :arity# :arity~ 1 == <-! //
+  coreFrame. last~ atSign~ == <-? //
+  first~ escape~ == <-? //
+  arithmeticBody. arithmeticSlot~ thresholdSlot~ == <-? //
+  1 stableThreshold# } inspectMapWrite$
+{ pos~ :resume# length~ :limit# 0 stableThreshold#
+  inspectMapWrite. :resume~ pos# :limit~ length# 0 kind# } checkThreshold$
+{The predicate reads the saved item, its threshold and nothing
+ else. Read the iterator slot directly and unlink the initial
+ copy. This leaves a register for a nonliteral threshold.} //
+{ bodies simpleTest~ :rightOperand [l]
+  bodies :rightOperand~ :leftOperand [l]
+  -1 bodies :leftOperand~ l= foldItem~ arguments :leftOperand~ l=
+  simpleTest~ lastRecord# 3 recordCount# foldItem~ itemAt# } reuseItem$
 {The filter has already been lowered normally. For a following
  map keep its comparison but replace the two collection arms.
  Only matches enter the real map callback. The ordinary checks
@@ -1221,10 +1254,12 @@
   fetch. first~ openBrace~ == <-! //
   quoteRange. cursor; fetch. mapName~ keyword# 3 wordSize# lineWord.
   cursor~ 1 - =~ cursor# matchedWord~ 0 == <-? //
+  1 stableThreshold# thresholdSlot~ 0 >> checkThreshold.? //
+  stableThreshold~ 0 == <-? //
   cursor~ 2 + =~ cursor#
   singleFrom~ callbackFrom# singleTo~ callbackTo#
   inspectConsumer. lineConsumer~ spillConsumer#
-  simpleTest~ lastRecord# simpleTestSize~ recordCount#
+  reuseItem.
   skipItemTag~ kind# foldIndex~ argument# saveRecord.
   lastRecord~ passBoundary# 0 prefixCells#
   mapping~ iterating# callItem. } mapMatches$
