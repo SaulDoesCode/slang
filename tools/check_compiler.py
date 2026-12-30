@@ -599,6 +599,24 @@ with TemporaryDirectory() as temp:
     # Use all 32 list slots. A second list for the transform would
     # exceed the limit. Check both paths with the same interpreter.
     occupied = " ".join(f"bank{i} l-" for i in range(31))
+    # Materializing the filter or taking an unnecessary source snapshot
+    # would require a 33rd list. Exercise inline and declared operations.
+    scale = "{1 frame :x@ :x~ 2 mul endframe} 'scale' >< "
+    for callback in ("inc dec", "dup mul", "2 mul inc", "scale", "scale inc", "scale scale"):
+        for consumer in ("sum", "product", "count"):
+            compare_program((f"std/line.s. {scale}{occupied} 1 cutoff# 1 4 0 3 row l "
+                             f"row spill {{cutoff~ gt}} filter {{{callback}}} map {consumer} >").encode())
+
+    # A write inside a frame can affect a later comparison. Reuse the
+    # already lowered map after completing the filter in a separate loop.
+    for change in ("9 cutoff#", "9 cutoff@", "9 row 1 l=", ":x~ >"):
+        action = "{1 frame :x@ " + change + " :x~ endframe} 'act' >< "
+        for end in ("sum > row spill >", "row gather row spill >"):
+            compare_program(("std/line.s. " + action + "1 2 3 row l 0 cutoff# row spill "
+                             "{cutoff~ gt} filter {act inc} map " + end + " cutoff~ >").encode())
+    compare_program(b"std/line.s. 1 2 3 row l 0 cutoff# row spill {cutoff~ gt} filter "
+                    b"{dup 9 cutoff@ add} map {2 gt} filter sum > cutoff~ >")
+    print("Compound maps, numeric frame effects, snapshots and threshold writes passed")
     for init in ("row l-", "1 row l", "-4 2 0 3 11 row l"):
         compare_program(f"std/line.s. {occupied} {init} 7 row spill {{sub}} fold >".encode())
         compare_program(f"std/line.s. {occupied} {init} 2 cutoff# row spill "

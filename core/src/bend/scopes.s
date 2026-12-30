@@ -214,7 +214,11 @@
   resultSlot~ limits l resultCount~ limits l wordName~ limits l
   endSignature. signatureEnd~ scripts owner~ l=
   wordName~ 0 >> nameFrame.? // } stopScript$
+{Keep the record chain beside each numeric frame signature.
+ Later traversals can inspect actual writes without reparsing.} //
+{ lastRecord~ limits l } recordFrame$
 { arity~ 0 >> finishResults.? //
+  arity~ 0 >> recordFrame.? //
   owner~ 0 >> startScript.? //
   bindingBase~ 1 + =~ resetIndex# resetSlots.
   1 conditionStable# printOp~ commandBase~ - =~ printCommand#

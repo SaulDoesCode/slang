@@ -916,7 +916,7 @@ The optional `--reference` takes a matching executable. The local comparison use
 
 #### Thresholds read from bindings
 
-A direct threshold lookup can share the pass with a single unary arithmetic word from core. The compiler resolves its declaration and checks its write slot against the lookup. Changing the destination of `inc` to the threshold in a copied library forces separate passes. Stack operations, frames and compound callbacks keep the original pass boundary for this case. A mixed numeric and memory binding still uses the checked memory path.
+A direct threshold lookup can share a pass with a compound map or a direct numeric frame. The compiler lowers the map once and inspects its record chain and the saved frame body. Changing the destination of `inc` to the threshold in a copied library forces separate passes. Writes to either binding of the threshold, unresolved effects, nested calls and conditional frames also keep the pass boundary. A mixed numeric and memory binding still uses the checked memory path.
 
 The writer scan visits every script. Lists filled exclusively by byte reads have values in 0 through 255. An append, indexed write or numeric split anywhere invalidates that bound for the affected list. In a measured register loop, addition and subtraction keep the overflow branch if either endpoint could overflow. A miss and a hit share the final index increment. The verified list length bounds that increment.
 
@@ -941,6 +941,21 @@ taskset -c 2 python3 tools/bench_remainder.py --compile target/front/slangc.s ta
 For the optional `--reference` run, rustc 1.90 used the flags above. Pass a signed 32-bit threshold through `black_box` once outside the loop. Pass the byte slice through `black_box` each time and call a non-inlined function that widens each byte to a signed word, filters, increments and sums. At 127 the optimized IR used `zext`, a signed comparison, `add nuw nsw` and `llvm.sadd.with.overflow.i32`. The Rust executable used `movzbl`, `cmp`, `jge`, `inc` and a checked accumulation. Slang emitted an indexed 32-bit list load, `cmp`, `jle`, an unchecked increment and one `jo` for the sum. The first hit still follows the checked path.
 
 Signal execution was 2.886 and 2.768 ms. List statistics took 7.520 and 6.058 ms. Compiling the same final compiler source took 43.306 and 41.229 ms and produced identical ELF files. The ranges overlapped on these three controls. At threshold 127 the baseline ranged from 45.546 to 169.567 ms, updated Slang from 12.691 to 31.238 ms and checked Rust from 10.310 to 26.747 ms.
+
+#### Compound filter callbacks
+
+For the same 320 passes with threshold 127, `--scale inline` maps `2 mul inc`. The `--scale frame` variant calls a named doubling frame before `inc`. Run the following with `inline` and `frame`. The baseline here is `f3878c0`.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --filtered 127 --threshold-slot --scale inline target/before/slangc target/front/slangc
+```
+
+| Map | Baseline, ms | Updated, ms | Checked Rust, ms |
+|---|---:|---:|---:|
+| Inline | 64.754 | 15.016 | 12.843 |
+| Named frame | 130.599 | 73.094 | 14.462 |
+
+These are execution medians with identical output checks. Scheduling varied considerably. For example, the named frame ranges were 92.867–189.030 and 50.680–136.169 ms. Both comparisons ran the same optimized Rust reference computing `2 * x + 1`. Its IR widened the byte, shifted it left, set the low bit and checked the sum. Its executable used `lea` and a checked accumulation. The inline Slang loop used `imul` with an overflow branch and a second overflow branch on the sum. The named frame still makes a call per hit.
 
 ### Line library definitions
 

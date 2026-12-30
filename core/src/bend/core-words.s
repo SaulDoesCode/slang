@@ -541,9 +541,11 @@
  on the first item. A call, choice, print or nested traversal
  keeps its original boundary and finishes before reduction.} //
 { 1 numericRecord# } allowRecord$
+{ stableMap~ 1 == allowRecord.? // } allowFrame$
 { inspectRecord~ passBoundary~ == <-? //
   inspectRecord~ 0 << <-? //
   kinds inspectRecord~ passKind [l] 0 numericRecord#
+  passKind~ callTag~ == allowFrame.? //
   passKind~ literalTag~ == allowRecord.? //
   passKind~ loadTag~ == allowRecord.? //
   passKind~ storeTag~ == allowRecord.? //
@@ -976,7 +978,7 @@
   0 recordCount# -1 lastRecord#
   iteratorSlots. foldItem~ itemAt#
   iterating~ mapping~ == copyItem.! //
-  -1 simpleTest# -1 passBoundary#
+  -1 simpleTest# -1 passBoundary# 0 deferredFilter# 0 stableMap#
   recordCount~ 3 + =~ simpleTestSize#
   fresh. assigned~ collected# itemAt~ lineBase# 0 consumerMode# 0 flagBase#
   itemAt~ 1 + =~ lineLimit#
@@ -1226,27 +1228,35 @@
 { seedPresence~ foldLength# } includeSeed$
 { seedSlot~ 0 >> includeSeed.? //
   returnFold. } completeFold$
-{Inspect a single unary arithmetic word from the installed core.
- Resolve the actual declaration and its write slot. A replacement,
- a stack operation, a compound body or an alias keeps two passes.} //
-{ singleFrom~ pos# singleTo~ length#
-  nextspan. start~ length~ == <-? //
-  start~ left# pos~ right# bounds. 0 wantCommand# find.
-  code~ 0 <<= <-? //
-  code~ argument# nextspan. start~ length~ == <-! //
-  findWord. boundWord~ 0 == <-? //
-  completedScript~ 0 == <-! //
-  callInputs~ coreStart~ << <-? //
-  callResult~ coreEnd~ >> <-? //
-  callInputs~ pos# callResult~ length# coreToken.
-  width~ 1 == <-! //
-  first~ zero~ - =~ :arity# :arity~ 1 == <-! //
-  coreFrame. last~ atSign~ == <-? //
-  first~ escape~ == <-? //
-  arithmeticBody. arithmeticSlot~ thresholdSlot~ == <-? //
-  1 stableThreshold# } inspectMapWrite$
-{ pos~ :resume# length~ :limit# 0 stableThreshold#
-  inspectMapWrite. :resume~ pos# :limit~ length# 0 kind# } checkThreshold$
+{A direct numeric frame has a complete record chain. Its
+ condition summary excludes branching, outputs and nested calls.
+ Inspect its destinations too, including memory bindings.} //
+{ 0 stableMap# } separatePasses$
+{ savedValue~ thresholdSlot~ == separatePasses.? // } checkDestination$
+{ savedKind~ storeTag~ == checkDestination.? //
+  savedKind~ memoryTag~ == checkDestination.? // } checkWrite$
+{ frameRecord~ 0 << <-? //
+  kinds frameRecord~ savedKind [l] arguments frameRecord~ savedValue [l]
+  checkWrite. stableMap~ 0 == <-? //
+  bodies frameRecord~ :prior [l] :prior~ frameRecord# frameWrites.. } frameWrites$
+{ savedValue~ argument# findScript.
+  scriptFound~ 0 == separatePasses.? //
+  stableMap~ 0 == <-? //
+  callArity~ 1 << separatePasses.? //
+  keepsCondition~ 0 == separatePasses.? //
+  stableMap~ 0 == <-? //
+  declared~ 1 - =~ :body# limits :body~ :record [l]
+  :record~ frameRecord# frameWrites. } checkMapCall$
+{ checkEffect. conditionStable~ 0 == separatePasses.? //
+  checkWrite. } checkMapStep$
+{ mapRecord~ 0 << <-? //
+  mapRecord~ firstMapRecord#
+  kinds mapRecord~ savedKind [l] arguments mapRecord~ savedValue [l]
+  savedKind~ :step# :step~ callTag~ == checkMapCall.? //
+  :step~ callTag~ == checkMapStep.! //
+  stableMap~ 0 == <-? //
+  bodies mapRecord~ :prior [l] :prior~ mapRecord# mapWrites.. } mapWrites$
+
 {The predicate reads the saved item, its threshold and nothing
  else. Read the iterator slot directly and unlink the initial
  copy. This leaves a register for a nonliteral threshold.} //
@@ -1254,32 +1264,59 @@
   bodies :rightOperand~ :leftOperand [l]
   -1 bodies :leftOperand~ l= foldItem~ arguments :leftOperand~ l=
   simpleTest~ lastRecord# 3 recordCount# foldItem~ itemAt# } reuseItem$
-{The filter has already been lowered normally. For a following
- map keep its comparison but replace the two collection arms.
- Only matches enter the real map callback. The ordinary checks
- still decide whether the reduction can run in this same loop.} //
+{A literal comparison is independent of any callback. For a
+ binding, keep the original filter intact and lower the map
+ once on a separate chain before deciding where to run it.} //
+{ reuseItem. skipItemTag~ kind# foldIndex~ argument# saveRecord.
+  lastRecord~ passBoundary# } guardMap$
+{ 1 deferredFilter# lastRecord~ filterRecord# recordCount~ filterCount#
+  collected~ filterList# fresh. assigned~ collected#
+  -1 lastRecord# 0 recordCount# foldItem~ itemAt# } deferFilter$
+{ passBoundary~ bodies firstMapRecord~ l=
+  mapTail~ lastRecord# } connectMap$
+{ lastRecord~ mapTail# recordCount~ :size# guardMap.
+  mapTail~ 0 >>= connectMap.? //
+  recordCount~ :size~ + =~ recordCount# } combinePasses$
+{Emit the saved filter before the independent map. Only the
+ loop label must change. Each pass resets the index and reads
+ its own length. No callback is parsed a second time.} //
+{ ⟨mapEnd mapSize mapList⟩private
+  lastRecord~ mapEnd# recordCount~ mapSize# collected~ mapList#
+  callerRecord~ lastRecord# callerCount~ recordCount#
+  filterList~ collected# runCollected.
+  lastRecord~ callerRecord# recordCount~ callerCount#
+  iteratorHead. filterRecord~ lastRecord# filterCount~ recordCount#
+  printOp~ commandBase~ - =~ printCommand#
+  makeRoom. tape endCell #l copyRecords. iteratorTail.
+  filterList~ foldList# fresh. assigned~ foldLoop#
+  mapList~ collected# mapEnd~ lastRecord# mapSize~ recordCount# } materializeFilter$
+{ 0 deferredFilter# 1 stableMap# 1 conditionStable#
+  lastRecord~ mapRecord# mapWrites.
+  stableMap~ 1 == combinePasses.? //
+  stableMap~ 0 == materializeFilter.? // } placeFilter$
+
 { simpleTest~ 0 << <-? //
   cursor~ 1 + =~ :next# :next~ count~ >>= <-? //
   fetch. first~ openBrace~ == <-! //
   quoteRange. cursor; fetch. mapName~ keyword# 3 wordSize# lineWord.
   cursor~ 1 - =~ cursor# matchedWord~ 0 == <-? //
-  1 stableThreshold# thresholdSlot~ 0 >> checkThreshold.? //
-  stableThreshold~ 0 == <-? //
   cursor~ 2 + =~ cursor#
   singleFrom~ callbackFrom# singleTo~ callbackTo#
   inspectConsumer. lineConsumer~ spillConsumer#
-  reuseItem.
-  skipItemTag~ kind# foldIndex~ argument# saveRecord.
-  lastRecord~ passBoundary# 0 prefixCells#
+  thresholdSlot~ 0 >> deferFilter.? //
+  thresholdSlot~ 0 << guardMap.? //
+  0 prefixCells#
   mapping~ iterating# callItem. } mapMatches$
+{ lastRecord~ scanRecord# scanCalls. } requireSnapshot$
 { iterating~ filtering~ == requirePredicate.? //
   iterating~ filtering~ == mapMatches.? //
   expansionDepth~ 0 >> <-? //
   iterating~ folding~ == saveItem.? //
+  deferredFilter~ 1 == placeFilter.? //
   iterating~ mapping~ == finishMap.? //
   consumerMode~ counting~ == countOutput.? //
   iterating~ folding~ == finishFoldBody.? //
-  lastRecord~ scanRecord# scanCalls.
+  -1 scanRecord# stableMap~ 0 == requireSnapshot.? //
   lastRecord~ callbackRecord# recordCount~ callbackCount#
   callerRecord~ lastRecord# callerCount~ recordCount#
   {The callback refers to these slots. A snapshot loop has its

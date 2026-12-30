@@ -8,7 +8,7 @@
 
 3. **Move the remaining bootstrap code to ordinary Slang.** The CLI now supplies bundled core to its first diagnostic. Its compiler and emitter use the same prelude and library rows as the Slang builder. [The bootstrap notes](BACKENDS.md#direct-source-to-elf) describe the older-seed route and native file loads. Next migrate shared reader arithmetic while keeping an upgrade route for plain seeds.
 
-4. **Analyze complete map bodies.** [Measured filter loops](BACKENDS.md#thresholds-read-from-bindings) handle a direct threshold lookup and one installed unary arithmetic word. Reuse the record chain to check writes through compound maps and named frames. Preserve the separate pass for unresolved effects and the checked first hit. Byte-only inputs now remove safe overflow checks. Further work includes parsing more line definitions independently of the template.
+4. **Lower small numeric frames inside loops.** [Compound maps](BACKENDS.md#compound-filter-callbacks) and direct numeric frames now use the saved record chain to prove threshold stability. Remove the per-hit call for eligible frames and use byte bounds to prove safe products. Keep separate passes for unknown effects and threshold writes.
 
 ## Deferred library and database work
 
