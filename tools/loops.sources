@@ -1,9 +1,9 @@
+tools/core-prelude.s
 &tools/reader.parts
 &tools/emitter.parts
 &tools/modules.parts
 &tools/scopes.parts
 core/src/bend/loops.s
-@core/src/bend/vocabulary.txt
 +core/std/core.s
 +core/std/line.s
 !diagnose.

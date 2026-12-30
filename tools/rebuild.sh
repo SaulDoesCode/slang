@@ -28,7 +28,7 @@ trap cleanup EXIT
 build() {
     {
         if [ "$1" = compiler ] && [ "$mode" = --scoped ]; then
-            printf 'std/core.s.\n'
+            cat tools/core-prelude.s
         fi
         "$work/package" < "tools/$1.sources"
     } > "$work/$2.s"

@@ -103,11 +103,14 @@ with TemporaryDirectory() as tmp:
     # Exercise the complete compiler through the scoped reader.
     # Also exercise older seeds that require a source without the prelude.
     prelude = b"std/core.s.\n"
-    scoped_builder = install("scoped-package", execute(compiler, prelude + builder))
-    for manifest, raw in zip(manifests, [source, checker, *diagnostics]):
-        assert execute(scoped_builder, manifest) == raw
+    assert builder.startswith(prelude) and diagnostics[-1].startswith(prelude)
+    table = execute(package, b"@core/src/bend/vocabulary.txt\n!diagnose.").removesuffix(b"diagnose.\n")
+    assert table in source and table not in diagnostics[-1]
     scoped_source = prelude + source
     scoped = install("scoped-compiler", execute(compiler, scoped_source))
+    scoped_builder = install("scoped-package", execute(scoped, builder))
+    for manifest, raw in zip(manifests, [source, checker, *diagnostics]):
+        assert execute(scoped_builder, manifest) == raw
     for sample in (scoped_source, diagnostics[-1], program, b"std/core.s. {inc} 'next' >< 5 next >"):
         check_stages(stages, sample, scoped)
     for bad in (b"std/core.s. unknown.", b"{ :a~ > } f$ f.", b"\xff"):
@@ -184,7 +187,10 @@ with TemporaryDirectory() as tmp:
     for builder_image in (package, scoped_builder):
         packed = execute(builder_image, prefix + b"+bytes.s\n" + end)
         assert packed == table.removesuffix(b"assemble.\n") + rows + b"assemble.\n"
-    for bad in [prefix + b"+bytes.s\n" * 3 + end, b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
+        libraries = b"tools/core-prelude.s\n+bytes.s\n"
+        assert execute(builder_image, libraries + end) == prelude + rows + b"assemble.\n"
+    for bad in [libraries + prefix + end, libraries + b"!", libraries + b"bytes.s\n" + end,
+                b"+bytes.s\n" + end, prefix + b"+bytes.s\n" * 3 + end, b"", b"!", b"!assemble.", manifests[1].replace(b"!checkGraph.", b"!"),
                 manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:
         execute(package, bad, fail=True)
