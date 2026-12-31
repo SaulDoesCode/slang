@@ -182,7 +182,7 @@ with TemporaryDirectory() as tmp:
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
     # Exercise the installed default and the old-seed route in a
     # checkout containing only the sources needed by the builder.
-    for name in ("rebuild.sh", "package.s", "source-output.s", "build.sources", "compiler.sources", "imports.sources",
+    for name in ("rebuild.sh", "package.s", "source-output.s", "package.sources", "build.sources", "compiler.sources", "imports.sources",
                  *(stage + ".sources" for stage in stage_names)):
         stage_file(Path("tools") / name)
     destination = work / "installed"
@@ -206,10 +206,30 @@ with TemporaryDirectory() as tmp:
     assert bridge["slangc.s"] == source
     assert rebuild(driver=destination / "slangc") == installed
     assert rebuild("--imports-only") == installed
+    # Start with the builder alone. Change the emitter to insert a
+    # harmless nop before the first instruction of every new image.
+    # Only the second builder generation can contain that instruction.
+    driver = destination / "slang-build"
+    assert rebuild("--builder", driver=driver) == installed
+    runtime = work / "core/src/bend/loop-runtime.s"
+    original = runtime.read_bytes()
+    start = b"49 219 image l  {ebx holds"
+    assert original.count(start) == 1
+    runtime.write_bytes(original.replace(start, b"144 " + start))
+    first = execute(driver, native_manifest)
+    upgraded = rebuild("--builder", driver=driver)
+    assert upgraded["slang-build"] != first
+    assert upgraded["slangc"] != installed["slangc"]
+    assert upgraded == rebuild("--builder", driver=driver)
+    assert upgraded == rebuild(driver=compiler)
+    runtime.write_bytes(original)
+    assert rebuild("--builder", driver=driver) == installed
     # Fail at the last stage, after compiling the replacement compiler.
     final_manifest = work / "tools/loops.sources"
     final_manifest.write_bytes(b"missing.s\n!\n")
     assert rebuild("--plain", fail=True) == installed
+    assert rebuild("--builder", driver=driver, fail=True) == installed
+    print("Builder-only upgrades, changed emitter convergence and failed last stage passed")
     print("Default scoped install, single-pass upgrade and failed installation preservation passed")
     # Exhaust every byte value, especially 100 through 109 and
     # 200 through 209, where the middle digit must remain a zero.

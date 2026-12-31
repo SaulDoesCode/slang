@@ -1,12 +1,12 @@
 #!/bin/sh
 # Run the Slang source builder and publish completed executables.
 set -eu
-seed=${1:?pass an executable slangc}
+seed=${1:?pass slangc or pass slang-build with --builder}
 dir=${2:?pass an output directory}
 mode=${3:-"--scoped"}
 case "$mode" in
-    --scoped|--plain|--imports-only) ;;
-    *) echo "expected --scoped, --plain or --imports-only" >&2; exit 2 ;;
+    --scoped|--builder|--plain|--imports-only) ;;
+    *) echo "expected --scoped, --builder, --plain or --imports-only" >&2; exit 2 ;;
 esac
 case "$seed" in /*) ;; *) seed="$PWD/$seed" ;; esac
 mkdir -p "$dir"
@@ -33,39 +33,62 @@ from_source() {
     chmod +x "$work/$2"
 }
 
-cat tools/package.s tools/source-output.s > "$work/package.s"
-"$seed" < "$work/package.s" > "$work/package"
-chmod +x "$work/package"
-if [ "$mode" != --imports-only ]; then
-    from_source compiler slangc
-    seed="$work/slangc"
-    if [ "$mode" = --scoped ]; then
-        # An older seed can emit different instructions. Let the new
-        # compiler regenerate itself before comparing successive images.
-        "$seed" < "$work/slangc.s" > "$work/first"
-        if ! cmp -s "$seed" "$work/first"; then
-            chmod +x "$work/first"
-            "$work/first" < "$work/slangc.s" > "$work/second"
-            cmp "$work/first" "$work/second"
-            mv "$work/first" "$seed"
+from_manifest() {
+    "$builder" < "tools/$1.sources" > "$work/$2"
+    chmod +x "$work/$2"
+}
+
+# The incoming emitter can differ from the one in these sources.
+# Install the first generation whose successor is byte-identical.
+converge() {
+    if ! cmp -s "$work/$1" "$work/first"; then
+        chmod +x "$work/first"
+        "$work/first" < "$2" > "$work/second"
+        cmp "$work/first" "$work/second"
+        mv "$work/first" "$work/$1"
+    fi
+}
+
+builder="$work/slang-build"
+if [ "$mode" = --builder ]; then
+    "$seed" < tools/build.sources > "$builder"
+    chmod +x "$builder"
+    from_manifest build first
+    converge slang-build tools/build.sources
+    from_manifest compiler slangc
+else
+    cat tools/package.s tools/source-output.s > "$work/package.s"
+    "$seed" < "$work/package.s" > "$work/package"
+    chmod +x "$work/package"
+    if [ "$mode" = --imports-only ]; then
+        from_source imports check-imports
+    else
+        from_source compiler slangc
+        seed="$work/slangc"
+        if [ "$mode" = --scoped ]; then
+            "$seed" < "$work/slangc.s" > "$work/first"
+            converge slangc "$work/slangc.s"
+        fi
+        from_source build slang-build
+        if [ "$mode" = --scoped ]; then
+            "$builder" < tools/compiler.sources > "$work/first"
+            cmp "$work/slangc" "$work/first"
         fi
     fi
 fi
-if [ "$mode" = --imports-only ]; then
-    from_source imports check-imports
-else
-    from_source build slang-build
-    if [ "$mode" = --scoped ]; then
-        "$work/slang-build" < tools/compiler.sources > "$work/first"
-        cmp "$work/slangc" "$work/first"
+
+if [ "$mode" != --imports-only ]; then
+    # Regenerate the exporter with the converged emitter too.
+    from_manifest package package
+    if [ "$mode" = --builder ]; then
+        "$work/package" < tools/compiler.sources > "$work/slangc.s"
     fi
     for stage in $stages; do
         case "$stage" in
             check-imports) manifest=imports ;;
             *) manifest=$stage ;;
         esac
-        "$work/slang-build" < "tools/$manifest.sources" > "$work/$stage"
-        chmod +x "$work/$stage"
+        from_manifest "$manifest" "$stage"
     done
 fi
 
