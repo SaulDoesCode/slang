@@ -432,8 +432,8 @@
   kind~ lessOp~ == isLess.? //
   kind~ greaterOp~ == isGreater.? //
   kind~ atMostOp~ == isAtMost.? //
-  kind~ atLeastOp~ == isAtLeast.? //
-  inverse~ 0 == reject.? //
+  kind~ atLeastOp~ == isAtLeast.? // } selectComparison$
+{ selectComparison. inverse~ 0 eq reject.? //
   57 200 image l advance.
   recordCondition.
   kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
@@ -621,6 +621,7 @@
 { listCount~ listLimit~ == reject.? //
   listCount~ arrayId# arrayId~ arrays symbol~ l= listCount; } allocateList$
 { scalarRole~ role# recordRole.
+  roles listSourceAt~ listOrigin [l]
   arrays symbol~ previousArray [l] previousArray~ arrayId#
   arrayId~ 0 << allocateList.? //
   arrayId~ 4 * =~ lengthOffset#
@@ -650,14 +651,23 @@
 { 65 137 192 image l array. kind~ selection#
   selection~ appendOp~ == append.? //
   selection~ appendOp~ == update.! // } writeList$
+{Only byte input and file loads can populate a packed list.
+ Any append, split or indexed write anywhere selects word cells
+ for all accesses. A packed load needs one extra opcode byte.} //
+{ 65 15 182 132 4 image l } readOctet$  {movzx eax,byte [r12+rax+base]} //
+{ 65 139 132 132 image l } readWord$   {mov eax,[r12+rax*4+base]} //
+{ listOrigin~ 1 eq readOctet.? //
+  listOrigin~ 1 eq readWord.! //
+  baseAddress. save. } readCell$
 { reserve. label~ miss# reserve. label~ done#
-  miss~ target# atLeast. 65 139 132 132 image l baseAddress. save.
+  miss~ target# atLeast. readCell.
   done~ target# jump.
   miss~ target# mark. reload.
   done~ target# mark. } forwardRead$
 { 28 skip# } shadowRead$
 { chooseBank. 21 skip# shadowWrite~ 1 == shadowRead.? //
-  115 image l skip~ image l 65 139 132 132 image l baseAddress. save. } plainRead$
+  listOrigin~ 1 eq skip;? //
+  115 image l skip~ image l readCell. } plainRead$
 { index. kind~ nameTag~ == reject.! //
   arg~ symbol# memoryStore~ storage# destination.
   advance. readOp~ expected# consume. reuse.
@@ -739,17 +749,24 @@
   inputKind~ interpolateTag~ == readNumber.! // } readInput$
 {Binary streams use the same input cursor as decimal rows. Carry
  distinguishes EOF from a real newline, including after a refill.} //
+{ 67 136 148 4 image l baseAddress.  {mov [r12+r8+base],dl} //
+  65 255 192 image l } storeOctet$
+{ 137 208 image l storeCell. } widenInput$
 { resize. reserve. label~ readMore# reserve. label~ inputDone#
   69 49 192 image l                   {xor r8d,r8d} //
   readMore~ target# mark. getbyteLabel~ target# invoke.
   inputDone~ target# below.
-  checkCapacity. 137 208 image l storeCell.
+  checkCapacity. listOrigin~ 1 eq storeOctet.? //
+  listOrigin~ 1 eq widenInput.! //
   readMore~ target# jump. inputDone~ target# mark.
   68 137 133 image l lengthAddress. advance. } readBytes$
 
 {Reserve the entire output range before copying. A malformed cell
  takes the failure path without publishing a prefix of the image.} //
 { 133 192 image l fileFailure~ target# equal. } rejectNul$
+{ 67 15 182 132 4 image l baseAddress. } copyOctet$
+{ 67 139 132 132 image l baseAddress.
+  61 255 0 0 0 image l badLabel~ target# above. } copyWord$
 { reserve. label~ copyMore# reserve. label~ copyDone#
   139 141 image l lengthAddress.     {mov ecx,length} //
   73 141 84 13 0 image l             {lea rdx,[r13+rcx]} //
@@ -757,8 +774,8 @@
   72 57 194 image l badLabel~ target# above.
   69 49 192 image l copyMore~ target# mark.
   65 57 200 image l copyDone~ target# equal.
-  67 139 132 132 image l baseAddress.
-  61 255 0 0 0 image l badLabel~ target# above.
+  listOrigin~ 1 eq copyOctet.? //
+  listOrigin~ 1 eq copyWord.! //
   packingPath~ 1 == rejectNul.? //
   65 136 69 0 73 255 197 image l     {mov [r13],al / inc r13} //
   65 255 192 image l copyMore~ target# jump.
@@ -953,7 +970,42 @@
   operation~ remainderOp~ == arithmetic.? //
   operation~ remainderOp~ == <-? //
   comparison. } binary$
-{ 1 constantPair# kind~ literalTag~ == dynamic.! //
+{The measured loop already owns both operands. Use the source
+ register in the ModR/M reg field and the left operand as r/m.
+ R8 through R11 need the corresponding REX extension bit.} //
+{ 64 rexBits~ add :prefix# :prefix~ image l } emitExtension$
+{ pairLeft~ symbol# assignedRegister.
+  registerCode~ :target# registerIndex~ 4 lt {1} {0} if :baseBit#
+  pairRight~ symbol# assignedRegister.
+  registerIndex~ 4 lt {4} {0} if :baseBit~ add rexBits#
+  rexBits~ 0 gt emitExtension.? //
+  pairOpcode~ image l 192 registerField~ add :target~ add :encoding#
+  :encoding~ image l } registerPair$
+{ selectComparison. inverse~ 0 eq <-? //
+  advance. kind~ skipItemTag~ eq <-! //
+  57 pairOpcode# registerPair. skipToIncrement. 1 usedPair# } registerFilter$
+{ 1 pairOpcode# } registerSum$
+{ 41 pairOpcode# } registerDifference$
+{ advance. kind~ resultTag~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  arg~ pairLeft~ eq <-! //
+  registerPair. overflow.
+  pairLeft~ symbol# numericStore~ storage# destination. remember.
+  advance. 1 usedPair# } registerUpdate$
+{ advance. kind~ loadTag~ eq <-! //
+  arg~ pairRight# advance. 0 pairOpcode#
+  kind~ addOp~ eq registerSum.? //
+  kind~ subtractOp~ eq registerDifference.? //
+  pairOpcode~ 0 eq registerFilter.? //
+  pairOpcode~ 0 eq <-? //
+  usedPair~ 0 eq registerUpdate.? // } matchPair$
+{ kind~ loadTag~ eq <-! //
+  arg~ pairLeft# posCell~ :resume# matchPair.
+  usedPair~ 1 eq <-? //
+  loadTag~ kind# pairLeft~ arg# :resume~ posCell# } tryPair$
+{ 0 usedPair# measuredLoop~ 1 eq tryPair.? //
+  usedPair~ 1 eq <-? //
+  1 constantPair# kind~ literalTag~ == dynamic.! //
   operand. kind~ nextTag#
   nextTag~ repeatTag~ == repeatBody.? //
   nextTag~ repeatTag~ == <-? //
@@ -1093,9 +1145,13 @@
  After the first pass every back edge has tested the next index
  against the invariant length. Keep the checked arithmetic path.} //
 { 0 lower# 255 upper# 0 operandFacts# saveRange. } byteRange$
+{ 71 15 182 148 4 image l } iterateOctets$ {movzx r10d,byte [r12+r8+base]} //
+{ 71 139 148 132 image l } iterateWords$   {mov r10d,[r12+r8*4+base]} //
 { 1 measuredLoop# reserve. label~ iteratorNext#
-  71 139 148 132 image l iteratorBase~ value# dword.
   iteratorList~ symbol# roleRow. roles listSourceAt~ :source [l]
+  :source~ 1 eq iterateOctets.? //
+  :source~ 1 eq iterateWords.! //
+  iteratorBase~ value# dword.
   extras 2 itemSlot [l] itemSlot~ symbol# remember.
   :source~ 1 == <-! //
   roleRow. byteRange. } loadIteratorItem$

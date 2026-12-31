@@ -714,7 +714,9 @@ with TemporaryDirectory() as temp:
     assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
     # A miss before the first hit cannot establish callback bindings.
     # A miss after it must preserve the total in the register loop.
-    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in app.read_bytes()
+    byte_load = bytes.fromhex("47 0f b6 94 04 00 00 00 00")
+    word_load = bytes.fromhex("47 8b 94 84 00 00 00 00")
+    assert byte_load in app.read_bytes()
     for op in ("gt", "ge", "lt", "le", "eq"):
         filtered = f"std/line.s. 0 1 2 0 3 2 1 2 row l row spill {{2 {op}}} filter {{inc}} map sum >"
         compare_program(filtered.encode())
@@ -723,28 +725,31 @@ with TemporaryDirectory() as temp:
     slot_filter = pipeline.replace(b"row spill {1 gt}", b"1 cutoff# row spill {cutoff~ gt}")
     install(app, execute(compiler, slot_filter))
     assert int(execute(app, bytes(range(4)) * 131072)) == 7 * 131072
-    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in app.read_bytes()
+    assert byte_load in app.read_bytes()
     # Only the accumulation can overflow in the hot byte loop.
     # A numeric writer anywhere in the program invalidates that proof.
-    indexed_load = bytes.fromhex("47 8b 94 84 00 00 00 00")
-    checked_add = bytes.fromhex("01 c8 0f 80")
+    checked_add = bytes.fromhex("01 f7 0f 80")  # add edi,esi / jo
+    checked_inc = bytes.fromhex("01 c8 0f 80")
     def hot_loop(image):
-        start = image.index(indexed_load)
+        start = image.index(byte_load if byte_load in image else word_load)
         return image[start:image.index(bytes.fromhex("45 39 c8"), start)]
 
     loop = hot_loop(app.read_bytes())
-    assert loop.count(checked_add) == 1
+    assert loop.count(checked_add) == 1 and checked_inc not in loop
+    assert bytes.fromhex("45 39 da") in loop  # cmp r10d,r11d
     assert loop.count(bytes.fromhex("41 ff c0")) == 1  # one shared increment of r8d
     for write in (b"2147483647 row l", b"2147483647 row 1 l=",
                   b"1 at# 2147483647 row at~ l="):
         mutated = slot_filter.replace(b"1 cutoff#", write + b" 1 cutoff#")
         install(app, execute(compiler, mutated))
-        assert hot_loop(app.read_bytes()).count(checked_add) == 2
+        loop = hot_loop(app.read_bytes())
+        assert loop.startswith(word_load) and checked_inc in loop and checked_add in loop
         assert execute(app, b"\x02\x03", 2).startswith(b"integer overflow")
     for setup in (b"7 row l row byte_stdin", b"row byte_stdin row l- 2 2147483647 row l",
                   b"row byte_stdin input <_ {~input~} row /l"):
         image = execute(compiler, slot_filter.replace(b"row byte_stdin", setup))
-        assert hot_loop(image).count(checked_add) == 2
+        loop = hot_loop(image)
+        assert loop.startswith(word_load) and checked_inc in loop and checked_add in loop
     # An overflowing literal addition or subtraction still needs its
     # lower or upper endpoint checked on the second iteration.
     checked_count = pipeline.replace(b"1 gt", b"0 ge").replace(b"sum", b"count")
@@ -877,11 +882,11 @@ with TemporaryDirectory() as temp:
     print("Filtered maps, full list banks, snapshots and failure precedence passed")
     fused = execute(compiler, b"std/line.s. row byte_stdin row spill {inc} map sum >")
     # The indexed register load reads the original list at displacement zero.
-    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in fused
+    assert byte_load in fused
     install(app, fused)
     assert int(execute(app, bytes(range(256)) * 2048)) == 128 * 257 * 2048
     square = execute(compiler, b"std/line.s. row byte_stdin row spill {dup mul} map sum >")
-    assert bytes.fromhex("47 8b 94 84 00 00 00 00") in square
+    assert byte_load in square
     install(app, square)
     data = bytes(range(256)) * 64
     assert int(execute(app, data)) == sum(x * x for x in data)
@@ -1537,6 +1542,19 @@ with TemporaryDirectory() as temp:
     for raw in [b"{", b"missing.", b"2147483648 >", b" " * 524289,
                 b"{\x80}", b"{\xc0\x81}", b"{\xed\xa0\x80}", b"{\xf4\x90\x80\x80}", b"\xe1"]:
         execute(compiler, raw, 2)
+    # Byte-only lists retain their layout through reads, misses, file
+    # loads and output. A later numeric writer changes every access.
+    indexed = b"row byte_stdin row 0 head [l] row -1 tail [l] head~ tail~ >"
+    install(app, execute(compiler, indexed))
+    assert execute(app, b"\x80\x00\xff").split() == [b"128", b"255"]
+    for seed in (b"33 head@", b"9 head# 33 head@"):
+        install(app, execute(compiler, b"std/core.s. " + seed + b" row byte_stdin row 4 head [l] 1 > head~ >"))
+        assert execute(app, b"a").split() == [b"1", b"33"]
+        assert execute(app, b"abcd\xff").split() == [b"1", b"255"]
+    install(app, execute(compiler, b"row byte_stdin row -1 item [l] item~ >"))
+    assert execute(app, b"\x00\xff").split() == [b"255"]
+    install(app, execute(compiler, b"row byte_stdin row byte_stdout 300 row 0 l= row 0 v [l] v~ >"))
+    assert b"300" in execute(app, b"\xff")
     install(app, execute(compiler, b"row byte_stdin row byte_stdout"))
     for raw in [b"", bytes(range(256)) * 2048]:
         assert execute(app, raw) == raw
@@ -1546,6 +1564,9 @@ with TemporaryDirectory() as temp:
     # Open through the freestanding reader while a decimal row still
     # has unread input buffered. A file refill must leave stdin intact.
     (work / "unit.s").write_bytes(bytes(range(256)) * 30)
+    install(app, execute(compiler, b"row byte_stdin row byte_load row byte_stdout"))
+    assert execute(app, b"unit.s") == (work / "unit.s").read_bytes()
+    execute(app, b"unit.s\x00", 2)
     (work / "link.s").symlink_to(work / "unit.s")
     for filename in ["unit.s", "missing.s", "link.s", "../unit.s", "unit.s\x00tail", str(work / "unit.s")]:
         path = " ".join(str(b) for b in filename.encode())
