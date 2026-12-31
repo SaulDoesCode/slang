@@ -116,7 +116,8 @@
 { chars lawMarker #l 108 97 119 chars l
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
-  -1 scratchTag# 65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
+  -1 scratchTag# -2 frameBodyTag# -3 frameCallTag#
+  65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   0 declaredTest# 0 declarationCount# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
@@ -251,9 +252,23 @@
 { proofSlot~ 2 * =~ valueAt# valueAt~ 1 + =~ epochAt# } proofAddress$
 { proofAddress. proofValue~ fileBytes valueAt~ l=
   proofEpoch~ fileBytes epochAt~ l= } bindProof$
+{Only a replayed frame has an active call with a body in the
+ entry segment. Its caller may depend on state before the law.
+ Leave that comparison live and abandon this tuple, while
+ keeping missing inputs and invalid arithmetic in a law fatal.} //
+{ 0 replayingFrame# readingEntry~ 0 eq <-? //
+  returnDepth~ 0 eq <-? //
+  recordEnd~ entryFrom~ le <-? //
+  1 replayingFrame# } checkReplay$
+{ 0 completeCoverage# 0 returnTop# 0 returnDepth#
+  recordEnd~ recordAt# } abandonReplay$
+{ checkReplay. replayingFrame~ 0 eq missingInput.? //
+  0 proofValue# abandonReplay. } unknownPoint$
+{ checkReplay. replayingFrame~ 0 eq badLaw.? //
+  abandonReplay. } invalidPoint$
 { proofAddress. fileBytes epochAt~ :written [l]
-  :written~ proofEpoch~ == missingInput.! //
-  fileBytes valueAt~ :value [l] :value~ proofValue# } readProof$
+  fileBytes valueAt~ :value [l] :value~ proofValue#
+  :written~ proofEpoch~ eq unknownPoint.! // } readProof$
 { 1 admitted# } admit$
 { lhs~ rhs~ << admit.? // } compareLess$
 { lhs~ rhs~ >> admit.? // } compareGreater$
@@ -271,7 +286,8 @@
   lawOp~ subtractOp~ == differenceEndpoint.? //
   lawOp~ multiplyOp~ == productPoint.? //
   lawOp~ remainderOp~ == remainderPoint.? //
-  clipped~ 1 == badLaw.? //
+  clipped~ 1 eq invalidPoint.? //
+  clipped~ 1 eq <-? //
   endpoint~ proofValue# } computePoint$
 { proofValue~ lhs# } setLeft$
 { proofValue~ rhs# } setRight$
@@ -295,9 +311,14 @@
  stack is idle. The proof records follow its reserved cells.} //
 { returnDepth~ returnLimit~ == lawBudget.? //
   recordAt~ frames returnTop~ l= returnTop;
-  recordEnd~ frames returnTop~ l= returnTop; returnDepth;
-  recordValue~ argument# numericScript.
+  recordEnd~ frames returnTop~ l= returnTop; returnDepth; } saveReturn$
+{ saveReturn. recordValue~ argument# numericScript.
   calleeFrom~ recordAt# calleeEnd~ recordEnd# } enterProof$
+{ saveReturn. recordValue~ inc :limitAt#
+  frames :limitAt~ :end [l] :end~ recordEnd#
+  :limitAt~ inc recordAt# } enterFrame$
+{ recordValue~ proofSlot# proofAddress.
+  0 fileBytes epochAt~ l= } resetPoint$
 { returnTop~ 2 - =~ returnTop# returnDepth~ 1 - =~ returnDepth#
   frames returnTop~ :resume [l] :resume~ recordAt#
   returnTop~ 1 + =~ :at# frames :at~ :limit [l] :limit~ recordEnd# } resumeProof$
@@ -318,7 +339,7 @@
 { admitted~ 1 eq <-? //
   alternativeTag~ boundaryTag# skipArm. } choosePoint$
 { joinTag~ boundaryTag# skipArm. } finishPoint$
-{ recordValue~ recordAt# } skipScratch$
+{ recordValue~ recordAt# } skipSegment$
 { unwindProof. recordAt~ recordEnd~ == <-? //
   chargeProof. proofRecord.
   recordKind~ literalTag~ == literalPoint.? //
@@ -327,7 +348,10 @@
   recordKind~ commandTag~ == operatePoint.? //
   recordKind~ resultTag~ == pushPoint.? //
   recordKind~ callTag~ == enterProof.? //
-  recordKind~ scratchTag~ eq skipScratch.? //
+  recordKind~ scratchTag~ eq skipSegment.? //
+  recordKind~ frameBodyTag~ eq skipSegment.? //
+  recordKind~ frameCallTag~ eq enterFrame.? //
+  recordKind~ freshTag~ eq resetPoint.? //
   recordKind~ :action#
   :action~ branchTag~ eq choosePoint.? //
   :action~ alternativeTag~ eq finishPoint.? //
@@ -445,6 +469,7 @@
 { sampleCount~ cycleLength~ == <-? //
   proofEpoch; argumentCountSlot~ proofSlot# sampleCount~ proofValue# bindProof.
   entryFrom~ recordAt# entryEnd~ recordEnd# 0 proofDepth# evaluateClause.
+  completeCoverage~ 0 eq <-? //
   firstRegion~ regionAt# 0 admitted# coveredPoint.
   admitted~ 0 == missTuple.? //
   sampleCount; checkCycle.. } checkCycle$
@@ -573,55 +598,69 @@
   callTag~ kind# scriptId~ argument# lawRecord.
   fetch. left~ pos# sourceLength~ length# lawToken.
   startClause. 1 haveAnswer# } anotherSite$
-{The ordinary reader has already emitted the choice. Trace its
- selected arm and continuation in execution order. Reverse the
- same operand chains used by the emitter. A direct numeric
- frame contributes its input bindings, writes and results.} //
+{Use the emitted body of each reachable frame once. Its header
+ points past the body for ordinary fallthrough. A call enters
+ just after that header. The writer scan still sees every load.} //
 { 0 completeCoverage# } unprovedStep$
-{ loadTag~ traceKind# } traceParameter$
-{ storeTag~ traceKind# } traceMemory$
+{ frameRead~ frameStop~ eq <-? //
+  tape frameRead~ :cell [l] :cell~ frames l frameRead; copyFrame.. } copyFrame$
+{ frameCache~ 2 sub :field#
+  limits :field~ :start [l] :field;
+  limits :field~ :end [l]
+  :start~ frameRead# :end~ frameStop#
+  frames frameEntry #l frameEntry~ limits frameCache~ l=
+  frameStop~ frameRead~ sub :width# frameEntry~ 2 add :width~ add :after#
+  frameBodyTag~ frames l :after~ frames l copyFrame. } queueFrame$
+{ savedValue~ argument# findScript.
+  scriptFound~ 0 eq unprovedStep.? //
+  completeCoverage~ 0 eq <-? //
+  callArity~ 1 lt unprovedStep.? //
+  callCount~ 1 lt unprovedStep.? //
+  completeCoverage~ 0 eq <-? //
+  declared~ 2 sub frameCache#
+  limits frameCache~ :cached [l] :cached~ frameEntry#
+  frameEntry~ 0 eq queueFrame.? //
+  frameCallTag~ frames traceAt~ l= frameEntry~ frames traceValueAt~ l= } traceInvocation$
+{ loadTag~ frames traceAt~ l= } traceParameter$
+{ storeTag~ frames traceAt~ l= } traceMemory$
 { savedValue~ commandBase~ add lawOp# classifyOperator.
   arithmeticOp~ comparisonOp~ add :recognized#
   :recognized~ 0 eq unprovedStep.? // } traceCommand$
-{ savedKind~ branchTag~ eq <-? //
+{ savedKind~ frameBodyTag~ eq <-? //
+  savedKind~ freshTag~ eq <-? //
+  savedKind~ branchTag~ eq <-? //
   savedKind~ alternativeTag~ eq <-? //
   savedKind~ joinTag~ eq <-? //
+  savedKind~ callTag~ eq traceInvocation.? //
+  savedKind~ callTag~ eq <-? //
   savedKind~ commandTag~ eq traceCommand.? //
   savedKind~ commandTag~ eq <-? //
-  checkEffect. conditionStable~ 0 eq unprovedStep.? // } checkStep$
-
-{ savedKind~ traceKind# checkStep.
-  savedKind~ popTag~ == traceParameter.? //
-  savedKind~ parameterTag~ == traceParameter.? //
-  savedKind~ memoryTag~ == traceMemory.? //
-  savedValue~ fileBytes l traceKind~ fileBytes l } traceOperand$
-{ traceFrameAt~ 0 << <-? //
-  kinds traceFrameAt~ savedKind [l] arguments traceFrameAt~ savedValue [l]
-  traceOperand. completeCoverage~ 0 == <-? //
-  bodies traceFrameAt~ :prior [l] :prior~ traceFrameAt# traceFrame.. } traceFrame$
-{ savedValue~ argument# findScript.
-  scriptFound~ 0 == unprovedStep.? //
-  completeCoverage~ 0 == <-? //
-  callArity~ 1 << unprovedStep.? //
-  callCount~ 1 lt unprovedStep.? //
-  completeCoverage~ 0 == <-? //
-  declared~ 1 - =~ :body# limits :body~ :tail [l]
-  :tail~ traceFrameAt# traceFrame. } traceInvocation$
-{ traceAt~ traceStop~ == <-? //
-  traceAt~ 0 << badLaw.? //
+  checkEffect. conditionStable~ 0 eq unprovedStep.? //
+  savedKind~ popTag~ eq traceParameter.? //
+  savedKind~ parameterTag~ eq traceParameter.? //
+  savedKind~ memoryTag~ eq traceMemory.? // } checkStep$
+{The queue grows only on a first call. Walk newly appended
+ bodies in the same pass, without expanding repeated calls.} //
+{ completeCoverage~ 0 eq <-? //
+  frames :end #l traceAt~ :end~ eq <-? //
+  traceAt~ inc traceValueAt#
+  frames traceAt~ savedKind [l] frames traceValueAt~ savedValue [l]
+  checkStep. traceValueAt~ inc traceAt# linkTrace.. } linkTrace$
+{ traceAt~ traceStop~ eq <-? //
+  traceAt~ 0 lt badLaw.? //
   kinds traceAt~ savedKind [l] arguments traceAt~ savedValue [l]
-  savedKind~ :step# :step~ callTag~ == traceInvocation.? //
-  :step~ callTag~ == traceOperand.! //
-  completeCoverage~ 0 == <-? //
+  savedValue~ fileBytes l savedKind~ fileBytes l
   bodies traceAt~ :prior [l] :prior~ traceAt# traceChain.. } traceChain$
-{ traceSize~ 0 == <-? //
-  traceSize~ 1 - =~ traceSize# fileBytes traceSize~ :cell [l]
+{ traceSize~ 0 eq <-? //
+  traceSize~ dec traceSize# fileBytes traceSize~ :cell [l]
   :cell~ frames l appendTrace.. } appendTrace$
-{ fileBytes l- 1 conditionStable#
+{ fileBytes l- 0 proofSlots#
+  completeCoverage~ 0 eq <-? //
   lastRecord~ traceAt# choiceJoin~ traceStop# traceChain.
   trueTail~ traceAt# trueStart~ traceStop# traceChain.
-  fileBytes traceSize #l completeCoverage~ 1 == appendTrace.? //
-  fileBytes l- 0 proofSlots# } traceChoice$
+  frames traceAt #l fileBytes traceSize #l appendTrace.
+  fileBytes l- 1 conditionStable# linkTrace. } traceChoice$
+
 { pendingArms~ 0 == <-? //
   advanceScope. finishLawArms.. } finishLawArms$
 { cursor~ nextCall~ == <-? //

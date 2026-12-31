@@ -119,7 +119,7 @@
   freshTag~ tape l :localSlot~ tape l
   resetIndex~ 2 + =~ resetIndex# resetSlots.. } resetSlots$
 {Numeric frames use one contiguous range of incoming slots and
- one result. A script can call only completed scripts, so a nested
+ a result line. A script can call only completed scripts, so a nested
  call cannot overwrite a live invocation of the same frame.} //
 { {invalid numeric frame} > 2 <-- } badFrame$
 { left~ wordFrom# right~ wordTo# keywordMatch. } tokenIs$
@@ -222,16 +222,20 @@
   resultSlot~ limits l resultCount~ limits l wordName~ limits l
   endSignature. signatureEnd~ scripts owner~ l=
   wordName~ 0 >> nameFrame.? // } stopScript$
-{Keep the record chain beside each numeric frame signature.
- Later traversals can inspect actual writes without reparsing.} //
-{ lastRecord~ limits l } recordFrame$
-{ arity~ 0 >> finishResults.? //
-  arity~ 0 >> recordFrame.? //
-  owner~ 0 >> startScript.? //
-  bindingBase~ 1 + =~ resetIndex# resetSlots.
-  1 conditionStable# printOp~ commandBase~ - =~ printCommand#
-  makeRoom. tape endCell #l copyRecords.
-  owner~ 0 >> stopScript.? // } finishScope$
+{Keep the emitted body range, a lazy proof address and the
+ backward chain beside each numeric signature. The tape includes
+ the entry resets for private bindings.} //
+{ frameFrom~ limits l endCell~ limits l 0 limits l
+  lastRecord~ limits l } recordFrame$
+{ arity~ 0 gt finishResults.? //
+  owner~ 0 gt startScript.? //
+  tape frameFrom #l
+  bindingBase~ inc resetIndex# resetSlots.
+  1 conditionStable# printOp~ commandBase~ sub printCommand#
+  makeRoom. tape endCell #l
+  arity~ 0 gt recordFrame.? //
+  copyRecords.
+  owner~ 0 gt stopScript.? // } finishScope$
 
 {The same scanner supplies all token ranges. Earlier spans survive
  while a child is being parsed. Limit nesting independently of input.} //

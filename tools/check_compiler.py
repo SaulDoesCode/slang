@@ -208,6 +208,70 @@ with TemporaryDirectory() as temp:
               3, False, second_arm)
     execute(compiler, paths.replace("{10}", "{unbound~}").encode(), 2)
     print("Nested paths, conditional numeric frames and per-arm coverage passed")
+
+    frames_law = law_source("frames")
+    check_law(frames_law, 3, True, second_arm)
+    check_law(frames_law.replace("3 mod", "4 mod"), 4, False, second_arm)
+    check_law(frames_law.replace("if x#", "if x# 11 x#"), 3, False, second_arm)
+    check_law(frames_law.replace("'shift' ><", "shift$").replace("1 shift ", "1 shift. "),
+              3, True, second_arm)
+    pair_result = frames_law.replace(":next~ seen# :next~", ":next~ seen# :next~ :value~")
+    check_law(pair_result.replace("1 shift :value~ add", "1 shift add"), 3, True, second_arm)
+
+    # Both calls use the same private slots. Read the second write after
+    # dropping the returned number, then rebind the input to the next step.
+    twice = frames_law.replace("1 shift :value~ add", "1 shift 2 shift")
+    check_law(twice.replace("if x#", "if x# seen~ x#"), 3, True, second_arm)
+    observed = frames_law.replace("1 shift :value~ add", "6 shift drop 1")
+    check_law(observed, 3, True, second_arm)
+    check_law(observed.replace("if x#", "if x# seen~ x#"), 3, False, second_arm)
+    selected = frames_law.replace(":value~ 1 shift :value~ add",
+                                  ":value~ :value~ 2 lt {1 shift} {2 shift} if")
+    check_law(selected, 3, True, second_arm)
+    check_law(selected.replace("2 shift", "6 shift"), 3, False, second_arm)
+    again = frames_law.replace("if x#", "if x# step. =~ 9 << {x~ combine} {99} if x#")
+    check_law(again, 3, False, second_arm)
+
+    # Only the inner frame reads delta. Its prior binding can be unknown
+    # to the proof, or memory can override an apparently covered number.
+    external = frames_law.replace(":by~ add", "delta~ add")
+    numeric = external.replace("argc~", "1 delta# argc~")
+    check_law(numeric, 3, True, second_arm)
+    check_law(numeric.replace("std/core.s.", "std/core.s. 10 delta@"), 3, False, second_arm)
+    check_law(numeric.replace("std/core.s.", "std/core.s. 10 other@ 4 other#"), 3, True, second_arm)
+    for binding in ("2 delta#", "10 delta@"):
+        check_law(external.replace("std/core.s.", "std/core.s. " + binding), 3, False, second_arm)
+    execute(compiler, external.encode(), 2)
+    execute(compiler, frames_law.replace(":by~ add", ":missing~ add").encode(), 2)
+    early_call = frames_law.replace(":value~ :by~ add", "2 :by~ 1 eq <-? // :value~ :by~ add")
+    check_law(early_call.replace("x~ seen~ >", "x~ >"), 3, False, second_arm)
+    check_law(frames_law.replace(":value~ :by~ add", ":by~ > :value~ :by~ add"),
+              3, False, second_arm)
+    # Unknown products retain runtime checks, even on a later call.
+    large = frames_law.replace(":by~ add", "50000 mul 50000 mod")
+    check_law(large, 3, False, second_arm)
+    overflowing = frames_law.replace(":by~ add", "2147483647 add")
+    install(app, execute(compiler, overflowing.encode()))
+    assert execute(app, b"", 2).startswith(b"integer overflow")
+    print("Nested numeric frames, private parameters, writes, mixed reads and fallback passed")
+
+    def frame_chain(depth, fanout):
+        definitions = ["{1 frame :v@ :v~ endframe} 'op1' ><"]
+        for level in range(2, depth + 1):
+            calls = f" op{level - 1}" * fanout
+            definitions.append(f"{{1 frame :v@ :v~{calls} endframe}} 'op{level}' ><")
+        entry = frames_law[frames_law.index("{x~ 1 +"):]
+        entry = entry.replace("x~ combine", f"x~ op{depth}").replace("x~ seen~ >", "x~ >")
+        return "std/core.s. " + " ".join(definitions) + " " + entry
+
+    check_law(frame_chain(16, 1), 3, True, second_arm)
+    # A skipped graph with four calls per level must stay compact.
+    # Executing it spends the shared budget even though bodies are reused.
+    graph = frame_chain(16, 4)
+    check_law(graph.replace("x~ op16", "x~ 0 lt {x~ op16} {x~} if"), 3, True, second_arm)
+    for too_deep_or_expensive in (frame_chain(17, 1), graph):
+        assert execute(compiler, too_deep_or_expensive.encode(), 2).strip() == b"law proof budget exceeded"
+    print("Active frame depth, skipped call graphs and shared proof fuel passed")
     check_law(feedback.replace("{second} >? // {missB} >! //", "{x~ inc} {100} if >"),
               3, True, ("{100}", "{101}"))
     execute(compiler, feedback.replace("{99}", "{unknown~}").encode(), 2)
