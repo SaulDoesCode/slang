@@ -116,7 +116,7 @@
 { chars lawMarker #l 108 97 119 chars l
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
-  65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
+  -1 scratchTag# 65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   0 declaredTest# 0 declarationCount# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
@@ -142,8 +142,8 @@
   lawOp~ greaterOp~ == proofComparison.? //
   lawOp~ equalOp~ == proofComparison.? //
   lawOp~ atMostOp~ == proofComparison.? //
-  lawOp~ atLeastOp~ == proofComparison.? //
-  arithmeticOp~ comparisonOp~ + =~ :recognized#
+  lawOp~ atLeastOp~ == proofComparison.? // } classifyOperator$
+{ classifyOperator. arithmeticOp~ comparisonOp~ add :recognized#
   :recognized~ 0 == badLaw.? // } numericOperator$
 
 {Only an immediate positive modulus turns argc into a periodic
@@ -304,6 +304,21 @@
 { recordAt~ recordEnd~ == <-! //
   returnDepth~ 0 == <-? //
   resumeProof. unwindProof.. } unwindProof$
+{Each choice owns a fresh result slot. Skip to the matching
+ boundary, including across inner choices. Charge skipped records
+ to the same budget as executed instructions.} //
+{ 1 foundBoundary# } markBoundary$
+{ recordValue~ branchSlot~ eq markBoundary.? // } matchingBoundary$
+{ recordAt~ recordEnd~ eq badLaw.? //
+  chargeProof. proofRecord.
+  recordKind~ boundaryTag~ eq matchingBoundary.? //
+  foundBoundary~ 1 eq <-? //
+  seekBoundary.. } seekBoundary$
+{ recordValue~ branchSlot# 0 foundBoundary# seekBoundary. } skipArm$
+{ admitted~ 1 eq <-? //
+  alternativeTag~ boundaryTag# skipArm. } choosePoint$
+{ joinTag~ boundaryTag# skipArm. } finishPoint$
+{ recordValue~ recordAt# } skipScratch$
 { unwindProof. recordAt~ recordEnd~ == <-? //
   chargeProof. proofRecord.
   recordKind~ literalTag~ == literalPoint.? //
@@ -312,6 +327,10 @@
   recordKind~ commandTag~ == operatePoint.? //
   recordKind~ resultTag~ == pushPoint.? //
   recordKind~ callTag~ == enterProof.? //
+  recordKind~ scratchTag~ eq skipScratch.? //
+  recordKind~ :action#
+  :action~ branchTag~ eq choosePoint.? //
+  :action~ alternativeTag~ eq finishPoint.? //
   evaluateClause.. } evaluateClause$
 
 {Each region has ordered axes in frames. Each axis stores its
@@ -561,7 +580,17 @@
 { 0 completeCoverage# } unprovedStep$
 { loadTag~ traceKind# } traceParameter$
 { storeTag~ traceKind# } traceMemory$
-{ savedKind~ traceKind# checkEffect. conditionStable~ 0 == unprovedStep.? //
+{ savedValue~ commandBase~ add lawOp# classifyOperator.
+  arithmeticOp~ comparisonOp~ add :recognized#
+  :recognized~ 0 eq unprovedStep.? // } traceCommand$
+{ savedKind~ branchTag~ eq <-? //
+  savedKind~ alternativeTag~ eq <-? //
+  savedKind~ joinTag~ eq <-? //
+  savedKind~ commandTag~ eq traceCommand.? //
+  savedKind~ commandTag~ eq <-? //
+  checkEffect. conditionStable~ 0 eq unprovedStep.? // } checkStep$
+
+{ savedKind~ traceKind# checkStep.
   savedKind~ popTag~ == traceParameter.? //
   savedKind~ parameterTag~ == traceParameter.? //
   savedKind~ memoryTag~ == traceMemory.? //
@@ -574,7 +603,7 @@
   scriptFound~ 0 == unprovedStep.? //
   completeCoverage~ 0 == <-? //
   callArity~ 1 << unprovedStep.? //
-  keepsCondition~ 0 == unprovedStep.? //
+  callCount~ 1 lt unprovedStep.? //
   completeCoverage~ 0 == <-? //
   declared~ 1 - =~ :body# limits :body~ :tail [l]
   :tail~ traceFrameAt# traceFrame. } traceInvocation$
@@ -600,13 +629,17 @@
   cursor~ nextCall~ >> badLaw.? //
   advanceScope. readContinuation.. } readContinuation$
 { cursor~ :resume# 0 nextSite# findSite. :resume~ cursor# } lookForSite$
+{A nested quotation appends temporary scope records between two
+ proof segments. Both replay and the final writer scan must resume
+ after the entire block, even when it contains operand tag values.} //
+{ frames :top #l :top~ entryEnd~ eq <-? //
+  entryEnd~ inc :destination#
+  :destination~ :top~ ge badLaw.? //
+  scratchTag~ frames entryEnd~ l= :top~ frames :destination~ l= } linkSegments$
 { selectLawValue. finishLawArms. lookForSite.
   nextSite~ 0 == <-? //
   readContinuation. readLine. lineCells~ 0 == badLaw.! //
-  {Nested choices and iterations may have used the end of frames
-   for scratch storage. Never interpret that storage as proof code.} //
-  frames :top #l :top~ entryEnd~ == unprovedStep.! //
-  anotherSite. traceChoice. } chooseLawValue$
+  linkSegments. anotherSite. traceChoice. } chooseLawValue$
 { lawOutput. skipLaw. lookForSite.
   nextSite~ 1 == anotherSite.? //
   nextSite~ 0 == exposeAnswer.? // } printLawValue$

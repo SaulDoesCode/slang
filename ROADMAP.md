@@ -2,7 +2,7 @@
 
 ## Next compiler session
 
-1. **Extend proof replay beyond straight-line choices.** [Choice feedback](examples/law-feedback.s) now carries a selected result through direct numeric frames and into the next checked call. Next handle nested choices and conditional frames without losing the path that supplied each value.
+1. **Carry proofs through nested numeric calls.** [Nested choices](examples/law-paths.s) and conditional numeric frames now follow the selected arm for each tuple. Next replay a frame calling another numeric frame, checking each callee's bindings and preserving the existing call depth and work limits.
 
 2. **Join variable-length exits.** [Enclosing frames](examples/line-return.s) can now forward a fixed prefix and an optional tail across calls. Next reconcile an early return and a composed fallthrough when their shapes agree. Continue rejecting incompatible exits.
 

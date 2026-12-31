@@ -1175,9 +1175,11 @@
   lawSlot~ symbol# symbolCheck. roleRow.
   roles bankAt~ :bank [l] :bank~ mixedStore~ == keepLawTest.? //
   :bank~ 0 == keepLawTest.? // } checkLawBank$
+{ lawSlot~ lawFrom# } resumeSegment$
 { lawFrom~ lawUntil~ == <-? //
   frames lawFrom~ :tag [l] lawFrom;
   frames lawFrom~ lawSlot [l] lawFrom;
+  :tag~ scratchTag~ eq resumeSegment.? //
   :tag~ loadTag~ == checkLawBank.? //
   completeCoverage~ 0 == <-? //
   checkLawReads.. } checkLawReads$

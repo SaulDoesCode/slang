@@ -186,7 +186,18 @@ with TemporaryDirectory() as temp:
     check_law(binary.replace("x~ twice", "x~ 2 twice"), 3, True, second_arm)
     visible = feedback.replace(":v~ 2 mul", ":v~ seen# :v~ 2 mul")
     check_law(visible.replace("if x#", "if x# seen~ x#") + "seen~ >", 3, True, second_arm)
-    check_law(feedback.replace("{x~ twice}", "{x~ 2 lt {1} {3} if}"), 3, False, second_arm)
+    check_law(feedback.replace("{x~ twice}", "{x~ 2 lt {1} {3} if}"), 3, True, second_arm)
+    paths = law_source("paths")
+    check_law(paths, 3, True, second_arm)
+    # Each of the three active paths must independently establish coverage.
+    for value in ("1", "3", "5"):
+        check_law(paths.replace("{" + value + "}", "{10}"), 3, False, second_arm)
+    check_law(paths.replace("3 mod", "4 mod"), 4, False, second_arm)
+    check_law(paths.replace("std/core.s.", "std/core.s. 10 x@"), 3, False, second_arm)
+    check_law(paths.replace(":v~ 2 lt {1} {3} if", "7 :v~ 1 eq <-? // :v~"),
+              3, False, second_arm)
+    execute(compiler, paths.replace("{10}", "{unbound~}").encode(), 2)
+    print("Nested paths, conditional numeric frames and per-arm coverage passed")
     check_law(feedback.replace("{second} >? // {missB} >! //", "{x~ inc} {100} if >"),
               3, True, ("{100}", "{101}"))
     execute(compiler, feedback.replace("{99}", "{unknown~}").encode(), 2)
