@@ -5,47 +5,47 @@
 { {unclosed quote} > 2 <-- } unquote$
 { {unclosed angle} > 2 <-- } unangle$
 
-{ ch~ 32 == <-? //
-  ch~  9 == <-? //
-  ch~ 10 == <-? //
-  ch~ 13 == <-? //
+{ ch~ 32 eq <-? //
+  ch~  9 eq <-? //
+  ch~ 10 eq <-? //
+  ch~ 13 eq <-? //
   0 space# } whitespace$
 { chars pos~ ch [l] 1 space# whitespace. } peek$
-{ pos~ length~ >>= <-? //
-  peek. space~ 0 == <-? //
+{ pos~ length~ ge <-? //
+  peek. space~ 0 eq <-? //
   pos; skipspace.. } skipspace$
 { depth; } deeper$
-{ depth~ 1 - =~ depth# } shallower$
-{ pos~ length~ >>= unbrace.? //
+{ depth~ dec depth# } shallower$
+{ pos~ length~ ge unbrace.? //
   chars pos~ ch [l] pos;
-  ch~ 123 == deeper.? //
-  ch~ 125 == shallower.? //
-  depth~ 0 == <-? //
+  ch~ 123 eq deeper.? //
+  ch~ 125 eq shallower.? //
+  depth~ 0 eq <-? //
   brace.. } brace$
-{ pos~ length~ >>= unquote.? //
+{ pos~ length~ ge unquote.? //
   chars pos~ ch [l] pos;
-  ch~ 39 == <-? //
+  ch~ 39 eq <-? //
   quote.. } quote$
-{ pos~ length~ >>= <-? //
-  peek. space~ 1 == <-? //
+{ pos~ length~ ge <-? //
+  peek. space~ 1 eq <-? //
   pos; suffix.. } suffix$
-{ pos~ length~ >>= unangle.? //
+{ pos~ length~ ge unangle.? //
   chars pos~ ch [l] pos;
-  ch~ 10217 == <-? //
+  ch~ 10217 eq <-? //
   angle.. } angle$
 { pos; angle. suffix. } named$
 { 1 depth# brace. } opening$
-{ pos~ length~ >>= <-? //
-  peek. space~ 1 == <-? //
+{ pos~ length~ ge <-? //
+  peek. space~ 1 eq <-? //
   pos;
-  ch~ 123 == opening.? //
-  depth~ 0 == <-? //
-  ch~ 39 == quote.? //
-  ch~ 39 == <-? //
+  ch~ 123 eq opening.? //
+  depth~ 0 eq <-? //
+  ch~ 39 eq quote.? //
+  ch~ 39 eq <-? //
   word.. } word$
 { skipspace. pos~ start#
-  pos~ length~ >>= <-? //
+  pos~ length~ ge <-? //
   ch~ initial#
-  initial~ 10216 == named.? //
-  initial~ 10216 == <-? //
+  initial~ 10216 eq named.? //
+  initial~ 10216 eq <-? //
   1 depth# word. } nextspan$

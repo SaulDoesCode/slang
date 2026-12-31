@@ -3,249 +3,249 @@
  vocabulary. Each record has a signed code, a width and its bytes.
  Compare names in place so the reader never constructs executable text.} //
 { {unsupported loop operand} > 2 <-- } invalid$
-{ bucket~ bucketCount~ == <-? //
+{ bucket~ bucketCount~ eq <-? //
   -1 heads l bucket; initialize.. } initialize$
-{ right~ left~ - =~ width#
-  width~ 1 << invalid.? //
+{ right~ left~ sub width#
+  width~ 1 lt invalid.? //
   chars left~ first [l]
-  right~ 1 - =~ finalIndex#
+  right~ dec finalIndex#
   chars finalIndex~ last [l] } bounds$
 
 {Chain equal hashes. Only an exact byte match can reuse a slot.
  Commands have codes below minus one. A command used as a stem
  can still have its own numeric binding.} //
-{ first~ 31 * =~ seed#
-  seed~ last~ + =~ seed#
-  seed~ width~ + =~ seed#
-  seed~ bucketCount~ % =~ bucket# } hash$
+{ first~ 31 mul seed#
+  seed~ last~ add seed#
+  seed~ width~ add seed#
+  seed~ bucketCount~ mod bucket# } hash$
 { offsets size #l
   heads bucket~ head [l] head~ links l
   size~ heads bucket~ l=
   left~ offsets l width~ widths l code~ codes l } enter$
-{ position~ extent~ == <-? //
+{ position~ extent~ eq <-? //
   chars position~ tokenCode [l] position;
   chars position~ tokenWidth [l] position;
-  position~ left# left~ tokenWidth~ + =~ right#
+  position~ left# left~ tokenWidth~ add right#
   bounds. hash. tokenCode~ code# enter.
   right~ position# vocabulary.. } vocabulary$
-{ offset~ width~ == <-? //
-  left~ offset~ + =~ here#
-  origin~ offset~ + =~ there#
+{ offset~ width~ eq <-? //
+  left~ offset~ add here#
+  origin~ offset~ add there#
   chars here~ a [l] chars there~ b [l]
-  a~ b~ == <-! //
+  a~ b~ eq <-! //
   offset; compare.. } compare$
 { widths probe~ otherWidth [l]
-  width~ otherWidth~ == <-! //
+  width~ otherWidth~ eq <-! //
   offsets probe~ origin [l]
   0 offset# compare.
-  offset~ width~ == <-! //
+  offset~ width~ eq <-! //
   candidate~ code# } match$
-{ wantCommand~ 1 == match.? // } commandEntry$
-{ wantCommand~ 0 == match.? // } nameEntry$
-{ probe~ 0 << <-? //
+{ wantCommand~ 1 eq match.? // } commandEntry$
+{ wantCommand~ 0 eq match.? // } nameEntry$
+{ probe~ 0 lt <-? //
   codes probe~ candidate [l]
-  candidate~ -1 << commandEntry.? //
-  candidate~ -1 >>= nameEntry.? //
-  code~ 0 == <-! //
+  candidate~ -1 lt commandEntry.? //
+  candidate~ -1 ge nameEntry.? //
+  code~ 0 eq <-! //
   links probe~ earlier [l] earlier~ probe# lookup.. } lookup$
 { hash. heads bucket~ chain [l] chain~ probe#
   0 code# lookup. } find$
 
 {Names are scoped to this compilation. Slot zero is never allocated.} //
-{ nextSlot~ slotLimit~ >>= invalid.? //
+{ nextSlot~ slotLimit~ ge invalid.? //
   nextSlot~ code# enter. nextSlot; } allocate$
-{ index~ 2 + =~ third#
-  third~ right~ >>= <-? //
-  chars third~ closing [l] closing~ 168 == <-! //
-  index~ 1 + =~ middle#
-  chars middle~ continuation [l] continuation~ 159 == invalid.? // } angleCheck$
-{ index~ right~ == <-? //
+{ index~ 2 add third#
+  third~ right~ ge <-? //
+  chars third~ closing [l] closing~ 168 eq <-! //
+  index~ inc middle#
+  chars middle~ continuation [l] continuation~ 159 eq invalid.? // } angleCheck$
+{ index~ right~ eq <-? //
   chars index~ character [l]
-  character~ tilde~ == invalid.? //
-  character~ openBrace~ == invalid.? //
-  character~ apostrophe~ == invalid.? //
-  character~ 226 == angleCheck.? //
+  character~ tilde~ eq invalid.? //
+  character~ openBrace~ eq invalid.? //
+  character~ apostrophe~ eq invalid.? //
+  character~ 226 eq angleCheck.? //
   index; checkName.. } checkName$
-{ scoped~ 0 == invalid.? //
-  1 explicitLocal# left; bounds. first~ colon~ == invalid.? // } localPrefix$
+{ scoped~ 0 eq invalid.? //
+  1 explicitLocal# left; bounds. first~ colon~ eq invalid.? // } localPrefix$
 { bounds.
-  first~ colon~ == localPrefix.? //
-  first~ escape~ == invalid.? //
+  first~ colon~ eq localPrefix.? //
+  first~ escape~ eq invalid.? //
   left~ index# checkName.
   0 wantCommand# find.
-  code~ -1 == invalid.? //
-  code~ 0 == allocate.? //
+  code~ -1 eq invalid.? //
+  code~ 0 eq allocate.? //
   code~ argument# } intern$
-{ right~ 1 - =~ right# bounds. } shorten$
+{ right~ dec right# bounds. } shorten$
 { shorten. intern. } stem$
 
 {Accumulate negative digits so the smallest signed integer fits.
  Canonical integer spelling has no leading zero or negative zero.} //
-{ digit~ 8 >> invalid.? // } lastDigit$
+{ digit~ 8 gt invalid.? // } lastDigit$
 { digitPos; } skipSign$
 { literalTag~ kind# } signedValue$
-{ width~ 1 == <-? //
+{ width~ 1 eq <-? //
   invalid. } leadingZero$
-{ digitPos~ right~ == <-? //
+{ digitPos~ right~ eq <-? //
   chars digitPos~ digitChar [l]
-  digitChar~ zero~ << <-? //
-  digitChar~ nine~ >> <-? //
+  digitChar~ zero~ lt <-? //
+  digitChar~ nine~ gt <-? //
   digitPos; digits.. } digits$
-{ digitPos~ right~ == <-? //
+{ digitPos~ right~ eq <-? //
   chars digitPos~ digitChar [l]
-  digitChar~ zero~ - =~ digit#
-  number~ -214748364 << invalid.? //
-  number~ -214748364 == lastDigit.? //
-  number~ 10 * =~ number#
-  number~ digit~ - =~ number#
+  digitChar~ zero~ sub digit#
+  number~ decimalFloor~ lt invalid.? //
+  number~ decimalFloor~ eq lastDigit.? //
+  number~ 10 mul number#
+  number~ digit~ sub number#
   digitPos; decimal.. } decimal$
-{ digitPos~ right~ == <-? //
+{ digitPos~ right~ eq <-? //
   chars digitPos~ leading [l]
-  leading~ zero~ == leadingZero.? //
+  leading~ zero~ eq leadingZero.? //
   digitPos~ beginDigits# digits.
-  digitPos~ right~ == <-! //
+  digitPos~ right~ eq <-! //
   beginDigits~ digitPos# 0 number# decimal.
   number~ argument#
-  first~ minus~ == signedValue.? //
-  first~ minus~ == <-? //
-  number~ -2147483648 == invalid.? //
-  0 number~ - =~ argument# literalTag~ kind# } parseNumber$
+  first~ minus~ eq signedValue.? //
+  first~ minus~ eq <-? //
+  number~ -2147483648 eq invalid.? //
+  0 number~ sub argument# literalTag~ kind# } parseNumber$
 { nameTag~ kind# intern.
   left~ digitPos#
-  first~ minus~ == skipSign.? //
+  first~ minus~ eq skipSign.? //
   parseNumber. } plain$
 
 {Classify suffixes only after checking whole command spellings.} //
 { tailTag~ kind# shorten. } tailCall$
-{ first~ less~ == <-! //
-  last~ minus~ == <-! //
+{ first~ less~ eq <-! //
+  last~ minus~ eq <-! //
   1 returning# } returnCheck$
 { yesTag~ kind# } yesTagSet$
 { noTag~ kind# } noTagSet$
 { loadTag~ kind# } loadSet$
 { storeTag~ kind# } storeSet$
 { incrementTag~ kind# } incrementSet$
-{ commandTag~ kind# -2 code~ - =~ argument# } commandSet$
+{ commandTag~ kind# -2 code~ sub argument# } commandSet$
 { callTag~ kind# shorten.
-  last~ dot~ == tailCall.? //
+  last~ dot~ eq tailCall.? //
   intern. } dotted$
 { incNoTag~ kind# } unlessIncrement$
 { incYesTag~ kind# } thenIncrement$
-{ scoped~ 0 == invalid.? //
-  kind~ noTag~ == unlessIncrement.? //
-  kind~ yesTag~ == thenIncrement.? //
+{ scoped~ 0 eq invalid.? //
+  kind~ noTag~ eq unlessIncrement.? //
+  kind~ yesTag~ eq thenIncrement.? //
   stem. } conditionalIncrement$
 { shorten.
-  width~ 2 == returnCheck.? //
-  returning~ 1 == <-? //
-  last~ semicolon~ == conditionalIncrement.? //
-  kind~ incYesTag~ == <-? //
-  kind~ incNoTag~ == <-? //
-  last~ dot~ == invalid.! //
-  stem. last~ dot~ == invalid.? // } conditional$
+  width~ 2 eq returnCheck.? //
+  returning~ 1 eq <-? //
+  last~ semicolon~ eq conditionalIncrement.? //
+  kind~ incYesTag~ eq <-? //
+  kind~ incNoTag~ eq <-? //
+  last~ dot~ eq invalid.! //
+  stem. last~ dot~ eq invalid.? // } conditional$
 { 0 returning# 0 argument#
-  last~ question~ == yesTagSet.? //
-  last~ bang~ == noTagSet.? //
+  last~ question~ eq yesTagSet.? //
+  last~ bang~ eq noTagSet.? //
   conditional. } guard$
-{ first~ equals~ == <-! //
-  last~ tilde~ == <-! //
+{ first~ equals~ eq <-! //
+  last~ tilde~ eq <-! //
   resultTag~ kind# 0 argument# } resultCheck$
-{ width~ 2 == resultCheck.? //
-  kind~ resultTag~ == <-? //
+{ width~ 2 eq resultCheck.? //
+  kind~ resultTag~ eq <-? //
   1 wantCommand# find.
-  code~ -1 << commandSet.? //
-  code~ -1 << <-? //
-  last~ dollar~ == invalid.? //
-  last~ atSign~ == invalid.? //
-  last~ grave~ == invalid.? //
-  last~ colon~ == invalid.? //
-  last~ dot~ == dotted.? //
-  kind~ 0 == <-! //
-  last~ question~ == guard.? //
-  kind~ 0 == <-! //
-  last~ bang~ == guard.? //
-  kind~ 0 == <-! //
-  last~ tilde~ == loadSet.? //
-  last~ pound~ == storeSet.? //
-  last~ semicolon~ == incrementSet.? //
-  kind~ 0 == plain.? //
-  kind~ nameTag~ == <-? //
-  kind~ literalTag~ == <-? //
+  code~ -1 lt commandSet.? //
+  code~ -1 lt <-? //
+  last~ dollar~ eq invalid.? //
+  last~ atSign~ eq invalid.? //
+  last~ grave~ eq invalid.? //
+  last~ colon~ eq invalid.? //
+  last~ dot~ eq dotted.? //
+  kind~ 0 eq <-! //
+  last~ question~ eq guard.? //
+  kind~ 0 eq <-! //
+  last~ bang~ eq guard.? //
+  kind~ 0 eq <-! //
+  last~ tilde~ eq loadSet.? //
+  last~ pound~ eq storeSet.? //
+  last~ semicolon~ eq incrementSet.? //
+  kind~ 0 eq plain.? //
+  kind~ nameTag~ eq <-? //
+  kind~ literalTag~ eq <-? //
   stem. } classify$
 
 {Collect the outer scope before reading script bodies. A quotation
  looks ahead by one token to distinguish comments and definitions.} //
-{ nextspan. start~ length~ == <-? //
+{ nextspan. start~ length~ eq <-? //
   start~ starts l pos~ ends l scan.. } scan$
 { starts l- ends l- scan.
   starts count #l 0 cursor# } collect$
 { starts cursor~ low [l] ends cursor~ high [l]
   low~ left# high~ right# bounds. } fetch$
-{ nested~ 1 == invalid.? //
-  started~ 1 == invalid.? //
+{ nested~ 1 eq invalid.? //
+  started~ 1 eq invalid.? //
   stem. beginTag~ kind#
   inner~ bodies l limit~ limits l } definition$
-{ first~ slash~ == <-! //
-  last~ slash~ == <-! //
+{ first~ slash~ eq <-! //
+  last~ slash~ eq <-! //
   1 comment# } commentCheck$
 { fetch. 0 comment#
-  width~ 2 == commentCheck.? //
-  comment~ 1 == <-? //
-  last~ dollar~ == definition.? //
-  kind~ beginTag~ == <-? //
-  cursor~ 1 - =~ cursor# } following$
-{ last~ tilde~ == invalid.! //
-  left; right~ 1 - =~ right#
+  width~ 2 eq commentCheck.? //
+  comment~ 1 eq <-? //
+  last~ dollar~ eq definition.? //
+  kind~ beginTag~ eq <-? //
+  cursor~ dec cursor# } following$
+{ last~ tilde~ eq invalid.! //
+  left; right~ dec right#
   intern. interpolateTag~ kind# } interpolation$
-{ index~ right~ == <-? //
+{ index~ right~ eq <-? //
   chars index~ mark [l]
-  mark~ tilde~ == invalid.? //
+  mark~ tilde~ eq invalid.? //
   index; checkText.. } checkText$
-{ first~ tilde~ == interpolation.? //
-  kind~ interpolateTag~ == <-? //
+{ first~ tilde~ eq interpolation.? //
+  kind~ interpolateTag~ eq <-? //
   left~ index# checkText. } braceText$
 { left~ index# checkText. } rawText$
-{ quoteChar~ apostrophe~ == rawText.? // } nestedText$
+{ quoteChar~ apostrophe~ eq rawText.? // } nestedText$
 { inner~ left# limit~ right# bounds.
-  quoteChar~ openBrace~ == braceText.? //
-  kind~ interpolateTag~ == <-? //
-  nested~ 1 == nestedText.? //
-  width~ literalLimit~ >> invalid.? //
-  textTag~ width~ + =~ kind# left~ argument# } literal$
-{ cursor~ 1 - =~ cursor# } restore$
+  quoteChar~ openBrace~ eq braceText.? //
+  kind~ interpolateTag~ eq <-? //
+  nested~ 1 eq nestedText.? //
+  width~ literalLimit~ gt invalid.? //
+  textTag~ width~ add kind# left~ argument# } literal$
+{ cursor~ dec cursor# } restore$
 { first~ quoteChar#
-  left~ 1 + =~ inner# right~ 1 - =~ limit#
+  left~ inc inner# right~ dec limit#
   cursor;
-  cursor~ count~ << following.? //
-  cursor~ count~ == restore.? //
-  kind~ beginTag~ == <-? //
-  comment~ 1 == <-? //
+  cursor~ count~ lt following.? //
+  cursor~ count~ eq restore.? //
+  kind~ beginTag~ eq <-? //
+  comment~ 1 eq <-? //
   literal. } quotation$
 { kind~ tape l argument~ tape l } recordPair$
-{ kind~ 0 == <-? //
-  nested~ 1 == recordPair.? //
-  nested~ 1 == <-? //
+{ kind~ 0 eq <-? //
+  nested~ 1 eq recordPair.? //
+  nested~ 1 eq <-? //
   kind~ kinds l argument~ arguments l
-  kind~ beginTag~ == <-? //
+  kind~ beginTag~ eq <-? //
   1 started# } record$
 { 0 ordinary# } skipClassify$
-{ cursor~ count~ >>= <-? //
+{ cursor~ count~ ge <-? //
   fetch. 0 kind# 0 comment# 1 ordinary#
   first~ quoteType#
-  quoteType~ openBrace~ == quotation.? //
-  quoteType~ apostrophe~ == quotation.? //
-  quoteType~ openBrace~ == skipClassify.? //
-  quoteType~ apostrophe~ == skipClassify.? //
-  ordinary~ 1 == classify.? //
+  quoteType~ openBrace~ eq quotation.? //
+  quoteType~ apostrophe~ eq quotation.? //
+  quoteType~ openBrace~ eq skipClassify.? //
+  quoteType~ apostrophe~ eq skipClassify.? //
+  ordinary~ 1 eq classify.? //
   record. cursor; readscope.. } readscope$
 { bodies body~ from [l] limits body~ to [l]
   from~ pos# to~ length#
   collect. readscope. endTag~ tape l 0 tape l
   body; } expand$
-{ item~ total~ == <-? //
+{ item~ total~ eq <-? //
   kinds item~ tag [l] arguments item~ itemValue [l]
   tag~ tape l itemValue~ tape l
-  tag~ beginTag~ == expand.? //
+  tag~ beginTag~ eq expand.? //
   item; emitrows.. } emitrows$
 
 {Record tags for the numeric stage protocol. Text encodes its
@@ -263,6 +263,7 @@
   58 colon#      59 semicolon# 60 less#       61 equals#
   63 question#   33 bang#     64 atSign#      92 escape#
   96 grave#     123 openBrace# 126 tilde#
+  -214748364 decimalFloor#
   16384 slotLimit# 128 literalLimit#
   257 bucketCount# 0 bucket# initialize. } prepareOperands$
 { firstSlot~ nextSlot# chars extent #l

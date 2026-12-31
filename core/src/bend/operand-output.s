@@ -1,5 +1,5 @@
 {Expose the same tape for standalone reader diagnostics.} //
-{ at~ cells~ == <-? //
+{ at~ cells~ eq <-? //
   tape at~ itemTag [l] at;
   tape at~ itemArgument [l] at;
   itemTag~ itemArgument~ >

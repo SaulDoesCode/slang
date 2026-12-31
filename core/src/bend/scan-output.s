@@ -1,4 +1,4 @@
-{ nextspan. start~ length~ == <-? //
+{ nextspan. start~ length~ eq <-? //
   start~ pos~ >
   scan.. } scan$
 line <_ {~line~} chars /l chars length #l

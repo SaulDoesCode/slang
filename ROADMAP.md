@@ -6,7 +6,7 @@
 
 2. **Join different early return widths.** [Fixed early exits](examples/line-exits.s) now join a composed fallthrough when they all return the prefix or all include its tail. Next let individual exits choose either width in the same frame. Keep rejecting incompatible shapes.
 
-3. **Move the scanner and operand decoder to ordinary Slang.** The [shared import reader](tools/modules.parts), binding lookup and UTF-8 validation now use core. The compiler manifest supplies the prelude directly. Next separate the scanner and operand diagnostics' plain input protocol from the language used to implement them. Keep [older seeds](BACKENDS.md#direct-source-to-elf) working and compare the raw diagnostic rows.
+3. **Reduce repeated work in the Slang reader.** The [scanner](core/src/bend/spans.s), [operand decoder](core/src/bend/operands.s) and diagnostics use ordinary core arithmetic. Next measure lookup and expansion of repeated core words in the compiler itself. Reuse verified definitions across calls without hiding shadowing or changes to the standard library.
 
 4. **Extend arithmetic map inlining to short expression chains.** [Single operations](BACKENDS.md#arithmetic-frames-in-native-maps) now reuse the caller's input and measured bounds. Next handle frames such as `2 mul inc` while preserving intermediate overflow, arithmetic destinations and visible writes.
 
