@@ -998,12 +998,23 @@
   57 pairOpcode# registerPair. skipToIncrement. 1 usedPair# } registerFilter$
 { 1 pairOpcode# } registerSum$
 { 41 pairOpcode# } registerDifference$
+{ pairLeft~ symbol# numericStore~ storage# destination. remember. } bindPair$
+{ registerPair. overflow. bindPair. advance. 1 usedPair# } applyUpdate$
+{A seeded fold can name its result before assigning it back to
+ the accumulator. Match both stores before emitting anything.
+ Keep the temporary live and copy only after checking overflow.} //
 { advance. kind~ resultTag~ eq <-! //
   advance. kind~ storeTag~ eq <-! //
+  arg~ pairLeft~ eq applyUpdate.? //
+  usedPair~ 1 eq <-? //
+  arg~ :temporary# advance. kind~ loadTag~ eq <-! //
+  arg~ :temporary~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
   arg~ pairLeft~ eq <-! //
-  registerPair. overflow.
-  pairLeft~ symbol# numericStore~ storage# destination. remember.
-  advance. 1 usedPair# } registerUpdate$
+  applyUpdate.
+  pairLeft~ pairRight# :temporary~ pairLeft#
+  137 pairOpcode# registerPair. bindPair. } registerUpdate$
+
 { pairLeft~ scaleInput# scaleInput~ symbol# slot.
   unrestricted. storedRange. lower~ leftLow# upper~ leftHigh#
   0 combinedScale# tryScale. combinedScale~ usedPair# } registerScale$

@@ -788,8 +788,11 @@
 { loadTag~ tape l foldTotal~ tape l loadTag~ tape l foldItem~ tape l
   commandTag~ tape l reductionCommand~ tape l
   resultTag~ tape l 0 tape l storeTotal. } combineItem$
+{The accumulator and item form the two inputs of a fold in
+ that order. Only a filter needs a separate copy of the item
+ to retain its original value while testing the predicate.} //
 { fresh. assigned~ foldLoop# fresh. assigned~ foldIndex#
-  fresh. assigned~ foldLength# fresh. assigned~ foldItem# fresh. assigned~ foldTotal# } iteratorSlots$
+  fresh. assigned~ foldLength# fresh. assigned~ foldTotal# fresh. assigned~ foldItem# } iteratorSlots$
 { beginTag~ tape l foldLoop~ tape l
   loadTag~ tape l foldIndex~ tape l loadTag~ tape l foldLength~ tape l
   equalOp~ op# loopCommand. iteratorExitTag~ tape l foldList~ tape l commentOp~ op# loopCommand.
@@ -1064,7 +1067,7 @@
   recordCount~ callerCount# lastRecord~ callerRecord#
   0 recordCount# -1 lastRecord#
   iteratorSlots. foldItem~ itemAt#
-  iterating~ mapping~ == copyItem.! //
+  iterating~ filtering~ == copyItem.? //
   -1 simpleTest# -1 passBoundary# 0 deferredFilter# 0 stableMap#
   recordCount~ 3 + =~ simpleTestSize#
   fresh. assigned~ collected# itemAt~ lineBase# 0 consumerMode# 0 flagBase#

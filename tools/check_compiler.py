@@ -767,6 +767,38 @@ with TemporaryDirectory() as temp:
         start = image.index(byte_load if byte_load in image else word_load)
         return image[start:image.index(bytes.fromhex("45 39 c8"), start)]
 
+    # A seed survives an empty input. A nonempty callback still
+    # runs in order, including any work after the arithmetic.
+    for op, instruction in (("sub", "45 29 d3"), ("add", "45 01 d3")):
+        seeded = f"std/line.s. row byte_stdin 7 row spill {{{op}}} fold >".encode()
+        for data in (b"", b"\x05", b"\xff\x00\x02\x07"):
+            # byte_stdin belongs to the freestanding profile. Feed
+            # the same items to the interpreter as a numeric list.
+            values = " ".join(map(str, data)) + " row l" if data else ""
+            compare_program(seeded.replace(b"row byte_stdin", values.encode()))
+            expected = execute(app, b"")
+            install(app, execute(compiler, seeded))
+            assert execute(app, data) == expected
+        loop = hot_loop(app.read_bytes())
+        assert loop.startswith(byte_load + bytes.fromhex(instruction + " 0f 80"))
+        assert bytes.fromhex("44 89 de") in loop  # keep the core result
+        bound = -2147483648 if op == "sub" else 2147483647
+        edge = seeded.replace(b"7 row", f"{bound} row".encode())
+        install(app, execute(compiler, edge))
+        assert int(execute(app, b"\0\0")) == bound
+        for data in (b"\x01", b"\x00\x01"):
+            assert execute(app, data, 2) == b"integer overflow or invalid divisor\n"
+        # The final mathematical sum would fit. Checked native i32
+        # arithmetic must fail on the second step before cancellation.
+        cancel = edge.replace(b"row byte_stdin", b"0 1 -1 row l")
+        install(app, execute(compiler, cancel))
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    for body in ("-2147483648 row l -1 row spill {sub} fold >",
+                 "3 7 9 row l 11 row spill {sub 2 add} fold >",
+                 "5 2 1 row l 7 row spill {sub} fold > 9 row spill {add} fold >"):
+        compare_program(("std/line.s. " + body).encode())
+    print("Seeded register arithmetic, empty inputs and first checked failures passed")
+    install(app, execute(compiler, slot_filter))
     loop = hot_loop(app.read_bytes())
     assert loop.count(checked_add) == 1 and checked_inc not in loop
     assert bytes.fromhex("45 39 da") in loop  # cmp r10d,r11d

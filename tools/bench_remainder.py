@@ -13,10 +13,12 @@ parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
 parser.add_argument("--scale", choices=("inline", "frame", "chain"),
                     help="double each filtered item before incrementing it")
+parser.add_argument("--seeded-passes", type=int, help="repeat a seeded reduction (default 32)")
+parser.add_argument("--empty", action="store_true", help="measure the seed alone with --seeded")
 workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
-workloads.add_argument("--seeded", action="store_true", help="32 left folds with a numeric prefix")
+workloads.add_argument("--seeded", action="store_true", help="left folds with a numeric prefix")
 workloads.add_argument("--filtered", type=int, choices=(0, 127, 247),
                        help="map the bytes above this threshold, sum them and repeat 320 times")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
@@ -29,10 +31,16 @@ data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
     parser.error("--reference supports the scalar, filtered and seeded reductions")
+if args.empty and not args.seeded:
+    parser.error("--empty requires --seeded")
+if args.seeded_passes is not None and (not args.seeded or args.seeded_passes < 1):
+    parser.error("--seeded-passes needs --seeded and a positive repeat count")
 if args.seeded:
-    source = b"std/line.s. {7 row spill {sub} fold >} measure$ row byte_stdin 32 measure."
-    data = bytes(range(256)) * 128
-    expected = f"\n {7 - sum(data)}".encode() * 32
+    passes = args.seeded_passes or 32
+    source = (b"std/line.s. {7 row spill {sub} fold >} measure$ row byte_stdin "
+              + f"{passes} measure.".encode())
+    data = b"" if args.empty else bytes(range(256)) * 128
+    expected = f"\n {7 - sum(data)}".encode() * passes
 if (args.threshold_slot or args.scale) and args.filtered is None:
     parser.error("--threshold-slot and --scale require --filtered")
 if args.filtered is not None:
