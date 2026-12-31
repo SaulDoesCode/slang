@@ -42,10 +42,14 @@ macro_rules! compiler {
     };
 }
 
-// Retain the raw diagnostic for consumers of the plain stage API.
+// The shared module reader uses core even in the unpackaged diagnostic.
 pub const EMITTER: llvm::Stage = llvm::Stage {
     name: "loops",
-    source: concat!(compiler!("../loops.s"), "diagnose.\n"),
+    source: concat!(
+        include_str!("../../../../tools/core-prelude.s"),
+        compiler!("../loops.s"),
+        "diagnose.\n",
+    ),
 };
 
 const PRELUDE: &str = include_str!("../../../../tools/core-prelude.s");
@@ -278,12 +282,30 @@ mod tests {
     }
 
     #[test]
+    fn scoped_emitter_requires_the_scope_reader() {
+        let source = include_str!("../loop-emit.s");
+        assert!(read_operands(source, None).is_err());
+        if let Some(dir) = std::env::var_os("LOOP_STAGES") {
+            let stages = Some(std::path::Path::new(&dir));
+            assert!(read_operands(source, stages).is_err());
+            build_loops(EMITTER.source, stages).unwrap();
+        }
+    }
+
+    #[test]
     fn slang_operands_match_seed() {
         for source in [
             include_str!("../../../../examples/standalone-refine.s"),
             OPERANDS.source,
-            // The numeric operand protocol stops before private declarations.
-            numeric_stage!("../module-spans.s"),
+            // The emitter now contains private slots. Exercise the
+            // plain protocol on the shared files without those slots.
+            concat!(
+                include_str!("../spans.s"),
+                include_str!("../operands.s"),
+                include_str!("../loop-link.s"),
+                include_str!("../loop-runtime.s"),
+                include_str!("../module-spans.s"),
+            ),
             "1 abc# 2 adc# abc~ adc~ > 0 abc# abc~ >",
             "1 l# l~ > 2 row l row 0 first [l] first~ >",
             "' 42 > ' emit$ emit. 'λ ~name~' >",
