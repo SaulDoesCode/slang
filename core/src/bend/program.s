@@ -297,7 +297,9 @@
 { recordValue~ proofSlot# readProof. pushPoint. } lookupPoint$
 { recordValue~ proofValue# pushPoint. } literalPoint$
 { lhs~ proofValue# recordValue~ proofSlot# bindProof. 0 proofDepth# } storePoint$
-{ recordValue~ commandBase~ + =~ lawOp# numericOperator.
+{ recordValue~ commandBase~ add lawOp#
+  lawOp~ commentOp~ eq <-? //
+  numericOperator.
   arithmeticOp~ 1 == computePoint.? //
   comparisonOp~ 1 == testPoint.? //
   0 proofDepth# } operatePoint$
@@ -339,6 +341,11 @@
 { admitted~ 1 eq <-? //
   alternativeTag~ boundaryTag# skipArm. } choosePoint$
 { joinTag~ boundaryTag# skipArm. } finishPoint$
+{The frame has already stored its result line. Stop just this
+ body on a taken return. The ordinary unwind resumes the caller.} //
+{ recordEnd~ recordAt# } finishFrame$
+{ admitted~ 1 eq finishFrame.? // } returnIf$
+{ admitted~ 0 eq finishFrame.? // } returnUnless$
 { recordValue~ recordAt# } skipSegment$
 { unwindProof. recordAt~ recordEnd~ == <-? //
   chargeProof. proofRecord.
@@ -353,6 +360,8 @@
   recordKind~ frameCallTag~ eq enterFrame.? //
   recordKind~ freshTag~ eq resetPoint.? //
   recordKind~ :action#
+  :action~ yesTag~ eq returnIf.? //
+  :action~ noTag~ eq returnUnless.? //
   :action~ branchTag~ eq choosePoint.? //
   :action~ alternativeTag~ eq finishPoint.? //
   evaluateClause.. } evaluateClause$
@@ -623,7 +632,13 @@
   frameCallTag~ frames traceAt~ l= frameEntry~ frames traceValueAt~ l= } traceInvocation$
 { loadTag~ frames traceAt~ l= } traceParameter$
 { storeTag~ frames traceAt~ l= } traceMemory$
-{ savedValue~ commandBase~ add lawOp# classifyOperator.
+{Only a zero target returns. A named guarded script may change
+ arbitrary state. Never treat it as a return from a numeric frame.} //
+{ traceAt~ queuedFrom~ lt unprovedStep.? //
+  savedValue~ 0 eq unprovedStep.! // } traceReturn$
+{ savedValue~ commandBase~ add lawOp#
+  lawOp~ commentOp~ eq <-? //
+  classifyOperator.
   arithmeticOp~ comparisonOp~ add :recognized#
   :recognized~ 0 eq unprovedStep.? // } traceCommand$
 { savedKind~ frameBodyTag~ eq <-? //
@@ -631,6 +646,10 @@
   savedKind~ branchTag~ eq <-? //
   savedKind~ alternativeTag~ eq <-? //
   savedKind~ joinTag~ eq <-? //
+  savedKind~ yesTag~ eq traceReturn.? //
+  savedKind~ yesTag~ eq <-? //
+  savedKind~ noTag~ eq traceReturn.? //
+  savedKind~ noTag~ eq <-? //
   savedKind~ callTag~ eq traceInvocation.? //
   savedKind~ callTag~ eq <-? //
   savedKind~ commandTag~ eq traceCommand.? //
@@ -659,7 +678,7 @@
   lastRecord~ traceAt# choiceJoin~ traceStop# traceChain.
   trueTail~ traceAt# trueStart~ traceStop# traceChain.
   frames traceAt #l fileBytes traceSize #l appendTrace.
-  fileBytes l- 1 conditionStable# linkTrace. } traceChoice$
+  frames queuedFrom #l fileBytes l- 1 conditionStable# linkTrace. } traceChoice$
 
 { pendingArms~ 0 == <-? //
   advanceScope. finishLawArms.. } finishLawArms$

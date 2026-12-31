@@ -204,8 +204,9 @@ with TemporaryDirectory() as temp:
         check_law(paths.replace("{" + value + "}", "{10}"), 3, False, second_arm)
     check_law(paths.replace("3 mod", "4 mod"), 4, False, second_arm)
     check_law(paths.replace("std/core.s.", "std/core.s. 10 x@"), 3, False, second_arm)
-    check_law(paths.replace(":v~ 2 lt {1} {3} if", "7 :v~ 1 eq <-? // :v~"),
-              3, False, second_arm)
+    exit_path = paths.replace(":v~ 2 lt {1} {3} if", "7 :v~ 1 eq <-? // :v~")
+    check_law(exit_path, 3, True, second_arm)
+    check_law(exit_path.replace("7 :v~", "8 :v~"), 3, False, second_arm)
     execute(compiler, paths.replace("{10}", "{unbound~}").encode(), 2)
     print("Nested paths, conditional numeric frames and per-arm coverage passed")
 
@@ -244,7 +245,7 @@ with TemporaryDirectory() as temp:
     execute(compiler, external.encode(), 2)
     execute(compiler, frames_law.replace(":by~ add", ":missing~ add").encode(), 2)
     early_call = frames_law.replace(":value~ :by~ add", "2 :by~ 1 eq <-? // :value~ :by~ add")
-    check_law(early_call.replace("x~ seen~ >", "x~ >"), 3, False, second_arm)
+    check_law(early_call.replace("x~ seen~ >", "x~ >"), 3, True, second_arm)
     check_law(frames_law.replace(":value~ :by~ add", ":by~ > :value~ :by~ add"),
               3, False, second_arm)
     # Unknown products retain runtime checks, even on a later call.
@@ -254,6 +255,27 @@ with TemporaryDirectory() as temp:
     install(app, execute(compiler, overflowing.encode()))
     assert execute(app, b"", 2).startswith(b"integer overflow")
     print("Nested numeric frames, private parameters, writes, mixed reads and fallback passed")
+
+    returns = law_source("returns")
+    for sense in ("<-?", "<-!"):
+        guarded = returns.replace("<-?", sense)
+        check_law(guarded, 3, True, second_arm)
+        check_law(guarded.replace("2 :value~ 2", "9 :value~ 2"), 3, False, second_arm)
+        observed = guarded.replace("if x#", "if x# seen~ x#")
+        check_law(observed, 3, True, second_arm)
+        check_law(observed.replace("6 seen#", "9 seen#"), 3, False, second_arm)
+        check_law(observed.replace(":next~ seen#", "9 seen#"), 3, False, second_arm)
+    pair = returns.replace("2 :value~ 2", "2 :value~ :value~ 2")
+    pair = pair.replace("seen# :next~", "seen# :next~ :value~").replace("shift :value~ add", "shift add")
+    check_law(pair, 3, True, second_arm)
+    outer = returns.replace("shift :value~ add", "shift :value~ 1 eq <-? // 3")
+    check_law(outer, 3, True, second_arm)
+    check_law(outer.replace("// 3", "// 10"), 3, False, second_arm)
+    # A nonzero guard target invokes a named script. It cannot pop the frame.
+    named = returns.replace("{1 frame", "{8 seen#} mark$ {1 frame", 1)
+    named = named.replace("2 :value~ 2 eq <-?", ":value~ 2 eq mark.?")
+    check_law(named, 3, False, second_arm)
+    print("Both guarded return senses, nested writes, multiple results and named guards passed")
 
     def frame_chain(depth, fanout):
         definitions = ["{1 frame :v@ :v~ endframe} 'op1' ><"]
@@ -269,7 +291,9 @@ with TemporaryDirectory() as temp:
     # Executing it spends the shared budget even though bodies are reused.
     graph = frame_chain(16, 4)
     check_law(graph.replace("x~ op16", "x~ 0 lt {x~ op16} {x~} if"), 3, True, second_arm)
-    for too_deep_or_expensive in (frame_chain(17, 1), graph):
+    guarded_graph = graph.replace(":v~ op15", ":v~ :v~ 0 gt <-? // :v~ op15")
+    check_law(guarded_graph, 3, True, second_arm)
+    for too_deep_or_expensive in (frame_chain(17, 1), graph, guarded_graph.replace("0 gt", "0 lt")):
         assert execute(compiler, too_deep_or_expensive.encode(), 2).strip() == b"law proof budget exceeded"
     print("Active frame depth, skipped call graphs and shared proof fuel passed")
     check_law(feedback.replace("{second} >? // {missB} >! //", "{x~ inc} {100} if >"),
