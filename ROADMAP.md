@@ -8,7 +8,7 @@
 
 3. **Reduce repeated work in the Slang reader.** The [scanner](core/src/bend/spans.s), [operand decoder](core/src/bend/operands.s) and diagnostics use ordinary core arithmetic. Next measure lookup and expansion of repeated core words in the compiler itself. Reuse verified definitions across calls without hiding shadowing or changes to the standard library.
 
-4. **Extend arithmetic map inlining to short expression chains.** [Single operations](BACKENDS.md#arithmetic-frames-in-native-maps) now reuse the caller's input and measured bounds. Next handle frames such as `2 mul inc` while preserving intermediate overflow, arithmetic destinations and visible writes.
+4. **Select native instructions for bounded arithmetic chains.** [Map frames](BACKENDS.md#arithmetic-frames-in-native-maps) now inline complete arithmetic chains. Use measured byte bounds for scaled offsets and retain all checks when inputs can change or a write is observable.
 
 ## Deferred library and database work
 

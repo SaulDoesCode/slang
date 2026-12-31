@@ -11,7 +11,7 @@ parser.add_argument("compilers", type=Path, nargs="+")
 parser.add_argument("--reference", type=Path, help="equivalent scalar or seeded-fold executable")
 parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
-parser.add_argument("--scale", choices=("inline", "frame"),
+parser.add_argument("--scale", choices=("inline", "frame", "chain"),
                     help="double each filtered item before incrementing it")
 workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
@@ -44,6 +44,9 @@ if args.filtered is not None:
     if args.scale == "frame":
         setup = "{1 frame :x@ :x~ 2 mul endframe} 'scale' >< " + setup
         callback = "scale inc"
+    if args.scale == "chain":
+        setup = "{1 frame :x@ :x~ 2 mul inc endframe} 'scale' >< " + setup
+        callback = "scale"
     source = (f"std/line.s. {setup}{{row spill {{{threshold} gt}} filter {{{callback}}} map sum >}} "
               "measure$ row byte_stdin 320 measure.").encode()
     data = bytes(range(256)) * 128

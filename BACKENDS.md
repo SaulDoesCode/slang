@@ -969,7 +969,7 @@ Compiling the same final compiler source produced identical executables in 32.77
 
 #### Arithmetic frames in native maps
 
-The compiler matches a complete unary frame from the return store back to a fresh input binding. A literal or a second read of that input can supply the right operand. It copies the actual operator and destination into the caller. Additional writes, an inherited parameter slot or a changed condition leave the frame call intact. The measured loop can omit the product overflow branch when both operands are in 0 through 46340. The initial pass, unknown bounds and potentially overflowing products keep the check.
+The compiler matches a complete unary frame from the return store back to a fresh input binding. Each arithmetic step takes a literal or a second read of its left operand. The compiler records the chain beside the saved inputs and emits it in source order with the actual operators and destinations. Use `--scale chain` in the benchmark to put both the multiplication and the increment inside the named frame. Additional writes, an inherited parameter slot or a changed condition leave the frame call intact. The measured loop can omit the product overflow branch when both operands are in 0 through 46340. The initial pass, unknown bounds and potentially overflowing products keep the check.
 
 Repeating the commands above against `45c549a` with the threshold in a binding gave these execution medians in ms. Each run checked the output of 320 passes over 32,768 bytes. The checked Rust reference used rustc 1.90 with `-C opt-level=3 -C overflow-checks=yes`, the same stdin and a runtime threshold.
 

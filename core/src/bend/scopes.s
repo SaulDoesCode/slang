@@ -415,14 +415,14 @@
 { expansionDepth~ 0 >> badFrame.? //
   pendingArms~ 0 >> badFrame.? //
   returnedLine~ kind# } passLine$
-{ argument~ invoked# kind~ invocationKind# takeInputs.
-  invocationKind~ kind# callArity~ 1 == requirePass.? //
+{ invocationKind~ kind# callArity~ 1 == requirePass.? //
   callInputs~ callArity~ + =~ incoming# passValues.
   callTag~ kind# invoked~ argument# saveRecord.
   restoreLine. 0 kind#
   callCount~ 0 << passLine.? //
   callCount~ 0 << <-? //
-  0 returnIndex# receive. 0 kind# } numericCall$
+  0 returnIndex# receive. 0 kind# } passArguments$
+{ argument~ invoked# kind~ invocationKind# takeInputs. passArguments. } numericCall$
 { kind~ tailTag~ == <-! //
   cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
   callTag~ kind# } finalCall$

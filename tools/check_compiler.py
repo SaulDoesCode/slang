@@ -664,10 +664,21 @@ with TemporaryDirectory() as temp:
     # checks the loop's register layout, transfers and call removal.
     inline_source = (b"std/line.s. {1 frame :v@ :v~ 2 mul endframe} 'scale' >< "
                      b"127 cutoff# row byte_stdin row spill {cutoff~ gt} filter {scale inc} map sum >")
-    for body in (b"2 mul", b"3 add", b"2 sub", b"7 mod"):
+    for body in (b"2 mul", b"3 add", b"2 sub", b"7 mod", b"2 mul inc",
+                 b"2 mul inc 7 mod 3 sub 2 mul", b"inc dec 2 mul 5 add"):
         named = inline_source.replace(b"2 mul", body)
         direct = named.replace(b"scale inc", body + b" inc")
         assert execute(compiler, named) == execute(compiler, direct)
+    chain = inline_source.replace(b"2 mul", b"2 mul inc").replace(b"scale inc", b"scale")
+    assert execute(compiler, chain) == execute(compiler, chain.replace(b"{scale}", b"{2 mul inc}"))
+    for body in (b"2 mul inc", b":v~ mul inc", b"2 mul :v~ add", b"2 mul inc 7 mod"):
+        test = chain.replace(b"2 mul inc", body).replace(b"row byte_stdin", b"128 1 129 row l")
+        compare_program(test)
+    # Later operations cannot mask an earlier checked failure.
+    for body in (b"2147483647 mul 0 mul", b"2 mul 0 mod inc", b"2147483647 add dec"):
+        install(app, execute(compiler, chain.replace(b"2 mul inc", body)))
+        assert execute(app, bytes([0, 127])) == b"\n 0"
+        assert execute(app, bytes([0, 128]), 2).startswith(b"integer overflow")
     image = execute(compiler, inline_source)
     checked_product = bytes.fromhex("0f af c1 0f 80")
     assert checked_product not in hot_loop(image)
@@ -1031,8 +1042,11 @@ with TemporaryDirectory() as temp:
     install(alternate, execute(compiler, source.replace(packed(library), packed(alias))))
     install(app, execute(alternate, b"std/line.s. 0 cutoff# 1 2 3 row l row spill "
                                     b"{cutoff~ gt} filter {inc} map sum > cutoff~ >"))
-    line.unlink()
     assert execute(app, b"").split() == [b"9", b"4"]
+    install(app, execute(alternate, chain.replace(b"127 cutoff# row byte_stdin", b"0 cutoff# 1 2 3 row l")
+                         + b" cutoff~ >"))
+    line.unlink()
+    assert execute(app, b"").split() == [b"15", b"7"]
     for original, replacement, result in [
         (b"neg?", b"inc?", b"-2"),
         (b"0 \\<<", b"0 \\>>", b"-3"),
