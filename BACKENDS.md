@@ -740,6 +740,16 @@ Both executables use [the manifest reader](tools/package.s). Its output occupies
 
 The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources) and [operands](tools/operands.sources). The [diagnostic emitter](tools/loops.sources) shares [the scope reader group](tools/scopes.parts) with the compiler. It takes command numbers and vocabulary from its input rows. An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
 
+### Upgrading from the builder alone
+
+```sh
+sh tools/rebuild.sh target/front/slang-build target/next --builder
+```
+
+The previous builder reads [build.sources](tools/build.sources) and emits its successor. The successor builds itself. If those images differ, the installer uses the second image to make a third and requires the last two to match. The converged builder compiles `slangc`, the [source exporter](tools/package.sources), the import checker and three diagnostics from manifests. The exporter produces `slangc.s` for inspection and rebuilding. The installer publishes the files after every build succeeds.
+
+[The installation test](tools/check_rebuild.py) inserts a harmless instruction into the emitter in a temporary checkout. Both upgrade routes must produce identical files after convergence. A missing source in the final diagnostic leaves the old installation intact. On CPU 2 at `113de89` the builder route took 182.682 ms against 221.570 ms from `slangc`, with two warmups and eight alternating timed installations per route. All eight output files matched.
+
 On a default rebuild, the installer exports the source and compiles the first compiler and manifest driver from source. It compares a direct manifest build with the converged compiler and builds the checker and diagnostics directly. The [isolated rebuild](tools/check_rebuild.py) also rebuilds the manifest driver twice with an empty `PATH` and checks rejection of malformed input before any ELF bytes appear.
 
 All five stage manifests select the scoped reader with [the core import](tools/core-prelude.s). The Slang builder includes it exactly once. The shell installer no longer edits generated source. The new compiler must reproduce itself before installation. If the seed emits a different first image, the next two images must match. A failed comparison or a stage that fails to compile leaves the installed files alone. The CLI seed and the Slang builder both package core and line. The embedded interpreter starts with the bundled core source so a local file cannot replace its compiler vocabulary. The compiler and diagnostic it builds use the ordinary core import.
@@ -782,9 +792,11 @@ target/front/gap a b c
 SLANGC=target/front/slangc python3 tools/check_compiler.py
 ```
 
-The compiler checks a contiguous group of literal numeric scripts, one or more domains with the same promise, optional `requires` clauses and a numeric entry ending in the promised call and comparison. [Nested calls](examples/law-nested.s) resolve earlier definitions on an empty argument line. The checker follows up to 16 active scripts, including the root. Each has its own result slot and shares visible assignments with the caller. A write-only helper leaves the caller's result intact.
+The compiler checks a contiguous group of literal numeric scripts, one or more domains and promises, optional `requires` clauses and a numeric entry ending in the promised call and comparison. [Nested calls](examples/law-nested.s) resolve earlier definitions on an empty argument line. The checker follows up to 16 active scripts, including the root. Each has its own result slot and shares visible assignments with the caller. A write-only helper leaves the caller's result intact.
 
 [Scoped code](examples/law-scoped.s) can precede the group and continue after the comparison. The two arms can print literals or use the standard [numeric choice](examples/law-choice.s) to feed a following word. The reader checks both arms and their result shapes. The final writer scan keeps the comparison if a proof input can also resolve to a memory binding. The script runs even when the comparison disappears. A counterexample or an empty guarded domain rejects the declaration. A valid declaration with incomplete coverage retains both arms and the runtime comparison.
+
+[Several promises](examples/law-promises.s) can share a group. The key is the resolved numeric script, comparison and signed literal bound. Every declaration is verified. Matching regions can have different guards and axis orders. The verifier looks up a whole tuple in one matching region. A site with no declared key is rejected. In [the guarded example](examples/guarded-law.s) the narrow byte guarantee cannot justify the wider bound. The compact print pair shares a final comment marker. When the first guard misses, the first literal remains on the line and the second print consumes both.
 
 [Repeated comparisons](examples/law-sequence.s) can reuse the same promise. A printed result may lead into another checked call through numeric assignments and arithmetic. A comparison can return a numeric choice. The entry reader resolves arithmetic from the installed core declaration when its operands fill the active line. Each later proof replays the original inputs, earlier calls and intervening writes over their common period. The executable still calls each script once. An uncovered tuple or a mixed read keeps that comparison and subsequent ones live. Earlier proofs remain usable. The same proof fuel budget covers the whole sequence.
 
@@ -794,7 +806,7 @@ The compiler checks a contiguous group of literal numeric scripts, one or more d
 
 In the example, `combine` and `shift` each have their own `:value`. The caller uses its original value after `shift` writes `seen`. The second call to `step.` receives 3, 5 or 7. Changing `missB` leaves the entire executable identical. Change `3 mod` to `4 mod` and the additional input reaches 9, outside the proven domain. With three arguments the executable prints `missB` followed by `10 5`. Both versions still execute the calls and writes.
 
-[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. The compiler cannot prove the list contents there, so it retains the later comparison. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
+[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. Without explicit initialization the later comparison stays live. A single leading `row l-` or `2 1 row l` supplies exact contents. The verifier links the generated iterator body once and follows its arithmetic, first-item branch, index and return path under the shared work limit. It checks a seeded fold's presence slot too. An earlier call, aliasing, a reached mutation or failing arithmetic retains the check. The native loop still executes. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
 
 The proof limit is 16 active calls. The [compiler suite](tools/check_compiler.py) exercises a 16-level graph with four calls per level. Skipping that graph compiled in 1.477 ms. Taking it exhausted the shared budget in 199.672 ms and emitted no executable. These are medians of five launches pinned to one CPU. The existing native signed 32-bit overflow check also remains active. Adding 2,147,483,647 inside `shift` stops the executable with status 2 on the first input. The interpreter uses wider numbers and continues.
 
@@ -1046,6 +1058,28 @@ The same compiler source produced identical executables in 34.977 and 33.743 ms.
 #### Packed byte reductions
 
 The writer scan selects one layout for each list before emitting code. Lists written exclusively by `byte_stdin` or `byte_load` keep one byte per item. Indexed reads and reductions zero-extend the byte. Output can copy it directly. A numeric append, decimal split or indexed mutation anywhere in the program selects signed 32-bit storage for the whole list, even for an earlier read. Clearing a list preserves the layout. The existing capacity of 524,288 items and the reserved address space are unchanged.
+
+#### Checked sums on packed bytes
+
+At `113de89` the compiler recognizes a whole measured body adding or subtracting the current item into the accumulator, including immediate assignment through a named result. The first item takes the ordinary path. An empty list skips all updates. On exit the last result is copied to the named slot once. Filters, extra operations and mixed bindings prevent this transformation.
+
+Signed cells use four updates per group with an overflow branch after each. Packed bytes contribute at most 255 times 524,288 in one direction. The emitter checks that much signed headroom before using SSE2. A seed too close to the endpoint keeps the per-item checks. The vector loop sums sixteen bytes at a time with `movdqu`, `psadbw` and `paddq`. It leaves at least one item for the ordinary loop to set the final item register.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --seeded --seeded-passes 1024 target/front/slangc target/new/slangc target/next/slangc
+```
+
+The three Slang columns correspond to `d9c9491`, `0878b81` and `113de89`. Times are milliseconds including launch and I/O, using the input, CPU pinning, compiler flags and three-run protocol below. Repeat `--reference` with equivalent executables to include external comparisons.
+
+| Input and passes | Original Slang | Four checked updates | Final Slang | Rust scalar | Rust auto-vectorized | Rust SSE2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty × 32 | 2.327 | — | 1.975 | 4.739 | — | — |
+| 32,768 bytes × 32 | 2.920 | — | 2.034 | 3.310 | — | — |
+| 32,768 bytes × 1,024 | 34.059 | 18.515 | 4.420 | 22.623 | 8.498 | 5.213 |
+
+With the same input bound, the second Rust version sums into `u32` with `wrapping_add` before checked subtraction from 7. The bound excludes wrapping. Optimized IR used `llvm.vector.reduce.add.v4i32` and the executable used unpacking and `paddd`. The third uses `chunks_exact(16)`, `_mm_sad_epu8` against zero, `_mm_add_epi64`, a horizontal sum and a checked scalar remainder. The IR contained `llvm.x86.sse2.psad.bw` and the loop used `psadbw` and `paddq`. Individual timings overlapped.
+
+#### Earlier seeded measurements
 
 At `ff7441b` a seeded fold passes the accumulator and item in adjacent slots. A filter still saves its item before invoking a predicate. In the measured loop, a checked update may write a named arithmetic result and immediately assign it back to the accumulator. The emitter verifies both stores and the intervening read before changing the instruction sequence. For `7 row spill {sub} fold` the byte load feeds `sub r11d,r10d` and `jo` directly. One `mov esi,r11d` keeps the named result available. The empty list returns 7. Native arithmetic fails on the first overflowing intermediate even when later subtraction would bring the value back into range. The interpreter can finish that cancellation, so the suite checks native overflow separately.
 

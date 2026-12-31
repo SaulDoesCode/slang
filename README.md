@@ -1,12 +1,24 @@
 # s³ 0.3
 
-s is a right-aligned postfix language. Its one idea is the lane: a line of s splits into lanes, each lane runs the same words on its own line and its own copy of the names, and the lanes come back together at a join, filed by index. This repository is the s machine (Rust, and JavaScript for the page), its compiler to Rust, its standard library, the editors that draw lanes, and the places lanes are used.
+s is a right-aligned postfix language. Its one idea is the lane: a line of s splits into lanes, each lane runs the same words on its own line and its own copy of the names, and the lanes come back together at a join, filed by index. This repository is the s machine (Rust, and JavaScript for the page), its compiler to Rust, the freestanding Slang compiler for Linux x86-64, its standard library, the editors that draw lanes, and the places lanes are used.
 
 [Feature and optimization roadmap](ROADMAP.md) · [Recovery status, Rust parity measurements and self-hosting plan](RECOVERY.md) · [Production roadmap and release checks](PRODUCTION.md) · [Backend reports and strict builds](BACKENDS.md)
 
 [Write Slang pixel shaders](WGSL.md#pixel-shaders) · [Compile compute lanes to WGSL](WGSL.md) · [Play Gloam](GLOAM.md) · [Play Echo Court](ECHO.md#play-offline) · [Sound bench and native WAV](ECHO.md#sound-and-offline-rendering) · [Selector benchmarks](ECHO.md#changing-script-choices) · [HTTP apps in Slang](HTTP.md) · [JSON, framed TCP, UDP and transactional saves](DATA.md) · [Compile numeric forks with s3 llvm](tools/llvm/README.md)
 
 [Check finite laws](BEND.md#finite-laws) · [Build a freestanding Linux executable](BACKENDS.md#standalone-linux-x86-64) · [Compile a list pipeline into one loop](BACKENDS.md#integer-list-pipelines) · [Sum a numeric pipeline](BACKENDS.md#numeric-list-reductions) · [Choose a script from a score](BACKENDS.md#decisions-after-a-reduction) · [Run a query with persistent names](DATA.md#query-programs)
+
+## Rebuild Slang with Slang
+
+From the repository root, use the previous `slang-build` executable and the source tree to build a new toolchain. The installer uses a POSIX shell and standard file utilities. The compiler and generated program run without a Rust host.
+
+```sh
+sh tools/rebuild.sh target/front/slang-build target/next --builder
+target/next/slangc < examples/law-promises.s > target/promises &&
+    chmod +x target/promises && target/promises a b c
+```
+
+The program prints `first`, `second`, `third` and `6`. See [direct source to ELF](BACKENDS.md#direct-source-to-elf) for the initial seed and the older compiler upgrade route.
 
 ## The line
 
