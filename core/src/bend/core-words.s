@@ -797,8 +797,17 @@
   loadTag~ tape l foldIndex~ tape l loadTag~ tape l foldLength~ tape l
   equalOp~ op# loopCommand. iteratorExitTag~ tape l foldList~ tape l commentOp~ op# loopCommand.
   nameTag~ tape l foldList~ tape l loadTag~ tape l foldIndex~ tape l
-  nameTag~ tape l foldItem~ tape l readOp~ op# loopCommand. } iteratorHead$
-{ incrementTag~ tape l foldIndex~ tape l tailTag~ tape l foldLoop~ tape l
+  nameTag~ tape l foldItem~ tape l readOp~ op# loopCommand.
+  tape iteratorBody #l } iteratorHead$
+{Before a proof group, remember the exact body between the
+ generated item read and increment. The emitter takes bounds
+ back after replay. The last cell caches the linked body.} //
+{ tape :end #l
+  foldLoop~ bounds l foldList~ bounds l
+  foldIndex~ bounds l foldItem~ bounds l
+  iteratorBody~ bounds l :end~ bounds l 0 bounds l } indexIterator$
+{ lawStart~ 0 ge indexIterator.? //
+  incrementTag~ tape l foldIndex~ tape l tailTag~ tape l foldLoop~ tape l
   endTag~ tape l 0 tape l } iteratorTail$
 { iteratorSlots. iteratorHead.
   updateLead~ openBrace~ == chooseExtremum.? //

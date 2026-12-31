@@ -505,11 +505,38 @@ with TemporaryDirectory() as temp:
     scalar = optional_law.replace("row spill", "3 :unused~ 1 eq <-? // row spill")
     scalar = scalar.replace(":value~ samples count", ":value~ difference sum")
     check_law(scalar.replace("3 mod", "1 mod"), 1, True, second_arm)
-    # The fourth tuple reaches a fold over an unknown list. Even an
-    # empty runtime list cannot justify removing the comparison.
+    # Only a fully known prefix can justify a list read. The empty
+    # case has no tail and the equal samples produce a present zero.
     reached = optional_law.replace("3 mod", "4 mod").replace("samples count", "samples sum")
-    for setup in ("", "4 4 row l", "18 3 row l"):
-        check_law(reached.replace("std/line.s.", "std/line.s. " + setup), 4, False, second_arm)
+    def with_list(setup, source=reached):
+        return source.replace("std/line.s.", "std/line.s. " + setup)
+
+    for setup in ("row l-", "0 row l", "4 4 row l", "2 1 row l", "3 1 1 row l"):
+        check_law(with_list(setup), 4, True, second_arm)
+    for setup in ("", "18 3 row l", "4 4 row l 8 row 1 l=", "1 row l row l-",
+                  "1 row l row spill row gather"):
+        check_law(with_list(setup), 4, False, second_arm)
+    seeded = ("std/line.s. {1 frame :value@ 8 row spill {sub} fold endframe} 'width' >< "
+              + reached[reached.index("{x~ 1 +"):])
+    check_law(with_list("1 2 row l", seeded), 4, True, second_arm)
+    check_law(with_list("row l-", seeded), 4, False, second_arm)
+    for change in ("row l-", "12 row l", "8 row 0 l="):
+        altered = reached.replace(":unused@", ":unused@ " + change)
+        check_law(with_list("4 4 row l", altered), 4, False, second_arm)
+    # Both a repeated call and a changing branch use the same linked
+    # body. The result for the first tuple cannot leak into the next.
+    repeated = reached.replace("samples sum", "samples sum :first# :value~ samples sum :first~ add 5 sub")
+    check_law(with_list("2 1 row l", repeated), 4, True, second_arm)
+    failing = with_list("2147483647 -1 1 row l")
+    image = execute(compiler, failing.encode())
+    assert image != execute(compiler, failing.replace(*second_arm).encode())
+    install(app, image)
+    assert execute(app, b"") == b"\n second\n 6"
+    failure = run([app, "a", "b", "c"], capture_output=True, cwd=work, env={"PATH": ""})
+    assert (failure.returncode, failure.stdout, failure.stderr) == (
+        2, b"", b"integer overflow or invalid divisor\n")
+    print("List evidence, empty and seeded folds, aliasing and intermediate failure passed")
+
     writes = optional_law.replace("2 3 :value~ 2", "1 seen# 2 3 :value~ 2")
     writes = writes.replace("2 3 0 :value~ 4", "5 seen# 2 3 0 :value~ 4")
     writes = writes.replace("samples count", "samples count seen~ add")

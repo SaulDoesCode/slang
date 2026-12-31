@@ -117,7 +117,8 @@
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
   -1 scratchTag# -2 frameBodyTag# -3 frameCallTag# -4 unknownEffectTag#
-  65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
+  -5 iteratorPointTag# -6 advancePointTag#
+  7 iteratorFields# 65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   -1 newestPromise# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
@@ -316,11 +317,28 @@
   recordEnd~ frames returnTop~ l= returnTop; returnDepth; } saveReturn$
 { saveReturn. recordValue~ argument# numericScript.
   calleeFrom~ recordAt# calleeEnd~ recordEnd# } enterProof$
-{ saveReturn. recordValue~ inc :limitAt#
+{ saveReturn. linkedBody~ inc :limitAt#
   frames :limitAt~ :end [l] :end~ recordEnd#
-  :limitAt~ inc recordAt# } enterFrame$
+  :limitAt~ inc recordAt# } enterBody$
+{ recordValue~ linkedBody# enterBody. } enterFrame$
 { recordValue~ proofSlot# proofAddress.
   0 fileBytes epochAt~ l= } resetPoint$
+{The list is immutable for every admitted path. Revisit the
+ iterator call after each body, using the real index slot.
+ The saved literals are in reverse order on the record chain.} //
+{ recordValue~ proofSlot# readProof. completeCoverage~ 0 eq <-? //
+  proofValue; bindProof. } advanceKnownItem$
+{ bounds recordValue~ :index [l] :index~ proofSlot# readProof.
+  completeCoverage~ 0 eq <-? //
+  proofValue~ literalListLength~ eq admit.? //
+  proofValue~ literalListLength~ eq <-? //
+  proofValue~ 0 lt badLaw.? //
+  proofValue~ literalListLength~ gt badLaw.? //
+  literalListLength~ proofValue~ sub dec :offset#
+  recordValue~ inc :at# bounds :at~ :item [l]
+  stores :offset~ :value [l] :item~ proofSlot# :value~ proofValue# bindProof.
+  :at~ 3 add :cache# bounds :cache~ :entry [l]
+  0 admitted# recordAt~ 2 sub recordAt# :entry~ linkedBody# enterBody. } visitItem$
 { returnTop~ 2 - =~ returnTop# returnDepth~ 1 - =~ returnDepth#
   frames returnTop~ :resume [l] :resume~ recordAt#
   returnTop~ 1 + =~ :at# frames :at~ :limit [l] :limit~ recordEnd# } resumeProof$
@@ -346,7 +364,10 @@
 { recordEnd~ recordAt# } finishFrame$
 { admitted~ 1 eq finishFrame.? // } returnIf$
 { admitted~ 0 eq finishFrame.? // } returnUnless$
-{ recordValue~ admitted# } lineConditionPoint$
+{ recordValue~ proofSlot# readProof.
+  proofValue~ 0 eq {1} {0} if admitted# } emptyLinePoint$
+{ recordValue~ admitted#
+  recordValue~ 1 gt emptyLinePoint.? // } lineConditionPoint$
 { recordValue~ recordAt# } skipSegment$
 { unwindProof. recordAt~ recordEnd~ == <-? //
   chargeProof. proofRecord.
@@ -359,6 +380,8 @@
   recordKind~ scratchTag~ eq skipSegment.? //
   recordKind~ frameBodyTag~ eq skipSegment.? //
   recordKind~ frameCallTag~ eq enterFrame.? //
+  recordKind~ iteratorPointTag~ eq visitItem.? //
+  recordKind~ advancePointTag~ eq advanceKnownItem.? //
   recordKind~ freshTag~ eq resetPoint.? //
   recordKind~ lineConditionTag~ eq lineConditionPoint.? //
   recordKind~ unknownEffectTag~ eq abandonReplay.? //
@@ -648,18 +671,43 @@
 { 0 completeCoverage# } unprovedStep$
 { frameRead~ frameStop~ eq <-? //
   tape frameRead~ :cell [l] :cell~ frames l frameRead; copyFrame.. } copyFrame$
+{ frames frameEntry #l
+  frameStop~ frameRead~ sub :width# frameEntry~ 2 add :width~ add :after#
+  frameBodyTag~ frames l :after~ frames l copyFrame. } appendBody$
 { frameCache~ 2 sub :field#
   limits :field~ :start [l] :field;
   limits :field~ :end [l]
   :start~ frameRead# :end~ frameStop#
-  frames frameEntry #l frameEntry~ limits frameCache~ l=
-  frameStop~ frameRead~ sub :width# frameEntry~ 2 add :width~ add :after#
-  frameBodyTag~ frames l :after~ frames l copyFrame. } queueFrame$
+  appendBody. frameEntry~ limits frameCache~ l= } queueFrame$
+{ iteratorAt~ 2 add :at# bounds :at~ :start [l] :at;
+  bounds :at~ :stop [l] :at;
+  :start~ frameRead# :stop~ frameStop#
+  {Include the increment in the linked body and its skip distance.} //
+  appendBody. frameEntry~ bounds :at~ l=
+  bounds iteratorAt~ :index [l]
+  advancePointTag~ frames l :index~ frames l
+  frameEntry~ inc :limit# frames :end #l :end~ frames :limit~ l= } queueIterator$
+{ iteratorAt; bounds iteratorAt~ :list [l]
+  :list~ literalList~ eq <-! //
+  iteratorAt; iteratorAt~ 4 add :cache#
+  bounds :cache~ :entry [l] :entry~ 0 eq queueIterator.? //
+  iteratorPointTag~ frames traceAt~ l= iteratorAt~ frames traceValueAt~ l=
+  1 linkedIterator# } linkIterator$
+{ iteratorAt~ iteratorEnd~ eq <-? //
+  chargeProof. bounds iteratorAt~ :owner [l]
+  :owner~ savedValue~ eq linkIterator.? //
+  :owner~ savedValue~ eq <-? //
+  iteratorAt~ iteratorFields~ add iteratorAt# findIterator.. } findIterator$
+{ 0 iteratorAt# 0 linkedIterator#
+  literalList~ 0 gt findIterator.? //
+  linkedIterator~ 0 eq unprovedStep.? // } traceIterator$
+
 { callCount~ 0 gt <-? //
   callCount~ optionalValue~ eq <-? //
   callCount~ composedLine~ eq unprovedStep.! // } requireNumericResult$
 { savedValue~ argument# findScript.
-  scriptFound~ 0 eq unprovedStep.? //
+  scriptFound~ 0 eq traceIterator.? //
+  scriptFound~ 0 eq <-? //
   completeCoverage~ 0 eq <-? //
   callArity~ 1 lt unprovedStep.? //
   {A fixed prefix and an optional tail use ordinary slots.
@@ -681,9 +729,25 @@
   classifyOperator.
   arithmeticOp~ comparisonOp~ add :recognized#
   :recognized~ 0 eq unprovedStep.? // } traceCommand$
-{ savedValue~ 1 gt unprovedStep.? // } traceLineCondition$
+{Only the compiler's length read has the shape name, name,
+ length. A clear, append, indexed write or other use stops the
+ proof on that path. The executable still reads the real list.} //
+{ savedValue~ literalList~ eq <-! //
+  traceAt~ 4 add :command# frames :end #l :command~ :end~ ge <-? //
+  traceAt~ 2 add :second# frames :second~ :name [l]
+  :name~ nameTag~ eq <-! //
+  frames :command~ :tag [l] :tag~ commandTag~ eq <-! //
+  :command~ inc :field# frames :field~ :op [l]
+  :op~ commandBase~ add lengthOp~ eq <-! //
+  literalTag~ frames traceAt~ l= literalListLength~ frames traceValueAt~ l=
+  storeTag~ frames :second~ l=
+  commentOp~ commandBase~ sub :comment# :comment~ frames :field~ l=
+  1 linkedLength# } knownLength$
+{ 0 linkedLength# knownLength. linkedLength~ 0 eq unprovedStep.? // } traceList$
 { savedKind~ frameBodyTag~ eq <-? //
-  savedKind~ lineConditionTag~ eq traceLineCondition.? //
+  savedKind~ advancePointTag~ eq <-? //
+  savedKind~ nameTag~ eq traceList.? //
+  savedKind~ nameTag~ eq <-? //
   savedKind~ lineConditionTag~ eq <-? //
   savedKind~ freshTag~ eq <-? //
   savedKind~ branchTag~ eq <-? //
@@ -757,8 +821,33 @@
   nextSite~ 0 == <-? //
   readSite.. } readSite$
 
+{A single literal append into a fresh list, or an explicit
+ clear, gives the initial contents. Require the entire prefix,
+ so an earlier call or alias cannot contribute hidden values.
+ Borrow stores until the emitter starts its writer scan.} //
+{ kinds prefixAt~ :tag [l] :tag~ prefixTag#
+  arguments prefixAt~ :value [l] :value~ prefixValue#
+  bodies prefixAt~ :prior [l] :prior~ prefixAt# } prefixRecord$
+{ 1 literalPrefix# } completePrefix$
+{ prefixAt~ 0 lt completePrefix.? //
+  prefixAt~ 0 lt <-? //
+  chargeProof. prefixRecord. prefixTag~ literalTag~ eq <-! //
+  prefixValue~ stores l readLiterals.. } readLiterals$
+{ 0 literalList# 0 literalListLength# bounds iteratorEnd #l
+  lastRecord~ prefixAt# prefixAt~ 0 lt <-? //
+  prefixRecord. prefixTag~ commandTag~ eq <-! //
+  prefixValue~ commandBase~ add :op#
+  prefixAt~ 0 lt <-? //
+  prefixRecord. prefixTag~ nameTag~ eq <-! //
+  prefixValue~ :name#
+  0 literalPrefix# :op~ clearOp~ eq completePrefix.? //
+  :op~ appendOp~ eq readLiterals.? //
+  literalPrefix~ 0 eq <-? //
+  prefixAt~ 0 ge <-? //
+  stores literalListLength #l :name~ literalList# } initialList$
 { nesting~ 0 == badLaw.! //
   frameAt~ 0 == badLaw.! //
+  initialList.
   readLine. lineCells~ 0 == badLaw.! //
   fileBytes l- fetch. left~ pos# sourceLength~ length#
   0 explicitLocal# 0 readingEntry# 0 returnTop# 0 returnDepth#
@@ -771,7 +860,7 @@
   limits regionEnd #l regionEnd~ sitesEnd# frames entryFrom #l
   {An entry calls the root script. Its sixteen levels include the root.} //
   16 returnLimit# 1 readingEntry# 1 completeCoverage# 0 owner# -1 lawStart#
-  startClause. readSite. fileBytes l-
+  startClause. readSite. fileBytes l- stores l- bounds l-
   walkScopes. } compileLaws$
 
 {Walk back from the first declaration to its group of literal
