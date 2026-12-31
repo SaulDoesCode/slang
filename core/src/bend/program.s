@@ -325,16 +325,18 @@
   0 fileBytes epochAt~ l= } resetPoint$
 {The list is immutable for every admitted path. Revisit the
  iterator call after each body, using the real index slot.
- The saved literals are in reverse order on the record chain.} //
+ Each iterator points to its own list, including nested folds.} //
 { recordValue~ proofSlot# readProof. completeCoverage~ 0 eq <-? //
   proofValue; bindProof. } advanceKnownItem$
 { bounds recordValue~ :index [l] :index~ proofSlot# readProof.
   completeCoverage~ 0 eq <-? //
-  proofValue~ literalListLength~ eq admit.? //
-  proofValue~ literalListLength~ eq <-? //
+  recordValue~ dec :source# bounds :source~ :list [l]
+  stores :list~ :end [l] stores :end~ :length [l]
+  proofValue~ :length~ eq admit.? //
+  proofValue~ :length~ eq <-? //
   proofValue~ 0 lt badLaw.? //
-  proofValue~ literalListLength~ gt badLaw.? //
-  literalListLength~ proofValue~ sub dec :offset#
+  proofValue~ :length~ gt badLaw.? //
+  :end~ proofValue~ sub dec :offset#
   recordValue~ inc :at# bounds :at~ :item [l]
   stores :offset~ :value [l] :item~ proofSlot# :value~ proofValue# bindProof.
   :at~ 3 add :cache# bounds :cache~ :entry [l]
@@ -679,6 +681,83 @@
   limits :field~ :end [l]
   :start~ frameRead# :end~ frameStop#
   appendBody. frameEntry~ limits frameCache~ l= } queueFrame$
+
+{Borrow the emitter's stores until law replay finishes. The first
+ cells are indexed by resolved list name. Zero means unseen, minus
+ one means unknown. A positive address points to the length, with
+ items immediately before it in reverse order. A miss only scans
+ the root prefix once for that name, under the shared proof budget.} //
+{ prefixSlot~ prefixSlots~ ge <-? //
+  0 stores l prefixSlot; reserveLists.. } reserveLists$
+{ bounds iteratorEnd #l lastRecord~ prefixHead# 0 prefixSlots#
+  prefixHead~ 0 lt <-? //
+  iteratorEnd~ 0 eq <-? //
+  nextSlot~ prefixSlots# 0 prefixSlot# reserveLists. } initialLists$
+{ chargeProof. kinds prefixAt~ :tag [l] :tag~ prefixTag#
+  arguments prefixAt~ :value [l] :value~ prefixValue#
+  bodies prefixAt~ :prior [l] :prior~ prefixAt# } prefixRecord$
+{ -1 prefixState# } loseList$
+{ 1 prefixState# } finishList$
+{ prefixAt~ 0 lt loseList.? //
+  prefixAt~ 0 lt <-? //
+  prefixRecord. prefixTag~ nameTag~ eq loseList.! // } prefixName$
+{ prefixAt~ 0 lt <-? //
+  kinds prefixAt~ :tag [l]
+  :tag~ loadTag~ eq loseList.? //
+  :tag~ literalTag~ eq <-! //
+  prefixRecord. prefixValue~ stores l appendEvidence.. } appendEvidence$
+{ prefixName. prefixState~ 0 eq <-! //
+  prefixValue~ wantedList~ eq <-! //
+  prefixAt~ 0 lt loseList.? //
+  prefixAt~ 0 lt <-? //
+  kinds prefixAt~ :tag [l]
+  :tag~ literalTag~ eq loseList.! //
+  :tag~ literalTag~ eq appendEvidence.? // } literalAppend$
+{ prefixName. prefixState~ 0 eq <-! //
+  prefixValue~ wantedList~ eq finishList.? // } clearEvidence$
+{ prefixName. prefixValue~ wantedList~ eq loseList.? // } overwriteList$
+{ prefixTag~ loadTag~ eq loseList.! // } requireIndexLoad$
+{ prefixAt~ 0 lt loseList.? //
+  prefixAt~ 0 lt <-? //
+  prefixRecord. prefixTag~ literalTag~ eq requireIndexLoad.! //
+  prefixState~ 0 eq overwriteList.? // } indexedWrite$
+
+{ prefixValue~ commandBase~ add :op#
+  :op~ appendOp~ eq literalAppend.? //
+  :op~ appendOp~ eq <-? //
+  :op~ clearOp~ eq clearEvidence.? //
+  :op~ clearOp~ eq <-? //
+  :op~ writeOp~ eq indexedWrite.? //
+  :op~ writeOp~ eq <-? //
+  :op~ byteInputOp~ eq overwriteList.? //
+  :op~ byteInputOp~ eq <-? //
+  :op~ inputOp~ eq prefixName.? //
+  :op~ inputOp~ eq <-? //
+  :op~ commentOp~ eq loseList.! // } prefixCommand$
+{Only step over records with known effects. Calls, branches and
+ unknown commands freeze the search. A later clear cuts off all
+ earlier writers, including calls through aliases.} //
+{ prefixTag~ literalTag~ eq <-? //
+  prefixTag~ loadTag~ eq <-? //
+  prefixTag~ storeTag~ eq <-? //
+  prefixTag~ incrementTag~ eq <-? //
+  prefixTag~ memoryTag~ eq <-? //
+  prefixTag~ commandTag~ eq loseList.! //
+  prefixTag~ commandTag~ eq prefixCommand.? // } prefixEffect$
+{ prefixState~ 0 eq <-! //
+  prefixAt~ 0 lt <-? //
+  prefixRecord. prefixEffect. scanPrefix.. } scanPrefix$
+{ stores :start #l prefixHead~ prefixAt# 0 prefixState# scanPrefix.
+  -1 stores wantedList~ l= prefixState~ 0 lt <-? //
+  stores :end #l :end~ :start~ sub :length#
+  {An empty list needs an explicit clear.} //
+  :length~ prefixState~ add 0 eq <-? //
+  :end~ stores wantedList~ l= :length~ stores l } cacheList$
+{ -1 literalListLength# wantedList~ prefixSlots~ ge <-? //
+  stores wantedList~ :address [l] :address~ 0 eq cacheList.? //
+  stores wantedList~ :end [l] :end~ 0 lt <-? //
+  stores :end~ :length [l] :length~ literalListLength# } listEvidence$
+
 { iteratorAt~ 2 add :at# bounds :at~ :start [l] :at;
   bounds :at~ :stop [l] :at;
   :start~ frameRead# :stop~ frameStop#
@@ -687,8 +766,9 @@
   bounds iteratorAt~ :index [l]
   advancePointTag~ frames l :index~ frames l
   frameEntry~ inc :limit# frames :end #l :end~ frames :limit~ l= } queueIterator$
+
 { iteratorAt; bounds iteratorAt~ :list [l]
-  :list~ literalList~ eq <-! //
+  :list~ wantedList# listEvidence. literalListLength~ 0 lt <-? //
   iteratorAt; iteratorAt~ 4 add :cache#
   bounds :cache~ :entry [l] :entry~ 0 eq queueIterator.? //
   iteratorPointTag~ frames traceAt~ l= iteratorAt~ frames traceValueAt~ l=
@@ -699,7 +779,7 @@
   :owner~ savedValue~ eq <-? //
   iteratorAt~ iteratorFields~ add iteratorAt# findIterator.. } findIterator$
 { 0 iteratorAt# 0 linkedIterator#
-  literalList~ 0 gt findIterator.? //
+  findIterator.
   linkedIterator~ 0 eq unprovedStep.? // } traceIterator$
 
 { callCount~ 0 gt <-? //
@@ -732,13 +812,13 @@
 {Only the compiler's length read has the shape name, name,
  length. A clear, append, indexed write or other use stops the
  proof on that path. The executable still reads the real list.} //
-{ savedValue~ literalList~ eq <-! //
-  traceAt~ 4 add :command# frames :end #l :command~ :end~ ge <-? //
+{ traceAt~ 4 add :command# frames :end #l :command~ :end~ ge <-? //
   traceAt~ 2 add :second# frames :second~ :name [l]
   :name~ nameTag~ eq <-! //
   frames :command~ :tag [l] :tag~ commandTag~ eq <-! //
   :command~ inc :field# frames :field~ :op [l]
   :op~ commandBase~ add lengthOp~ eq <-! //
+  savedValue~ wantedList# listEvidence. literalListLength~ 0 lt <-? //
   literalTag~ frames traceAt~ l= literalListLength~ frames traceValueAt~ l=
   storeTag~ frames :second~ l=
   commentOp~ commandBase~ sub :comment# :comment~ frames :field~ l=
@@ -821,33 +901,11 @@
   nextSite~ 0 == <-? //
   readSite.. } readSite$
 
-{A single literal append into a fresh list, or an explicit
- clear, gives the initial contents. Require the entire prefix,
- so an earlier call or alias cannot contribute hidden values.
- Borrow stores until the emitter starts its writer scan.} //
-{ kinds prefixAt~ :tag [l] :tag~ prefixTag#
-  arguments prefixAt~ :value [l] :value~ prefixValue#
-  bodies prefixAt~ :prior [l] :prior~ prefixAt# } prefixRecord$
-{ 1 literalPrefix# } completePrefix$
-{ prefixAt~ 0 lt completePrefix.? //
-  prefixAt~ 0 lt <-? //
-  chargeProof. prefixRecord. prefixTag~ literalTag~ eq <-! //
-  prefixValue~ stores l readLiterals.. } readLiterals$
-{ 0 literalList# 0 literalListLength# bounds iteratorEnd #l
-  lastRecord~ prefixAt# prefixAt~ 0 lt <-? //
-  prefixRecord. prefixTag~ commandTag~ eq <-! //
-  prefixValue~ commandBase~ add :op#
-  prefixAt~ 0 lt <-? //
-  prefixRecord. prefixTag~ nameTag~ eq <-! //
-  prefixValue~ :name#
-  0 literalPrefix# :op~ clearOp~ eq completePrefix.? //
-  :op~ appendOp~ eq readLiterals.? //
-  literalPrefix~ 0 eq <-? //
-  prefixAt~ 0 ge <-? //
-  stores literalListLength #l :name~ literalList# } initialList$
+
+
 { nesting~ 0 == badLaw.! //
   frameAt~ 0 == badLaw.! //
-  initialList.
+  initialLists.
   readLine. lineCells~ 0 == badLaw.! //
   fileBytes l- fetch. left~ pos# sourceLength~ length#
   0 explicitLocal# 0 readingEntry# 0 returnTop# 0 returnDepth#

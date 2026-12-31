@@ -551,11 +551,35 @@ with TemporaryDirectory() as temp:
     def with_list(setup, source=reached):
         return source.replace("std/line.s.", "std/line.s. " + setup)
 
-    for setup in ("row l-", "0 row l", "4 4 row l", "2 1 row l", "3 1 1 row l"):
+    for setup in ("row l-", "0 row l", "4 4 row l", "2 1 row l", "3 1 1 row l",
+                  "1 row l row l-", "2 row l 1 row l", "3 row l 1 1 row l",
+                  "9 row l 4 row 0 l= row l- 2 row l 1 row l",
+                  "2 row l 8 scratch# scratch; scratch~ other l 1 row l",
+                  "2 row l 7 other l 9 other 0 l= 1 row l",
+                  "4 row l 8 other l other l- 4 row l",
+                  "7 row l 4 2 row l", "7 4 row l 2 row l",
+                  "{ 6 row l } fill$ fill. row l- 2 row l 1 row l",
+                  "2 row l 7 other l 0 i# 3 other i~ l= 1 row l"):
         check_law(with_list(setup), 4, True, second_arm)
-    for setup in ("", "18 3 row l", "4 4 row l 8 row 1 l=", "1 row l row l-",
+    for setup in ("", "18 3 row l", "4 4 row l 8 row 1 l=",
+                  "18 row l 2 other l 3 row l", "4 row l 1 row 0 l= 1 row l",
+                  "1 x# x~ row l 1 row l", "3 row l 9 x# x~ row l",
+                  "{ 6 row l } fill$ fill. 2 row l 1 row l",
                   "1 row l row spill row gather"):
         check_law(with_list(setup), 4, False, second_arm)
+    # Both iterators must use their own reversed literals, even when
+    # their appends alternate and only the final tuple reads both.
+    paired = reached.replace("samples sum", "samples sum :first# other spill {sub} fold sum :first~ add")
+    for setup, covered in [
+        ("2 row l 4 other l 1 row l 3 other l", True),
+        ("4 other l 2 row l 1 row l 3 other l", True),
+        ("row l- 2 other l 1 other l", True),
+        ("7 row l 2 other l 4 2 row l 1 other l", True),
+        ("2 row l 4 other l 1 row l 1 other l", False),
+        ("4 row l 4 other l 1 row l 3 other l", False),
+        ("2 row l 4 other l 1 row l 3 other l 1 other 0 l=", False),
+    ]:
+        check_law(with_list(setup, paired), 4, covered, second_arm)
     seeded = ("std/line.s. {1 frame :value@ 8 row spill {sub} fold endframe} 'width' >< "
               + reached[reached.index("{x~ 1 +"):])
     check_law(with_list("1 2 row l", seeded), 4, True, second_arm)
