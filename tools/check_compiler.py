@@ -1162,8 +1162,21 @@ with TemporaryDirectory() as temp:
     assert changed != library and source.count(packed(library)) == 1
     alternate = work / "alternate"
     install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
-    install(app, execute(alternate, b"std/core.s. 9 4 add >"))
-    assert execute(app, b"").split() == [b"5"]
+    install(app, execute(alternate, b"std/core.s. 9 4 add > 5 2 mul 3 add >"))
+    assert execute(app, b"").split() == [b"5", b"7"]
+    # One source comparison can feed a quoted choice, a frame return
+    # and a second choice. Resolve each guard against the new operands.
+    changed = library.replace(b"2 \\( \\<< \\)", b"2 \\( \\>> \\)", 1)
+    assert changed != library
+    install(alternate, execute(compiler, source.replace(packed(library), packed(changed))))
+    install(app, execute(alternate, b"std/core.s. {1 frame :v@ 7 :v~ 1 lt <-? // 9 endframe} 'pick' >< "
+                                    b"1 2 lt {4} {5} if > 2 pick > 0 pick > 3 2 lt {6} {8} if >"))
+    assert execute(app, b"").split() == [b"5", b"7", b"9", b"6"]
+    compare_program(b"std/core.s. 12 inc 5 dec add > 6 _R# _R~ 4 3 add add > 5 inc inc >")
+    compare_program(b"std/core.s. {inc inc} 'twice' >< 8 twice > 2 inc 5 twice sub >")
+    execute(compiler, b"std/core.s. 1 2 add > 4 add >", 2)
+    execute(compiler, b"std/core.s. 1 2 lt {4} {5} if > 4 lt {4} {5} if >", 2)
+    print("Cached core operations, changed definitions, guards and per-call arity checks passed")
     # Same word spelling, different write slot. All three hits must
     # be selected before inc starts overwriting the threshold.
     line.write_bytes(definitions)

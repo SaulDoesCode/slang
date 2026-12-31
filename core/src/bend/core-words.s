@@ -11,7 +11,10 @@
   delimiter~ 40 == openingAlias.? //
   delimiter~ 41 == closingAlias.? // } frameAlias$
 { findWord. boundWord~ 0 == badCore.! // } uniqueDefinition$
-{ 0 0 limits l bodyStart~ limits l sourceArity~ limits l
+{Reserve the decoded operation beside the source signature.
+ A lookup still resolves the declaration at every use.} //
+{ 0 0 0 0 limits l
+  0 0 limits l bodyStart~ limits l sourceArity~ limits l
   bodyEnd~ limits l 0 limits l argument~ limits l
   endSignature. signatureEnd~ known argument~ l= } indexSource$
 {The working library supplies the definitions. Compare each one
@@ -208,13 +211,14 @@
   pairAt~ 2 - =~ pairAt# fileBytes pairAt~ priorKind [l]
   priorKind~ loadTag~ == checkAlias.? //
   protectAliases.. } protectAliases$
-{ arithmeticBody. splitLine. protectAliases.
+{ splitLine. protectAliases.
   callArity~ 2 == emitFirst.? //
   0 pairAt# emitPair. callArity~ 1 == addConstant.? //
   commandTag~ kind# coreCommand~ argument# saveRecord.
   resultTag~ kind# 0 argument# saveRecord.
   storeTag~ kind# arithmeticSlot~ argument# saveRecord.
-  restoreLine. loadTag~ kind# arithmeticSlot~ argument# } coreArithmetic$
+  restoreLine. loadTag~ kind# arithmeticSlot~ argument# } emitArithmetic$
+{ arithmeticBody. emitArithmetic. } coreArithmetic$
 {A pop takes just the top value. Evaluate the earlier operands
  before overwriting the destination, then restore them in order.} //
 { argument~ popSlot# 1 callArity# takeInputs.
@@ -672,19 +676,43 @@
   iterationDepth~ 1 + =~ callbackDepth#
   expansionDepth~ predicateDepth# frameAt~ predicateFrame#
   predicateDepth~ callbackDepth~ >>= predicateTail.? // } finalPredicate$
-{ callArity~ 2 == badCore.! //
-  readOperator. coreToken. escaped. last~ 41 == badCore.! //
-  nextspan. start~ length~ == badCore.! //
-  finalPredicate. kind~ 0 == <-? //
-  inspectGuard. simpleGuard~ 0 == guardedValues.? //
-  simpleGuard~ 0 == <-? //
-  pendingArms~ 0 >> badFrame.? //
-  predicate. 0 kind# } comparisonWord$
-{ startCore. kind~ 0 == <-? //
-  first~ coreLead# coreLead~ escape~ == comparisonWord.? //
-  coreLead~ escape~ == <-? //
-  last~ bodySuffix# bodySuffix~ atSign~ == conditionalBody.? //
-  bodySuffix~ atSign~ == coreArithmetic.! // } coreCall$
+{ finalPredicate. kind~ 0 eq <-? //
+  inspectGuard. simpleGuard~ 0 eq guardedValues.? //
+  simpleGuard~ 0 eq <-? //
+  pendingArms~ 0 gt badFrame.? //
+  predicate. 0 kind# } emitComparison$
+
+{A cached operation holds the arity, command, destination and
+ optional literal. A comparison has no destination. Keep operand
+ snapshots, branch selection and checked emission at the call site.} //
+{ declared~ 4 sub :field#
+  callArity~ limits :field~ l= :field;
+  coreCommand~ limits :field~ l= :field;
+  arithmeticSlot~ limits :field~ l= :field;
+  callArity~ 1 eq <-! //
+  constantInput~ limits :field~ l= } rememberCore$
+{ callArity~ 2 eq badCore.! //
+  readOperator. coreToken. escaped. last~ 41 eq badCore.! //
+  nextspan. start~ length~ eq badCore.! //
+  0 arithmeticSlot# rememberCore. emitComparison. } comparisonWord$
+{ arithmeticBody. rememberCore. emitArithmetic. } arithmeticWordBody$
+{ startCore. kind~ 0 eq <-? //
+  first~ coreLead# coreLead~ escape~ eq comparisonWord.? //
+  coreLead~ escape~ eq <-? //
+  last~ bodySuffix# bodySuffix~ atSign~ eq conditionalBody.? //
+  bodySuffix~ atSign~ eq arithmeticWordBody.! // } decodeCore$
+{ coreCommand~ commandBase~ add operationId# emitComparison. } reuseComparison$
+{ declared~ 4 sub :field#
+  limits :field~ :arity [l] :arity~ 0 eq decodeCore.? //
+  :arity~ 0 eq <-? //
+  :arity~ callArity# :field;
+  limits :field~ :command [l] :command~ coreCommand# :field;
+  limits :field~ :slot [l] :slot~ arithmeticSlot# :field;
+  limits :field~ :constant [l] :constant~ constantInput#
+  :slot~ 0 eq reuseComparison.? //
+  :slot~ 0 eq <-? //
+  emitArithmetic. } coreCall$
+
 {A list reduction binds a literal list name, measures that list,
  then visits its elements by ordinal. Follow the frame's actual
  iterator and helper. Reject any extra work in either body.} //
