@@ -797,7 +797,8 @@ with TemporaryDirectory() as temp:
             expr = f"{factor} mul {offset} {op}".encode()
             scaled = execute(compiler, chain.replace(b"2 mul inc", expr))
             bias = offset if op == "add" else -offset
-            lea = bytes([0x8D, 4, sib]) + bias.to_bytes(4, "little", signed=True)
+            # REX.X selects r10 as index, the destination is esi.
+            lea = bytes([0x42, 0x8D, 0x34, sib | 0x10]) + bias.to_bytes(4, "little", signed=True)
             assert lea in hot_loop(scaled) and hot_loop(scaled).count(checked_add) == 1
             install(app, scaled)
             assert int(execute(app, data)) == sum(factor*x + bias for x in data if x > 127)

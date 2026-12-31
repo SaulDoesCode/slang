@@ -887,9 +887,23 @@
  signed word at both steps. Match a single register temporary,
  read back immediately and overwritten by the second operation.
  No other binding or intermediate check may disappear.} //
-{ 69 scaleCode# } doubled$    {eax times 2, no base} //
-{ 133 scaleCode# } quadrupled$ {eax times 4, no base} //
-{ 197 scaleCode# } eightfold$  {eax times 8, no base} //
+{ 64 rexBits~ add :prefix# :prefix~ image l } emitExtension$
+{ 69 scaleCode# } doubled$     {scale 2, no base} //
+{ 133 scaleCode# } quadrupled$ {scale 4, no base} //
+{ 197 scaleCode# } eightfold$  {scale 8, no base} //
+{ scaleInput~ symbol# assignedRegister.
+  registerField~ scaleCode~ add scaleCode#
+  registerIndex~ 4 lt {2} {0} if rexBits# } scaleIndex$
+{Emit lea directly into the result register. REX.X selects an
+ extended index and REX.R an extended destination. A forwarded
+ operand already in eax uses the default index field.} //
+{ 0 rexBits# scaleInput~ 0 gt scaleIndex.? //
+  arg~ symbol# assignedRegister.
+  registerIndex~ 4 lt {4} {0} if rexBits~ add rexBits#
+  rexBits~ 0 gt emitExtension.? //
+  registerField~ 4 add :modrm#
+  141 image l :modrm~ image l scaleCode~ image l offsetValue~ value# dword.
+  numericStore~ storage# destination. } emitScale$
 { 0 offsetValue~ sub offsetValue# addOp~ kind# } subtractOffset$
 { advance. kind~ multiplyOp~ eq <-! //
   advance. kind~ resultTag~ eq <-! //
@@ -905,11 +919,10 @@
   advance. kind~ resultTag~ eq <-! //
   advance. kind~ storeTag~ eq <-! //
   arg~ :temporary~ eq <-! //
-  141 4 image l scaleCode~ image l offsetValue~ value# dword. {lea eax,[rax*scale+offset]} //
-  unrestricted.
+  emitScale. unrestricted.
   leftLow~ scaleFactor~ mul offsetValue~ add lower#
   leftHigh~ scaleFactor~ mul offsetValue~ add upper#
-  storeValue. 1 combinedScale# } scaledByte$
+  saveRange. remember. advance. 1 combinedScale# } scaledByte$
 { measuredLoop~ 1 eq <-! //
   leftLow~ 0 lt <-? //
   leftHigh~ 255 gt <-? //
@@ -946,7 +959,7 @@
   registerLoop~ 0 == firstItem.? //
   unrestricted. advance. storeValue. } extremum$
 { lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot# operandFacts~ leftFacts#
-  0 combinedScale# kind~ literalTag~ eq tryScale.? //
+  0 scaleInput# 0 combinedScale# kind~ literalTag~ eq tryScale.? //
   combinedScale~ 1 eq <-? //
   0 masked# kind~ literalTag~ == literalModulus.? //
   masked~ 1 == <-? //
@@ -973,7 +986,6 @@
 {The measured loop already owns both operands. Use the source
  register in the ModR/M reg field and the left operand as r/m.
  R8 through R11 need the corresponding REX extension bit.} //
-{ 64 rexBits~ add :prefix# :prefix~ image l } emitExtension$
 { pairLeft~ symbol# assignedRegister.
   registerCode~ :target# registerIndex~ 4 lt {1} {0} if :baseBit#
   pairRight~ symbol# assignedRegister.
@@ -992,7 +1004,12 @@
   registerPair. overflow.
   pairLeft~ symbol# numericStore~ storage# destination. remember.
   advance. 1 usedPair# } registerUpdate$
-{ advance. kind~ loadTag~ eq <-! //
+{ pairLeft~ scaleInput# scaleInput~ symbol# slot.
+  unrestricted. storedRange. lower~ leftLow# upper~ leftHigh#
+  0 combinedScale# tryScale. combinedScale~ usedPair# } registerScale$
+{ advance. kind~ literalTag~ eq registerScale.? //
+  usedPair~ 1 eq <-? //
+  kind~ loadTag~ eq <-! //
   arg~ pairRight# advance. 0 pairOpcode#
   kind~ addOp~ eq registerSum.? //
   kind~ subtractOp~ eq registerDifference.? //
