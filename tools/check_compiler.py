@@ -66,6 +66,14 @@ with TemporaryDirectory() as temp:
         install(app, execute(compiler, raw))
         assert execute(app, data) == expected, raw
 
+    # Same initial bytes, width and last byte force a collision.
+    # A command can also name a slot without hiding the operation.
+    compare_program(("std/core.s. 3 area# 7 aria# 8 arαa# 9 arβa# 4 +# "
+                     "area~ aria~ add > arαa~ arβa~ add +~ add >").encode())
+    for invalid in ("ar~a", "ar⟨a"):
+        execute(compiler, f"std/core.s. 3 area# 9 {invalid}# area~ >".encode(), 2)
+    print("Colliding stems, validation, command bindings and Unicode names passed")
+
     def law_source(name):
         return (root / f"examples/law-{name}.s").read_text()
 

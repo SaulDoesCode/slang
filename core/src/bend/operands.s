@@ -3,8 +3,9 @@
  vocabulary. Each record has a signed code, a width and its bytes.
  Compare names in place so the reader never constructs executable text.} //
 { {unsupported loop operand} > 2 <-- } invalid$
-{ bucket~ bucketCount~ eq <-? //
-  -1 heads l bucket; initialize.. } initialize$
+{ bucket~ tableSize~ eq <-? //
+  -1 -1 -1 -1 -1 -1 -1 -1 heads l
+  bucket~ 8 add bucket# initialize.. } initialize$
 { right~ left~ sub width#
   width~ 1 lt invalid.? //
   chars left~ first [l]
@@ -12,12 +13,15 @@
   chars finalIndex~ last [l] } bounds$
 
 {Chain equal hashes. Only an exact byte match can reuse a slot.
- Commands have codes below minus one. A command used as a stem
- can still have its own numeric binding.} //
-{ first~ 31 mul seed#
-  seed~ last~ add seed#
-  seed~ width~ add seed#
-  seed~ bucketCount~ mod bucket# } hash$
+ The first half holds names and reserved stems. The second holds
+ commands with codes below minus one. The same spelling can be
+ both a command and a numeric binding.} //
+{ left~ inc :next# chars :next~ :second [l]
+  seed~ 31 mul :second~ add seed# } mixSecond$
+{ first~ 31 mul last~ add seed#
+  width~ 1 gt mixSecond.? //
+  seed~ 31 mul width~ add seed#
+  seed~ bucketCount~ mod wantCommand~ bucketCount~ mul add bucket# } hash$
 { offsets size #l
   heads bucket~ head [l] head~ links l
   size~ heads bucket~ l=
@@ -26,7 +30,7 @@
   chars position~ tokenCode [l] position;
   chars position~ tokenWidth [l] position;
   position~ left# left~ tokenWidth~ add right#
-  bounds. hash. tokenCode~ code# enter.
+  bounds. tokenCode~ -1 lt {1} {0} if wantCommand# hash. tokenCode~ code# enter.
   right~ position# vocabulary.. } vocabulary$
 { offset~ width~ eq <-? //
   left~ offset~ add here#
@@ -40,12 +44,8 @@
   0 offset# compare.
   offset~ width~ eq <-! //
   candidate~ code# } match$
-{ wantCommand~ 1 eq match.? // } commandEntry$
-{ wantCommand~ 0 eq match.? // } nameEntry$
 { probe~ 0 lt <-? //
-  codes probe~ candidate [l]
-  candidate~ -1 lt commandEntry.? //
-  candidate~ -1 ge nameEntry.? //
+  codes probe~ candidate [l] match.
   code~ 0 eq <-! //
   links probe~ earlier [l] earlier~ probe# lookup.. } lookup$
 { hash. heads bucket~ chain [l] chain~ probe#
@@ -66,15 +66,17 @@
   character~ apostrophe~ eq invalid.? //
   character~ 226 eq angleCheck.? //
   index; checkName.. } checkName$
+{Only the allocating occurrence needs a full syntax check.
+ Reuse requires the same width and every byte to match.} //
+{ left~ index# checkName. allocate. } newName$
 { scoped~ 0 eq invalid.? //
   1 explicitLocal# left; bounds. first~ colon~ eq invalid.? // } localPrefix$
 { bounds.
   first~ colon~ eq localPrefix.? //
   first~ escape~ eq invalid.? //
-  left~ index# checkName.
   0 wantCommand# find.
   code~ -1 eq invalid.? //
-  code~ 0 eq allocate.? //
+  code~ 0 eq newName.? //
   code~ argument# } intern$
 { right~ dec right# bounds. } shorten$
 { shorten. intern. } stem$
@@ -265,7 +267,7 @@
   96 grave#     123 openBrace# 126 tilde#
   -214748364 decimalFloor#
   16384 slotLimit# 128 literalLimit#
-  257 bucketCount# 0 bucket# initialize. } prepareOperands$
+  2048 bucketCount# bucketCount~ 2 mul tableSize# 0 bucket# initialize. } prepareOperands$
 { firstSlot~ nextSlot# chars extent #l
   sourceLength~ position# vocabulary. } loadVocabulary$
 { readscope. kinds total #l 0 item# 0 body# 1 nested# emitrows. } ordinaryRecords$
