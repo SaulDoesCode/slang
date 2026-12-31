@@ -8,7 +8,8 @@ import argparse
 
 parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
-parser.add_argument("--reference", type=Path, help="equivalent scalar or seeded-fold executable")
+parser.add_argument("--reference", type=Path, action="append", default=[],
+                    help="equivalent reduction executable, repeat to compare several")
 parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
 parser.add_argument("--scale", choices=("inline", "frame", "chain"),
@@ -93,8 +94,8 @@ with TemporaryDirectory() as tmp:
             app.write_bytes(check_output([compiler.resolve()], input=source, timeout=10, **context))
             app.chmod(0o700)
             programs[app] = compiler
-    if args.reference:
-        programs[args.reference.resolve()] = args.reference
+    for reference in args.reference:
+        programs[reference.resolve()] = reference
     order = list(programs)
     runs = {app: [] for app in order}
     for iteration in range(14):

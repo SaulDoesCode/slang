@@ -1002,7 +1002,6 @@
 { 1 pairOpcode# } registerSum$
 { 41 pairOpcode# } registerDifference$
 { pairLeft~ symbol# numericStore~ storage# destination. remember. } bindPair$
-{ registerPair. overflow. bindPair. advance. 1 usedPair# } applyUpdate$
 {Only a whole unguarded update reads just the accumulator and
  the next item. The first pass already assigned both results.
  The loop can therefore publish the copy once, even on a singleton.} //
@@ -1010,7 +1009,11 @@
   kind~ incrementTag~ eq <-! //
   pairRight~ itemSlot~ eq <-! //
   pairLeft~ itemSlot~ eq <-? //
-  pairOpcode~ updateOpcode# 1 exitCopy# } postponeCopy$
+  {The index, bound, item and total must occupy R8D through R11D.} //
+  pairLeft~ symbol# assignedRegister. registerIndex~ 3 eq <-! //
+  pairOpcode~ updateOpcode# pairLeft~ updateSlot# } wholeUpdate$
+{ registerPair. overflow. bindPair. advance.
+  wholeUpdate. 1 usedPair# } applyUpdate$
 { 137 pairOpcode# registerPair. } emitCopy$
 {A seeded fold can name its result before assigning it back to
  the accumulator. Match both stores before emitting anything.
@@ -1023,7 +1026,7 @@
   arg~ :temporary~ eq <-! //
   advance. kind~ storeTag~ eq <-! //
   arg~ pairLeft~ eq <-! //
-  applyUpdate. postponeCopy.
+  applyUpdate. updateSlot~ 0 gt {1} {0} if exitCopy#
   pairLeft~ pairRight# :temporary~ pairLeft#
   exitCopy~ 0 eq emitCopy.? //
   bindPair. } registerUpdate$
@@ -1199,7 +1202,7 @@
   extras 2 itemSlot [l] itemSlot~ symbol# remember.
   :source~ 1 == <-! //
   roleRow. byteRange. } loadIteratorItem$
-{ 1 registerLoop# 0 exitCopy# forgetRanges.
+{ 1 registerLoop# 0 exitCopy# 0 updateSlot# forgetRanges.
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ loopTest# loopTest~ target# jump.
   reserve. label~ loopAgain# loopAgain~ target# mark.
@@ -1211,7 +1214,7 @@
  consume the tail. Each step still branches on its own overflow.} //
 { readItemRegister. registerPair. overflow.
   itemAddress~ itemStride~ add itemAddress# } checkedItem$
-{ pairLeft~ :copyTo# pairRight~ pairLeft# itemSlot~ pairRight#
+{ updateSlot~ pairLeft# itemSlot~ pairRight#
   updateOpcode~ pairOpcode#
   reserve. label~ :tail# reserve. label~ :group#
   68 137 200 68 41 192 image l       {mov eax,r9d / sub eax,r8d} //
@@ -1219,12 +1222,44 @@
   :group~ target# mark. iteratorBase~ itemAddress#
   checkedItem. checkedItem. checkedItem. checkedItem.
   65 131 192 4 131 232 4 image l     {add r8d,4 / sub eax,4} //
-  :group~ target# atLeast. :tail~ target# mark.
-  pairLeft~ pairRight# :copyTo~ pairLeft# } groupedUpdates$
+  :group~ target# atLeast. :tail~ target# mark. } checkedWords$
+
+{Packed bytes contribute at most 255 times the list capacity.
+ Check that much headroom in the direction of the operation.
+ If it is unavailable, the scalar loop still checks every item.} //
+{ greatestInteger~ maxContribution~ sub value# dword.
+  15 143 image l scalarTail~ target# relative. } guardSum$       {jg} //
+{ leastInteger~ maxContribution~ add value# dword.
+  15 140 image l scalarTail~ target# relative. } guardDifference$ {jl} //
+{ reserve. label~ scalarTail# reserve. label~ :group#
+  {Reserve one item for the scalar tail to publish the final R10D.} //
+  68 137 200 68 41 192 image l       {mov eax,r9d / sub eax,r8d} //
+  131 232 17 image l scalarTail~ target# below.
+  65 129 251 image l                 {cmp r11d, signed bound} //
+  capacity~ 255 mul maxContribution#
+  updateOpcode~ 1 eq guardSum.? //
+  updateOpcode~ 41 eq guardDifference.? //
+  102 15 239 192 102 15 239 210 image l  {zero xmm0 and xmm2} //
+  :group~ target# mark.
+  243 67 15 111 140 4 image l iteratorBase~ value# dword.
+  {movdqu xmm1,[r12+r8+base]. Sum two groups of eight unsigned
+   bytes against zero with SSE2, accumulating in two 64-bit lanes.} //
+  102 15 246 200 image l             {psadbw xmm1,xmm0} //
+  102 15 212 209 image l             {paddq xmm2,xmm1} //
+  65 131 192 16 131 232 16 image l   {add r8d,16 / sub eax,16} //
+  :group~ target# atLeast.
+  15 18 202 102 15 212 209 image l   {movhlps xmm1,xmm2 / paddq xmm2,xmm1} //
+  102 15 126 208 image l             {movd eax,xmm2} //
+  65 image l updateOpcode~ image l 195 image l  {add or sub r11d,eax} //
+  scalarTail~ target# mark. } packedUpdates$
+{ pairLeft~ :savedLeft# pairRight~ :savedRight#
+  itemStride~ 1 eq packedUpdates.? //
+  itemStride~ 4 eq checkedWords.? //
+  :savedLeft~ pairLeft# :savedRight~ pairRight# } groupedUpdates$
 {The original conditional return skips ret on the continuing
  edge. Reuse its signed condition for the backward jump after
  comparing r8d and r9d. Publish all live bindings on exit.} //
-{ loopTest~ target# mark. exitCopy~ 1 eq groupedUpdates.? //
+{ loopTest~ target# mark. updateSlot~ 0 gt groupedUpdates.? //
   69 57 200 15 image l
   {An item predicate can replace the last condition. Measured
    iterators always exit on equality at their own header.} //
