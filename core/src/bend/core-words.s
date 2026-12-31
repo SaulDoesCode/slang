@@ -1231,7 +1231,16 @@
   resultSlot~ lineBase# selectedSlot~ lineLimit#
   earlyTail~ 1 eq copyTail.? //
   copyPresence. } mergeComposedExit$
-{ -1 earlyTail# resultCount~ 0 gt mergeComposedExit.? //
+{The fallthrough must agree with both observed widths. Copy
+ the callee's snapshots before its next invocation can reuse them.} //
+{ readExits. lineLimit~ lineBase~ sub exitWidth~ eq badFrame.! //
+  lineBase~ sourceSlot# exitBase~ selectedSlot# copyPrefix.
+  foldTotal~ sourceSlot# exitTail~ selectedSlot# assignSelected.
+  foldLength~ sourceSlot# exitPresence~ selectedSlot# assignSelected.
+  composedLine~ resultCount# } joinMixedExits$
+{ resultCount~ mixedExits~ eq joinMixedExits.? //
+  resultCount~ composedLine~ eq <-? //
+  -1 earlyTail# resultCount~ 0 gt mergeComposedExit.? //
   requireLineExit. limits resultSlot #l
   foldLength~ limits l foldTotal~ limits l
   lineBase~ limits l lineLimit~ limits l earlyTail~ limits l

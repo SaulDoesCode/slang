@@ -178,8 +178,8 @@
   pairAt~ 1 + =~ valueAt# fileBytes valueAt~ pairValue [l]
   pairKind~ kind# pairValue~ argument# saveRecord. } emitPair$
 { fileBytes l- 0 moreValues# collectValues. fileBytes lineCells #l } readLine$
-{The first exit fixes the result line for this frame. Later exits
- write the same slots in the same order, including fallthrough.} //
+{Fixed results use one contiguous run of slots. Only a composed
+ fallthrough can reconcile a change of width between exits.} //
 { fresh. resultCount; } addResult$
 { pairAt~ inputCells~ == <-? //
   pairAt~ 2 - =~ pairAt# emitPair.
@@ -192,8 +192,45 @@
   resultSlot~ returnSlot# lineCells~ pairAt# returnValues.
   resultSlot~ resultCount~ + =~ resultEnd#
   resultEnd~ returnSlot~ == badFrame.! // } writeResults$
-{ resultCount~ 0 << <-? //
+{ resultCount~ mixedExits~ eq badFrame.? //
+  resultCount~ 0 lt <-? //
   readLine. 0 inputCells# writeResults. } finishResults$
+
+{On the first change of width, reuse the earlier result slots.
+ The first exits share the entry default. Later guards overwrite
+ presence before testing, so a miss never leaks into the next exit.
+ The five fields match the composed line returned by a fold.} //
+{ fresh. assigned~ exitTail# 0 initialPresence# } extendExit$
+{ exitLimit~ dec exitLimit# exitLimit~ exitTail# 1 initialPresence# } shortenExit$
+{ resultSlot~ resultCount~ add exitLimit#
+  exitCells~ expectedCells~ gt extendExit.? //
+  exitCells~ expectedCells~ lt shortenExit.? //
+  limits :shape #l fresh.
+  assigned~ limits l exitTail~ limits l
+  resultSlot~ limits l exitLimit~ limits l initialPresence~ limits l
+  :shape~ resultSlot# mixedExits~ resultCount# } splitExits$
+{ resultSlot~ :at#
+  limits :at~ exitPresence [l] :at;
+  limits :at~ exitTail [l] :at;
+  limits :at~ exitBase [l] :at;
+  limits :at~ exitLimit [l]
+  exitLimit~ exitBase~ sub exitWidth# } readExits$
+{ inputCells~ 2 add inputCells# 1 hasTail# } includeTail$
+{ pairAt~ 2 sub pairAt# emitPair.
+  storeTag~ kind# exitTail~ argument# saveRecord. } writeTail$
+{ readExits. exitWidth~ 2 mul :prefixCells#
+  0 hasTail# exitCells~ :prefixCells~ 2 add eq includeTail.? //
+  lineCells~ inputCells~ sub :prefixCells~ eq badFrame.! //
+  0 firstExit# exitBase~ returnSlot# lineCells~ pairAt# returnValues.
+  hasTail~ 1 eq writeTail.? //
+  literalTag~ kind# hasTail~ argument# saveRecord.
+  storeTag~ kind# exitPresence~ argument# saveRecord. } writeMixedExit$
+{ resultCount~ 0 le <-? //
+  resultCount~ 2 mul expectedCells#
+  exitCells~ expectedCells~ eq splitExits.! // } compareWidths$
+{ lineCells~ inputCells~ sub exitCells# compareWidths.
+  resultCount~ mixedExits~ eq writeMixedExit.? //
+  resultCount~ mixedExits~ eq writeResults.! // } writeExit$
 
 {Reset presence on every call. A fixed exit can supply just
  the prefix or the prefix and its final item. A forwarded line
@@ -460,7 +497,7 @@
 { lastRecord~ 0 << badFrame.? //
   kinds lastRecord~ exitKind [l] exitKind~ commandTag~ == badFrame.! //
   arguments lastRecord~ exitTest [l] kind~ exitSense# unlinkValue.
-  2 callArity# splitLine. writeResults.
+  2 callArity# splitLine. writeExit.
   2 pairAt# emitPair. 0 pairAt# emitPair.
   commandTag~ kind# exitTest~ argument# saveRecord.
   exitSense~ kind# 0 argument# } numericExit$

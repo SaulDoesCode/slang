@@ -755,7 +755,7 @@
   0 cursor# ordinaryRecords. } readPlainProgram$
 
 { loadVocabulary. 0 argumentCountSlot# 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
-  -1 returnedLine# -1 variableLine# -2 nonemptyLine# -3 optionalValue# -4 composedLine#
+  -1 returnedLine# -1 variableLine# -2 nonemptyLine# -3 optionalValue# -4 composedLine# -5 mixedExits#
   importWords.
   {The standard library prelude selects static using clauses.} //
   chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l

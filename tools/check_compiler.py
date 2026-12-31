@@ -649,15 +649,26 @@ with TemporaryDirectory() as temp:
         execute(compiler, wrappers + invalid, 2)
     execute(compiler, wrappers.replace(b"2 :v~ samples", b"9 :v~ 0 lt <-? // 2 :v~ samples")
             + b"3 wrap >", 2)
-    short = (root / "examples/line-exits.s").read_bytes()
-    full = short.replace(b"5 6 :", b"5 6 0 :").replace(b"7 8 :", b"7 8 9 :")
-    for exits in (short, full):
+    mixed = (root / "examples/line-exits.s").read_bytes()
+    short = mixed.replace(b"7 8 9 :", b"7 8 :")
+    long_first = short.replace(b"5 6 :", b"5 6 0 :")
+    full = mixed.replace(b"5 6 :", b"5 6 0 :")
+    for exits in (short, full, mixed, long_first):
         for end in (b">", b"sum >", b"product >", b"count >", b"dest gather dest spill >"):
             compare_program(exits.replace(b"wrap >", b"wrap " + end))
         compare_program(exits + b"-1 wrap row gather row spill > 0 wrap > 1 wrap >")
     for width in (b"1", b"1 2 3 4"):
         execute(compiler, short.replace(b"5 6 :", width + b" :").replace(b"7 8 :", width + b" :"), 2)
-    print("Fixed early exits, optional fallthrough, repeated calls and outer prefixes passed")
+    # Switch widths twice in a single call. A missed guard must not
+    # supply either the tail or its presence to the next candidate.
+    for exits, third in ((mixed, b"3 4"), (long_first, b"3 4 0")):
+        alternating = exits.replace(b"2 :v~ 1 total", third + b" :v~ 2 eq <-! // 2 :v~ 1 total")
+        compare_program(alternating + b"2 wrap > 1 wrap > 0 wrap > -1 wrap > 2 wrap >")
+    for wrong in (b"1 :v~ 0 eq <-? //", b"1 2 3 4 :v~ 1 eq <-? //"):
+        execute(compiler, mixed.replace(b"2 :v~ 1 total", wrong + b" 2 :v~ 1 total"), 2)
+    for wrong in (b":v~ 1 total", b"2 3 :v~ 1 total", b"2 :v~", b"row spill", b"row spill {sub} fold"):
+        execute(compiler, mixed.replace(b"2 :v~ 1 total", wrong), 2)
+    print("Mixed early widths, optional fallthrough, repeated calls and outer prefixes passed")
     print("Enclosing frame prefixes, present zero, missing tails and aliased gather passed")
     print("Multi-result frame chains, prefix growth, source mutation and optional tails passed")
     unary = optional + "{1 frame :value@ :value~ inc endframe} 'raise' >< "
