@@ -3,13 +3,20 @@
 use super::{llvm, VecDeque};
 use crate::rt::{CMD_WORDS, RESERVED};
 
+macro_rules! operand_stage {
+    ($prelude:literal) => {
+        concat!(
+            include_str!($prelude),
+            include_str!("../spans.s"),
+            include_str!("../operands.s"),
+            include_str!("../operand-output.s"),
+        )
+    };
+}
+
 pub const OPERANDS: llvm::Stage = llvm::Stage {
     name: "operands",
-    source: concat!(
-        include_str!("../spans.s"),
-        include_str!("../operands.s"),
-        include_str!("../operand-output.s"),
-    ),
+    source: operand_stage!("../../../../tools/core-prelude.s"),
 };
 
 macro_rules! numeric_stage {
@@ -201,7 +208,12 @@ mod tests {
     }
 
     fn read_operands(src: &str, stages: Option<&std::path::Path>) -> Result<VecDeque<String>, String> {
-        let output = llvm::run_stage(stages, OPERANDS, source_input(src)?).map_err(|e| match e {
+        // Match the seed emitter's isolated interpreter. It has no filesystem library.
+        let embedded = llvm::Stage {
+            source: operand_stage!("../../../std/core.s"),
+            ..OPERANDS
+        };
+        let output = llvm::run_stage(stages, embedded, source_input(src)?).map_err(|e| match e {
             llvm::Failure::Compiler(e) | llvm::Failure::Unsupported(e) => e,
         })?;
         decode_rows(src, &output)
@@ -296,7 +308,9 @@ mod tests {
     fn slang_operands_match_seed() {
         for source in [
             include_str!("../../../../examples/standalone-refine.s"),
-            OPERANDS.source,
+            // The protocol describes the input program. Its reader's
+            // own import sits outside the plain definitions being tested.
+            OPERANDS.source.strip_prefix(PRELUDE).unwrap(),
             // The emitter now contains private slots. Exercise the
             // plain protocol on the shared files without those slots.
             concat!(

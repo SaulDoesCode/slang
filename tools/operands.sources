@@ -1,3 +1,4 @@
+tools/core-prelude.s
 &tools/reader.parts
 core/src/bend/operand-output.s
 !

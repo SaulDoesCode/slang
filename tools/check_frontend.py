@@ -75,10 +75,10 @@ with TemporaryDirectory() as directory:
     source = folder / "reader.s"
     bend = root / "core/src/bend"
 
-    def assemble(*parts):
-        source.write_text("".join((bend / f"{part}.s").read_text() for part in parts))
-
-    assemble("spans", "operands", "operand-output")
+    reader_parts = (root / "tools/reader.parts").read_text().splitlines()
+    source.write_bytes((root / "tools/core-prelude.s").read_bytes()
+                       + b"".join((root / part).read_bytes() for part in reader_parts)
+                       + (bend / "operand-output.s").read_bytes())
     embedded = [cli, "standalone", "--loops"]
     staged = [cli, "standalone", "--stages", folder, "--loops"]
     check_call([*staged, source, "-o", image])

@@ -100,12 +100,20 @@ with TemporaryDirectory() as tmp:
             assert state == previous
         previous = state
         print(f"Rebuilt builder, compiler, checker and three diagnostic stages, generation {generation+1} in {elapsed:.3f} ms")
-    # Every manifest that loads the module reader owns its core import.
-    # Scanner and operand stages still run with the plain reader.
+    # The decimal reader must preserve both signed endpoints. A raw
+    # operand rejection goes to stdout before any rows are published.
+    _, numbers = stage_rows(b"-2147483648 2147483647 >")
+    assert execute(stages["operands"], numbers).split() == b"2 -2147483648 2 2147483647 3 0".split()
+    for invalid in (b"-2147483649 >", b"2147483648 >", b"01 >", b"-0 >", b"0 :private#"):
+        _, rows = stage_rows(invalid)
+        rejected = run([stages["operands"]], input=rows, cwd=work,
+                       env={"PATH": ""}, capture_output=True, timeout=5)
+        assert rejected.returncode == 2 and not rejected.stderr
+        assert rejected.stdout.strip() == b"unsupported loop operand"
+    # Diagnostic input rows stay plain while every stage uses core.
     prelude = b"std/core.s.\n"
-    for raw in (builder, source, checker, diagnostics[-1]):
+    for raw in (builder, source, checker, *diagnostics):
         assert raw.startswith(prelude) and raw.count(prelude) == 1
-    assert all(not raw.startswith(prelude) for raw in diagnostics[:-1])
     execute(compiler, source.removeprefix(prelude), fail=True)
     table = execute(package, b"@core/src/bend/vocabulary.txt\n!diagnose.").removesuffix(b"diagnose.\n")
     assert table in source and table not in diagnostics[-1]

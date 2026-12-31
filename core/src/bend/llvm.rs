@@ -178,7 +178,11 @@ pub struct Stage {
 }
 const SCAN: Stage = Stage {
     name: "scan",
-    source: concat!(include_str!("spans.s"), "\n", include_str!("scan-output.s")),
+    source: concat!(
+        include_str!("../../../tools/core-prelude.s"),
+        include_str!("spans.s"),
+        include_str!("scan-output.s"),
+    ),
 };
 const BLOCKS: Stage = Stage {
     name: "blocks",
