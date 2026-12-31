@@ -68,6 +68,10 @@ with TemporaryDirectory() as folder:
 
     leaf = "{emit} { {executed} {unexpected} w } module"
     (here / "leaf.s").write_text(leaf)
+    # Exercise both ends of each accepted character range in the
+    # shared import reader. UTF-8 in the implementation stays inert.
+    (here / "AZ_09-az.s").write_text("{AZ_09az} {{λ 🗺} >} module")
+    inspect("{one} {{./AZ_09-az.s} {AZ_09az} {} using} module")
     (here / "pair.s").write_text("{both} {{leaf.s} {emit} {emit.} using} module")
     inspect("{one} {{pair.s} {both} {{leaf.s} {emit} {emit.} using} using} module")
     inspect("{one} {{leaf.s} {missing} {emit.} using {leaf.s} {emit} {} using} module",

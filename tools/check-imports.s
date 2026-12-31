@@ -8,7 +8,7 @@ std/path.s.
 { {expected literal import} problem@ fail. } dynamicImport$
 { {~source~} n~ 1 bytepart levalue chars l } addByte$
 { chars start~ openingByte [l]
-  openingByte~ 123 ne dynamicImport.? //
+  openingByte~ openBrace~ ne dynamicImport.? //
   start~ inc inner# pos~ dec boundary#
   {~source~} inner~ boundary~ inner~ sub bytepart astext literal@ } quotation$
 
@@ -37,7 +37,7 @@ std/path.s.
 { {~file~} 0 0 readbytes {source@} {problem@ fail.} if
   {~source~} astext {drop} {problem@ fail.} if
   chars l- {~source~} bytelen length# length~ addByte &&&
-  importWords. 0 pos# moduleSpans.
+  123 openBrace# importWords. 0 pos# moduleSpans.
   {~source~} exportsFrom~ exportsTo~ exportsFrom~ sub bytepart astext public@
   implementationFrom~ inner# implementationTo~ boundary# schedule.
   scanBodies. } declaration$

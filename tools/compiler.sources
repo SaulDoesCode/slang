@@ -1,3 +1,4 @@
+tools/core-prelude.s
 &tools/reader.parts
 &tools/emitter.parts
 &tools/modules.parts

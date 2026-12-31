@@ -100,18 +100,21 @@ with TemporaryDirectory() as tmp:
             assert state == previous
         previous = state
         print(f"Rebuilt builder, compiler, checker and three diagnostic stages, generation {generation+1} in {elapsed:.3f} ms")
-    # Exercise the complete compiler through the scoped reader.
-    # Also exercise older seeds that require a source without the prelude.
+    # Every manifest that loads the module reader owns its core import.
+    # Scanner and operand stages still run with the plain reader.
     prelude = b"std/core.s.\n"
-    assert all(raw.startswith(prelude) for raw in (builder, checker, diagnostics[-1]))
+    for raw in (builder, source, checker, diagnostics[-1]):
+        assert raw.startswith(prelude) and raw.count(prelude) == 1
+    assert all(not raw.startswith(prelude) for raw in diagnostics[:-1])
+    execute(compiler, source.removeprefix(prelude), fail=True)
     table = execute(package, b"@core/src/bend/vocabulary.txt\n!diagnose.").removesuffix(b"diagnose.\n")
     assert table in source and table not in diagnostics[-1]
-    scoped_source = prelude + source
-    scoped = install("scoped-compiler", execute(compiler, scoped_source))
+
+    scoped = install("scoped-compiler", execute(compiler, source))
     scoped_builder = install("scoped-package", execute(scoped, builder))
     for manifest, raw in zip(manifests, [source, checker, *diagnostics]):
         assert execute(scoped_builder, manifest) == raw
-    for sample in (scoped_source, diagnostics[-1], program, b"std/core.s. {inc} 'next' >< 5 next >"):
+    for sample in (b"17 >", source, diagnostics[-1], program, b"std/core.s. {inc} 'next' >< 5 next >"):
         check_stages(stages, sample, scoped)
     law = (root / "examples/law-scoped.s").read_bytes()
     check_stages(stages, law, scoped)
@@ -123,14 +126,13 @@ with TemporaryDirectory() as tmp:
         assert failed.returncode == 2 and b"127 69 76 70" not in failed.stdout
         execute(scoped, bad, fail=True)
     for generation in range(2):
-        next_image = execute(scoped, scoped_source)
+        next_image = execute(scoped, source)
         assert next_image == scoped.read_bytes()
         scoped = install(f"scoped-{generation}", next_image)
     if matching:
-        installed = seed.with_suffix(".s").read_bytes()
-        expected = scoped if installed.startswith(prelude) else compiler
-        assert installed == (scoped_source if expected is scoped else source)
-        assert expected.read_bytes() == seed.read_bytes()
+        assert seed.with_suffix(".s").read_bytes() == source
+        assert seed.read_bytes() == scoped.read_bytes()
+
     assert execute(scoped, source) == compiler.read_bytes()
     assert execute(scoped, program) == app.read_bytes()
     quoted = (root / "examples/quoted-branches.s").read_bytes()
@@ -163,22 +165,27 @@ with TemporaryDirectory() as tmp:
         stage_file(Path("tools") / name)
     destination = work / "installed"
 
-    def rebuild(*options, fail=False):
-        result = run(["sh", work / "tools/rebuild.sh", compiler, destination, *options],
+    def rebuild(*options, driver=compiler, fail=False):
+        result = run(["sh", work / "tools/rebuild.sh", driver, destination, *options],
                      capture_output=True, cwd=work, timeout=15)
         assert (result.returncode != 0) == fail, result.stderr[:160]
         return {path.name: path.read_bytes() for path in destination.iterdir()}
 
     plain = rebuild("--plain")
     assert plain["slangc.s"] == source and plain["slangc"] == compiler.read_bytes()
-    installed = rebuild()
-    assert installed == {**plain, "slangc.s": scoped_source, "slangc": scoped.read_bytes()}
+    installed = rebuild(driver=seed)
+    assert installed == plain
+    # An older seed's first pass can differ. Its output must upgrade
+    # to the exact same installation, including all diagnostic stages.
+    bridge = rebuild("--plain", driver=seed)
+    assert bridge["slangc.s"] == source
+    assert rebuild(driver=destination / "slangc") == installed
     assert rebuild("--imports-only") == installed
     # Fail at the last stage, after compiling the replacement compiler.
     final_manifest = work / "tools/loops.sources"
     final_manifest.write_bytes(b"missing.s\n!\n")
     assert rebuild("--plain", fail=True) == installed
-    print("Default scoped install, plain bootstrap and failed installation preservation passed")
+    print("Default scoped install, single-pass upgrade and failed installation preservation passed")
     # Exhaust every byte value, especially 100 through 109 and
     # 200 through 209, where the middle digit must remain a zero.
     (work / "bytes.s").write_bytes(bytes(range(256)))

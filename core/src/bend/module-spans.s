@@ -3,23 +3,23 @@
 { {expected literal module declaration} > 2 <-- } malformed$
 { chars usingStart #l 117 115 105 110 103 chars l
   chars moduleStart #l 109 111 100 117 108 101 chars l } importWords$
-{ compared~ wordSize~ == <-? //
-  wordFrom~ compared~ + =~ wordAt# keyword~ compared~ + =~ keywordAt#
+{ compared~ wordSize~ eq <-? //
+  wordFrom~ compared~ add wordAt# keyword~ compared~ add keywordAt#
   chars wordAt~ sourceByte [l] chars keywordAt~ keywordByte [l]
-  sourceByte~ keywordByte~ == <-! //
+  sourceByte~ keywordByte~ eq <-! //
   compared; matchWord.. } matchWord$
-{ 0 matchedWord# wordTo~ wordFrom~ - =~ wordWidth#
-  wordWidth~ wordSize~ == <-! //
+{ 0 matchedWord# wordTo~ wordFrom~ sub wordWidth#
+  wordWidth~ wordSize~ eq <-! //
   0 compared# matchWord.
-  compared~ wordSize~ == <-! //
+  compared~ wordSize~ eq <-! //
   1 matchedWord# } keywordMatch$
 { start~ wordFrom# pos~ wordTo# } tokenRange$
 { tokenRange. usingStart~ keyword# 5 wordSize# keywordMatch. } usingWord$
-{ nextspan. start~ length~ == malformed.? //
-  chars start~ braceByte [l] braceByte~ 123 == malformed.! //
-  start~ 1 + =~ inside# pos~ 1 - =~ boundary# } required$
+{ nextspan. start~ length~ eq malformed.? //
+  chars start~ braceByte [l] braceByte~ openBrace~ eq malformed.! //
+  start~ inc inside# pos~ dec boundary# } required$
 { required. inside~ exportsFrom# boundary~ exportsTo#
   required. inside~ implementationFrom# boundary~ implementationTo#
   nextspan. tokenRange. moduleStart~ keyword# 6 wordSize# keywordMatch.
-  matchedWord~ 1 == malformed.! //
-  nextspan. start~ length~ == malformed.! // } moduleSpans$
+  matchedWord~ 1 eq malformed.! //
+  nextspan. start~ length~ eq malformed.! // } moduleSpans$

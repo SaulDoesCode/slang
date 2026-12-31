@@ -26,12 +26,7 @@ cleanup() {
 trap cleanup EXIT
 
 build() {
-    {
-        if [ "$1" = compiler ] && [ "$mode" = --scoped ]; then
-            cat tools/core-prelude.s
-        fi
-        "$work/package" < "tools/$1.sources"
-    } > "$work/$2.s"
+    "$work/package" < "tools/$1.sources" > "$work/$2.s"
     "$seed" < "$work/$2.s" > "$work/$2"
     chmod +x "$work/$2"
 }

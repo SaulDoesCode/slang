@@ -1,22 +1,22 @@
 {Bindings are pairs in a stack. A child starts a new search range.
  Unwinding restores the previous range without touching its slots.} //
-{ nextSlot~ slotLimit~ >>= invalid.? //
+{ nextSlot~ slotLimit~ ge invalid.? //
   nextSlot~ assigned# nextSlot; } fresh$
-{ atBinding~ 1 + =~ slotIndex#
+{ atBinding~ inc slotIndex#
   bindings slotIndex~ mapped [l] mapped~ assigned# } foundBinding$
-{ atBinding~ bindingBase~ == <-? //
-  atBinding~ 2 - =~ atBinding#
+{ atBinding~ bindingBase~ eq <-? //
+  atBinding~ 2 sub atBinding#
   bindings atBinding~ spelling [l]
-  spelling~ argument~ == foundBinding.? //
-  spelling~ argument~ == <-? //
+  spelling~ argument~ eq foundBinding.? //
+  spelling~ argument~ eq <-? //
   searchBinding.. } searchBinding$
 
 { 0 assigned# bindingEnd~ atBinding# searchBinding. } resolve$
 { argument~ bindings bindingEnd~ l= bindingEnd;
   assigned~ bindings bindingEnd~ l= bindingEnd; } setBinding$
-{ argument~ bindings l assigned~ bindings l bindingEnd~ 2 + =~ bindingEnd# } appendBinding$
+{ argument~ bindings l assigned~ bindings l bindingEnd~ 2 add bindingEnd# } appendBinding$
 { bindings bindingSize #l
-  bindingEnd~ bindingSize~ == appendBinding.? //
-  bindingEnd~ bindingSize~ >> <-? //
+  bindingEnd~ bindingSize~ eq appendBinding.? //
+  bindingEnd~ bindingSize~ gt <-? //
   setBinding. } bind$
 { fresh. bind. } newLocal$

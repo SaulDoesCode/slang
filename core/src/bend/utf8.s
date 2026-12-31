@@ -2,27 +2,27 @@
  continuation to exclude overlong forms, surrogates and values
  beyond the last Unicode scalar.} //
 { 128 continuationLow# 191 continuationHigh# } ordinaryContinuation$
-{ inputByte~ continuationLow~ << invalid.? //
-  inputByte~ continuationHigh~ >> invalid.? //
-  remaining~ 1 - =~ remaining# ordinaryContinuation. } continuation$
+{ inputByte~ continuationLow~ lt invalid.? //
+  inputByte~ continuationHigh~ gt invalid.? //
+  remaining~ dec remaining# ordinaryContinuation. } continuation$
 { 160 continuationLow# } shortestThree$
 { 159 continuationHigh# } beforeSurrogates$
 { 144 continuationLow# } shortestFour$
 { 143 continuationHigh# } lastScalar$
-{ inputByte~ 128 << <-? //
-  inputByte~ 194 << invalid.? //
-  1 remaining# inputByte~ 224 << <-? //
+{ inputByte~ 128 lt <-? //
+  inputByte~ 194 lt invalid.? //
+  1 remaining# inputByte~ 224 lt <-? //
   2 remaining#
-  inputByte~ 224 == shortestThree.? //
-  inputByte~ 237 == beforeSurrogates.? //
-  inputByte~ 240 << <-? //
+  inputByte~ 224 eq shortestThree.? //
+  inputByte~ 237 eq beforeSurrogates.? //
+  inputByte~ 240 lt <-? //
   3 remaining#
-  inputByte~ 240 == shortestFour.? //
-  inputByte~ 244 == lastScalar.? //
-  inputByte~ 244 >> invalid.? // } leadingByte$
-{ offsetInSource~ sourceLength~ == <-? //
+  inputByte~ 240 eq shortestFour.? //
+  inputByte~ 244 eq lastScalar.? //
+  inputByte~ 244 gt invalid.? // } leadingByte$
+{ offsetInSource~ sourceLength~ eq <-? //
   chars offsetInSource~ inputByte [l]
   remaining~ pendingBytes#
-  pendingBytes~ 0 == leadingByte.? //
-  pendingBytes~ 0 == continuation.! //
+  pendingBytes~ 0 eq leadingByte.? //
+  pendingBytes~ 0 eq continuation.! //
   offsetInSource; validateSource.. } validateSource$
