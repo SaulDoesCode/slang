@@ -189,6 +189,16 @@ with TemporaryDirectory() as temp:
     check_law(feedback.replace("{x~ twice}", "{x~ 2 lt {1} {3} if}"), 3, True, second_arm)
     paths = law_source("paths")
     check_law(paths, 3, True, second_arm)
+    # A skipped calculation consumes proof fuel but cannot fail a live path.
+    for inactive in ("{9 0 mod}", "{2147483647 inc}"):
+        check_law(paths.replace("{10}", inactive), 3, True, second_arm)
+    # A read inside the second segment still needs the final writer scan.
+    branch_read = paths.replace("argc~", "2 bound# argc~").replace("{5}", "{bound~}")
+    check_law(branch_read, 3, True, second_arm)
+    check_law(branch_read.replace("std/core.s.", "std/core.s. 10 bound@"), 3, False, second_arm)
+    third = paths.replace("{second} >? // {missB} >! //",
+                          "{x~ 4 lt {3} {5} if} {8} if x# step. =~ 9 << {third} >? // {missB} >! //")
+    check_law(third, 3, True, second_arm)
     # Each of the three active paths must independently establish coverage.
     for value in ("1", "3", "5"):
         check_law(paths.replace("{" + value + "}", "{10}"), 3, False, second_arm)
@@ -674,6 +684,24 @@ with TemporaryDirectory() as temp:
     for body in (b"2 mul inc", b":v~ mul inc", b"2 mul :v~ add", b"2 mul inc 7 mod"):
         test = chain.replace(b"2 mul inc", body).replace(b"row byte_stdin", b"128 1 129 row l")
         compare_program(test)
+    data = bytes(range(256))
+    for factor, sib in ((2, 0x45), (4, 0x85), (8, 0xC5)):
+        for offset, op in ((1, "add"), (-128, "add"), (127, "sub"), (-128, "sub")):
+            expr = f"{factor} mul {offset} {op}".encode()
+            scaled = execute(compiler, chain.replace(b"2 mul inc", expr))
+            bias = offset if op == "add" else -offset
+            lea = bytes([0x8D, 4, sib]) + bias.to_bytes(4, "little", signed=True)
+            assert lea in hot_loop(scaled) and hot_loop(scaled).count(checked_add) == 1
+            install(app, scaled)
+            assert int(execute(app, data)) == sum(factor*x + bias for x in data if x > 127)
+    for expr in (b"3 mul inc", b"2 mul 128 add", b"4 mul -129 sub"):
+        fallback = execute(compiler, chain.replace(b"2 mul inc", expr))
+        assert bytes.fromhex("0f af c1") in hot_loop(fallback)
+    unbounded = chain.replace(b"row byte_stdin", b"row byte_stdin 2147483647 row l")
+    install(app, execute(compiler, unbounded))
+    assert bytes.fromhex("0f af c1 0f 80") in hot_loop(app.read_bytes())
+    assert execute(app, bytes([128]), 2).startswith(b"integer overflow")
+    print("Scaled byte offsets, signed boundaries and unbounded list fallbacks passed")
     # Later operations cannot mask an earlier checked failure.
     for body in (b"2147483647 mul 0 mul", b"2 mul 0 mod inc", b"2147483647 add dec"):
         install(app, execute(compiler, chain.replace(b"2 mul inc", body)))

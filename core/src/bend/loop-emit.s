@@ -866,6 +866,43 @@
   kind~ literalTag~ == secondLiteral.? //
   kind~ literalTag~ == secondLoad.! //
   advance. } secondOperand$
+{An unsigned byte times 2, 4 or 8 plus a signed byte fits a
+ signed word at both steps. Match a single register temporary,
+ read back immediately and overwritten by the second operation.
+ No other binding or intermediate check may disappear.} //
+{ 69 scaleCode# } doubled$    {eax times 2, no base} //
+{ 133 scaleCode# } quadrupled$ {eax times 4, no base} //
+{ 197 scaleCode# } eightfold$  {eax times 8, no base} //
+{ 0 offsetValue~ sub offsetValue# addOp~ kind# } subtractOffset$
+{ advance. kind~ multiplyOp~ eq <-! //
+  advance. kind~ resultTag~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  arg~ :temporary# advance. kind~ loadTag~ eq <-! //
+  arg~ :temporary~ eq <-! //
+  advance. kind~ literalTag~ eq <-! //
+  arg~ -128 lt <-? //
+  arg~ 127 gt <-? //
+  arg~ offsetValue# advance.
+  kind~ subtractOp~ eq subtractOffset.? //
+  kind~ addOp~ eq <-! //
+  advance. kind~ resultTag~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  arg~ :temporary~ eq <-! //
+  141 4 image l scaleCode~ image l offsetValue~ value# dword. {lea eax,[rax*scale+offset]} //
+  unrestricted.
+  leftLow~ scaleFactor~ mul offsetValue~ add lower#
+  leftHigh~ scaleFactor~ mul offsetValue~ add upper#
+  storeValue. 1 combinedScale# } scaledByte$
+{ measuredLoop~ 1 eq <-! //
+  leftLow~ 0 lt <-? //
+  leftHigh~ 255 gt <-? //
+  0 scaleCode# arg~ 2 eq doubled.? //
+  arg~ 4 eq quadrupled.? //
+  arg~ 8 eq eightfold.? //
+  scaleCode~ 0 eq <-? //
+  posCell~ :resume# arg~ scaleFactor# scaledByte.
+  combinedScale~ 1 eq <-? //
+  :resume~ posCell# literalTag~ kind# scaleFactor~ arg# } tryScale$
 {When the next operand is a literal modulus, leave the dividend
  in eax. A bound inferred from a variable still uses the ordinary
  operand path so the read and its initialization check execute.} //
@@ -892,6 +929,8 @@
   registerLoop~ 0 == firstItem.? //
   unrestricted. advance. storeValue. } extremum$
 { lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot# operandFacts~ leftFacts#
+  0 combinedScale# kind~ literalTag~ eq tryScale.? //
+  combinedScale~ 1 eq <-? //
   0 masked# kind~ literalTag~ == literalModulus.? //
   masked~ 1 == <-? //
   secondOperand. kind~ operation#

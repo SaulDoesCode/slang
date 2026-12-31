@@ -8,7 +8,7 @@
 
 3. **Reduce repeated work in the Slang reader.** The [scanner](core/src/bend/spans.s), [operand decoder](core/src/bend/operands.s) and diagnostics use ordinary core arithmetic. Next measure lookup and expansion of repeated core words in the compiler itself. Reuse verified definitions across calls without hiding shadowing or changes to the standard library.
 
-4. **Select native instructions for bounded arithmetic chains.** [Map frames](BACKENDS.md#arithmetic-frames-in-native-maps) now inline complete arithmetic chains. Use measured byte bounds for scaled offsets and retain all checks when inputs can change or a write is observable.
+4. **Keep byte input packed through native reductions.** [Scaled offsets](BACKENDS.md#scaled-byte-maps) now use `lea` in measured loops. The measured Slang loop still reads four bytes per item and moves the item and accumulator through scratch registers. Preserve indexed mutation and aliases while reducing those transfers. Compare execution separately from compilation.
 
 ## Deferred library and database work
 
@@ -22,7 +22,9 @@ See [language and library plans](#slang-language-and-library-plans) and [creativ
 
 Read [Writing Slang](STYLE.md) before changing library code. Use the public words in [DATA.md](DATA.md). The interpreter and strict native compiler both use the standard library. Strict native still emits Rust. Freestanding compilation is a separate target.
 
-- [Compiler installation](tools/rebuild.sh) upgrades a plain `45c549a` seed directly or through a single pass with `--plain`. Both routes, the fresh CLI seed, installed diagnostic and two Slang rebuilds produced SHA-256 `7e6adb2aa9ced167eac1f83c6d1a3dad8b50417a05465d9c500e8daf89773af6`. The single pass now includes the core import.
+- [Nested proof replay](examples/law-paths.s) at `9cb5d5a` and [early line exits](examples/line-exits.s) at `52c9430` have direct compiler and interpreter comparisons. [Scanner and operand migration](tools/reader.parts) at `dbdb475` retains the existing input protocols. Seed assembly is separate in `57b522b`.
+- [Arithmetic chains](BACKENDS.md#scaled-byte-maps) at `eba2c66` inline complete unary frames. With scaled addressing, 320 passes of the named two-operation frame took 16.443 ms against 55.205 ms at `052578d`. Checked Rust took 10.371 ms. Both Slang and Rust use `lea` and a checked accumulation.
+- [Compiler installation](tools/rebuild.sh) upgrades a plain `45c549a` seed directly or through a single pass with `--plain`. Both routes, the fresh CLI seed, installed diagnostic and two Slang rebuilds produced SHA-256 `72babeaca4ee3a0146ce5e989d702b14befb280dbaa0791aac5a2ecc29a7c517`. The single pass now includes the core import.
 - [Frame inlining](BACKENDS.md#arithmetic-frames-in-native-maps) at `94ab37f` brought 320 passes of the named doubling map from 59.473 to 14.769 ms against `45c549a`. The checked Rust reference took 10.232 ms. [Choice feedback](examples/law-feedback.s) at `216aafb` and [composed return lines](examples/line-return.s) at `5e152d2` have interpreter and standalone checks in [the compiler suite](tools/check_compiler.py).
 - [Filtered maps](BACKENDS.md#filtered-map-measurements) at `1f07b52` enter a register loop only after a successful callback. The half-hit case fell from 57.216 to 16.026 ms for 320 passes. Checked optimized Rust took 10.462 ms. The direct and staged installs and the next direct rebuild produced SHA-256 `da6faeecd74aff7a2558983a7c01667d0f18574ef10b9b7ba88d962ce58e21b1`.
 - [The source builder](tools/package.s) at `15afa37` uses core arithmetic and comparisons. The [installed diagnostic](tools/loops.sources) reads its vocabulary only from the protocol. [Installation checks](tools/check_rebuild.py) compare the scoped builder, the generated sources, all three modes and failed installation recovery. The builder now requires a seed with core words.

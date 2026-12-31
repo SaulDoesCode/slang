@@ -982,6 +982,29 @@ The named frame ranges fell from 47.642–84.719 to 8.636–26.709 ms. With the 
 
 Separate medians for list statistics were 6.964 and 7.389 ms, and for signal processing 2.132 and 2.056 ms. Compiling the same compiler source to identical executables took 32.143 and 27.673 ms. The ranges overlapped for all three comparisons.
 
+#### Scaled byte maps
+
+The measured loop can use a single x86-64 `lea` for a byte multiplied by 2, 4 or 8 and then increased or decreased by a signed byte literal. The two instructions must use the same register temporary, with an immediate read between the writes. Byte bounds prove both intermediate results fit. An intervening write, a different destination or an unknown input range retains ordinary arithmetic. The first iteration still checks the operations separately.
+
+Run the [benchmark](tools/bench_remainder.py) with compilers from `052578d`, `eba2c66` and the current checkout. Use `inline` for the direct expression and `frame` for the single-operation frame followed by `inc`.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --filtered 127 --threshold-slot --scale chain \
+    target/before/slangc target/chain/slangc target/front/slangc
+```
+
+Each execution median includes launch and I/O over 320 passes through 32,768 bytes. The same checked Rust reference as above used a runtime threshold, reading stdin once and printing each result. The benchmark rotates the order and checks the outputs of three warmups and eleven timed executions.
+
+| Expression | Before, ms | Inlining, ms | With scaled addressing, ms | Checked Rust, ms |
+|---|---:|---:|---:|---:|
+| Both operations in one frame | 55.205 | 19.729 | 16.443 | 10.371 |
+| Direct arithmetic | 13.204 | 14.512 | 12.541 | 11.189 |
+| Doubling frame followed by increment | 15.239 | 13.988 | 14.014 | 13.714 |
+
+The two-operation frame ranges were 45.048–95.480, 15.138–42.167, 10.809–23.432 and 8.272–23.597 ms. The improvement from inlining was clear. The timings do not isolate a reliable additional speedup from `lea`. Slang's measured loop uses a 32-bit indexed load, `lea`, `add` and `jo`. Rust's optimized LLVM IR used a byte extension, shift, disjoint OR and checked signed addition. Its native loop used `movzbl`, `lea`, `add` and `jno`.
+
+The same compiler source produced identical executables in 34.977 and 33.743 ms. List statistics took 7.360 and 8.871 ms, and signal processing took 2.374 and 2.274 ms. The ranges overlapped on all three comparisons.
+
 ### Line library definitions
 
 The reader indexes the working copy of `std/line.s` and checks each declaration's tokens against its installed counterpart. It propagates a mismatch through the recursive script helpers and the fold dependencies of `sum` and `product`. An edit to `_filter1` leaves an independent map available. A change to `_drain1` affects both map and filter. Spacing between tokens and comments between declarations can change. The installed library is trusted when building the compiler. The four named list folds still interpret their own definitions independently. Executables run with the library removed.
