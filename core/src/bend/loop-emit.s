@@ -1003,6 +1003,15 @@
 { 41 pairOpcode# } registerDifference$
 { pairLeft~ symbol# numericStore~ storage# destination. remember. } bindPair$
 { registerPair. overflow. bindPair. advance. 1 usedPair# } applyUpdate$
+{Only a whole unguarded update reads just the accumulator and
+ the next item. The first pass already assigned both results.
+ The loop can therefore publish the copy once, even on a singleton.} //
+{ firstPair~ 0 eq <-? //
+  kind~ incrementTag~ eq <-! //
+  pairRight~ itemSlot~ eq <-! //
+  pairLeft~ itemSlot~ eq <-? //
+  pairOpcode~ updateOpcode# 1 exitCopy# } postponeCopy$
+{ 137 pairOpcode# registerPair. } emitCopy$
 {A seeded fold can name its result before assigning it back to
  the accumulator. Match both stores before emitting anything.
  Keep the temporary live and copy only after checking overflow.} //
@@ -1014,9 +1023,10 @@
   arg~ :temporary~ eq <-! //
   advance. kind~ storeTag~ eq <-! //
   arg~ pairLeft~ eq <-! //
-  applyUpdate.
+  applyUpdate. postponeCopy.
   pairLeft~ pairRight# :temporary~ pairLeft#
-  137 pairOpcode# registerPair. bindPair. } registerUpdate$
+  exitCopy~ 0 eq emitCopy.? //
+  bindPair. } registerUpdate$
 
 { pairLeft~ scaleInput# scaleInput~ symbol# slot.
   unrestricted. storedRange. lower~ leftLow# upper~ leftHigh#
@@ -1031,6 +1041,7 @@
   pairOpcode~ 0 eq <-? //
   usedPair~ 0 eq registerUpdate.? // } matchPair$
 { kind~ loadTag~ eq <-! //
+  posCell~ loopWork~ sub 2 eq {1} {0} if firstPair#
   arg~ pairLeft# posCell~ :resume# matchPair.
   usedPair~ 1 eq <-? //
   loadTag~ kind# pairLeft~ arg# :resume~ posCell# } tryPair$
@@ -1178,29 +1189,49 @@
 { 0 lower# 255 upper# 0 operandFacts# saveRange. } byteRange$
 { 71 15 182 148 4 image l } iterateOctets$ {movzx r10d,byte [r12+r8+base]} //
 { 71 139 148 132 image l } iterateWords$   {mov r10d,[r12+r8*4+base]} //
+{ itemStride~ 1 eq iterateOctets.? //
+  itemStride~ 4 eq iterateWords.? //
+  itemAddress~ value# dword. } readItemRegister$
 { 1 measuredLoop# reserve. label~ iteratorNext#
   iteratorList~ symbol# roleRow. roles listSourceAt~ :source [l]
-  :source~ 1 eq iterateOctets.? //
-  :source~ 1 eq iterateWords.! //
-  iteratorBase~ value# dword.
+  :source~ 1 eq {1} {4} if itemStride#
+  iteratorBase~ itemAddress# readItemRegister.
   extras 2 itemSlot [l] itemSlot~ symbol# remember.
   :source~ 1 == <-! //
   roleRow. byteRange. } loadIteratorItem$
-{ 1 registerLoop# forgetRanges.
+{ 1 registerLoop# 0 exitCopy# forgetRanges.
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ loopTest# loopTest~ target# jump.
   reserve. label~ loopAgain# loopAgain~ target# mark.
   iteratorList~ 0 >> loadIteratorItem.? //
   loopWork~ posCell# advance. } startRegisterLoop$
+{An unguarded seeded update has no other reads or writes.
+ EAX counts the remaining items. Subtract the group width
+ before the first load. A borrow leaves the scalar loop to
+ consume the tail. Each step still branches on its own overflow.} //
+{ readItemRegister. registerPair. overflow.
+  itemAddress~ itemStride~ add itemAddress# } checkedItem$
+{ pairLeft~ :copyTo# pairRight~ pairLeft# itemSlot~ pairRight#
+  updateOpcode~ pairOpcode#
+  reserve. label~ :tail# reserve. label~ :group#
+  68 137 200 68 41 192 image l       {mov eax,r9d / sub eax,r8d} //
+  131 232 4 image l :tail~ target# below.
+  :group~ target# mark. iteratorBase~ itemAddress#
+  checkedItem. checkedItem. checkedItem. checkedItem.
+  65 131 192 4 131 232 4 image l     {add r8d,4 / sub eax,4} //
+  :group~ target# atLeast. :tail~ target# mark.
+  pairLeft~ pairRight# :copyTo~ pairLeft# } groupedUpdates$
 {The original conditional return skips ret on the continuing
  edge. Reuse its signed condition for the backward jump after
  comparing r8d and r9d. Publish all live bindings on exit.} //
-{ loopTest~ target# mark. 69 57 200 15 image l
+{ loopTest~ target# mark. exitCopy~ 1 eq groupedUpdates.? //
+  69 57 200 15 image l
   {An item predicate can replace the last condition. Measured
    iterators always exit on equality at their own header.} //
   iteratorList~ 0 >> isEqual.? //
   inverse~ 16 + =~ continueCode# continueCode~ image l
   loopAgain~ target# relative.
+  exitCopy~ 1 eq emitCopy.? //
   137 transferCode# 0 registerIndex# transferRegisters.
   0 measuredLoop# 0 registerLoop# advance. kind~ endTag~ == reject.! // } endRegisterLoop$
 { current~ 0 == reject.? //

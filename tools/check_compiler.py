@@ -830,16 +830,30 @@ with TemporaryDirectory() as temp:
             assert execute(app, data) == expected
         loop = hot_loop(app.read_bytes())
         assert loop.startswith(byte_load + bytes.fromhex(instruction + " 0f 80"))
-        assert bytes.fromhex("44 89 de") in loop  # keep the core result
+        # The scalar tail and each of the four updates have their
+        # own overflow branch. Publish the named result at exit.
+        assert loop.count(bytes.fromhex(instruction + " 0f 80")) == 5
+        copied = bytes.fromhex("44 89 de")
+        assert copied not in loop
+        assert copied in app.read_bytes().split(loop, 1)[1][:16]
+        sign = 1 if op == "add" else -1
+        for length in range(18):
+            data = bytes(range(210, 210 + length))
+            assert int(execute(app, data)) == 7 + sign * sum(data)
+        # Exercise the wider stride and an input beyond list bank zero.
+        wide = seeded.replace(b"row byte_stdin", b"9 other l 3 -4 0 -1 8 3 19 -22 0 17 row l")
+        compare_program(wide)
+        assert app.read_bytes().count(bytes.fromhex(instruction + " 0f 80")) == 5
         bound = -2147483648 if op == "sub" else 2147483647
         edge = seeded.replace(b"7 row", f"{bound} row".encode())
         install(app, execute(compiler, edge))
         assert int(execute(app, b"\0\0")) == bound
-        for data in (b"\x01", b"\x00\x01"):
+        for at in range(10):
+            data = bytes(at) + b"\x01" + bytes(9 - at)
             assert execute(app, data, 2) == b"integer overflow or invalid divisor\n"
         # The final mathematical sum would fit. Checked native i32
         # arithmetic must fail on the second step before cancellation.
-        cancel = edge.replace(b"row byte_stdin", b"0 1 -1 row l")
+        cancel = edge.replace(b"row byte_stdin", b"0 1 -1 0 0 0 row l")
         install(app, execute(compiler, cancel))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
     for body in ("-2147483648 row l -1 row spill {sub} fold >",
