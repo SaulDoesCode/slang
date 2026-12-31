@@ -195,12 +195,20 @@
 { resultCount~ 0 << <-? //
   readLine. 0 inputCells# writeResults. } finishResults$
 
-{An early scalar exit always has one value. Initialize presence
- on every call, including calls following an empty fallthrough.} //
+{Reset presence on every call. A fixed exit can supply just
+ the prefix or the prefix and its final item. A forwarded line
+ without early exits already has its own presence slot.} //
 { limits resultSlot~ :presence [l]
-  literalTag~ tape l 1 tape l storeTag~ tape l :presence~ tape l } expectValue$
+  literalTag~ tape l initialPresence~ tape l
+  storeTag~ tape l :presence~ tape l } initializePresence$
+{ 1 initialPresence# initializePresence. } expectValue$
+{ resultSlot~ 4 add :field# limits :field~ :present [l]
+  :present~ 0 lt <-? //
+  :present~ initialPresence# initializePresence. } expectTail$
 { beginTag~ tape l owner~ tape l
-  resultCount~ optionalValue~ == expectValue.? // } startScript$
+  resultCount~ optionalValue~ eq expectValue.? //
+  resultCount~ composedLine~ eq expectTail.? // } startScript$
+
 {The scanner already gives each spelling a slot. Use that slot
  to find the end of a completed signature in limits. Scripts and
  words have separate entries because they can share a spelling.

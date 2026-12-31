@@ -1114,14 +1114,14 @@
 {A scalar early return already owns its value slot. On fallthrough
  copy the optional result into it. The length must be private to
  this frame even when forwarding another frame's result.} //
-{ resultCount~ 1 == badFrame.! //
-  loadTag~ kind# foldTotal~ argument# saveRecord.
-  storeTag~ kind# resultSlot~ argument# saveRecord.
-  resultSlot~ foldTotal#
-  loadTag~ kind# foldLength~ argument# saveRecord.
+{ loadTag~ kind# foldLength~ argument# saveRecord.
   fresh. assigned~ foldLength#
   storeTag~ kind# foldLength~ argument# saveRecord.
-  0 resultCount# } mergeScalarExit$
+  0 resultCount# } copyPresence$
+{ resultCount~ 1 eq badFrame.! //
+  loadTag~ kind# foldTotal~ argument# saveRecord.
+  storeTag~ kind# resultSlot~ argument# saveRecord.
+  resultSlot~ foldTotal# copyPresence. } mergeScalarExit$
 { resultCount~ 0 >> mergeScalarExit.? //
   requireLineExit. limits resultSlot #l
   foldLength~ limits l foldTotal~ limits l optionalValue~ resultCount# } returnOptional$
@@ -1204,9 +1204,25 @@
 {The prefix is a fixed interval of saved values. Its length
  is known even when the last value is absent. Record that
  interval beside the optional result for the enclosing caller.} //
-{ requireLineExit. limits resultSlot #l
+{On fallthrough copy the snapshots into the contiguous slots
+ already reserved by the early exits. Never write the callee's
+ presence flag when taking a short exit.} //
+{ sourceSlot~ lineLimit~ eq <-? //
+  assignSelected. sourceSlot; selectedSlot; copyPrefix.. } copyPrefix$
+{ foldTotal~ sourceSlot# assignSelected.
+  selectedSlot~ foldTotal# } copyTail$
+{ lineLimit~ lineBase~ sub :width#
+  resultCount~ :width~ sub earlyTail#
+  earlyTail~ 0 lt badFrame.? //
+  earlyTail~ 1 gt badFrame.? //
+  lineBase~ sourceSlot# resultSlot~ selectedSlot# copyPrefix.
+  resultSlot~ lineBase# selectedSlot~ lineLimit#
+  earlyTail~ 1 eq copyTail.? //
+  copyPresence. } mergeComposedExit$
+{ -1 earlyTail# resultCount~ 0 gt mergeComposedExit.? //
+  requireLineExit. limits resultSlot #l
   foldLength~ limits l foldTotal~ limits l
-  lineBase~ limits l lineLimit~ limits l
+  lineBase~ limits l lineLimit~ limits l earlyTail~ limits l
   composedLine~ resultCount# } returnComposed$
 { lineConsumer~ 0 >> <-? //
   cursor~ count~ == returnComposed.? //

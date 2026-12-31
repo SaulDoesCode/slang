@@ -551,6 +551,15 @@ with TemporaryDirectory() as temp:
         execute(compiler, wrappers + invalid, 2)
     execute(compiler, wrappers.replace(b"2 :v~ samples", b"9 :v~ 0 lt <-? // 2 :v~ samples")
             + b"3 wrap >", 2)
+    short = (root / "examples/line-exits.s").read_bytes()
+    full = short.replace(b"5 6 :", b"5 6 0 :").replace(b"7 8 :", b"7 8 9 :")
+    for exits in (short, full):
+        for end in (b">", b"sum >", b"product >", b"count >", b"dest gather dest spill >"):
+            compare_program(exits.replace(b"wrap >", b"wrap " + end))
+        compare_program(exits + b"-1 wrap row gather row spill > 0 wrap > 1 wrap >")
+    for width in (b"1", b"1 2 3 4"):
+        execute(compiler, short.replace(b"5 6 :", width + b" :").replace(b"7 8 :", width + b" :"), 2)
+    print("Fixed early exits, optional fallthrough, repeated calls and outer prefixes passed")
     print("Enclosing frame prefixes, present zero, missing tails and aliased gather passed")
     print("Multi-result frame chains, prefix growth, source mutation and optional tails passed")
     unary = optional + "{1 frame :value@ :value~ inc endframe} 'raise' >< "

@@ -4,7 +4,7 @@
 
 1. **Carry proofs through nested numeric calls.** [Nested choices](examples/law-paths.s) and conditional numeric frames now follow the selected arm for each tuple. Next replay a frame calling another numeric frame, checking each callee's bindings and preserving the existing call depth and work limits.
 
-2. **Join variable-length exits.** [Enclosing frames](examples/line-return.s) can now forward a fixed prefix and an optional tail across calls. Next reconcile an early return and a composed fallthrough when their shapes agree. Continue rejecting incompatible exits.
+2. **Join different early return widths.** [Fixed early exits](examples/line-exits.s) now join a composed fallthrough when they all return the prefix or all include its tail. Next let individual exits choose either width in the same frame. Keep rejecting incompatible shapes.
 
 3. **Move the scanner and operand decoder to ordinary Slang.** The [shared import reader](tools/modules.parts), binding lookup and UTF-8 validation now use core. The compiler manifest supplies the prelude directly. Next separate the scanner and operand diagnostics' plain input protocol from the language used to implement them. Keep [older seeds](BACKENDS.md#direct-source-to-elf) working and compare the raw diagnostic rows.
 
