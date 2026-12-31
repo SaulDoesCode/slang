@@ -462,6 +462,31 @@ with TemporaryDirectory() as temp:
     stats = (root / "examples/list-stats.s").read_bytes()
     execute(compiler, stats, 2)
     line.write_bytes(definitions)
+    optional_law = law_source("optional")
+    reversed_exits = optional_law.replace("2 3 :value~ 2", "2 3 0 :value~ 2")
+    reversed_exits = reversed_exits.replace("2 3 0 :value~ 4", "2 3 :value~ 4")
+    for exits in (optional_law, reversed_exits):
+        for consumer in ("count", "sum", "product"):
+            check_law(exits.replace("samples count", "samples " + consumer), 3, True, second_arm)
+        # Presence changes the count even when the last value is zero.
+        check_law(exits.replace("samples count", "samples count 5 add"), 3, False, second_arm)
+    direct = optional_law.replace("x~ width", "x~").replace("if x#", "if samples count x#")
+    check_law(direct, 3, True, second_arm)
+    scalar = optional_law.replace("row spill", "3 :unused~ 1 eq <-? // row spill")
+    scalar = scalar.replace(":value~ samples count", ":value~ difference sum")
+    check_law(scalar.replace("3 mod", "1 mod"), 1, True, second_arm)
+    # The fourth tuple reaches a fold over an unknown list. Even an
+    # empty runtime list cannot justify removing the comparison.
+    reached = optional_law.replace("3 mod", "4 mod").replace("samples count", "samples sum")
+    for setup in ("", "4 4 row l", "18 3 row l"):
+        check_law(reached.replace("std/line.s.", "std/line.s. " + setup), 4, False, second_arm)
+    writes = optional_law.replace("2 3 :value~ 2", "1 seen# 2 3 :value~ 2")
+    writes = writes.replace("2 3 0 :value~ 4", "5 seen# 2 3 0 :value~ 4")
+    writes = writes.replace("samples count", "samples count seen~ add")
+    check_law(writes, 3, False, second_arm)
+    check_law(writes.replace("5 seen#", "4 seen#"), 3, True, second_arm)
+    print("Optional result proofs, present zero, prefix writes and reached list folds passed")
+
     iterations = (root / "examples/line-iterations.s").read_bytes()
     for threshold in (-1, 0, 2, 4, 7):
         compare_program(iterations, f"{threshold}\n".encode())

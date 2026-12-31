@@ -243,6 +243,8 @@
   :present~ 0 lt <-? //
   :present~ initialPresence# initializePresence. } expectTail$
 { beginTag~ tape l owner~ tape l
+  {The initial presence belongs to the replayed body as well.} //
+  tape frameFrom #l
   resultCount~ optionalValue~ eq expectValue.? //
   resultCount~ composedLine~ eq expectTail.? // } startScript$
 
@@ -266,7 +268,6 @@
   lastRecord~ limits l } recordFrame$
 { arity~ 0 gt finishResults.? //
   owner~ 0 gt startScript.? //
-  tape frameFrom #l
   bindingBase~ inc resetIndex# resetSlots.
   1 conditionStable# printOp~ commandBase~ sub printCommand#
   makeRoom. tape endCell #l

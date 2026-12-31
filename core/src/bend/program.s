@@ -116,7 +116,7 @@
 { chars lawMarker #l 108 97 119 chars l
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
-  -1 scratchTag# -2 frameBodyTag# -3 frameCallTag#
+  -1 scratchTag# -2 frameBodyTag# -3 frameCallTag# -4 unknownEffectTag#
   65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   0 declaredTest# 0 declarationCount# } lawNames$
@@ -346,6 +346,7 @@
 { recordEnd~ recordAt# } finishFrame$
 { admitted~ 1 eq finishFrame.? // } returnIf$
 { admitted~ 0 eq finishFrame.? // } returnUnless$
+{ recordValue~ admitted# } lineConditionPoint$
 { recordValue~ recordAt# } skipSegment$
 { unwindProof. recordAt~ recordEnd~ == <-? //
   chargeProof. proofRecord.
@@ -359,6 +360,8 @@
   recordKind~ frameBodyTag~ eq skipSegment.? //
   recordKind~ frameCallTag~ eq enterFrame.? //
   recordKind~ freshTag~ eq resetPoint.? //
+  recordKind~ lineConditionTag~ eq lineConditionPoint.? //
+  recordKind~ unknownEffectTag~ eq abandonReplay.? //
   recordKind~ :action#
   :action~ yesTag~ eq returnIf.? //
   :action~ noTag~ eq returnUnless.? //
@@ -620,11 +623,16 @@
   frames frameEntry #l frameEntry~ limits frameCache~ l=
   frameStop~ frameRead~ sub :width# frameEntry~ 2 add :width~ add :after#
   frameBodyTag~ frames l :after~ frames l copyFrame. } queueFrame$
+{ callCount~ 0 gt <-? //
+  callCount~ optionalValue~ eq <-? //
+  callCount~ composedLine~ eq unprovedStep.! // } requireNumericResult$
 { savedValue~ argument# findScript.
   scriptFound~ 0 eq unprovedStep.? //
   completeCoverage~ 0 eq <-? //
   callArity~ 1 lt unprovedStep.? //
-  callCount~ 1 lt unprovedStep.? //
+  {A fixed prefix and an optional tail use ordinary slots.
+   The consumer reads the presence flag before selecting the tail.} //
+  requireNumericResult.
   completeCoverage~ 0 eq <-? //
   declared~ 2 sub frameCache#
   limits frameCache~ :cached [l] :cached~ frameEntry#
@@ -641,7 +649,10 @@
   classifyOperator.
   arithmeticOp~ comparisonOp~ add :recognized#
   :recognized~ 0 eq unprovedStep.? // } traceCommand$
+{ savedValue~ 1 gt unprovedStep.? // } traceLineCondition$
 { savedKind~ frameBodyTag~ eq <-? //
+  savedKind~ lineConditionTag~ eq traceLineCondition.? //
+  savedKind~ lineConditionTag~ eq <-? //
   savedKind~ freshTag~ eq <-? //
   savedKind~ branchTag~ eq <-? //
   savedKind~ alternativeTag~ eq <-? //
@@ -658,13 +669,20 @@
   savedKind~ popTag~ eq traceParameter.? //
   savedKind~ parameterTag~ eq traceParameter.? //
   savedKind~ memoryTag~ eq traceMemory.? // } checkStep$
+{A guarded return can bypass a list fold or an effectful call.
+ Mark that record in the copied body. Reaching it on even one
+ tuple keeps this and all subsequent comparisons live.} //
+{ traceAt~ queuedFrom~ lt <-? //
+  unknownEffectTag~ frames traceAt~ l=
+  1 completeCoverage# 1 conditionStable# } deferEffect$
 {The queue grows only on a first call. Walk newly appended
  bodies in the same pass, without expanding repeated calls.} //
 { completeCoverage~ 0 eq <-? //
   frames :end #l traceAt~ :end~ eq <-? //
   traceAt~ inc traceValueAt#
   frames traceAt~ savedKind [l] frames traceValueAt~ savedValue [l]
-  checkStep. traceValueAt~ inc traceAt# linkTrace.. } linkTrace$
+  checkStep. completeCoverage~ 0 eq deferEffect.? //
+  traceValueAt~ inc traceAt# linkTrace.. } linkTrace$
 { traceAt~ traceStop~ eq <-? //
   traceAt~ 0 lt badLaw.? //
   kinds traceAt~ savedKind [l] arguments traceAt~ savedValue [l]
