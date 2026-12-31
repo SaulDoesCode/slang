@@ -119,7 +119,7 @@
   -1 scratchTag# -2 frameBodyTag# -3 frameCallTag# -4 unknownEffectTag#
   65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
-  0 declaredTest# 0 declarationCount# } lawNames$
+  -1 newestPromise# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
 { cursor~ count~ == <-? //
   fetch. lawWord. matchedWord~ 1 == <-? //
@@ -380,7 +380,7 @@
   readAxis. axisSlot~ proofSlot# coordinate~ proofValue# bindProof.
   bindAxes.. } bindAxes$
 { proofEpoch; axesFrom~ axisAt# bindAxes. 0 proofDepth# } newTuple$
-{ newTuple. scriptFrom~ recordAt# scriptEnd~ recordEnd# evaluateClause.
+{ newTuple. promiseFrom~ recordAt# promiseEnd~ recordEnd# evaluateClause.
   scriptAnswer~ proofSlot# readProof. proofValue~ lhs#
   declaredLimit~ rhs# declaredTest~ lawOp# testPoint.
   admitted~ 0 == counterexample.? // 1 hasWitness# } checkPromise$
@@ -423,16 +423,34 @@
   axisCount~ 0 == badLaw.? //
   frames regionLimit #l regionLimit~ axesEnd#
   resume~ pos# outerEnd~ length# } parseAxes$
-{ declaredTest~ lawOp~ == badLaw.! //
-  declaredLimit~ argumentLimit~ == badLaw.! // } samePromise$
-{ coreToken. lawClass. kind~ callTag~ == badLaw.! //
-  argument~ scriptId~ == badLaw.! //
-  coreToken. lawClass. kind~ resultTag~ == badLaw.! //
-  lawInteger. argument~ argumentLimit#
-  coreToken. lawCommand. numericOperator. comparisonOp~ 1 == badLaw.! //
-  declaredTest~ 0 >> samePromise.? //
-  lawOp~ declaredTest# argumentLimit~ declaredLimit#
-  nextspan. start~ length~ == badLaw.! // } promise$
+{Each promise owns a chain of admitted regions. The key is the
+ resolved script, comparison and literal bound. Only regions for
+ that exact key participate in a site's coverage check.} //
+{ numericScript. declared~ firstRegion~ ge badLaw.? //
+  calleeAnswer~ 0 eq badLaw.? //
+  completedScript~ scriptId# calleeAnswer~ scriptAnswer#
+  calleeFrom~ promiseFrom# calleeEnd~ promiseEnd# } promiseScript$
+{ coreToken. lawClass. kind~ resultTag~ eq badLaw.! //
+  lawInteger. argument~ declaredLimit#
+  coreToken. lawCommand. classifyOperator. comparisonOp~ 1 eq badLaw.! //
+  lawOp~ declaredTest# } comparisonKey$
+{ promiseAt~ inc :field#
+  limits :field~ :script [l] :script~ scriptId~ eq <-! //
+  :field; limits :field~ :test [l] :test~ declaredTest~ eq <-! //
+  :field; limits :field~ :bound [l] :bound~ declaredLimit~ eq <-! //
+  :field~ inc regionHead# } matchPromise$
+{ promiseAt~ 0 lt <-? //
+  chargeProof. matchPromise. regionHead~ 0 ge <-? //
+  limits promiseAt~ :previous [l] :previous~ promiseAt# searchPromises.. } searchPromises$
+{ -1 regionHead# newestPromise~ promiseAt# searchPromises. } findPromise$
+{ limits :start #l newestPromise~ limits l :start~ newestPromise#
+  scriptId~ limits l declaredTest~ limits l declaredLimit~ limits l
+  limits regionHead #l -1 limits l } addPromise$
+{ coreToken. lawClass. kind~ callTag~ eq badLaw.! //
+  promiseScript. comparisonKey. findPromise.
+  regionHead~ 0 lt addPromise.? //
+  nextspan. start~ length~ eq badLaw.! // } promise$
+
 { ⟨outerEnd resume⟩private
   pos~ resume# length~ outerEnd#
   clauseFrom~ pos# clauseTo~ length# promise.
@@ -445,9 +463,11 @@
   matchedWord~ 1 == guardedLaw.? //
   lawWord. matchedWord~ 1 == badLaw.! //
   frames guardEnd #l parsePromise. reserveProof.
-  axesFrom~ limits l axesEnd~ limits l caseCount~ limits l
+  limits :start #l limits regionHead~ :previous [l]
+  :start~ limits regionHead~ l=
+  :previous~ limits l axesFrom~ limits l axesEnd~ limits l
   0 hasWitness# caseCount~ casesLeft# enumerateRegion.
-  hasWitness~ 0 == emptyLaw.? // declarationCount; } region$
+  hasWitness~ 0 == emptyLaw.? // } region$
 { lawToken. first~ openBrace~ == <-! //
   left~ 1 + =~ inner# right~ 1 - =~ limit#
   inner~ index# limit~ right# checkText.
@@ -469,20 +489,21 @@
   projectAxes.. } projectAxes$
 { regionAt~ admissionIndex~ + =~ :at#
   limits :at~ :hit [l] :hit~ admitted# } readAdmission$
-{ regionAt~ regionEnd~ == <-? //
-  chargeProof. limits regionAt~ :from [l] regionAt;
+{ regionAt~ 0 lt <-? //
+  chargeProof. limits regionAt~ :previous [l] regionAt;
+  limits regionAt~ :from [l] regionAt;
   limits regionAt~ :to [l] regionAt;
-  limits regionAt~ :size [l] regionAt;
   :from~ axisAt# :to~ axesEnd# 0 admissionIndex# 1 inRegion#
-  projectAxes. inRegion~ 1 == readAdmission.? //
-  admitted~ 1 == <-? //
-  regionAt~ :size~ + =~ regionAt# coveredPoint.. } coveredPoint$
+  projectAxes. inRegion~ 1 eq readAdmission.? //
+  admitted~ 1 eq <-? //
+  :previous~ regionAt# coveredPoint.. } coveredPoint$
+
 { 0 completeCoverage# } missTuple$
 { sampleCount~ cycleLength~ == <-? //
   proofEpoch; argumentCountSlot~ proofSlot# sampleCount~ proofValue# bindProof.
   entryFrom~ recordAt# entryEnd~ recordEnd# 0 proofDepth# evaluateClause.
   completeCoverage~ 0 eq <-? //
-  firstRegion~ regionAt# 0 admitted# coveredPoint.
+  limits regionHead~ :head [l] :head~ regionAt# 0 admitted# coveredPoint.
   admitted~ 0 == missTuple.? //
   sampleCount; checkCycle.. } checkCycle$
 
@@ -508,10 +529,18 @@
   last~ dollar~ == <-! //
   lawScript. lawScripts.. } lawScripts$
 
+{If the first guard misses without a comment marker, its text
+ stays on the line. The second print consumes both literals.} //
+{ armSense~ question~ eq badLaw.! //
+  1 sharedPrint# armResume~ pos# } restoreArm$
 { width~ 2 == badLaw.! //
   first~ greaterByte~ == badLaw.! //
   last~ armSense~ == badLaw.! //
-  lawToken. 0 comment# commentCheck. width~ 2 == badLaw.! //
+  {A compact pair can share the final comment marker.} //
+  pos~ armResume# lawToken.
+  first~ openBrace~ eq restoreArm.? //
+  first~ openBrace~ eq <-? //
+  width~ 2 eq badLaw.! // 0 comment# commentCheck.
   comment~ 1 == badLaw.! // } armPrint$
 { lawQuote. clauseFrom~ :textFrom# clauseTo~ :textTo#
   :textTo~ :textFrom~ - =~ :size#
@@ -532,19 +561,21 @@
 { readAnswer. saveRecord. literalTag~ kind# declaredLimit~ argument# saveRecord.
   declaredTest~ op# entryCommand.
   branchTag~ kind# choiceSlot~ argument# saveRecord. } liveLawTest$
+{ firstArmTag~ kind# firstArmText~ argument# saveRecord. } retainText$
 { closeArm. alternativeTag~ kind# choiceSlot~ argument# saveRecord.
+  sharedPrint~ 1 eq retainText.? //
   emitArm. closeArm. joinTag~ kind# choiceSlot~ argument# saveRecord. } falseArm$
 { lineConditionTag~ kind# 1 argument# saveRecord. } provenCondition$
 
 { fresh. assigned~ choiceSlot#
   recordCount~ testAt# liveLawTest.
-  recordCount~ hitAt# question~ armSense# readArm. emitArm. provenCondition.
+  0 sharedPrint# recordCount~ hitAt# question~ armSense# readArm.
+  armTag~ firstArmTag# armText~ firstArmText# emitArm. provenCondition.
   recordCount~ hitEnd# bang~ armSense# readArm. falseArm.
   recordCount~ testEnd# } lawOutput$
 { last~ dot~ == <-! //
   lawClass. kind~ callTag~ == badLaw.! //
-  argument~ scriptId~ == badLaw.! //
-  1 foundCall# } entryCall$
+  promiseScript. 1 foundCall# } entryCall$
 { firstTerm~ 0 == lawToken.? //
   0 firstTerm# 0 foundCall# entryCall. foundCall~ 1 == <-? //
   numericTerm. entryTerms.. } entryTerms$
@@ -552,14 +583,12 @@
 { frames newTerms #l 1 firstTerm# entryTerms.
   depthInClause~ 0 == badLaw.! //
   comparisonSeen~ 1 == badLaw.? //
+  comparisonKey. findPromise. regionHead~ 0 lt badLaw.? //
   frames entryEnd #l reserveProof.
   completeCoverage~ 1 == verifyEntry.? //
   newTerms~ recordAt# entryEnd~ recordEnd# appendEntry.
   callTag~ kind# scriptId~ argument# saveRecord.
-  scriptAnswer~ answerSlot# 1 haveAnswer#
-  lawToken. lawClass. kind~ resultTag~ == badLaw.! //
-  lawInteger. argument~ argumentLimit#
-  coreToken. lawCommand. samePromise. } lawEntry$
+  scriptAnswer~ answerSlot# 1 haveAnswer# } lawEntry$
 { cursor~ count~ == <-? //
   fetch. left~ pos~ >>= <-? //
   cursor; skipLaw.. } skipLaw$
@@ -582,18 +611,21 @@
   branchRecord~ lawBranch# recordCount~ hitAt# provenCondition.
   lastRecord~ trueStart# } selectLawValue$
 {Look ahead without declaring names or consuming the surrounding
- scope. Only another comparison of this script can extend the
+ scope. Only another comparison in this group can extend the
  chain. An ordinary dotted call remains with the scope reader.} //
 { width~ 2 << <-? //
-  shorten. 0 wantCommand# find. code~ scriptId~ == <-! //
+  shorten. 0 wantCommand# find. code~ 0 le <-? //
+  code~ argument# findScript. scriptFound~ 0 eq <-? //
+  declared~ firstSignature~ lt <-? //
+  declared~ firstRegion~ ge <-? //
   cursor~ nextCall# cursor; fetch. width~ 2 == <-! //
   first~ equals~ == <-! //
   last~ tilde~ == <-! //
   cursor~ 3 + =~ cursor# fetch.
   first~ openBrace~ == <-! //
-  1 nextSite# } sameCallee$
+  1 nextSite# } groupCallee$
 { cursor~ 4 + =~ :arm# :arm~ count~ >>= <-? //
-  fetch. last~ :suffix# :suffix~ dot~ == sameCallee.? //
+  fetch. last~ :suffix# :suffix~ dot~ == groupCallee.? //
   :suffix~ dot~ == <-? //
   nextSite~ 1 == <-? //
   first~ openBrace~ == <-? //
@@ -735,7 +767,7 @@
   1 readingScript# 0 scriptAnswer# lawScripts. 0 readingScript#
   scriptAnswer~ 0 == badLaw.? //
   clauseFrom~ 1 - =~ pos# limits firstRegion #l
-  fresh. assigned~ answerSlot# regions. declarationCount~ 0 == badLaw.? //
+  fresh. assigned~ answerSlot# regions. newestPromise~ 0 lt badLaw.? //
   limits regionEnd #l regionEnd~ sitesEnd# frames entryFrom #l
   {An entry calls the root script. Its sixteen levels include the root.} //
   16 returnLimit# 1 readingEntry# 1 completeCoverage# 0 owner# -1 lawStart#

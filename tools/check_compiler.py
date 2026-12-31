@@ -168,6 +168,28 @@ with TemporaryDirectory() as temp:
         for suffix, covered in zip("ABC", coverage, strict=True):
             check_law(source, period, covered, ("{miss" + suffix + "}", "{other}"))
 
+    guarded = (root / "examples/guarded-law.s").read_text()
+    # Check the original compact spelling and a guarded-only gap.
+    check_law(guarded, 2, True)
+    narrow = guarded.replace("x# gain. =~ 766 <<=", "x# gain. =~ 256 <<")
+    check_law(narrow, 2, False)
+    for argc in (84, 85, 255, 256):
+        args = ["a"] * argc
+        assert check_output([app, *args]) == check_output([cli, "run", example, *args], cwd=work)
+
+    multiple = law_source("promises")
+    check_sites(multiple, (True, True, True))
+    check_sites(multiple.replace("x 4 5", "x 4 4"), (True, True, False))
+    check_sites(multiple.replace("x 1 4", "x 1 3"), (True, False, False))
+    check_sites(multiple.replace("x 0 3", "x 0 2"), (False, False, False))
+    check_sites(multiple.replace("std/core.s.", "std/core.s. 23 x@"), (False, False, False))
+    # A true declaration cannot hide another declaration's counterexample.
+    for bad in (multiple.replace("6 <<=", "3 <<=", 1),
+                multiple.replace("step. =~ 6 <<=", "step. =~ 6 ==", 1),
+                multiple.replace("step. =~ 6 <<= {third}", "step. =~ 8 <<= {third}")):
+        execute(compiler, bad.encode(), 2)
+    print("Independent promises, compact arms, exact bounds and changing script targets passed")
+
     check_sites(sequence, (True, True, True))
     check_sites(sequence.replace("x~ 1 add", "=~ 1 add"), (True, True, True))
     check_sites(sequence.replace("x~ 1 add", "x~ 2 add"), (True, True, False))

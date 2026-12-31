@@ -828,9 +828,12 @@
   133 192 15 137 image l suffixDigits~ target# relative.
   45 octet# putByte. 247 216 image l
   suffixDigits~ target# mark. digitsLabel~ target# invoke. advance. } printSuffix$
-{ 72 141 149 112 255 95 0 73 57 213 image l badLabel~ target# above.
-  10 octet# putByte. 32 octet# putByte. arg~ textAt# putText.
-  advance. kind~ suffixTag~ == printSuffix.? //
+{ 72 141 149 112 255 95 0 73 57 213 image l badLabel~ target# above. } reserveText$
+{ 32 octet# putByte. arg~ textAt# putText. advance. } textItem$
+{ kind~ textTag~ eq <-! //
+  reserveText. textItem. moreText.. } moreText$
+{ reserveText. 10 octet# putByte. textItem. moreText.
+  kind~ suffixTag~ == printSuffix.? //
   printOp~ expected# consume. } printText$
 { reserve. label~ firstNegative# reserve. label~ printed#
   133 192 image l firstNegative~ target# negative.
