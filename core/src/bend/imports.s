@@ -105,6 +105,8 @@
 { callTag~ kind# saveRecord.
   keepsCondition~ 0 == clearChoice.? // } includeCall$
 { guard. argument~ 0 == badImport.? //
+  kind~ passYesTag~ eq badImport.? //
+  kind~ passNoTag~ eq badImport.? //
   implicit. guardedScript.
   takeAction~ 1 == includeCall.? //
   cursor; 1 handled# } selectedCall$

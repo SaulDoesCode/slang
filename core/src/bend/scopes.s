@@ -39,6 +39,8 @@
   kind~ incNoTag~ == implicit.? //
   kind~ callTag~ == implicit.? //
   kind~ tailTag~ == implicit.? //
+  kind~ passYesTag~ eq implicit.? //
+  kind~ passNoTag~ eq implicit.? //
   kind~ yesTag~ == implicit.? //
   kind~ noTag~ == implicit.? //
   kind~ interpolateTag~ == implicit.? // } applyBindings$
@@ -79,7 +81,9 @@
 {Each scope owns a backward chain of operand pairs. Finish children
  before their callers. Copy each chain in reverse into its final
  positions, preserving the source order inside every script.} //
-{ kinds recordIndex #l
+{ owner~ 0 eq unresolved.? // } requireProcedure$
+{ openPasses~ 0 gt requireProcedure.? //
+  kinds recordIndex #l
   kind~ kinds l argument~ arguments l lastRecord~ bodies l
   recordIndex~ lastRecord# recordCount; } saveRecord$
 { recordCount~ 0 == <-? //
@@ -119,7 +123,7 @@
   freshTag~ tape l :localSlot~ tape l
   resetIndex~ 2 + =~ resetIndex# resetSlots.. } resetSlots$
 {Numeric frames use one contiguous range of incoming slots and
- a result line. A script can call only completed scripts, so a nested
+ a result line. Numeric calls require completed scripts, so a nested
  call cannot overwrite a live invocation of the same frame.} //
 { {invalid numeric frame} > 2 <-- } badFrame$
 { left~ wordFrom# right~ wordTo# keywordMatch. } tokenIs$
@@ -256,10 +260,19 @@
   0 scripts l 0 known l indexedSlots; growSignatures.. } growSignatures$
 { growSignatures. limits signatureEnd #l } endSignature$
 { signatureEnd~ known wordName~ l= } nameFrame$
+{Only an empty-line procedure at the same top level can fill
+ a forward slot. Numeric frames need their signature at each call.} //
+{ nesting~ 1 eq badFrame.! //
+  arity~ 0 eq badFrame.! //
+  wordName~ 0 eq badFrame.! //
+  activePath~ 0 eq badFrame.! // } sibling$
+{ sibling. openPasses~ dec openPasses# } closePass$
 { endTag~ tape l 0 tape l owner~ limits l conditionStable~ limits l
   inputBase~ limits l arity~ limits l
   resultSlot~ limits l resultCount~ limits l wordName~ limits l
-  endSignature. signatureEnd~ scripts owner~ l=
+  endSignature. scripts owner~ :prior [l]
+  :prior~ 0 lt closePass.? //
+  signatureEnd~ scripts owner~ l=
   wordName~ 0 >> nameFrame.? // } stopScript$
 {Keep the emitted body range, a lazy proof address and the
  backward chain beside each numeric signature. The tape includes
@@ -350,7 +363,7 @@
   declared~ 1 - =~ declared# limits declared~ completedScript [l] } signature$
 { 0 scriptFound# argument~ indexedSlots~ >>= <-? //
   scripts argument~ :scriptSignature [l]
-  :scriptSignature~ 0 == <-? //
+  :scriptSignature~ 0 le <-? //
   :scriptSignature~ declared# signature. 1 scriptFound# } findScript$
 {A replacement can call only words visible at its declaration.
  Reading the signature moves declared back to the start of its
@@ -465,8 +478,9 @@
   callCount~ 0 << <-? //
   0 returnIndex# receive. 0 kind# } passArguments$
 { argument~ invoked# kind~ invocationKind# takeInputs. passArguments. } numericCall$
-{ kind~ tailTag~ == <-! //
-  cursor~ 1 + =~ afterTail# afterTail~ count~ == invalid.! //
+{ kind~ tailTag~ eq <-! //
+  arity~ 0 gt badFrame.? //
+  owner~ 0 gt <-? //
   callTag~ kind# } finalCall$
 {A single value before a dotted call is a repeat count. The pass
  form never repeats. A frame that requires inputs cannot consume
@@ -487,11 +501,26 @@
 { kind~ callTag~ == repeatCall.? //
   finalCall. } procedureCall$
 { arity~ 0 >> badFrame.? // } checkSelf$
-{ argument~ owner~ == checkSelf.? //
-  argument~ owner~ == <-? //
-  requireScript.
-  callArity~ 0 >> numericCall.? //
-  callArity~ 0 == procedureCall.? // } directCall$
+{A negative signature reserves a sibling without making it
+ callable. The group must close before the next root statement.} //
+{ sibling. growSignatures. scripts argument~ :prior [l]
+  :prior~ 0 lt <-? //
+  -1 scripts argument~ l= openPasses; } openPass$
+{ kind~ tailTag~ eq unresolved.! //
+  openPass. } futureCall$
+{ callArity~ 0 gt numericCall.? //
+  callArity~ 0 eq procedureCall.? // } knownCall$
+
+{ argument~ owner~ eq checkSelf.? //
+  argument~ owner~ eq <-? //
+  findScript.
+  scriptFound~ 0 eq futureCall.? //
+  scriptFound~ 1 eq knownCall.? // } directCall$
+{ requireProcedure. checkSelf.
+  argument~ owner~ eq <-? //
+  findScript. scriptFound~ 0 eq openPass.? //
+  scriptFound~ 0 eq <-? //
+  callArity~ 0 gt badFrame.? // } passGuard$
 {The comparison consumes two numbers. Save everything below them
  before testing the return. On a miss the following line clear
  discards those values, and the next exit writes a fresh result.} //

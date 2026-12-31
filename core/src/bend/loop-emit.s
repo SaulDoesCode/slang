@@ -134,7 +134,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ skipItemTag~ >> reject.? //
+  rawTag~ passNoTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -254,12 +254,17 @@
   measuredLoop~ 0 == checkedIncrement.? //
   ensureFlag. remember. advance. } increment$
 
-{A script is callable only after its last instruction. No register
+{A normal call requires a completed script. No register
  holding a cached length survives an arbitrary call.} //
 { -2 boundList# } forgetBound$
 { 68 139 141 image l preload~ value# dword. } loadBound$
+{A suspended caller cannot be reentered through a sibling.
+ Only jumps may reach into an unfinished group. All scripts
+ preceding the group have smaller labels and are complete.} //
+{ callee~ groupStart~ ge reject.? // } checkCaller$
 { forgetRanges. forgetBound. arg~ symbol# symbolCheck.
   scripts symbol~ callee [l] callee~ 0 << reject.? //
+  pendingBodies~ 0 gt checkCaller.? //
   bounds symbol~ preload [l] } callable$
 { preload~ 0 >>= loadBound.? //
   callee~ target# invoke. } emitCall$
@@ -277,12 +282,35 @@
   skip~ image l emitCall. } guardedCall$
 { current~ 0 == reject.? //
   1 195 image l } guardedReturn$
+{A negative entry below minus one encodes a reserved linker
+ label. Multiple incoming edges share that label. The body must
+ retain its own length checks since the caller precedes it.} //
+{ body~ groupStart# } startGroupLabels$
+{ pendingBodies~ 0 eq startGroupLabels.? //
+  pendingBodies; reserve. label~ passLabel#
+  -2 label~ sub :entry# :entry~ scripts symbol~ l= } reservePass$
+{ -2 reservedEntry~ sub passLabel# } decodePass$
+{ arg~ symbol# symbolCheck. scripts symbol~ :entry [l] :entry~ reservedEntry#
+  :entry~ -1 eq reservePass.? //
+  :entry~ -1 lt decodePass.? //
+  :entry~ 0 lt <-? //
+  :entry~ passLabel# bounds symbol~ preload [l] preload~ passBound# } otherBody$
+{ current~ 0 eq reject.? //
+  forgetRanges. forgetBound. -1 passBound# body~ passLabel#
+  arg~ current~ eq otherBody.! // } passTarget$
+{ passBound~ 0 ge loadBound.? //
+  passLabel~ target# jump. } jumpBody$
+{ direct~ inverse# yesTag~ kind# } invertSense$
+{ passTarget. kind~ passNoTag~ eq invertSense.? //
+  inverse~ image l 5 skip# passBound~ 0 ge longer.? //
+  skip~ image l jumpBody. advance.
+  kind~ commentOp~ eq advance.? //
+  kind~ endTag~ eq reject.! // } jumpIf$
 { 117 inverse# 116 direct# } isEqual$
 { 125 inverse# 124 direct# } isLess$
 { 126 inverse# 127 direct# } isGreater$
 { 127 inverse# 126 direct# } isAtMost$
 { 124 inverse# 125 direct# } isAtLeast$
-{ direct~ inverse# yesTag~ kind# } invertSense$
 { 1 conditionalStore# yesTag~ kind# } ifIncrement$
 { 1 conditionalStore# noTag~ kind# } unlessStore$
 { arg~ symbol# numericStore~ storage# destination.
@@ -440,6 +468,10 @@
   guardKind~ skipItemTag~ == <-? //
   guardKind~ branchTag~ == branch.? //
   guardKind~ branchTag~ == <-? //
+  guardKind~ passYesTag~ eq jumpIf.? //
+  guardKind~ passYesTag~ eq <-? //
+  guardKind~ passNoTag~ eq jumpIf.? //
+  guardKind~ passNoTag~ eq <-? //
   0 conditionalStore#
   kind~ incYesTag~ == ifIncrement.? //
   kind~ incNoTag~ == unlessStore.? //
@@ -1280,18 +1312,30 @@
   body~ target# jump. hoist.
   advance. kind~ endTag~ == reject.! // } selfTail$
 
+{ passTarget. jumpBody. advance. kind~ endTag~ eq reject.! // } siblingTail$
+{ current~ 0 eq callBody.? //
+  current~ 0 eq <-? //
+  arg~ :callee# :callee~ current~ eq selfTail.? //
+  :callee~ current~ eq <-? //
+  siblingTail. } transfer$
+{ reserve. label~ body# } newBody$
+{ -2 existing~ sub body# forgetBound. } linkedBodyLabel$
+{ pendingBodies~ dec pendingBodies# } finishLinkedBody$
 { current~ 0 == reject.! //
   arg~ symbol# symbolCheck.
   scripts symbol~ existing [l] existing~ 0 >>= reject.? //
   reserve. label~ after# after~ target# jump.
-  reserve. label~ body# body~ target# mark.
-  -1 boundList# 0 boundRead# 0 boundWrite# indexes l-
+  -1 boundList#
+  existing~ -1 eq newBody.? //
+  existing~ -1 lt linkedBodyLabel.? //
+  body~ target# mark.
+  0 boundRead# 0 boundWrite# indexes l-
   posCell~ loopEntry# bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
+  existing~ -1 lt finishLinkedBody.? //
   bindingEpoch; forgetRanges. body~ scripts current~ l= 0 current# advance. } endBody$
-{Private slots belong to one script. Calls are acyclic and a
- self tail jump comes back here, so no two frames share a live slot.} //
+{Private slots reset on every entry, including tail transfers.} //
 { 198 133 image l memoryFlag. 0 image l } clearMemory$
 { arg~ symbol# slot. forgetRange.
   banks~ mixedStore~ == clearMemory.? //
@@ -1325,7 +1369,7 @@
   statementTag~ endTag~ == <-? //
   statementTag~ callTag~ == callBody.? //
   statementTag~ callTag~ == <-? //
-  statementTag~ tailTag~ == selfTail.? //
+  statementTag~ tailTag~ == transfer.? //
   statementTag~ tailTag~ == <-? //
   statementTag~ incrementTag~ == increment.? //
   statementTag~ incrementTag~ == <-? //
@@ -1421,10 +1465,10 @@ badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 argumentCountSlot~ 0 >> specializeLaw.? //
 frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
-advance. compile. branchState~ 0 == reject.! // current~ 0 == reject.! //
+advance. compile. pendingBodies~ 0 gt unresolved.? // branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. scoped~ 1 == bindingFailure.? // } compileImage$

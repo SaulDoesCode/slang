@@ -1510,6 +1510,8 @@
 { kind~ actionKind#
   actionKind~ nameTag~ == callWord.? //
   actionKind~ tailTag~ == directCall.? //
+  actionKind~ passYesTag~ eq passGuard.? //
+  actionKind~ passNoTag~ eq passGuard.? //
   actionKind~ callTag~ == directCall.? //
   actionKind~ yesTag~ == guardedScript.? //
   actionKind~ noTag~ == guardedScript.? // } checkAction$

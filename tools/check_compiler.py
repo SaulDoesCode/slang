@@ -354,6 +354,46 @@ with TemporaryDirectory() as temp:
     ]:
         execute(compiler, invalid.encode(), 2)
 
+    # A pass to a sibling reuses the caller's return address. Exercise
+    # both branches of the cycle, then go well past the process stack limit.
+    couriers = (root / "examples/tail-calls.s").read_bytes()
+    for deliveries in (0, 1, 2, 13, 14, 1000):
+        compare_program(couriers, f"{deliveries}\n".encode())
+    assert execute(app, b"10000001\n").split() == [b"5000001", b"5000000"]
+    for prefix in ("", "std/core.s. "):
+        for body in [
+            "{ b.. } a$ { c.. } b$ { 7 > } c$ a.. 8 >",
+            "{ c.. } a$ { 1 2 == c..! // } b$ { 9 > } c$ a. b.",
+            "{ 1 2 == c..? } a$ { 5 > } c$ a. 6 >",
+            "{ 3 > } print$ { print. b.. } a$ { 4 > } b$ a.",
+            "{ k; k~ 3 == a..! } a$ 0 k# a. k~ >",
+        ]:
+            compare_program((prefix + body).encode())
+        for invalid in [
+            "{ later. } early$ { 1 > } later$ early.",
+            "{ b.. } a$ a. { 2 > } b$",
+            "{ 1 1 == b...? } a$ { 2 > } b$ a.",
+            "{ missing.. } a$", "{ 1 2 == missing..? } a$",
+            "{ b.. } a$ { 2 > } b$ { 3 > } b$ a.",
+            "{ b.. } a$ { a. } b$ a.",
+            "{ b.. } a$ { 1 2 == a.? // } b$ a.",
+            "{ b.. 2 > } a$ { 3 > } b$ a.",
+            "{ 0 0 == b..? // 2 > } a$ { 3 > } b$ a.",
+        ]:
+            execute(compiler, (prefix + invalid).encode(), 2)
+    compare_program(("{ ⟨x⟩private x; x~ > k; b.. } a$ "
+                     "{ ⟨x⟩private x; x~ > k~ 3 << a..? } b$ "
+                     "0 k# 8 x# a. x~ >").encode())
+    for invalid in [
+        "{ ⟨b⟩private b.. } a$ { 1 > } b$ a.",
+        "{ 2 > } b$ { 1 frame :x@ b.. endframe } a$ 1 a..",
+        "{ b.. } a$ { 1 frame :x@ :x~ endframe } b$ a.",
+        "{ 1 frame :x@ :x~ endframe } b$ { 1 1 == b..? } a$ a.",
+        "{ { later.. } early$ early. } outer$ { 1 > } later$ outer.",
+    ]:
+        execute(compiler, ("std/core.s. " + invalid).encode(), 2)
+    print("Forward passes, guarded cycles, private resets and ten million transfers passed")
+
     for body in [
         "{ ⟨x⟩private row 0 :x [l] x~ > } readit$ 2 row l 7 x# readit. x~ >",
         "{ row :size #l :size~ > } readit$ 2 row l 7 size# readit. size~ >",
@@ -1098,7 +1138,12 @@ with TemporaryDirectory() as temp:
     # Each fold has its own captured length and register path.
     # Check changed lengths, two array bases and the second pass.
     indexed_load = bytes.fromhex("47 8b 94 84")
-    assert execute(compiler, stats).count(indexed_load) == 4
+    # Four scalar paths use displacement zero. The grouped sum
+    # also reads the four adjacent cells at offsets 0, 4, 8 and 12.
+    stats_image = execute(compiler, stats)
+    offsets = [stats_image.count(indexed_load + n.to_bytes(4, "little"))
+               for n in range(0, 16, 4)]
+    assert offsets == [5, 1, 1, 1], offsets
     for body in [
         "7 4 5 row l 2 4 -3 other l row lmin other lmax > row lsum other lproduct >",
         "-7 -4 -5 row l row lmax > row l- 2 6 row l row lmin >",
