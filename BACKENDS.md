@@ -724,11 +724,35 @@ cmp target/second/check-imports target/third/check-imports
 python3 tools/check_rebuild.py target/third/slangc --match-seed
 ```
 
+From the repository root, an installed [Slang manifest compiler](tools/build.s) can build an executable in a single process. It accepts the manifest on stdin. A successful build writes the entire linked ELF to stdout. Use a temporary output so a failed shell redirection cannot truncate the working compiler.
+
+```sh
+target/front/slang-build < tools/compiler.sources > target/front/next.new &&
+    chmod +x target/front/next.new && mv target/front/next.new target/front/next
+cmp target/front/next target/front/slangc
+target/front/slang-build < tools/build.sources > target/front/builder.new &&
+    cmp target/front/builder.new target/front/slang-build
+target/front/package < tools/compiler.sources > target/front/export.s &&
+    cmp target/front/export.s target/front/slangc.s
+```
+
+Both executables use [the manifest reader](tools/package.s). Its output occupies the compiler's source list. The parser releases its scratch lists before the ordinary compiler reads that source. The source-only entry is now [a separate tail](tools/source-output.s). To build that tool by hand, feed the concatenation of `tools/package.s` and `tools/source-output.s` to `slangc`.
+
 The launcher starts the tools and installs completed files. [Slang](tools/package.s) reads the [compiler](tools/compiler.sources) and [checker](tools/imports.sources) manifests. A lone `!` closes the source lists for [scan](tools/scan.sources) and [operands](tools/operands.sources). The [diagnostic emitter](tools/loops.sources) shares [the scope reader group](tools/scopes.parts) with the compiler. It takes command numbers and vocabulary from its input rows. An `&` entry reads an ordered group of plain source paths. The [reader](tools/reader.parts), [emitter](tools/emitter.parts) and [module](tools/modules.parts) groups keep the shared sections in the same order. Groups cannot contain directives or include other groups. Ordinary lines include source, `@` indexes the [vocabulary](core/src/bend/vocabulary.txt), `+` packs library bytes and `!` supplies the final entry call. The first vocabulary line lists reserved names, the second orders the emitter operations, and the remaining lines assign command numbers by position.
+
+On a default rebuild, the installer exports the source and compiles the first compiler and manifest driver from source. It compares a direct manifest build with the converged compiler and builds the checker and diagnostics directly. The [isolated rebuild](tools/check_rebuild.py) also rebuilds the manifest driver twice with an empty `PATH` and checks rejection of malformed input before any ELF bytes appear.
 
 All five stage manifests select the scoped reader with [the core import](tools/core-prelude.s). The Slang builder includes it exactly once. The shell installer no longer edits generated source. The new compiler must reproduce itself before installation. If the seed emits a different first image, the next two images must match. A failed comparison or a stage that fails to compile leaves the installed files alone. The CLI seed and the Slang builder both package core and line. The embedded interpreter starts with the bundled core source so a local file cannot replace its compiler vocabulary. The compiler and diagnostic it builds use the ordinary core import.
 
 The [builder](tools/package.s) uses named arithmetic and comparisons. A seed must understand `std/core.s.`, private bindings and file loads. For a seed predating the core prelude, first use the installer and sources at `27ca8c3` to build an intermediate compiler. The scanner, operand decoder, module reader, UTF-8 checks and binding stack use core words. The scanner still accepts decimal Unicode scalar values and the operand diagnostic accepts plain source bytes and vocabulary rows. Loading core for their implementations does not add core to the diagnosed input. Since this change `--plain` skips only the convergence check. It includes the prelude and produces a one-pass image for upgrading. A plain compiler built at `45c549a` passed both the normal upgrade and the two commands below. The installed diagnostic uses the [same prelude](tools/core-prelude.s) and packages the two libraries without an embedded vocabulary. The initial CLI diagnostic can compile scoped core programs. Use the installed diagnostic or `slangc` from a directory containing `std/line.s` for line programs. Reading a working library requires the native `byte_load` instruction.
+
+The [reader profiler](tools/profile_reader.py) builds temporary counting compilers, then times the original executables separately. Supply the compiler and its adjacent `slangc.s` in each directory. The first source is the common workload. A different output image fails the timing check.
+
+```sh
+taskset -c 2 python3 tools/profile_reader.py target/optional/slangc target/front/slangc
+```
+
+On the source from `2a195e3`, both versions made 66,818 searches, interned 31,040 stems, copied 36,305 operand pairs and expanded no compound declarations. Separating commands from names, mixing the second byte and checking syntax on allocation reduced chain entries visited from 595,340 to 53,893 and bytes validated from 164,384 to 25,118. The compiler still compares full names on collisions. On CPU 2, 20 alternating measurements with two warmups gave medians of 31.842 ms and 23.919 ms at `94ad2db`, including process launch and pipes.
 
 Comparing the reader migration with `52c9430` on the same compiler source gave 35.569 and 36.069 ms for identical ELF output. The ranges overlapped. Scanner rows matched `052578d` across 183 examples and compiler files. The isolated rebuild checks both signed endpoints and rejection of out-of-range and noncanonical decimal operands.
 
@@ -769,6 +793,8 @@ The compiler checks a contiguous group of literal numeric scripts, one or more d
 [Nested numeric frames](examples/law-frames.s) can pass arguments and return multiple results between checked calls. Replay links each emitted body once, including resets for private slots. Calls save the caller's position and end together. Each visit consumes proof work, even when the body is already linked. The final writer scan sees loads in all linked bodies. Both arms must resolve. A [guarded return](examples/law-returns.s) ends only the current numeric frame. The caller sees the returned values and every write before the exit. On a miss, replay continues through the later assignments. Named guarded scripts, unmodeled effects, missing evidence for a callee input or a mixed memory and numeric read keep the downstream comparison live.
 
 In the example, `combine` and `shift` each have their own `:value`. The caller uses its original value after `shift` writes `seen`. The second call to `step.` receives 3, 5 or 7. Changing `missB` leaves the entire executable identical. Change `3 mod` to `4 mod` and the additional input reaches 9, outside the proven domain. With three arguments the executable prints `missB` followed by `10 5`. Both versions still execute the calls and writes.
+
+[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. The compiler cannot prove the list contents there, so it retains the later comparison. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
 
 The proof limit is 16 active calls. The [compiler suite](tools/check_compiler.py) exercises a 16-level graph with four calls per level. Skipping that graph compiled in 1.477 ms. Taking it exhausted the shared budget in 199.672 ms and emitted no executable. These are medians of five launches pinned to one CPU. The existing native signed 32-bit overflow check also remains active. Adding 2,147,483,647 inside `shift` stops the executable with status 2 on the first input. The interpreter uses wider numbers and continues.
 
@@ -1020,6 +1046,26 @@ The same compiler source produced identical executables in 34.977 and 33.743 ms.
 #### Packed byte reductions
 
 The writer scan selects one layout for each list before emitting code. Lists written exclusively by `byte_stdin` or `byte_load` keep one byte per item. Indexed reads and reductions zero-extend the byte. Output can copy it directly. A numeric append, decimal split or indexed mutation anywhere in the program selects signed 32-bit storage for the whole list, even for an earlier read. Clearing a list preserves the layout. The existing capacity of 524,288 items and the reserved address space are unchanged.
+
+At `ff7441b` a seeded fold passes the accumulator and item in adjacent slots. A filter still saves its item before invoking a predicate. In the measured loop, a checked update may write a named arithmetic result and immediately assign it back to the accumulator. The emitter verifies both stores and the intervening read before changing the instruction sequence. For `7 row spill {sub} fold` the byte load feeds `sub r11d,r10d` and `jo` directly. One `mov esi,r11d` keeps the named result available. The empty list returns 7. Native arithmetic fails on the first overflowing intermediate even when later subtraction would bring the value back into range. The interpreter can finish that cancellation, so the suite checks native overflow separately.
+
+```sh
+before=target/reader/slangc   # 94ad2db
+after=target/front/slangc     # ff7441b
+taskset -c 2 python3 tools/bench_remainder.py --seeded --empty "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --seeded "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --seeded --seeded-passes 1024 "$before" "$after"
+```
+
+The table gives milliseconds including launch and I/O on CPU 2. Each cell is the median of three runs, each with three warmups and eleven rotating samples. Every pass starts at 7 and writes the result. Each nonempty input contains 128 copies of the byte sequence from 0 through 255. The short runs overlap and the longer run still favors Rust.
+
+| Passes and input | Slang before | Slang after | Checked Rust |
+| --- | ---: | ---: | ---: |
+| 32 empty | 1.638 | 1.504 | 2.844 |
+| 32 × 32,768 bytes | 2.574 | 2.642 | 3.265 |
+| 1,024 × 32,768 bytes | 38.890 | 35.135 | 22.026 |
+
+For `--reference` use an executable with the same pass count. The reference used rustc 1.90.0 with `-C opt-level=3 -C overflow-checks=yes --emit=llvm-ir,link`. It read stdin once, passed the slice through `black_box` on each iteration to a non-inlined `data.iter().fold(7i32, |acc, &x| acc - i32::from(x))` and wrote each result through a buffered stdout lock. LLVM IR contained `zext i8` and `llvm.ssub.with.overflow.i32`. The final loop used `movzx`, `sub eax,edx` and `jo` with no result copy. Slang emits machine code directly.
 
 The first successful callback still takes the checked path. In the repeated loop, a filter can compare two assigned registers and an accumulator can add or subtract another register directly. At `d6bf204`, the named doubling and increment frame above produced `movzx r10d,byte [r12+r8]`, `cmp r10d,r11d`, `jle`, `lea esi,[r10*2+1]`, `add edi,esi` and `jo` before the index and back edge. The optimized Rust reference used `zext`, a signed comparison, a shift and `llvm.sadd.with.overflow.i32` in LLVM IR. Its final machine code used `movzx`, `cmp`, `jge`, `lea`, `add` and `jno`. Slang emits x86-64 directly.
 
