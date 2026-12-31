@@ -211,9 +211,9 @@
   :shape~ resultSlot# mixedExits~ resultCount# } splitExits$
 { resultSlot~ :at#
   limits :at~ exitPresence [l] :at;
-  limits :at~ exitTail [l] :at;
+  limits :at~ :tail [l] :tail~ exitTail# :at;
   limits :at~ exitBase [l] :at;
-  limits :at~ exitLimit [l]
+  limits :at~ :limit [l] :limit~ exitLimit#
   exitLimit~ exitBase~ sub exitWidth# } readExits$
 { inputCells~ 2 add inputCells# 1 hasTail# } includeTail$
 { pairAt~ 2 sub pairAt# emitPair.

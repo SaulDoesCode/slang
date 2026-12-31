@@ -664,6 +664,9 @@ with TemporaryDirectory() as temp:
     for exits, third in ((mixed, b"3 4"), (long_first, b"3 4 0")):
         alternating = exits.replace(b"2 :v~ 1 total", third + b" :v~ 2 eq <-! // 2 :v~ 1 total")
         compare_program(alternating + b"2 wrap > 1 wrap > 0 wrap > -1 wrap > 2 wrap >")
+    # The next frame owns different slots, even with the same prefix width.
+    second = mixed[mixed.index(b"{1 frame"):].replace(b"total", b"subtotal")
+    compare_program(long_first + second.replace(b"samples", b"points").replace(b"wrap", b"outer"))
     for wrong in (b"1 :v~ 0 eq <-? //", b"1 2 3 4 :v~ 1 eq <-? //"):
         execute(compiler, mixed.replace(b"2 :v~ 1 total", wrong + b" 2 :v~ 1 total"), 2)
     for wrong in (b":v~ 1 total", b"2 3 :v~ 1 total", b"2 :v~", b"row spill", b"row spill {sub} fold"):
