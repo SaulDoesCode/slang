@@ -766,7 +766,7 @@ The compiler checks a contiguous group of literal numeric scripts, one or more d
 
 [Choice feedback](examples/law-feedback.s) lets a numeric `if` feed a later checked call. The reader traces the selected arm and its continuation from the same records used for emission. [Nested choices](examples/law-paths.s) use the fresh result slot of each branch to locate the matching alternative and join. Replay follows each tuple's actual path and charges skipped branch records to the proof budget. Both replay and the final binding scan bypass temporary reader records between segments.
 
-[Nested numeric frames](examples/law-frames.s) can pass arguments and return multiple results between checked calls. Replay links each emitted body once, including resets for private slots. Calls save the caller's position and end together. Each visit consumes proof work, even when the body is already linked. The final writer scan sees loads in all linked bodies. Both arms must resolve. Early exits, unmodeled effects, missing evidence for a callee input or a mixed memory and numeric read keep the downstream comparison live.
+[Nested numeric frames](examples/law-frames.s) can pass arguments and return multiple results between checked calls. Replay links each emitted body once, including resets for private slots. Calls save the caller's position and end together. Each visit consumes proof work, even when the body is already linked. The final writer scan sees loads in all linked bodies. Both arms must resolve. A [guarded return](examples/law-returns.s) ends only the current numeric frame. The caller sees the returned values and every write before the exit. On a miss, replay continues through the later assignments. Named guarded scripts, unmodeled effects, missing evidence for a callee input or a mixed memory and numeric read keep the downstream comparison live.
 
 In the example, `combine` and `shift` each have their own `:value`. The caller uses its original value after `shift` writes `seen`. The second call to `step.` receives 3, 5 or 7. Changing `missB` leaves the entire executable identical. Change `3 mod` to `4 mod` and the additional input reaches 9, outside the proven domain. With three arguments the executable prints `missB` followed by `10 5`. Both versions still execute the calls and writes.
 
@@ -818,11 +818,15 @@ Each positive frame starts with a literal argument count and an immediate bindin
 
 A bare word calls its previously declared implementation. For a dotted script with a single argument, use `5 triple..` if it was declared with `triple$`. A single dot on a one-value line requests repetition in the interpreter. Global procedures accept zero, literal and computed counts. Negative counts fail at runtime. A unary frame needs an argument after consuming the count. A literal zero skips the second lookup for a private or imported name. Positive local counts fail that lookup in the interpreter, even if a global script shares the spelling. The reader rejects positive and dynamic local counts. A word and a dotted script may share a spelling. A selected module can consume its action with `drop` and use the same numeric frame convention.
 
-The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. A conditional return with `<-?` or `<-!` puts the numbers below the comparison into the same result slots as fallthrough. Fixed-width exits must agree. A single scalar early return can also share a result slot with an optional fold at fallthrough. Parameterized recursion and dynamic replacement remain outside this profile.
+The reader snapshots the numbers below a call before binding its arguments. Each compiled frame has its own incoming and result slots. Calls must resolve in definition order. This keeps the slots disjoint across live calls. A conditional return with `<-?` or `<-!` puts the numbers below the comparison into the same result slots as fallthrough. With a fixed result, every exit must match the fallthrough width. A single scalar early return can also share a result slot with an optional fold at fallthrough. Parameterized recursion and dynamic replacement remain outside this profile.
 
 ### Standard library definitions in slangc
 
 The seed installer packages the original [core.s](core/std/core.s) bytes with the compiler source. [The Slang reader](core/src/bend/core-words.s) indexes literal declarations and reads the body of each requested word. It resolves the frame aliases from the escaped delimiters. For arithmetic it reads the argument count, optional literal, named destination, escaped operator and matching lookup. For stack words it reads the pops and the sequence of interpolated bindings. These are numeric subsets of the library.
+
+A direct call to a core arithmetic or comparison word reuses the arity, operator, destination and optional literal from the first successful decode of that declaration. Every call still resolves the name, reads its own arguments and checks the current branch or filter. A new compilation starts with the definitions it actually loaded. The [tests](tools/check_compiler.py) rebuild with changed arithmetic, comparisons and destinations.
+
+Compare `68911b6` with `8c436e0` using `tools/bench_remainder.py --compile` on identical source. For the arithmetic case put 900 copies of `1 2 add inc 4 sub 3 mul value#` between `std/core.s.` and `value~ >`. For the comparison case use `1 2 lt {3} {4} if value#`. Across 40 alternating runs after four warmups on CPU 2, median compilation fell from 8.012 to 6.473 ms for arithmetic and from 6.952 to 6.442 ms for comparisons. The same compiler source took 32.179 and 32.434 ms. Both compilers emitted identical executables for all three sources.
 
 - Arithmetic includes `add`, `sub`, `mul`, `mod`, `inc`, `dec` and `neg`. Values are checked signed 32-bit integers. A nonpositive divisor or intermediate overflow stops execution with status 2 and an arithmetic diagnostic on stderr. Interpreter floating-point behavior outside this range is different.
 - Stack operations include `drop`, `dup`, `swap`, `over`, `rot`, `nip` and `tuck`. A numeric pop with `@` takes the top value. An expression can leave numbers beneath a call, or return several numbers for another call to consume.
@@ -904,7 +908,7 @@ Each list holds up to 524,288 cells. An eligible final transform and reduction n
 
 [Returning a line](examples/line-frames.s) lets the caller continue a traversal. A final `spill` or a mapped or filtered line can feed the caller's `gather`, traversal or reduction. A final fold that might be empty carries its original length and total across the call, so an empty result remains distinct from zero. A scalar early return sets presence even after a previous empty call. Printing, summing, multiplying and counting can consume earlier caller values followed by the optional result. For example, `8 9 3 total raise >` with a unary `total` returning an optional fold and a unary `raise` incrementing the top item prints `8 10` on absence and `8 9 1` on a zero fold. A numeric consumer can take several inputs when the prefix alone supplies its arity. It must preserve the condition and return a fixed positive number of results. For a `pair` frame returning its input and the successor, `2 7 1 total pair` yields `2 7 8` on absence and `2 7 5 6` when the fold returns five. Another frame can consume those results immediately. With `8 9 1 total diff`, binary subtraction returns `-1` when the fold is absent and leaves `8 11` when the fold is −2. An [enclosing frame](examples/line-return.s) can forward that fixed prefix and optional tail. The next caller snapshots the returned prefix after its own saved values. A following `dest gather` saves exactly the returned line. The caller may reuse the source list as the destination because the fold and prefix snapshots are complete before the destination is cleared. Ambiguous arithmetic, guarded calls returning variable lines and incompatible exit shapes are rejected. An immediate fold with one numeric prefix initializes the accumulator directly without allocating a prefix list.
 
-[Early exits](examples/line-exits.s) can share a result with a composed fallthrough. Every early exit in a frame has the same fixed width, either the prefix alone or the prefix plus one. The compiler initializes a private presence flag on each call and copies the fallthrough snapshots into the early result slots. An empty fold, a zero tail and an early return remain distinct after another frame forwards the line.
+[Early exits](examples/line-exits.s) can share a result with a composed fallthrough. Each exit may return the prefix alone or include the optional tail. The first exit sets the default presence flag for every invocation. Once the width changes, every subsequent exit writes its own flag before testing the guard. Fallthrough copies the callee's prefix, tail and presence into slots owned by the current frame. The compiler rejects any other width. An empty fold, a zero tail and an early return remain distinct after another frame forwards the line.
 
 ### Filtered map measurements
 
@@ -1009,9 +1013,36 @@ Each execution median includes launch and I/O over 320 passes through 32,768 byt
 | Direct arithmetic | 13.204 | 14.512 | 12.541 | 11.189 |
 | Doubling frame followed by increment | 15.239 | 13.988 | 14.014 | 13.714 |
 
-The two-operation frame ranges were 45.048–95.480, 15.138–42.167, 10.809–23.432 and 8.272–23.597 ms. The improvement from inlining was clear. The timings do not isolate a reliable additional speedup from `lea`. Slang's measured loop uses a 32-bit indexed load, `lea`, `add` and `jo`. Rust's optimized LLVM IR used a byte extension, shift, disjoint OR and checked signed addition. Its native loop used `movzbl`, `lea`, `add` and `jno`.
+The two-operation frame ranges were 45.048–95.480, 15.138–42.167, 10.809–23.432 and 8.272–23.597 ms. The improvement from inlining was clear. The timings do not isolate a reliable additional speedup from `lea`. At `eba2c66` the measured Slang loop used a 32-bit indexed load, `lea`, `add` and `jo`. Rust's optimized LLVM IR used a byte extension, shift, disjoint OR and checked signed addition. Its native loop used `movzbl`, `lea`, `add` and `jno`.
 
 The same compiler source produced identical executables in 34.977 and 33.743 ms. List statistics took 7.360 and 8.871 ms, and signal processing took 2.374 and 2.274 ms. The ranges overlapped on all three comparisons.
+
+#### Packed byte reductions
+
+The writer scan selects one layout for each list before emitting code. Lists written exclusively by `byte_stdin` or `byte_load` keep one byte per item. Indexed reads and reductions zero-extend the byte. Output can copy it directly. A numeric append, decimal split or indexed mutation anywhere in the program selects signed 32-bit storage for the whole list, even for an earlier read. Clearing a list preserves the layout. The existing capacity of 524,288 items and the reserved address space are unchanged.
+
+The first successful callback still takes the checked path. In the repeated loop, a filter can compare two assigned registers and an accumulator can add or subtract another register directly. At `d6bf204`, the named doubling and increment frame above produced `movzx r10d,byte [r12+r8]`, `cmp r10d,r11d`, `jle`, `lea esi,[r10*2+1]`, `add edi,esi` and `jo` before the index and back edge. The optimized Rust reference used `zext`, a signed comparison, a shift and `llvm.sadd.with.overflow.i32` in LLVM IR. Its final machine code used `movzx`, `cmp`, `jge`, `lea`, `add` and `jno`. Slang emits x86-64 directly.
+
+Use the [benchmark](tools/bench_remainder.py) with the compiler at `8c436e0` and the compiler at `d6bf204`. The reference uses rustc 1.90.0 with `-C opt-level=3 -C overflow-checks=yes --emit=llvm-ir,link`, a non-inlined filter, map and sum over a byte slice, a threshold passed through `black_box` once and the slice passed through it for each pass. Both programs read stdin once and produce the same 320 buffered totals. The remaining rows use `--pipeline`, `--lists`, `--signal` and `--seeded` independently.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --filtered 127 --threshold-slot --scale chain \
+    target/cache/slangc target/front/slangc --reference target/scale-ref
+```
+
+Execution medians in ms include process launch and I/O. Each cell is the median of five batches of 11 measured runs with three warmups per batch. No compiler builds ran alongside these measurements. The ranges overlap.
+
+| Workload | Before | Packed | Checked Rust |
+|---|---:|---:|---:|
+| Filtered scaled map | 12.921 | 12.578 | 9.917 |
+| Map sum and filter count | 5.391 | 5.419 | |
+| List statistics | 5.611 | 6.733 | |
+| Signal window | 2.547 | 2.299 | |
+| Seeded subtraction | 3.230 | 2.760 | |
+
+The filtered map's batch medians ranged from 10.095 to 14.760 ms before packing, 10.320 to 14.226 ms after packing and 7.686 to 12.272 ms for Rust. During a concurrent CLI bootstrap the medians were 19.904, 19.609 and 13.196 ms. The register transfers disappeared, but the timings do not establish a reliable speedup.
+
+The slower list statistics median did not repeat over 40 alternating runs. At 32 passes the medians were 6.500 and 5.962 ms. Increasing only the repeat count and expected output to 320 passes gave 40.716 and 40.803 ms. Compiling the final `slangc.s` with `6d3324d` and `d6bf204` gave 36.670 and 38.575 ms over 40 alternating launches. All compiler images matched.
 
 ### Line library definitions
 
