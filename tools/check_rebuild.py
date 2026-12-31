@@ -62,7 +62,8 @@ with TemporaryDirectory() as tmp:
         (work / part.parent).mkdir(parents=True, exist_ok=True)
         copyfile(root / part, work / part)
 
-    for manifest in manifests:
+    native_manifest = (root / "tools/build.sources").read_bytes()
+    for manifest in [*manifests, native_manifest]:
         for line in manifest.decode().splitlines():
             if line.startswith("!"):
                 continue
@@ -72,7 +73,7 @@ with TemporaryDirectory() as tmp:
                 for filename in (work / part).read_text().splitlines():
                     stage_file(Path(filename))
     compiler = install("seed", seed.read_bytes())
-    builder = (root / "tools/package.s").read_bytes()
+    builder = (root / "tools/package.s").read_bytes() + (root / "tools/source-output.s").read_bytes()
     copyfile(root / "examples/table.s", work / "table.s")
     program = (root / "examples/scoped.s").read_bytes()
     previous = None
@@ -100,6 +101,19 @@ with TemporaryDirectory() as tmp:
             assert state == previous
         previous = state
         print(f"Rebuilt builder, compiler, checker and three diagnostic stages, generation {generation+1} in {elapsed:.3f} ms")
+    # Compile each manifest directly and also compare two generations
+    # of the builder itself. No executable is on PATH during either run.
+    direct = install("slang-build", execute(compiler, execute(package, native_manifest)))
+    for generation in range(2):
+        image = execute(direct, native_manifest)
+        assert image == direct.read_bytes()
+        direct = install(f"builder{generation}", image)
+        for manifest, stage in zip(manifests, (compiler, graph, *stages.values())):
+            assert execute(direct, manifest) == stage.read_bytes()
+    for program_source in (b"missing.", b"{", b"\xff", b"2147483648 >"):
+        (work / "broken.s").write_bytes(program_source)
+        execute(direct, b"broken.s\n!\n", fail=True)
+    print("Direct manifest builds reproduced all five stages and two builder generations")
     # The decimal reader must preserve both signed endpoints. A raw
     # operand rejection goes to stdout before any rows are published.
     _, numbers = stage_rows(b"-2147483648 2147483647 >")
@@ -168,7 +182,7 @@ with TemporaryDirectory() as tmp:
     print("Scoped builder reproduced all five sources and scoped compiler rebuilt twice")
     # Exercise the installed default and the old-seed route in a
     # checkout containing only the sources needed by the builder.
-    for name in ("rebuild.sh", "package.s", "compiler.sources", "imports.sources",
+    for name in ("rebuild.sh", "package.s", "source-output.s", "build.sources", "compiler.sources", "imports.sources",
                  *(stage + ".sources" for stage in stage_names)):
         stage_file(Path("tools") / name)
     destination = work / "installed"
@@ -183,6 +197,9 @@ with TemporaryDirectory() as tmp:
     assert plain["slangc.s"] == source and plain["slangc"] == compiler.read_bytes()
     installed = rebuild(driver=seed)
     assert installed == plain
+    assert installed["slang-build"] == direct.read_bytes()
+    assert installed["package"] == package.read_bytes()
+    assert execute(destination / "slang-build", manifests[0]) == installed["slangc"]
     # An older seed's first pass can differ. Its output must upgrade
     # to the exact same installation, including all diagnostic stages.
     bridge = rebuild("--plain", driver=seed)
@@ -212,13 +229,16 @@ with TemporaryDirectory() as tmp:
                 manifests[2].replace(b"!", b"!call."), b"missing.s", manifests[0] + b"extra.s",
                 manifests[1].split(b"!")[0], manifests[1].replace(b"@", b"@missing/")]:
         execute(package, bad, fail=True)
+        execute(direct, bad, fail=True)
     group = work / "tools/reader.parts"
     original = group.read_bytes()
     for invalid in [b"", b"missing.s", b"&tools/reader.parts", b"!", b"@tools/reader.parts"]:
         group.write_bytes(invalid)
         execute(package, manifests[0], fail=True)
+        execute(direct, manifests[0], fail=True)
     group.write_bytes(original)
     vocab = work / "core/src/bend/vocabulary.txt"
     vocab.write_bytes(vocab.read_bytes().replace(b"byte_load", b"typo", 1))
     execute(package, manifests[0], fail=True)
+    execute(direct, manifests[0], fail=True)
     print("Two matching rebuilds, compiled output and package diagnostics passed")

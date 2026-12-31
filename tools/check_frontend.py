@@ -91,7 +91,8 @@ with TemporaryDirectory() as directory:
         # Recreate the packaged libraries from the actual stage manifest.
         package = folder / "package"
         package.write_bytes(check_output([Path(supplied).resolve() / "slangc"],
-                                         input=(root / "tools/package.s").read_bytes()))
+                                         input=(root / "tools/package.s").read_bytes()
+                                         + (root / "tools/source-output.s").read_bytes()))
         package.chmod(0o700)
         source.write_bytes(check_output([package], cwd=root,
                                         input=(root / "tools/loops.sources").read_bytes()))

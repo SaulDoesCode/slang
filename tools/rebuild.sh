@@ -18,23 +18,26 @@ if [ "$mode" != --imports-only ]; then
     stages="$stages scan operands loops"
 fi
 cleanup() {
-    for tool in $stages package slangc first second; do
+    for tool in $stages package slang-build slangc first second; do
         rm -f "$work/$tool" "$work/$tool.s"
     done
     rmdir "$work"
 }
 trap cleanup EXIT
 
-build() {
+# An older seed only needs to compile ordinary source. Keep this
+# route for the upgrade, source export and small imports-only install.
+from_source() {
     "$work/package" < "tools/$1.sources" > "$work/$2.s"
     "$seed" < "$work/$2.s" > "$work/$2"
     chmod +x "$work/$2"
 }
 
-"$seed" < tools/package.s > "$work/package"
+cat tools/package.s tools/source-output.s > "$work/package.s"
+"$seed" < "$work/package.s" > "$work/package"
 chmod +x "$work/package"
 if [ "$mode" != --imports-only ]; then
-    build compiler slangc
+    from_source compiler slangc
     seed="$work/slangc"
     if [ "$mode" = --scoped ]; then
         # An older seed can emit different instructions. Let the new
@@ -48,17 +51,30 @@ if [ "$mode" != --imports-only ]; then
         fi
     fi
 fi
-for stage in $stages; do
-    case "$stage" in
-        check-imports) build imports "$stage" ;;
-        *) build "$stage" "$stage" ;;
-    esac
-done
+if [ "$mode" = --imports-only ]; then
+    from_source imports check-imports
+else
+    from_source build slang-build
+    if [ "$mode" = --scoped ]; then
+        "$work/slang-build" < tools/compiler.sources > "$work/first"
+        cmp "$work/slangc" "$work/first"
+    fi
+    for stage in $stages; do
+        case "$stage" in
+            check-imports) manifest=imports ;;
+            *) manifest=$stage ;;
+        esac
+        "$work/slang-build" < "tools/$manifest.sources" > "$work/$stage"
+        chmod +x "$work/$stage"
+    done
+fi
 
 # All sources have compiled before any installed file changes.
 if [ -f "$work/slangc.s" ]; then
     mv "$work/slangc.s" "$dir/slangc.s"
     mv "$work/slangc" "$dir/slangc"
+    mv "$work/slang-build" "$dir/slang-build"
+    mv "$work/package" "$dir/package"
 fi
 for stage in $stages; do
     mv "$work/$stage" "$dir/$stage"
