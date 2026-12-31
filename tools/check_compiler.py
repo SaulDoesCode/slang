@@ -1,4 +1,5 @@
 """Rebuild slangc twice without a host compiler or installed stages."""
+import operator
 import os
 from pathlib import Path
 from math import lcm
@@ -940,6 +941,36 @@ with TemporaryDirectory() as temp:
         cancel = edge.replace(b"row byte_stdin", b"0 1 -1 0 0 0 row l")
         install(app, execute(compiler, cancel))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    # The scalar first hit initializes all the live slots. Later
+    # groups use an unsigned byte mask, then finish on a scalar item.
+    for op in ("gt", "ge", "lt", "le", "eq"):
+        predicate = getattr(operator, op)
+        for cutoff in ("127", "cutoff~"):
+            direct_sum = (f"std/line.s. 127 cutoff# row byte_stdin row spill "
+                          f"{{{cutoff} {op}}} filter sum > cutoff~ >").encode()
+            install(app, execute(compiler, direct_sum))
+            assert byte_sums in app.read_bytes()
+            for size in (0, 1, 15, 16, 17, 18, 31, 32, 33, 34, 49, 50, 256, 521):
+                pattern = b"\x7f\x80\x00\xff\xfe\x7e" if size < 51 else bytes(range(256))
+                data = (pattern * 9)[:size]
+                expected = sum(x for x in data if predicate(x, 127))
+                assert execute(app, data).split() == [str(expected).encode(), b"127"]
+            for data in (bytes(512), b"\xff" * 512, b"\x7f" * 512, bytes(500) + b"\xff"):
+                assert int(execute(app, data).split()[0]) == sum(x for x in data if predicate(x, 127))
+            compare_program(direct_sum.replace(b"row byte_stdin", b"0 1 126 127 128 254 255 row l"))
+            assert byte_sums not in app.read_bytes()
+    for bound in (-2147483648, -1, 0, 1, 127, 254, 255, 256, 2147483647):
+        raw = (f"std/line.s. {bound} cutoff# 1 spare l row byte_stdin "
+               "row spill {cutoff~ gt} filter sum >").encode()
+        install(app, execute(compiler, raw))
+        data = bytes(range(256)) * 2048
+        assert int(execute(app, data)) == sum(x for x in range(256) if x > bound) * 2048
+    late = b"std/line.s. row byte_stdin row spill {late~ gt} filter sum > 8 late#"
+    install(app, execute(compiler, late))
+    assert int(execute(app, b"")) == 0
+    assert execute(app, b"\x01" * 128, 2) == b"uninitialized binding\n"
+    assert byte_sums not in execute(compiler, slot_filter)
+    print("Packed filtered sums, signed cutoffs, all five comparisons and scalar fallbacks passed")
     simple = b"std/line.s. row byte_stdin row spill sum >"
     install(app, execute(compiler, simple))
     assert byte_sums in app.read_bytes()

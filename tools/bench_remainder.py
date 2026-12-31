@@ -12,15 +12,15 @@ parser.add_argument("--reference", type=Path, action="append", default=[],
                     help="equivalent reduction executable, repeat to compare several")
 parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
-parser.add_argument("--scale", choices=("inline", "frame", "chain"),
-                    help="double each filtered item before incrementing it")
+parser.add_argument("--scale", choices=("inline", "frame", "chain", "identity"),
+                    help="double each hit before incrementing, or use identity for a direct sum")
 parser.add_argument("--seeded-passes", type=int, help="repeat a seeded reduction (default 32)")
 parser.add_argument("--empty", action="store_true", help="measure the seed alone with --seeded")
 workloads = parser.add_mutually_exclusive_group()
 workloads.add_argument("--lists", action="store_true", help="32 passes of the list-stats example")
 workloads.add_argument("--signal", action="store_true", help="runtime filter, map, sum and fold")
 workloads.add_argument("--seeded", action="store_true", help="left folds with a numeric prefix")
-workloads.add_argument("--filtered", type=int, choices=(0, 127, 247),
+workloads.add_argument("--filtered", type=int, choices=(0, 127, 247, 255),
                        help="map the bytes above this threshold, sum them and repeat 320 times")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
 workloads.add_argument("--compile", type=Path, metavar="SOURCE",
@@ -56,11 +56,14 @@ if args.filtered is not None:
     if args.scale == "chain":
         setup = "{1 frame :x@ :x~ 2 mul inc endframe} 'scale' >< " + setup
         callback = "scale"
-    source = (f"std/line.s. {setup}{{row spill {{{threshold} gt}} filter {{{callback}}} map sum >}} "
+    direct = args.scale == "identity"
+    transform = "" if direct else f"{{{callback}}} map "
+    source = (f"std/line.s. {setup}{{row spill {{{threshold} gt}} filter {transform}sum >}} "
               "measure$ row byte_stdin 320 measure.").encode()
     data = bytes(range(256)) * 128
-    factor = 2 if args.scale else 1
-    expected = f"\n {sum(factor * x + 1 for x in data if x > args.filtered)}".encode() * 320
+    factor = 2 if args.scale and not direct else 1
+    offset = 0 if direct else 1
+    expected = f"\n {sum(factor * x + offset for x in data if x > args.filtered)}".encode() * 320
 if args.pipeline:
     source = (b"std/line.s. {row spill {inc} map sum > row spill {127 gt} filter count >} "
               b"measure$ row byte_stdin 32 measure.")

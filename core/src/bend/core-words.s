@@ -635,7 +635,9 @@
 { -1 thresholdSlot# } literalTest$
 { spilling~ 1 == <-! //
   iterationDepth~ 0 == <-! //
-  spillConsumer~ 0 == <-! //
+  {Retain a test for a possible map or a direct sum.} //
+  spillConsumer~ 0 eq {summing~} {spillConsumer~} if :consumer#
+  :consumer~ summing~ eq <-! //
   lineCells~ 4 == <-! //
   recordCount~ simpleTestSize~ == <-! //
   fileBytes 0 :rightKind [l] 0 thresholdSlot#
@@ -1439,7 +1441,11 @@
   stableMap~ 1 == combinePasses.? //
   stableMap~ 0 == materializeFilter.? // } placeFilter$
 
+{A direct sum can skip every rejected item, including the
+ initial run of misses. Its fresh total cannot alias the cutoff.} //
 { simpleTest~ 0 << <-? //
+  consumerMode~ summing~ eq guardMap.? //
+  consumerMode~ summing~ eq <-? //
   cursor~ 1 + =~ :next# :next~ count~ >>= <-? //
   fetch. first~ openBrace~ == <-! //
   quoteRange. cursor; fetch. mapName~ keyword# 3 wordSize# lineWord.

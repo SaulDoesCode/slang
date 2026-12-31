@@ -443,8 +443,8 @@
   conditionKind~ iteratorExitTag~ == <-? //
   trackCondition~ 1 == saveCondition.? // } recordCondition$
 {On a miss go straight to the next measured item. Before the
- first hit the map may still have unchecked bindings. Only the
- path through a complete callback can enter the register loop.
+ first hit a map may still have unchecked bindings. Only a completed
+ callback or a verified direct sum can enter the register loop.
  The index is strictly below the list length on both paths.} //
 { 15 image l inverse~ 16 + =~ missCode# missCode~ image l
   iteratorNext~ target# relative. advance. } skipToIncrement$
@@ -453,7 +453,7 @@
   reserve. label~ hitLabel#
   15 image l direct~ 16 + =~ hitCode# hitCode~ image l
   hitLabel~ target# relative. arg~ symbol# slot.
-  incrementSlot. body~ target# jump.
+  incrementSlot. targets :miss #l :miss~ firstMiss# body~ target# jump.
   hitLabel~ target# mark. advance. } skipMiss$
 { 0 inverse# 0 direct#
   kind~ equalOp~ == isEqual.? //
@@ -1034,15 +1034,40 @@
 { 1 pairOpcode# } registerSum$
 { 41 pairOpcode# } registerDifference$
 { pairLeft~ symbol# numericStore~ storage# destination. remember. } bindPair$
+{A direct filter contributes four records before the update.
+ Together with five update records and the increment that makes
+ ten pairs of cells. The scalar loop already checked the comparison,
+ the guard and the final increment. Reject extra map instructions
+ or a temporary whose last write would be visible after a miss.} //
+{ filterCutoff~ symbol# assignedRegister.
+  registerIndex~ 3 eq <-! //
+  1 boundCutoff# } registerCutoff$
+{ itemStride~ 1 eq <-! //
+  pairOpcode~ 1 eq <-! //
+  firstMiss~ 0 lt <-? //
+  posCell~ loopWork~ sub 20 eq <-! //
+  loopWork~ :at# tape :at~ :left [l] :left~ loadTag~ eq <-! //
+  :at; tape :at~ :source [l] :source~ itemSlot~ eq <-! //
+  :at; tape :at~ :right [l] :at; tape :at~ :cutoff [l]
+  :at; tape :at~ :tag [l] :tag~ commandTag~ eq <-! //
+  :at; tape :at~ :test [l] :at; tape :at~ :skip [l]
+  :skip~ skipItemTag~ eq <-! //
+  :cutoff~ filterCutoff#
+  :right~ loadTag~ eq registerCutoff.? //
+  :right~ literalTag~ eq {1} {boundCutoff~} if 1 eq <-! //
+  :test~ commandBase~ add packedPredicate#
+  1 firstPair# } filteredUpdate$
 {Only a whole unguarded update reads just the accumulator and
  the next item. The first pass already assigned both results.
  The loop can therefore publish the copy once, even on a singleton.} //
-{ firstPair~ 0 eq <-? //
-  kind~ incrementTag~ eq <-! //
+{ kind~ incrementTag~ eq <-! //
+  firstPair~ 0 eq filteredUpdate.? //
+  firstPair~ 0 eq <-? //
   pairRight~ itemSlot~ eq <-! //
   pairLeft~ itemSlot~ eq <-? //
-  {The index, bound, item and total must occupy R8D through R11D.} //
-  pairLeft~ symbol# assignedRegister. registerIndex~ 3 eq <-! //
+  {R8D to R10D hold the index, bound and item. A cutoff in R11D
+   moves the accumulator to ESI.} //
+  pairLeft~ symbol# assignedRegister. registerIndex~ 3 boundCutoff~ add eq <-! //
   pairOpcode~ updateOpcode# pairLeft~ updateSlot# } wholeUpdate$
 { registerPair. overflow. bindPair. advance.
   wholeUpdate. 1 usedPair# } applyUpdate$
@@ -1234,7 +1259,13 @@
   extras 2 itemSlot [l] itemSlot~ symbol# remember.
   :source~ 1 == <-! //
   roleRow. byteRange. } loadIteratorItem$
-{ 1 registerLoop# 0 exitCopy# 0 updateSlot# forgetRanges.
+{A direct sum initializes the accumulator before entry. Once the
+ first predicate has read its threshold, a miss can enter with
+ the same four or five initialized slots as a hit. Other callbacks
+ still need their first successful pass before entering here.} //
+{ reserve. label~ registerEntry# registerEntry~ target# mark. } markTransfer$
+{ 1 registerLoop# 0 exitCopy# 0 updateSlot# 0 packedPredicate# 0 boundCutoff# forgetRanges.
+  firstMiss~ 0 ge markTransfer.? //
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ loopTest# loopTest~ target# jump.
   reserve. label~ loopAgain# loopAgain~ target# mark.
@@ -1263,11 +1294,46 @@
   15 143 image l scalarTail~ target# relative. } guardSum$       {jg} //
 { leastInteger~ maxContribution~ add value# dword.
   15 140 image l scalarTail~ target# relative. } guardDifference$ {jl} //
+{For a bound threshold R11D holds the cutoff and ESI the total.
+ Unsigned comparison sends negative and oversized cutoffs back
+ to the signed scalar test. Broadcast one byte into all 16 lanes.} //
+{ 186 image l filterCutoff~ value# dword. } immediateCutoff$  {mov edx,cutoff} //
+{ 68 137 218 image l } readCutoff$                          {mov edx,r11d} //
+{ boundCutoff~ 1 eq readCutoff.? //
+  boundCutoff~ 0 eq immediateCutoff.? //
+  129 250 255 0 0 0 image l scalarTail~ target# above.
+  102 15 110 218 image l           {movd xmm3,edx} //
+  102 15 96 219 image l            {punpcklbw xmm3,xmm3} //
+  242 15 112 219 0 image l         {pshuflw xmm3,xmm3,0} //
+  102 15 108 219 image l } broadcastCutoff$  {punpcklqdq xmm3,xmm3} //
+{ 102 15 218 227 image l } lowerByte$       {pminub xmm4,xmm3} //
+{ 102 15 222 227 image l } higherByte$      {pmaxub xmm4,xmm3} //
+{ 102 15 223 225 102 15 111 204 image l } excludeLanes$  {pandn xmm4,xmm1 then movdqa xmm1,xmm4} //
+{ 102 15 219 204 image l } includeLanes$    {pand xmm1,xmm4} //
+{Equality compares the cutoff directly. Min and max equal the
+ item on inclusive matches. Invert the mask for strict tests.} //
+{ packedPredicate~ equalOp~ eq {227} {225} if :source#
+  102 15 111 image l :source~ image l       {movdqa xmm4,xmm3 or xmm1} //
+  packedPredicate~ greaterOp~ eq lowerByte.? //
+  packedPredicate~ atMostOp~ eq lowerByte.? //
+  packedPredicate~ lessOp~ eq higherByte.? //
+  packedPredicate~ atLeastOp~ eq higherByte.? //
+  102 15 116 225 image l                    {pcmpeqb xmm4,xmm1} //
+  packedPredicate~ greaterOp~ eq excludeLanes.? //
+  packedPredicate~ greaterOp~ eq <-? //
+  packedPredicate~ lessOp~ eq excludeLanes.? //
+  packedPredicate~ lessOp~ eq includeLanes.! // } maskItems$
+{ 65 129 251 image l } compareR11$          {cmp r11d, signed bound} //
+{ 129 254 image l } compareESI$             {cmp esi, signed bound} //
+{ 65 image l updateOpcode~ image l 195 image l } updateR11$
+{ 1 198 image l } addESI$
 { reserve. label~ scalarTail# reserve. label~ :group#
   {Reserve one item for the scalar tail to publish the final R10D.} //
   68 137 200 68 41 192 image l       {mov eax,r9d / sub eax,r8d} //
   131 232 17 image l scalarTail~ target# below.
-  65 129 251 image l                 {cmp r11d, signed bound} //
+  packedPredicate~ 0 gt broadcastCutoff.? //
+  boundCutoff~ 0 eq compareR11.? //
+  boundCutoff~ 1 eq compareESI.? //
   capacity~ 255 mul maxContribution#
   updateOpcode~ 1 eq guardSum.? //
   updateOpcode~ 41 eq guardDifference.? //
@@ -1276,15 +1342,19 @@
   243 67 15 111 140 4 image l iteratorBase~ value# dword.
   {movdqu xmm1,[r12+r8+base]. Sum two groups of eight unsigned
    bytes against zero with SSE2, accumulating in two 64-bit lanes.} //
+  packedPredicate~ 0 gt maskItems.? //
   102 15 246 200 image l             {psadbw xmm1,xmm0} //
   102 15 212 209 image l             {paddq xmm2,xmm1} //
   65 131 192 16 131 232 16 image l   {add r8d,16 / sub eax,16} //
   :group~ target# atLeast.
   15 18 202 102 15 212 209 image l   {movhlps xmm1,xmm2 / paddq xmm2,xmm1} //
   102 15 126 208 image l             {movd eax,xmm2} //
-  65 image l updateOpcode~ image l 195 image l  {add or sub r11d,eax} //
+  boundCutoff~ 0 eq updateR11.? //
+  boundCutoff~ 1 eq addESI.? //
   scalarTail~ target# mark. } packedUpdates$
+{ registerEntry~ targets firstMiss~ l= } enterOnMiss$
 { pairLeft~ :savedLeft# pairRight~ :savedRight#
+  packedPredicate~ 0 gt enterOnMiss.? //
   itemStride~ 1 eq packedUpdates.? //
   itemStride~ 4 eq checkedWords.? //
   :savedLeft~ pairLeft# :savedRight~ pairRight# } groupedUpdates$
@@ -1329,7 +1399,7 @@
   existing~ -1 eq newBody.? //
   existing~ -1 lt linkedBodyLabel.? //
   body~ target# mark.
-  0 boundRead# 0 boundWrite# indexes l-
+  -1 firstMiss# 0 boundRead# 0 boundWrite# indexes l-
   posCell~ loopEntry# bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
 { current~ 0 == reject.? //
   forgetBound. 195 image l after~ target# mark.
