@@ -806,7 +806,7 @@ The compiler checks a contiguous group of literal numeric scripts, one or more d
 
 In the example, `combine` and `shift` each have their own `:value`. The caller uses its original value after `shift` writes `seen`. The second call to `step.` receives 3, 5 or 7. Changing `missB` leaves the entire executable identical. Change `3 mod` to `4 mod` and the additional input reaches 9, outside the proven domain. With three arguments the executable prints `missB` followed by `10 5`. Both versions still execute the calls and writes.
 
-[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. Without explicit initialization the later comparison stays live. A single leading `row l-` or `2 1 row l` supplies exact contents. The verifier links the generated iterator body once and follows its arithmetic, first-item branch, index and return path under the shared work limit. It checks a seeded fold's presence slot too. An earlier call, aliasing, a reached mutation or failing arithmetic retains the check. The native loop still executes. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
+[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. Without explicit initialization the later comparison stays live. The compiler tracks each resolved list separately. For example, `2 row l 4 other l 1 row l 3 other l` gives the two folds independent inputs of 2 and 1, and 4 and 3. Unrelated scalar stores and indexed writes to another list preserve those inputs. A clear cuts off earlier writers. The first use scans the prefix backward under the shared work limit and caches the result. The verifier links the generated iterator body once and follows its arithmetic, first-item branch, index and return path under the shared work limit. It checks a seeded fold's presence slot too. An unknown call since the last clear, an indexed mutation of the input, an unresolved alias or failing arithmetic retains the check. The native loop still executes. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
 
 The proof limit is 16 active calls. The [compiler suite](tools/check_compiler.py) exercises a 16-level graph with four calls per level. Skipping that graph compiled in 1.477 ms. Taking it exhausted the shared budget in 199.672 ms and emitted no executable. These are medians of five launches pinned to one CPU. The existing native signed 32-bit overflow check also remains active. Adding 2,147,483,647 inside `shift` stops the executable with status 2 on the first input. The interpreter uses wider numbers and continues.
 
@@ -826,12 +826,26 @@ target/front/table
 
 [The script](examples/scoped.s) selects two different sets of exports from [the table module](examples/table.s). The executable contains both implementations. It runs from another directory with the source files removed.
 
-- The [scope reader](core/src/bend/scopes.s) maps private names and explicit locals to fresh slots. Each call resets its locals, including self tail calls. A leading `⟨count label⟩private` can declare a number and a nested helper. The caller's own bindings survive. Calls must resolve to completed scripts, with a final self tail call allowed. [The private example](examples/private.s) also uses a conditional increment and a numeric suffix in text.
+- The [scope reader](core/src/bend/scopes.s) maps private names and explicit locals to fresh slots. Each call resets its locals, including self tail calls. A leading `⟨count label⟩private` can declare a number and a nested helper. The caller's own bindings survive. Ordinary calls resolve to completed scripts. A final pass can also jump to a later procedure. [The private example](examples/private.s) also uses a conditional increment and a numeric suffix in text.
 - Start a module program with `std/modules.s.` after any brace comments. Use `{table.s} {heading rule} {heading. rule.} using`. The [import reader](core/src/bend/imports.s) shares [declaration parsing](core/src/bend/module-spans.s) with the [graph checker](tools/check-imports.s). It reads a file once, checks every selection, and detects paths already on the active import chain. It compiles every selected implementation, even if the body never calls it.
 - An imported file consists of `{exports} {implementation} module`. Consume the selected name with `drop` or a declared private `action@`. Literal `{~action~} {heading} same` tests can guard text output and helper calls. The reader accepts an empty frame or a [numeric argument frame](#numeric-calls-in-slangc) after consuming the action. Generated paths, legacy imports and arbitrary module initialization remain outside this profile.
 - Use relative ASCII paths ending in `.s`. Letters, digits, periods, underscores, hyphens and slash separators are allowed. Leading `./` is stripped. Empty components, interior `.`, parent components, symlinks and paths over 4,095 bytes are rejected. Nesting is limited to 64 compiler frames. Source, vocabulary and imported bytes share a 524,288-cell input list. The compiled program needs no module loader.
 
 [The direct check](tools/check_compiler.py) runs two rebuilds with an empty PATH, compares all three compilers' output on the table example, removes its source module, and compares execution with the interpreter. It also checks the refiner against the CLI, malformed UTF-8, shadowing, missing names, import cycles, file isolation and mixed decimal and binary I/O. Eleven-run source-to-ELF medians including launch and pipes were 0.847 ms for the frame example, 1.268 ms for the scoped module example, 1.482 ms for the refiner and 14.330 ms for the compiler at `03466be`.
+
+#### Forward tail calls
+
+[Two couriers](examples/tail-calls.s) alternate deliveries. At the end of a procedure, `eastward..` transfers control to the other script. Use `westward..?` on a true comparison and `westward..!` on a false one. A missed final guard returns to the original caller. At the root a pass invokes an already defined procedure and execution resumes after it.
+
+```sh
+target/front/slangc < examples/tail-calls.s > target/front/couriers &&
+    chmod +x target/front/couriers
+(ulimit -s 128 && printf '10000001\n' | target/front/couriers)
+```
+
+A forward pass reserves one linker label per resolved name. Complete the group of top-level procedures before the next root statement. A numeric frame requires its signature at the call site. During an open group ordinary calls can reach scripts completed before the group. This excludes a cycle that would leave a return address or live local on the stack. Entry resets private slots. Forward targets keep their own length checks. A backward pass restores any length required by its target.
+
+At `d99172e` direct compilation and the staged `--loops` command produced identical machine code. One call enters the pair. Two relative jumps alternate between the scripts. The example printed 5000001 and 5000000 with a 128 KiB stack. On CPU 2, eleven launches after three warmups gave a median of 0.709 ms to compile and 21.680 ms to execute with ten million and one deliveries. A Rust 1.90 reference with the same two decrements, stopping conditions and output took 6.397 ms at optimization level 3 with overflow checks. Optimized LLVM IR carried the remaining count and east counter around the loop. The final x86-64 loop used registers and a subtraction by two. The Slang pair still reads and writes shared slots between jumps.
 
 ### Numeric calls in slangc
 
@@ -1078,6 +1092,34 @@ The three Slang columns correspond to `d9c9491`, `0878b81` and `113de89`. Times 
 | 32,768 bytes × 1,024 | 34.059 | 18.515 | 4.420 | 22.623 | 8.498 | 5.213 |
 
 With the same input bound, the second Rust version sums into `u32` with `wrapping_add` before checked subtraction from 7. The bound excludes wrapping. Optimized IR used `llvm.vector.reduce.add.v4i32` and the executable used unpacking and `paddd`. The third uses `chunks_exact(16)`, `_mm_sad_epu8` against zero, `_mm_add_epi64`, a horizontal sum and a checked scalar remainder. The IR contained `llvm.x86.sse2.psad.bw` and the loop used `psadbw` and `paddq`. Individual timings overlapped.
+
+#### Direct filtered byte sums
+
+`row byte_stdin row spill {127 gt} filter sum >` uses the existing measured iterator. A direct comparison can read a literal or a stable cutoff slot. The first scalar test checks that slot only when input exists. A miss can enter the register loop immediately because the sum starts at zero. A map that reads another binding still waits for a successful callback.
+
+The packed path masks 16 unsigned bytes per iteration with SSE2. Unsigned minimum and maximum give the inclusive tests. Strict comparisons invert the selection. Equality compares each byte directly with the broadcast cutoff. Rejected lanes contribute zero to `psadbw`. The loop keeps its checked scalar tail. A cutoff outside 0 through 255 uses signed scalar comparisons. An indexed numeric writer selects word storage. The direct sum has no user seed. The separate seeded fold retains its overflow guard.
+
+```sh
+before=target/current/slangc   # 05dd650
+after=target/final/slangc      # 3acac14
+for cutoff in 0 127 247 255
+do
+    taskset -c 2 python3 tools/bench_remainder.py --scale identity --filtered "$cutoff" "$before" "$after"
+done
+taskset -c 2 python3 tools/bench_remainder.py --scale identity --filtered 127 --threshold-slot "$before" "$after"
+```
+
+Each process reads 32,768 bytes once and prints 320 sums. The harness alternates order and checks every result. These medians include process launch and I/O, with eleven samples after three warmups. Compilation is separate.
+
+| Keep bytes above | Earlier ms | Packed ms |
+| --- | ---: | ---: |
+| 0 | 44.897 | 2.578 |
+| 127 | 47.687 | 2.725 |
+| 247 | 42.798 | 2.123 |
+| 255 | 52.139 | 2.677 |
+| 127 in a binding | 40.860 | 2.207 |
+
+For the literal 127 run, an optimized Rust 1.90 reference took 3.963 ms (3.395–8.034 ms). Slang took 2.036–3.374 ms. The reference passed the slice through `black_box` on each repetition and summed selected bytes as signed 32-bit values in a separate function. The optimized LLVM IR widened two groups of four bytes. The final machine code used `pcmpgtb`, unpacking and `paddd`. The Slang executable used `pminub`, `pcmpeqb`, `pandn`, `psadbw` and `paddq`. These results describe this workload on the test machine.
 
 #### Earlier seeded measurements
 

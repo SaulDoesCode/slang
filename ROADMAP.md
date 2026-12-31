@@ -2,13 +2,13 @@
 
 ## Next compiler session
 
-1. **Compile programs with forward tail calls.** Link mutually tail-calling scripts, preserve lexical bindings and reject unresolved or incompatible edges. Exercise long cycles without growing the native stack.
+1. **Compile byte walks directly with slangc.** [byte-count.s](examples/byte-count.s) still reports an unsupported operand. The forward passes now link. Extend the reader for escaped list primitives, literal label rows and checked hexadecimal input. Reuse the Slang transition planner. Verify overlaps, invalid input, cursor progress and termination.
 
-2. **Move byte walks into the freestanding compiler.** [byte-count.s](examples/byte-count.s) still needs the hosted standalone route. Reuse the existing Slang transition code for bounded literal tables. Include overlapping matches, bad hex input, progress and normal exit.
+2. **Carry live numeric values around tail cycles.** [The couriers](examples/tail-calls.s) demonstrate the cost of repeatedly loading and storing a countdown. Reuse the measured loop's register assignment across compatible script entries. Publish observable values on every exit and keep checks for missing bindings and overflow.
 
-3. **Extend list evidence beyond one initializer.** Track separate list identities across unrelated writes and concatenated literal appends. Keep mutation and alias invalidation local to the affected list.
+3. **Track list changes inside called frames.** Initializers now have separate evidence. A reached write during replay can still end the proof. Track the affected list across calls and selected branches while preserving checks for unknown aliases.
 
-4. **Compile reductions after a byte filter.** Propagate the packed input range through a predicate before a sum. Compare scalar and SSE2 output on empty matches, sparse and dense inputs and near-limit seeds.
+4. **Fuse more byte reductions.** Direct comparison followed by sum is packed. Extend the range proof to a simple arithmetic map between the filter and sum, and to filtered folds with explicit seeds. Check near-limit seeds, first failures and empty selections.
 
 ## Deferred library and database work
 
@@ -22,6 +22,10 @@ See [language and library plans](#slang-language-and-library-plans) and [creativ
 
 Read [Writing Slang](STYLE.md) before changing library code. Use the public words in [DATA.md](DATA.md). The interpreter and strict native compiler both use the standard library. Strict native still emits Rust. Freestanding compilation is a separate target.
 
+- [Forward tail calls](BACKENDS.md#forward-tail-calls) at `d99172e` support shared labels, private resets and both guard senses. The staged and direct compilers produced the same courier executable. It completed 10,000,001 transfers with a 128 KiB stack.
+- [List proofs](core/src/bend/program.s) at `05dd650` cache evidence by resolved name, combine interleaved literal appends and stop at a clear. The compiler passed 46 test groups, isolated rebuilds and the staged frontend comparison.
+- [Direct filtered sums](BACKENDS.md#direct-filtered-byte-sums) at `3acac14` use SSE2 for five byte comparisons with checked fallback. The 127 cutoff workload took 2.725 ms versus 47.687 ms before and 3.963 ms for optimized Rust. The final change passed 17 affected groups, including the new mask tests. Two identical self-rebuilds produced SHA-256 `0c158dc82e90fd74b42b52bb24221adb92477a61631d6dd0ecd58dc05d651a95`. Compiling the final source on CPU 2 took 27.200 ms with `113de89` and 27.056 ms with `3acac14`, with overlapping ranges and identical output.
+- The 158-example survey against `113de89` produced 41 unchanged executables, one newly supported program and 116 rejections by both compilers. Run each top-level `examples/*.s` through `slangc` from `core/`, except `scoped.s` from `examples/`. The survey checks compilation and binary equality. Runtime comparisons are in [the compiler suite](tools/check_compiler.py).
 - At `113de89` the [builder-only upgrade](BACKENDS.md#upgrading-from-the-builder-alone) from `4e5f587`, a `45c549a` compiler upgrade and the staged diagnostic produced compiler SHA-256 `6665aa43d7d72d431ada8671c1cd3c429831f76111d2f93d157b147a2c9fba24`. Installation took 182.682 ms from the builder and 221.570 ms from the compiler.
 - [Multiple promises](examples/law-promises.s) at `333be5a` key regions by script, comparison and bound. [List evidence](core/src/bend/program.s) at `839b6be` replays an explicitly cleared or literal list through the linked iterator. The [checked reduction](BACKENDS.md#checked-sums-on-packed-bytes) took 34.059 ms over 1,024 passes at `d9c9491`, 18.515 ms at `0878b81` and 4.420 ms with SSE2 at `113de89`. Explicit Rust SSE2 took 5.213 ms with overlapping ranges.
 - The combined run passed 45 groups through `0878b81`. Focused SSE2 tests checked lengths 0 through 50, full capacity, signed cells, nonzero list banks, bounds and failure positions. The 157-example comparison against `d9c9491` found 36 identical programs, three changed and two newly accepted sources, [guarded-law.s](examples/guarded-law.s) and [law-promises.s](examples/law-promises.s). Both compilers rejected 116. The three changed programs agreed with the interpreter on seven input cases each.
