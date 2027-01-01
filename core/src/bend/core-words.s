@@ -1027,8 +1027,9 @@
 { 0 argument# lineConditionTag~ kind# saveRecord. changesGuard. } finishSpill$
 { iteratorSlots. iteratorHead.
   printItemTag~ tape l 0 tape l loadTag~ tape l foldItem~ tape l
-  iteratorTail. startLineTag~ kind# 0 argument# saveRecord.
-  runIterator. finishSpill. } printSpill$
+  iteratorTail. startLineTag~ kind# joinedList~ argument# saveRecord.
+  runIterator. } printListItems$
+{ 0 joinedList# printListItems. finishSpill. } printSpill$
 {Gather replaces a list only after reading the whole line. A spill
  gathered into its own source already has the desired contents.} //
 { pairAt~ 0 == <-? //

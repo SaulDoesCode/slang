@@ -5,7 +5,7 @@
   reserve. label~ signedLabel#
   reserve. label~ signedfirstLabel#
   reserve. label~ signDigit#
-  reserve. label~ rowSpace# 0 readsRows#
+  reserve. label~ rowSpace# 0 readsRows# 0 countsWords#
   reserve. label~ firstLabel#
   reserve. label~ weightLabel#
   reserve. label~ convertedLabel#
@@ -57,36 +57,44 @@
  in dl, consuming only its continuation bytes. The refill helper
  preserves r8d, the number of cells already stored.} //
 { getbyteLabel~ target# invoke. 128 250 image l } nextSpaceByte$
-{ rowSpace~ target# mark.
-  reserve. label~ acceptedSpace# reserve. label~ latinSpace#
+{ reserve. label~ acceptedSpace# reserve. label~ latinSpace#
   reserve. label~ oghamSpace# reserve. label~ generalSpace#
   reserve. label~ mediumSpace#
   128 250 32 image l acceptedSpace~ target# equal.
-  128 250 9 image l badLabel~ target# below.
+  128 250 9 image l nonspace~ target# below.
   128 250 13 image l acceptedSpace~ target# atMost.
   128 250 194 image l latinSpace~ target# equal.
   128 250 225 image l oghamSpace~ target# equal.
   128 250 226 image l generalSpace~ target# equal.
   {U+3000} //
-  128 250 227 image l badLabel~ target# unequal.
-  nextSpaceByte. 128 image l badLabel~ target# unequal.
-  nextSpaceByte. 128 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  128 250 227 image l nonspace~ target# unequal.
+  nextSpaceByte. 128 image l nonspace~ target# unequal.
+  nextSpaceByte. 128 image l acceptedSpace~ target# equal. nonspace~ target# jump.
   {U+0085 and U+00A0} //
   latinSpace~ target# mark. nextSpaceByte. 133 image l acceptedSpace~ target# equal.
-  128 250 160 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  128 250 160 image l acceptedSpace~ target# equal. nonspace~ target# jump.
   {U+1680} //
-  oghamSpace~ target# mark. nextSpaceByte. 154 image l badLabel~ target# unequal.
-  nextSpaceByte. 128 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  oghamSpace~ target# mark. nextSpaceByte. 154 image l nonspace~ target# unequal.
+  nextSpaceByte. 128 image l acceptedSpace~ target# equal. nonspace~ target# jump.
   {U+2000 through U+200A and U+2028, U+2029, U+202F, U+205F} //
   generalSpace~ target# mark. nextSpaceByte. 129 image l mediumSpace~ target# equal.
-  128 250 128 image l badLabel~ target# unequal.
-  nextSpaceByte. 128 image l badLabel~ target# below.
+  128 250 128 image l nonspace~ target# unequal.
+  nextSpaceByte. 128 image l nonspace~ target# below.
   128 250 138 image l acceptedSpace~ target# atMost.
   128 250 168 image l acceptedSpace~ target# equal.
   128 250 169 image l acceptedSpace~ target# equal.
-  128 250 175 image l acceptedSpace~ target# equal. badLabel~ target# jump.
-  mediumSpace~ target# mark. nextSpaceByte. 159 image l badLabel~ target# unequal.
-  acceptedSpace~ target# mark. 195 image l } emitRowSpace$
+  128 250 175 image l acceptedSpace~ target# equal. nonspace~ target# jump.
+  mediumSpace~ target# mark. nextSpaceByte. 159 image l nonspace~ target# unequal.
+  acceptedSpace~ target# mark. } classifySpace$
+{ rowSpace~ target# mark. badLabel~ nonspace# classifySpace. 195 image l } emitRowSpace$
+{Count one item on the transition from whitespace to a word.
+ The row reader keeps ecx across a refill. A nonspace UTF-8
+ continuation byte cannot begin a whitespace sequence.} //
+{ wordSpace~ target# mark. reserve. label~ nonspace# classifySpace.
+  49 201 195 image l              {xor ecx,ecx / ret} //
+  nonspace~ target# mark.
+  133 201 117 8 image l           {test ecx,ecx / jnz return} //
+  65 255 192 185 1 0 0 0 195 image l } emitWordSpace$  {inc r8d / mov ecx,1 / ret} //
 
 { 133 219 116 2 255 199 image l } errorToStderr$  {test ebx,ebx / jz +2 / inc edi} //
 {
@@ -96,6 +104,7 @@
   flushLabel~ target# unequal.
   137 223 image l exitLabel~ target# jump.
   readsRows~ 1 eq emitRowSpace.? //
+  countsWords~ 1 eq emitWordSpace.? //
   {Parse signed 32-bit deltas. Check each prefix in 64 bits, allowing} //
   {magnitude 2147483648 only for a negative value.} //
   signedLabel~ target# mark.

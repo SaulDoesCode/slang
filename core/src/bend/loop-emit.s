@@ -830,7 +830,37 @@
   accepted~ target# mark. checkCapacity.
   73 137 215 image l storeCell. cell~ target# jump.
   slow~ target# mark. } shortCell$
-{ array. resize. splitOp~ expected# consume.
+{A split whose only use is an immediate length query never
+ needs numeric cells. Check the entire tape, including earlier
+ callees. Another occurrence keeps the materialized row.} //
+{ scanAt~ inc :at# tape :at~ :id [l]
+  :id~ rowName~ eq rowUses;? // } rowReference$
+{ scanAt~ extentCells~ eq <-? //
+  rowUses~ 2 gt <-? //
+  tape scanAt~ :tag [l] :tag~ nameTag~ eq rowReference.? //
+  scanAt~ 2 add scanAt# rowReferences.. } rowReferences$
+{ kind~ nameTag~ eq <-! //
+  arg~ rowName~ eq <-! //
+  posCell~ 4 add extentCells~ gt <-? //
+  tape posCell~ :dest [l] :dest~ nameTag~ eq <-! //
+  posCell~ 2 add :at# tape :at~ :tag [l] :tag~ commandTag~ eq <-! //
+  :at; tape :at~ :code [l] :code~ commandBase~ add lengthOp~ eq <-! //
+  0 rowUses# 0 scanAt# rowReferences.
+  rowUses~ 2 eq {1} {0} if lengthOnly# } checkRowUse$
+{ reserve. label~ wordSpace# 1 countsWords# } needWordSpace$
+{ countsWords~ 0 eq needWordSpace.? //
+  reserve. label~ cell# reserve. label~ endRow#
+  69 49 192 49 201 image l      {zero word count and in-word flag} //
+  cell~ target# mark. getbyteLabel~ target# invoke.
+  128 250 10 image l endRow~ target# equal.
+  wordSpace~ target# invoke.
+  65 129 248 image l capacity~ value# dword. listFailure~ target# above.
+  cell~ target# jump. endRow~ target# mark.
+  68 137 133 image l lengthAddress. } countWords$
+{ arg~ rowName# array. resize. splitOp~ expected# consume.
+  0 lengthOnly# checkRowUse.
+  lengthOnly~ 1 eq countWords.? //
+  lengthOnly~ 1 eq <-? //
   reserve. label~ cell# reserve. label~ slow# reserve. label~ endRow#
   1 readsRows# reserve. label~ separator#
   69 49 192 image l cell~ target# mark. shortCell.
@@ -963,8 +993,14 @@
   digitsLabel~ target# invoke. advance. } followingNumber$
 { 72 141 149 224 255 95 0 73 57 213 image l badLabel~ target# above.
   65 137 200 image l firstNumber. followingNumber. } printPair$
+{A joined list is one printed string. On an empty list the
+ string still gets a space, unlike an empty argument line.} //
+{ arg~ symbol# locate.
+  131 189 image l lengthAddress. 0 image l
+  reserve. label~ hasItems# hasItems~ target# unequal.
+  reserveText. 32 octet# putByte. hasItems~ target# mark. } emptyJoin$
 { 72 141 149 255 255 95 0 73 57 213 image l badLabel~ target# above.
-  10 octet# putByte. advance. } startLine$
+  10 octet# putByte. arg~ 0 gt emptyJoin.? // advance. } startLine$
 { load. 133 192 image l reserve. label~ skipItem# skipItem~ target# equal. } testItem$
 { skipItem~ target# mark. } afterItem$
 { arg~ printFlagSlot# printFlagSlot~ 0 >> testItem.? //

@@ -17,10 +17,19 @@
   argcMarker~ keyword# 5 wordSize# keywordMatch.
   matchedWord~ 1 eq builtinBoundary.? // } inspectBuiltin$
 
+{ inspectAt~ inc :next# :next~ sourceLength~ eq <-? //
+  chars :next~ :lead [l]
+  :lead~ slash~ eq useScopes.? //
+  :lead~ 99 eq <-! //
+  inspectAt~ 5 add wordTo# wordTo~ sourceLength~ gt <-? //
+  inspectAt~ wordFrom# copyMarker~ keyword# 5 wordSize# keywordMatch.
+  matchedWord~ 1 eq useScopes.? // } inspectList$
 { inspectAt~ sourceLength~ == <-? //
   chars inspectAt~ :leadByte [l]
   :leadByte~ colon~ == useScopes.? //
   :leadByte~ 226 == useScopes.? //
+  :leadByte~ 108 eq inspectList.? //
+  :leadByte~ escape~ eq useScopes.? //
   :leadByte~ ampersand~ eq useScopes.? //
   :leadByte~ tilde~ eq inspectBuiltin.? //
   scoped~ 1 == <-? //

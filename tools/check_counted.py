@@ -1,5 +1,6 @@
 """Compare counted integer programs through the installed compiler and both CLI routes."""
 import os
+import sys
 from pathlib import Path
 from subprocess import check_call, check_output, run
 from tempfile import TemporaryDirectory
@@ -42,9 +43,18 @@ with TemporaryDirectory() as temp:
     work = Path(temp)
     program, app, staged, older = (work / name for name in ("test.s", "app", "staged", "older"))
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
-    for name in ("sum", "score", "pair"):
+    for name in ("sum", "score", "pair", "snapshot", "loop"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
+    fill = (root / "examples/standalone-fill.s").read_text()
+    compare(fill, hosted=True, data=b"one two\n")
+    for row in ("", "one", "19 -10 7", "a b c d e", "π\u2009ζ", "\tfoo  bar\r\n",
+                "🕊\u3000β\u00a0☀", "x" * 4095 + "\u205fword"):
+        compare(fill, data=row.encode())
+    compare("line <_ {~line~} vec /l vec count #l count~ > vec 0 val [l] val~ >", data=b"18 20\n")
+    compare("1 2 3 xs l 88 ys l xs ys lcopy xs l- ys line l/ {~line~} >")
+    compare("1 2 3 xs l xs xs lcopy xs line l/ {~line~} >")
+    compare("xs line l/ {~line~} >")
     compare("{n~ >} inner$ {n~ > 2 inner &&& n~ >} outer$ argc~ outer &&& n~ >", (0, 1, 3))
     compare("{n~ >} emit$ argc~ 2 + =~ emit &&& n~ >", (0, 2))
     compare("{5 >} yes$ {6 >} no$ 1 1 == yes.? no.! //")
@@ -58,7 +68,8 @@ with TemporaryDirectory() as temp:
     compare("std/line.s. 1 2 3 xs l ⟪xs…⟫ ⨝ ys into ys lsum >")
     compare("std/line.s. 1 2 3 xs l 9 k# 4 k@ 2 k# ⟪xs…⟫ k~ + =~ ⨝ ys into ys lsum >")
 
-    for bad in ("argc~ missing &&&", "{n~ >} emit$ emit &&&", "argc~ 2 &&&",
+    for bad in ("xs line l/ {~wrong~} >", "xs line l/ {~line~} > 9 >",
+                "argc~ missing &&&", "{n~ >} emit$ emit &&&", "argc~ 2 &&&",
                 "{1 >} yes$ argc~ 2 == yes.? unknown.! //", "⟪xs…⟫ 2 * ⨝ ys into",
                 "⟪xs…⟫ 2 * =~ ⨝ ys", "⟪xs…⟫ 2 * =~ ⨝ ys gather", "⟪xs…⟫ 2 > =~ ⨝ ys into",
                 "⟪xs…⟫ missing~ + =~ ⨝ ys into", "⟪xs…⟫ 2 * =~ ⨝ ys into missing."):
@@ -69,4 +80,14 @@ with TemporaryDirectory() as temp:
         compile_source(failure)
         result = run([app], cwd=work, env=isolated, timeout=5, capture_output=True)
         assert result.returncode == 2 and result.stderr and not result.stdout, (failure, result)
+    if "--inventory" in sys.argv:
+        print("example                 slangc  hosted")
+        for example in sorted((root / "examples").glob("standalone-*.s")):
+            direct = run([compiler], cwd=root / "core", env=isolated, input=example.read_bytes(),
+                         timeout=10, capture_output=True)
+            legacy = run([cli, "standalone", example, "-o", older], cwd=root,
+                         timeout=30, capture_output=True)
+            assert direct.returncode in (0, 2) and legacy.returncode in (0, 2)
+            assert direct.stdout.startswith(b"\x7fELF") == (direct.returncode == 0)
+            print(f"{example.stem[11:]:23} {direct.returncode:6} {legacy.returncode:7}")
     print("Counted programs, nested ordinals, integer forks, snapshots and live guards passed")

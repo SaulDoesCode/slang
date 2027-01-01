@@ -55,6 +55,9 @@
 { chars forkOpen #l 226 159 170 chars l       {⟪} //
   chars forkClose #l 226 128 166 226 159 171 chars l  {…⟫} //
   chars forkJoin #l 226 168 157 chars l       {⨝} //
+  chars copyMarker #l 108 99 111 112 121 chars l    {lcopy} //
+  chars clearMarker #l 108 45 chars l               {l-} //
+  chars joinMarker #l 108 47 chars l                {l/} //
   chars intoWord #l 105 110 116 111 chars l } forkWords$
 { cursor; cursor~ count~ eq badFork.? //
   fetch. 0 explicitLocal# 0 kind# } forkToken$
@@ -98,6 +101,38 @@
   matchedWord~ 1 eq <-! //
   forkSource. iteratorSlots. iteratorHead. foldItem~ laneValue#
   laneSteps. joinColumn. } tryFork$
+{Copy lists through the same checked iterator as gather. A copy
+ into the same list preserves all its cells without a temporary.} //
+{ takeList. foldList~ copyList# takeList.
+  copyList~ foldList~ eq clearCopy.! //
+  copyList~ foldList~ eq appendSpill.! //
+  cursor; 1 handled# } snapshotList$
+{ takeList. foldList~ clearTarget# emptyList.
+  cursor; 1 handled# } clearNamedList$
+{A terminal join can stream directly into the output buffer.
+ Require an exact read of the destination and no later use.} //
+{ owner~ 0 eq badFrame.! //
+  cursor~ 3 add count~ eq badFrame.! //
+  takeList. foldList~ :destination# takeList.
+  readLine. lineCells~ 0 eq badFrame.! //
+  forkToken. first~ openBrace~ eq badFrame.! //
+  left; right~ dec right# bounds.
+  first~ tilde~ eq badFrame.! //
+  interpolation. argument~ :destination~ eq badFrame.! //
+  explicitLocal~ 0 eq badFrame.! //
+  forkToken. classify. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add printOp~ eq badFrame.! //
+  foldList~ joinedList# printListItems. cursor; 1 handled# } outputJoin$
+{ first~ escape~ eq {left~ inc} {left~} if wordFrom# right~ wordTo#
+  copyMarker~ keyword# 5 wordSize# keywordMatch.
+  matchedWord~ 1 eq snapshotList.? //
+  handled~ 1 eq <-? //
+  joinMarker~ keyword# 2 wordSize# keywordMatch.
+  matchedWord~ 1 eq outputJoin.? //
+  handled~ 1 eq <-? //
+  first~ escape~ eq <-! //
+  clearMarker~ keyword# 2 wordSize# keywordMatch.
+  matchedWord~ 1 eq clearNamedList.? // } listPrimitive$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -117,6 +152,9 @@
   handled~ 1 eq <-? //
   last~ atSign~ == popLocal.? //
   handled~ 1 == <-? //
+  tokenLead~ 108 eq listPrimitive.? //
+  tokenLead~ escape~ eq listPrimitive.? //
+  handled~ 1 eq <-? //
   first~ 226 eq tryFork.? //
   handled~ 1 eq <-? //
   tryCount. handled~ 1 eq <-? //
