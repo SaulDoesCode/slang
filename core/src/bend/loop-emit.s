@@ -455,7 +455,7 @@
   trackCondition~ 1 == saveCondition.? // } recordCondition$
 {On a miss go straight to the next measured item. Before the
  first hit a map may still have unchecked bindings. Only a completed
- callback or a verified direct sum can enter the register loop.
+ callback or a reduction with verified operands can enter the register loop.
  The index is strictly below the list length on both paths.} //
 { 15 image l inverse~ 16 + =~ missCode# missCode~ image l
   iteratorNext~ target# relative. advance. } skipToIncrement$
@@ -1109,6 +1109,10 @@
   filterCells~ 20 eq inspectTransform.! //
   filterCells~ 20 eq {1} {mappedFilter~} if firstPair#
   :predicate~ packedPredicate# } filteredUpdate$
+{The first comparison can miss before the arithmetic destination
+ exists. Loading and restoring its old bits leaves presence alone.
+ Set the flag only on a scalar hit or a group with a selected lane.} //
+{ symbol~ mapResultSlot# slot. setFlag. } publishMapResult$
 { kind~ incrementTag~ eq <-! //
   firstPair~ 0 eq filteredUpdate.? //
   firstPair~ 0 eq <-? //
@@ -1116,7 +1120,8 @@
   pairRight~ :source~ eq <-! //
   pairLeft~ symbol# assignedRegister.
   registerIndex~ 3 boundCutoff~ add mappedFilter~ add eq <-! //
-  pairOpcode~ updateOpcode# pairLeft~ updateSlot# } wholeUpdate$
+  pairOpcode~ updateOpcode# pairLeft~ updateSlot#
+  pairRight~ symbol# mappedFilter~ 1 eq publishMapResult.? // } wholeUpdate$
 
 { registerPair. overflow. bindPair. advance.
   wholeUpdate. 1 usedPair# } applyUpdate$
@@ -1446,9 +1451,8 @@
   extras 2 itemSlot [l] itemSlot~ symbol# remember.
   :source~ 1 == <-! //
   roleRow. byteRange. } loadIteratorItem$
-{A direct sum initializes the accumulator before entry. Once the
- first predicate has read its threshold, a miss can enter with
- the same four or five initialized slots as a hit. Other callbacks
+{A direct sum and a checked byte map have no other inputs once
+ the first predicate has read the threshold. Other callbacks
  still need their first successful pass before entering here.} //
 { reserve. label~ registerEntry# registerEntry~ target# mark. } markTransfer$
 { 1 registerLoop# 0 exitCopy# 0 updateSlot# 0 packedPredicate# 0 boundCutoff#
@@ -1556,8 +1560,9 @@
   65 15 182 140 20 image l iteratorBase~ value# dword.   {movzx ecx,byte [r12+rdx+base]} //
   107 201 image l packedScale~ image l
   129 193 image l packedOffset~ value# dword.
-  3 boundCutoff~ add :temp# extras :temp~ :slot [l] :slot~ symbol# registerTarget.
+  mapResultSlot~ symbol# registerTarget.
   destinationCode~ 8 add :move# 137 image l :move~ image l
+  slot. setFlag.
   :miss~ target# mark. } finishMapSum$
 
 { 137 transferCode# 0 registerIndex# transferRegisters.
@@ -1588,8 +1593,7 @@
   scalarTail~ target# mark. } packedUpdates$
 { registerEntry~ targets firstMiss~ l= } enterOnMiss$
 { pairLeft~ :savedLeft# pairRight~ :savedRight#
-  packedPredicate~ 0 gt {1} {0} if :filtered#
-  :filtered~ mappedFilter~ sub 1 eq enterOnMiss.? //
+  packedPredicate~ 0 gt enterOnMiss.? //
   itemStride~ 1 eq packedUpdates.? //
   itemStride~ 4 eq checkedWords.? //
   :savedLeft~ pairLeft# :savedRight~ pairRight# } groupedUpdates$

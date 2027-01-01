@@ -1708,6 +1708,16 @@ with TemporaryDirectory() as temp:
                      bytes(50)+b"\xf0"+bytes(15)+b"\x82"+bytes(32), b"\xff"*524288):
             hits = [2*x+1 for x in data if x>127]
             assert list(map(int,execute(app,data).split())) == [sum(hits), hits[-1] if hits else 7]
+        # When the first test misses, the destination may still be
+        # absent. Check later hits in the packed body and scalar tail.
+        unbound = body.replace(b"7 latest# ", b"").replace(b"sum > latest~ >", b"sum total# latest~ >")
+        install(app, execute(alternate, unbound))
+        assert byte_sums in app.read_bytes()
+        for data in (b"", b"\x00", bytes(18), bytes(513)):
+            assert execute(app, data, 2) == b"uninitialized binding\n"
+        for at in (0, 1, 2, 15, 16, 17, 31, 32, 33, 64, 65, 66):
+            data = bytes(at) + b"\x80" + bytes(66-at)
+            assert int(execute(app, data)) == 257
     for bound in (0, 127):
         body = filtered_fold("sub", str(bound), "eq")
         body = body.replace(b"row byte_stdin", b"88 latest# row byte_stdin") + b" latest~ >"
