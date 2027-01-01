@@ -286,7 +286,7 @@
 {A negative entry below minus one encodes a reserved linker
  label. Multiple incoming edges share that label. The body must
  retain its own length checks since the caller precedes it.} //
-{ body~ groupStart# } startGroupLabels$
+{ body~ groupStart# loopEntry~ groupCell# } startGroupLabels$
 { pendingBodies~ 0 eq startGroupLabels.? //
   pendingBodies; reserve. label~ passLabel#
   -2 label~ sub :entry# :entry~ scripts symbol~ l= } reservePass$
@@ -300,9 +300,15 @@
   forgetRanges. forgetBound. -1 passBound# body~ passLabel#
   arg~ current~ eq otherBody.! // } passTarget$
 { passBound~ 0 ge loadBound.? //
-  passLabel~ target# jump. } jumpBody$
+  targets cycleSite #l passLabel~ target# jump. } jumpBody$
 { direct~ inverse# yesTag~ kind# } invertSense$
-{ passTarget. kind~ passNoTag~ eq invertSense.? //
+{ kind~ passNoTag~ eq invertSense.? //
+  15 image l inverse~ 16 add :miss# :miss~ image l
+  cycleExit~ target# relative. advance.
+  kind~ commentOp~ eq advance.? // } cycleGuard$
+{ inCycle~ 1 eq cycleGuard.? //
+  inCycle~ 1 eq <-? //
+  passTarget. kind~ passNoTag~ eq invertSense.? //
   inverse~ image l 5 skip# passBound~ 0 ge longer.? //
   skip~ image l jumpBody. advance.
   kind~ commentOp~ eq advance.? //
@@ -462,6 +468,9 @@
   kind~ greaterOp~ == isGreater.? //
   kind~ atMostOp~ == isAtMost.? //
   kind~ atLeastOp~ == isAtLeast.? // } selectComparison$
+{ kind~ noTag~ eq {inverse~} {direct~} if :condition#
+  15 image l :condition~ 16 add :take# :take~ image l
+  cycleExit~ target# relative. advance. commentOp~ expected# consume. } cycleReturn$
 { selectComparison. inverse~ 0 eq reject.? //
   57 200 image l advance.
   recordCondition.
@@ -476,6 +485,8 @@
   0 conditionalStore#
   kind~ incYesTag~ == ifIncrement.? //
   kind~ incNoTag~ == unlessStore.? //
+  inCycle~ 1 eq cycleReturn.? //
+  inCycle~ 1 eq <-? //
   kind~ noTag~ == invertSense.? //
   kind~ yesTag~ == reject.! //
   inverse~ image l
@@ -1388,7 +1399,9 @@
   advance. kind~ endTag~ == reject.! // } selfTail$
 
 { passTarget. jumpBody. advance. kind~ endTag~ eq reject.! // } siblingTail$
-{ current~ 0 eq callBody.? //
+{ inCycle~ 1 eq advance.? //
+  inCycle~ 1 eq <-? //
+  current~ 0 eq callBody.? //
   current~ 0 eq <-? //
   arg~ :callee# :callee~ current~ eq selfTail.? //
   :callee~ current~ eq <-? //
@@ -1405,11 +1418,78 @@
   existing~ -1 lt linkedBodyLabel.? //
   body~ target# mark.
   -1 firstMiss# 0 boundRead# 0 boundWrite# indexes l-
-  posCell~ loopEntry# bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
-{ current~ 0 == reject.? //
-  forgetBound. 195 image l after~ target# mark.
+  -1 cycleSite# posCell~ loopEntry# bindingEpoch; forgetRanges. arg~ current# advance. } beginBody$
+{A forward group can form one ring in declaration order. Only the
+ closing jump can enter the register loop. Keep every public entry
+ intact for other callers and for a partial first lap.} //
+{ arg~ 0 eq plainStep.? // } returnOnly$
+{ 0 scalarStep#
+  kind~ loadTag~ eq scalarAccess.? //
+  kind~ storeTag~ eq scalarAccess.? //
+  kind~ incrementTag~ eq scalarAccess.? //
+  kind~ literalTag~ eq plainStep.? //
+  kind~ resultTag~ eq plainStep.? //
+  kind~ addOp~ eq plainStep.? //
+  kind~ subtractOp~ eq plainStep.? //
+  kind~ multiplyOp~ eq plainStep.? //
+  kind~ remainderOp~ eq plainStep.? //
+  kind~ commentOp~ eq plainStep.? //
+  kind~ yesTag~ eq returnOnly.? //
+  kind~ noTag~ eq returnOnly.? //
+  selectComparison. inverse~ 0 gt plainStep.? //
+  scalarStep~ 0 eq declineLoop.? // } cycleStep$
+{ advance.
+  kind~ tailTag~ eq <-? //
+  kind~ passYesTag~ eq <-? //
+  kind~ passNoTag~ eq <-? //
+  cycleStep. eligible~ 0 eq <-? //
+  inspectMember.. } inspectMember$
+{ inspectMember. eligible~ 0 eq <-? //
+  arg~ :next# advance. kind~ commentOp~ eq advance.? //
+  kind~ endTag~ eq declineLoop.! //
+  eligible~ 0 eq <-? //
+  posCell~ cycleEnd~ eq <-? //
+  advance. kind~ beginTag~ eq declineLoop.! //
+  arg~ :next~ eq declineLoop.! //
+  eligible~ 0 eq <-? //
+  inspectRing.. } inspectRing$
+{A caller can enter the last member directly. A missing slot must
+ take the ordinary path, where a return can precede the first read.
+ Once every slot is present, scalar steps cannot make it absent.} //
+{ registerIndex~ registerCount~ eq <-? //
+  extras registerIndex~ :slot [l] :slot~ symbol# slot.
+  128 189 image l emitFlag. 0 image l groupStart~ target# equal.
+  remember. registerIndex; requireCycleSlots.. } requireCycleSlots$
+{ reserve. label~ targets cycleSite~ l= label~ target# mark.
+  bindingEpoch; forgetRanges. 0 registerIndex# requireCycleSlots.
+  139 transferCode# 0 registerIndex# transferRegisters.
+  reserve. label~ cycleExit# reserve. label~ cycleHead# cycleHead~ target# mark.
+  1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
+{ pendingBodies~ 1 eq <-! //
+  existing~ -1 lt <-! //
+  cycleSite~ 0 lt <-? //
+  targets cycleSite~ :entry [l] :entry~ groupStart~ eq <-! //
+  trackCondition~ 1 eq <-? //
+  posCell~ cycleEnd# groupCell~ posCell#
+  1 eligible# 0 registerCount# extras l- inspectRing.
+  cycleEnd~ posCell# eligible~ 0 eq <-? //
+  registerCount~ 0 gt enterCycle.? // } planCycle$
+{ cycleHead~ target# jump. cycleExit~ target# mark.
+  137 transferCode# 0 registerIndex# transferRegisters.
+  0 registerLoop# 0 inCycle# 195 image l } leaveCycle$
+{ posCell~ cycleEnd~ eq leaveCycle.? //
+  inCycle~ 0 eq <-? //
+  advance. advance. } nextMember$
+{ forgetBound. 195 image l planCycle. } ordinaryEnd$
+{ current~ 0 eq reject.? //
+  inCycle~ :replay#
+  :replay~ 0 eq ordinaryEnd.? //
+  :replay~ 1 eq nextMember.? //
+  inCycle~ 1 eq <-? //
+  after~ target# mark.
   existing~ -1 lt finishLinkedBody.? //
   bindingEpoch; forgetRanges. body~ scripts current~ l= 0 current# advance. } endBody$
+
 {Private slots reset on every entry, including tail transfers.} //
 { 198 133 image l memoryFlag. 0 image l } clearMemory$
 { arg~ symbol# slot. forgetRange.
@@ -1641,7 +1721,7 @@ badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 inCycle# 0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 argumentCountSlot~ 0 >> specializeLaw.? //

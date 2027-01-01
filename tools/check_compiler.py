@@ -428,6 +428,71 @@ with TemporaryDirectory() as temp:
     for deliveries in (0, 1, 2, 13, 14, 1000):
         compare_program(couriers, f"{deliveries}\n".encode())
     assert execute(app, b"10000001\n").split() == [b"5000001", b"5000000"]
+    # The closing transfer loads the shared register set once.
+    # No slot or presence traffic belongs inside this back edge.
+    def register_cycle(image):
+        first = image.find(bytes.fromhex("44 8b 85"))
+        if first < 0:
+            return False
+        stores = image.find(bytes.fromhex("44 89 85"), first)
+        if stores < 0:
+            return False
+        for at in range(first, stores):
+            if image[at] == 0xe9 or image[at:at+2] in (b"\x0f\x8f", b"\x0f\x85"):
+                end = at + (5 if image[at] == 0xe9 else 6)
+                target = end + int.from_bytes(image[end-4:end], "little", signed=True)
+                if first < target < at:
+                    loop = image[target:end]
+                    assert all(bytes.fromhex(code) not in loop for code in
+                               ("8b 85", "89 85", "8b 8d", "80 bd", "c6 85", "ff 85"))
+                    return True
+        return False
+
+    assert register_cycle(app.read_bytes())
+    # Enter in the middle, take both return senses and observe each
+    # counter after a second invocation that starts at another member.
+    relay = ("{ left~ 0 >> <-! // left~ 1 - =~ left# red; greenway.. } redway$ "
+             "{ left~ 0 == <-? // left~ 1 - =~ left# green; blueway.. } greenway$ "
+             "{ left~ 0 == <-? // left~ 1 - =~ left# blue; left~ 0 == redway..! } blueway$ "
+             "0 red# 0 green# 0 blue# 17 left# blueway. red~ green~ > blue~ left~ > "
+             "10 left# greenway. red~ green~ > blue~ left~ >")
+    compare_program(relay.encode())
+    assert register_cycle(app.read_bytes())
+    # The first call starts at the last member with no writer yet
+    # for value. The next lap may initialize it, return or fail.
+    late = ("std/core.s. { left~ 0 == <-? // value~ 1 + =~ value# left~ 1 - =~ left# b.. } a$ "
+            "{ seen; a.. } b$ 0 seen# 0 left# b. seen~ > 3 left# "
+            "5 value# b. seen~ value~ >")
+    compare_program(late.encode())
+    assert register_cycle(app.read_bytes())
+    install(app, execute(compiler, late.replace("0 left#", "1 left#").encode()))
+    assert execute(app, b"", 2) == b"uninitialized binding\n"
+    # Both signed overflow and division failure occur after the cold lap.
+    for update, start in (("total;", 2147483646), ("total~ 3 * =~ total#", 300000000),
+                          ("total~ turn~ % =~ total#", -23)):
+        raw = (f"std/core.s. {{ {update} b.. }} a$ {{ turn~ 1 - =~ turn# turn~ -1 >> a..? }} b$ "
+               f"1 turn# {start} total# a. total~ >")
+        install(app, execute(compiler, raw.encode()))
+        assert register_cycle(app.read_bytes())
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    # Six slots fit, including ESI and EDI. A seventh, a mixed bank,
+    # or an observable call keeps ordinary transfer semantics.
+    for width in (5, 6):
+        names = "uvwxyz"[:width]
+        steps = " ".join(f"{name};" for name in names)
+        seed = " ".join(f"0 {name}#" for name in names)
+        result = " ".join(f"{name}~ >" for name in names)
+        raw = (f"{{ {steps} b.. }} a$ {{ turn; turn~ 7 == a..! }} b$ "
+               f"{seed} 0 turn# a. {result} turn~ >")
+        compare_program(raw.encode())
+        assert register_cycle(app.read_bytes()) == (width == 5)
+    for raw in ("std/core.s. { k; b.. } a$ { j; j~ 5 << a..? } b$ 0 j# 0 k# 7 k@ a. k~ j~ >",
+                "{ k~ > } show$ { k; show. b.. } a$ { k~ 4 << a..? } b$ 0 k# a.",
+                "{ k; c.. } a$ { 2 > } b$ { k~ 3 << a..? } c$ 0 k# a. k~ >"):
+        compare_program(raw.encode())
+        assert not register_cycle(app.read_bytes())
+    print("Register cycles, partial entry, visible exits, checked failures and fallbacks passed")
+
     for prefix in ("", "std/core.s. "):
         for body in [
             "{ b.. } a$ { c.. } b$ { 7 > } c$ a.. 8 >",
