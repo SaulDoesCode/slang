@@ -261,10 +261,19 @@
   cursor; 1 handled# } snapshotList$
 { takeList. foldList~ clearTarget# emptyList.
   cursor; 1 handled# } clearNamedList$
+{A saved join owns a new string. Keep the source list and
+ destination together so the writer scan can check both.} //
+{ takeList. foldList~ :destination# takeList.
+  rowJoinTag~ kind# foldList~ argument# saveRecord.
+  memoryTag~ kind# :destination~ argument# saveRecord.
+  cursor; 1 handled# } saveJoin$
 {A terminal join can stream directly into the output buffer.
  Require an exact read of the destination and no later use.} //
-{ owner~ 0 eq badFrame.! //
-  cursor~ 3 add count~ eq badFrame.! //
+{ cursor~ 3 add count~ eq {1} {0} if :terminal#
+  owner~ 0 gt saveJoin.? //
+  handled~ 1 eq <-? //
+  :terminal~ 0 eq saveJoin.? //
+  handled~ 1 eq <-? //
   takeList. foldList~ :destination# takeList.
   readLine. lineCells~ 0 eq badFrame.! //
   forkToken. first~ openBrace~ eq badFrame.! //
@@ -286,6 +295,16 @@
   clearMarker~ keyword# 2 wordSize# keywordMatch.
   matchedWord~ 1 eq clearNamedList.? // } listPrimitive$
 { tokenLead~ openBrace~ eq choiceQuote.? // } inspectChoiceQuote$
+{ width~ 3 lt <-? //
+  right~ 2 sub :penultimate# chars :penultimate~ :suffix [l]
+  :suffix~ pound~ eq <-! //
+  last~ question~ eq {assignIfTag~} {assignUnlessTag~} if :sense#
+  lastRecord~ 0 lt badFrame.? //
+  kinds lastRecord~ :valueKind [l] :valueKind~ literalTag~ eq badFrame.! //
+  arguments lastRecord~ :value [l] unlinkValue.
+  shorten. stem. storeTag~ kind# applyBindings.
+  :sense~ kind# saveRecord. literalTag~ kind# :value~ argument# saveRecord.
+  cursor; 1 handled# } guardedLiteral$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -313,6 +332,10 @@
   first~ 226 eq tryFork.? //
   handled~ 1 eq <-? //
   first~ slash~ eq quotientUse.? //
+  handled~ 1 eq <-? //
+  last~ question~ eq guardedLiteral.? //
+  handled~ 1 eq <-? //
+  last~ bang~ eq guardedLiteral.? //
   handled~ 1 eq <-? //
   tryCount. handled~ 1 eq <-? //
   walkMode~ 1 eq walkPrimitive.? //

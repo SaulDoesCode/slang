@@ -31,6 +31,7 @@
 { inspectAt~ sourceLength~ == <-? //
   chars inspectAt~ :leadByte [l]
   :leadByte~ colon~ == useScopes.? //
+  :leadByte~ atSign~ eq useScopes.? //
   :leadByte~ 226 == useScopes.? //
   :leadByte~ 108 eq inspectList.? //
   :leadByte~ escape~ eq useScopes.? //
@@ -65,6 +66,7 @@
   kind~ loadTag~ == implicit.? //
   kind~ storeTag~ == implicit.? //
   kind~ incrementTag~ == implicit.? //
+  kind~ decrementTag~ eq implicit.? //
   kind~ incYesTag~ == implicit.? //
   kind~ incNoTag~ == implicit.? //
   kind~ callTag~ == implicit.? //

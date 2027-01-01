@@ -127,6 +127,7 @@
 { loadTag~ kind# } loadSet$
 { storeTag~ kind# } storeSet$
 { incrementTag~ kind# } incrementSet$
+{ decrementTag~ kind# } decrementSet$
 { commandTag~ kind# -2 code~ sub argument# } commandSet$
 { callTag~ kind# shorten.
   last~ dot~ eq tailCall.? //
@@ -163,7 +164,6 @@
   last~ dollar~ eq invalid.? //
   last~ atSign~ eq invalid.? //
   last~ grave~ eq invalid.? //
-  last~ colon~ eq invalid.? //
   last~ dot~ eq dotted.? //
   kind~ 0 eq <-! //
   last~ question~ eq guard.? //
@@ -173,6 +173,7 @@
   last~ tilde~ eq loadSet.? //
   last~ pound~ eq storeSet.? //
   last~ semicolon~ eq incrementSet.? //
+  last~ colon~ eq decrementSet.? //
   kind~ 0 eq plain.? //
   kind~ nameTag~ eq <-? //
   kind~ literalTag~ eq <-? //
@@ -228,8 +229,10 @@
   literal. } quotation$
 { kind~ tape l argument~ tape l } recordPair$
 { previousOperand~ yesTag~ eq {1} {plainGuard~} if plainGuard# } guardPair$
+{ previousOperand~ textTag~ gt {1} {typedPlain~} if typedPlain# } checkQuotedList$
 { kind~ 0 eq <-? //
   kind~ noTag~ eq guardPair.? //
+  kind~ nameTag~ eq checkQuotedList.? //
   kind~ previousOperand#
   nested~ 1 eq recordPair.? //
   nested~ 1 eq <-? //
@@ -258,10 +261,11 @@
 
 {Record tags for the numeric stage protocol. Text encodes its
  width in the tag and its source offset in the second field.} //
-{ 0 scoped# 0 plainGuard# 0 previousOperand# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag# 149 parameterTag# 150 popTag# 151 memoryTag#
+{ 0 scoped# 0 typedPlain# 0 plainGuard# 0 previousOperand# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag# 149 parameterTag# 150 popTag# 151 memoryTag#
   152 branchTag# 153 alternativeTag# 154 joinTag# 155 repeatTag# 156 liveUnlessTag# 157 iteratorExitTag#
   158 minimumTag# 159 maximumTag# 160 startLineTag# 161 printItemTag# 162 lineConditionTag# 163 skipItemTag#
   164 passYesTag# 165 passNoTag# 166 walkStepTag# 167 countedTag# 168 finalOrdinalTag# 169 captureTag# 170 quotientTag#
+  171 rowJoinTag# 172 assignIfTag# 173 assignUnlessTag# 174 decrementTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#

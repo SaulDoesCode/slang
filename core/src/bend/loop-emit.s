@@ -4,7 +4,7 @@
 { 15 forwardedTag# 200 commandBase#
   32 listLimit# 524288 capacity#
   65536 flagsBase# 81920 lengthsBase# 82048 conditionOffset# 2097152 listBytes#
-  -2147483648 leastInteger# 2147483647 greatestInteger# 7 roleFields#
+  -2147483648 leastInteger# 2147483647 greatestInteger# 9 roleFields#
   16 domainLimit#
   3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
@@ -35,7 +35,7 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
-  0 0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
@@ -49,7 +49,7 @@
 { symbol~ roleFields~ * =~ roleAt#
   roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ lowerAt#
   roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# roleAt~ 5 + =~ factsAt#
-  roleAt~ 6 + =~ listSourceAt# } roleRow$
+  roleAt~ 6 + =~ listSourceAt# roleAt~ 7 add cellAt# roleAt~ 8 add stringsAt# } roleRow$
 { 0 roles generationAt~ l= } forgetRange$
 { generation~ roles generationAt~ l=
   lower~ roles lowerAt~ l= upper~ roles upperAt~ l=
@@ -75,6 +75,7 @@
   priorRole~ role~ == reject.! // } checkRole$
 { symbolCheck. roleRow. checkRole. role~ roles roleAt~ l= } recordRole$
 { scalarRole~ role# recordRole.
+  roles cellAt~ :text [l] :text~ cellMode~ eq reject.! //
   roles bankAt~ banks [l]
   symbol~ 4 * =~ displacement#
   symbol~ flagsBase~ + =~ flag# } slot$
@@ -135,7 +136,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ quotientTag~ >> reject.? //
+  rawTag~ decrementTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -157,36 +158,89 @@
   precedingValue~ symbol# memoryStore~ storage# noteWriter. } noteTarget$
 { precedingKind~ popTag~ == noteMemory.? //
   precedingKind~ popTag~ == noteNumber.! // } noteAssignment$
-{A list name immediately precedes a writer, except for indexed
- updates whose one index operand is a load or a literal. Inspect
- all scripts, including later writers. Clearing adds no values.} //
-{ arg~ lastName# } noteName$
+{A scalar and a list may share a spelling.
+ Track the two namespaces separately. Iterate over the writer
+ graph until every read, copy and subsequent split agrees,
+ including scripts compiled before their callers.} //
+{ roles stringsAt~ :old [l] :old~ 1 eq <-? //
+  1 roles stringsAt~ l= 1 rowChange# 1 hasRows# } markStrings$
+{ roles cellAt~ :old [l] :old~ 1 eq <-? //
+  1 roles cellAt~ l= 1 rowChange# 1 hasRows# } markString$
+{ symbolCheck. roleRow. markStrings. } stringList$
+{ symbolCheck. roleRow. markString. } stringSlot$
+{ precedingValue~ symbol# symbolCheck. roleRow.
+  roles cellAt~ :text [l] :text~ 0 eq <-? //
+  arg~ symbol# stringList. } copyStrings$
+{ priorList~ 0 eq <-? //
+  priorList~ symbol# symbolCheck. roleRow.
+  roles stringsAt~ :text [l] :text~ 0 eq <-? //
+  precedingValue~ symbol# stringSlot. } readString$
+{ lastName~ priorList# arg~ lastName#
+  arg~ symbol# precedingKind~ textTag~ eq stringList.? //
+  hasRows~ 0 eq <-? //
+  precedingKind~ interpolateTag~ eq copyStrings.? //
+  precedingKind~ loadTag~ eq copyStrings.? // } noteName$
+{ arg~ symbol# precedingKind~ textTag~ eq stringSlot.? //
+  precedingKind~ rowJoinTag~ eq stringSlot.? // } memoryType$
 { lastName~ symbol# symbolCheck. roleRow.
   -1 roles listSourceAt~ l= } numericCells$
 { lastName~ symbol# symbolCheck. roleRow.
   roles listSourceAt~ :source [l] :source~ 0 << <-? //
   1 roles listSourceAt~ l= } byteCells$
+{An immediate numeric split can stream. Keep the bytes for
+ joined text, or for a split delayed past another input.} //
+{ posCell~ 10 lt <-? //
+  posCell~ 8 sub :at# tape :at~ :tag [l] :tag~ commandTag~ eq <-! //
+  :at; tape :at~ :op [l] :op~ commandBase~ add inputOp~ eq <-! //
+  :at~ 2 sub :at# tape :at~ :slot [l]
+  :slot~ symbol~ eq {1} {0} if streamingInput# } immediateRow$
+{ lastName~ symbol# symbolCheck. roleRow.
+  roles stringsAt~ :text [l] :text~ 1 eq <-? //
+  posCell~ extentCells~ eq <-? //
+  tape posCell~ :tag [l]
+  :tag~ startLineTag~ eq {1} {0} if :printed#
+  :tag~ rowJoinTag~ eq {1} {0} if :saved#
+  :printed~ :saved~ add 1 eq <-! //
+  posCell~ inc :at# tape :at~ :source [l]
+  :source~ lastName~ eq markStrings.? // } joinedInput$
+{ posCell~ 6 lt <-? //
+  posCell~ 6 sub :at# tape :at~ :tag [l] :tag~ interpolateTag~ eq <-! //
+  :at; tape :at~ :slot [l] :slot~ symbol#
+  0 streamingInput# immediateRow.
+  streamingInput~ 1 eq joinedInput.? //
+  streamingInput~ 0 eq {1} {0} if :delayed#
+  lastName~ symbol# symbolCheck. roleRow.
+  :delayed~ 1 eq markStrings.? //
+  roles stringsAt~ :text [l] :text~ 0 eq <-? //
+  :slot~ symbol# stringSlot. } delayedRow$
 { 1 trackCondition# } needCondition$
 { precedingKind~ yesTag~ eq needCondition.? // } adjacentGuard$
 { advance. kind~ 0 == <-? //
   kind~ nameTag~ == noteName.? //
   kind~ appendOp~ == numericCells.? //
   kind~ splitOp~ == numericCells.? //
+  kind~ splitOp~ eq delayedRow.? //
   kind~ writeOp~ == numericCells.? //
   kind~ byteInputOp~ == byteCells.? //
   kind~ byteLoadOp~ == byteCells.? //
   kind~ liveUnlessTag~ == needCondition.? //
   kind~ noTag~ eq adjacentGuard.? //
+  kind~ memoryTag~ eq memoryType.? //
   kind~ memoryTag~ == noteMemory.? //
+  kind~ assignIfTag~ eq noteNumber.? //
+  kind~ assignUnlessTag~ eq noteNumber.? //
   kind~ storeTag~ == noteAssignment.? //
   kind~ incrementTag~ == noteNumber.? //
+  kind~ decrementTag~ eq noteNumber.? //
   kind~ incYesTag~ == noteNumber.? //
   kind~ incNoTag~ == noteNumber.? //
   kind~ inputOp~ == noteTarget.? //
+  kind~ readOp~ eq readString.? //
   kind~ readOp~ == noteTarget.? //
   kind~ lengthOp~ == noteLength.? //
   kind~ precedingKind# arg~ precedingValue# scanWriters.. } scanWriters$
-{ 0 lastName# 0 precedingKind# scanWriters. 0 posCell# } planBanks$
+{ 0 priorList# 0 lastName# 0 precedingKind# 0 rowChange#
+  scanWriters. 0 posCell# rowChange~ 0 eq <-? // planBanks.. } planBanks$
 {A straight numeric loop can use r8d through r11d, esi and edi.
  The arithmetic emitter keeps eax, ecx and edx as scratch. The
  retired literal buffer maps register numbers to scalar slots.} //
@@ -256,6 +310,11 @@
   measuredLoop~ 1 == nextMeasuredItem.? //
   measuredLoop~ 0 == checkedIncrement.? //
   ensureFlag. remember. advance. } increment$
+
+{ registerLoop~ 1 eq reject.? //
+  arg~ symbol# numericStore~ storage# destination.
+  255 141 image l emitSlot. overflow.            {dec dword [rbp+slot]} //
+  ensureFlag. remember. advance. } decrement$
 
 {A normal call requires a completed script. No register
  holding a cached length survives an arbitrary call.} //
@@ -528,9 +587,18 @@
   trackCondition~ 1 eq reject.! //
   arg~ 0 gt reject.! //
   compareCondition. 117 image l guardedCall. advance. } adjacentUnless$
+{ guardKind~ assignUnlessTag~ eq {direct~} {inverse~} if conditionCode#
+  reserve. label~ :skip# :skip~ target# conditionalJump.
+  arg~ symbol# numericStore~ storage# destination. advance.
+  kind~ literalTag~ eq reject.! // emitLiteral. save.
+  :skip~ target# mark. advance. commentOp~ expected# consume. } assignLiteral$
 { advance. recordCondition.
   kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
   guardKind~ skipItemTag~ == <-? //
+  guardKind~ assignIfTag~ eq assignLiteral.? //
+  guardKind~ assignIfTag~ eq <-? //
+  guardKind~ assignUnlessTag~ eq assignLiteral.? //
+  guardKind~ assignUnlessTag~ eq <-? //
   guardKind~ branchTag~ == branch.? //
   guardKind~ branchTag~ == <-? //
   guardKind~ passYesTag~ eq jumpIf.? //
@@ -735,6 +803,7 @@
 { listCount~ listLimit~ == reject.? //
   listCount~ arrayId# arrayId~ arrays symbol~ l= listCount; } allocateList$
 { scalarRole~ role# recordRole.
+  roles stringsAt~ stringArray [l]
   roles listSourceAt~ listOrigin [l]
   arrays symbol~ previousArray [l] previousArray~ arrayId#
   arrayId~ 0 << allocateList.? //
@@ -749,20 +818,22 @@
   boundList~ arrayId~ == forgetBound.? // } resize$
 { resize. 199 133 image l lengthAddress. space32. advance. } clearList$
 { resize. 139 133 image l lengthAddress. 61 0 0 8 0 image l listFailure~ target# atLeast.
-  69 137 132 132 image l baseAddress. 255 133 image l lengthAddress. advance. } append$
+  69 137 132 132 image l baseAddress. 255 133 image l lengthAddress. } appendCell$
+{ appendCell. advance. } append$
 { arrayId~ boundList# lengthOffset~ boundSlot# } chooseBound$
 { 1 boundRead# } trackRead$
 { 1 boundWrite# } trackWrite$
 { image checkOffset #l checkOffset~ indexes l
   kind~ nameTag~ == trackRead.? //
   kind~ writeOp~ == trackWrite.? // } track$
-{ operand.
+{ kind~ interpolateTag~ eq loadSet.? //
+  operand.
   boundList~ -1 == chooseBound.? //
   boundList~ arrayId~ == track.? //
   139 141 image l lengthAddress. 133 192 121 2 1 200 57 200 image l } index$
 { index. writeOp~ expected# consume.
   115 8 69 137 132 132 image l baseAddress. } update$
-{ 65 137 192 image l array. kind~ selection#
+{ 65 137 192 image l array. stringArray~ 1 eq reject.? // kind~ selection#
   selection~ appendOp~ == append.? //
   selection~ appendOp~ == update.! // } writeList$
 {Only byte input and file loads can populate a packed list.
@@ -783,8 +854,8 @@
   listOrigin~ 1 eq skip;? //
   115 image l skip~ image l readCell. } plainRead$
 { index. kind~ nameTag~ == reject.! //
-  arg~ symbol# memoryStore~ storage# destination.
-  advance. readOp~ expected# consume. reuse.
+  stringArray~ cellMode# arg~ symbol# memoryStore~ storage# destination. 0 cellMode#
+  advance. readOp~ expected# consume. stringArray~ 0 eq reuse.? //
   kind~ forwardedTag~ == forwardRead.? //
   kind~ forwardedTag~ == plainRead.! // } readList$
 { arg~ symbol# numericStore~ storage# destination.
@@ -802,7 +873,7 @@
   extras extraIndex~ immediate [l] immediate~ value# dword.
   extraIndex; putExtra.. } putExtra$
 { constantPair~ 1 == reject.! //
-  65 137 192 image l extras l- literals. array. appendOp~ expected# consume. resize.
+  65 137 192 image l extras l- literals. array. stringArray~ 1 eq reject.? // appendOp~ expected# consume. resize.
   extras extraCount #l extraCount~ 2 + =~ runLength#
   139 133 image l lengthAddress. 61 image l capacity~ runLength~ - =~ value# dword.
   listFailure~ target# above.
@@ -858,7 +929,7 @@
   cell~ target# jump. endRow~ target# mark.
   68 137 133 image l lengthAddress. } countWords$
 { arg~ rowName# array. resize. splitOp~ expected# consume.
-  0 lengthOnly# checkRowUse.
+  stringArray~ 1 eq reject.? // 0 lengthOnly# checkRowUse.
   lengthOnly~ 1 eq countWords.? //
   lengthOnly~ 1 eq <-? //
   reserve. label~ cell# reserve. label~ slow# reserve. label~ endRow#
@@ -956,7 +1027,11 @@
   readBytes.
   65 95 65 94 137 223 image l        {restore stdin, mov edi,ebx} //
   184 3 0 0 0 15 5 49 219 image l } loadBytes$  {close and select stdin} //
+{ listKind~ byteLoadOp~ eq reject.? //
+  listKind~ byteInputOp~ eq reject.? //
+  listKind~ byteOutputOp~ eq reject.? // } prohibitBytes$
 { pending~ symbol# locate. kind~ listKind#
+  stringArray~ 1 eq prohibitBytes.? //
   listKind~ byteLoadOp~ == loadBytes.? //
   listKind~ byteLoadOp~ == <-? //
   listKind~ byteInputOp~ == readBytes.? //
@@ -967,10 +1042,6 @@
   listKind~ clearOp~ == <-? //
   listKind~ nameTag~ == listLength.? //
   listKind~ nameTag~ == readList.! // } namedList$
-{ arg~ pending# advance. kind~ following#
-  following~ inputOp~ == readInput.? //
-  following~ inputOp~ == namedList.! // } nameStatement$
-
 {Print to the buffered output. Reserve room for sign and digits
  before either conversion.} //
 { 65 198 69 0 image l octet~ image l 73 255 197 image l } putByte$
@@ -1010,6 +1081,134 @@
 { reserveText. 10 octet# putByte. textItem. moreText.
   kind~ suffixTag~ == printSuffix.? //
   printOp~ expected# consume. } printText$
+{Text cells are offsets into immutable length-prefixed spans.
+ The first half of the mapping still holds all 32 list banks.
+ Checked allocation never changes the address of an older row.} //
+{ conditionOffset~ 4 add value# dword. } arenaCursor$
+{ listLimit~ listBytes~ mul arenaBase#
+  arenaBase~ 2 mul arenaLimit#
+  mappingSize~ patch# arenaLimit~ value# write32.
+  199 133 image l arenaCursor. arenaBase~ value# dword. } openArena$
+{ 139 133 image l arenaCursor. } readCursor$
+{ 72 141 20 15 76 41 226 image l         {rdx = rdi + rcx - r12} //
+  72 129 250 image l arenaLimit~ value# dword.
+  listFailure~ target# above. } fitSpan$
+{ 137 149 image l arenaCursor. } commitCursor$
+{ readCursor. 73 141 124 4 4 image l      {lea rdi,[r12+rax+4]} //
+  fitSpan. 137 79 252 image l              {store length} //
+  commitCursor. 243 164 image l } copySpan$   {rep movsb} //
+{ 73 141 52 4 139 14 72 131 198 4 image l } spanSource$  {rsi = bytes, ecx = length} //
+{ textAt~ textEnd~ eq <-? //
+  nextByte. character~ image l literalBytes.. } literalBytes$
+{ reserve. label~ :after# :after~ target# invoke.
+  arg~ textAt# literalBytes. :after~ target# mark.
+  94 185 image l textWidth~ value# dword. copySpan. advance. } literalSpan$
+{ 1 cellMode# load. 0 cellMode# advance. } loadSpan$
+{ 1 cellMode# arg~ symbol# memoryStore~ storage# destination.
+  0 cellMode# save. remember. advance. } saveSpan$
+{ spanSource. 76 137 239 image l         {mov rdi,r13} //
+  72 141 20 15 72 41 234 image l         {rdx = end relative to rbp} //
+  72 129 250 0 0 96 0 image l badLabel~ target# above.
+  243 164 73 137 253 image l } printSpan$   {rep movsb / mov r13,rdi} //
+{ reserveText. 32 octet# putByte. printSpan. } spanItem$
+{ reserveText. 10 octet# putByte. spanItem. advance. } spanLine$
+
+{Split using the input reader's Unicode whitespace table. RSI
+ scans the original span, R10 holds its end and R9 the start of
+ a pending word. Flush that word once at a separator or EOF.} //
+{ reserve. label~ :empty#
+  77 133 201 image l :empty~ target# equal.  {test r9,r9} //
+  checkCapacity. 86 image l                   {save cursor} //
+  76 137 217 76 41 201 76 137 206 image l     {rcx = r11 - r9 / rsi = r9} //
+  copySpan. storeCell. 94 69 49 201 image l   {restore cursor and clear r9} //
+  :empty~ target# mark. } flushWord$
+{ resize. spanSource. reserve. label~ :scan# reserve. label~ :end#
+  reserve. label~ nonspace#
+  76 141 20 14 69 49 192 69 49 201 image l  {r10 = rsi + rcx, zero count and start} //
+  :scan~ target# mark. 73 137 243 76 57 214 image l
+  :end~ target# atLeast.
+  spanByte. 1 scanningSpan# classifySpace. 0 scanningSpan#
+  flushWord. :scan~ target# jump.
+  nonspace~ target# mark.
+  77 133 201 77 15 68 203 image l             {if no pending word, r9 = r11} //
+  :scan~ target# jump.
+  :end~ target# mark. flushWord.
+  68 137 133 image l lengthAddress. advance. } splitSpan$
+
+{Join into a new span, leaving the source cells untouched.
+ Check the separator and each cell before copying.} //
+{ arg~ symbol# locate. stringArray~ 1 eq reject.! //
+  advance. kind~ memoryTag~ eq reject.! //
+  reserve. label~ :next# reserve. label~ :cell# reserve. label~ :end#
+  readCursor. 65 137 193 73 141 124 4 4 image l  {r9d = handle, rdi = output} //
+  69 49 192 49 201 image l fitSpan.
+  :next~ target# mark. 68 59 133 image l lengthAddress. :end~ target# atLeast.
+  69 133 192 image l :cell~ target# equal.
+  185 1 0 0 0 image l fitSpan. 198 7 32 72 255 199 image l
+  :cell~ target# mark. 67 139 132 132 image l baseAddress.
+  spanSource. fitSpan. 243 164 65 255 192 image l :next~ target# jump.
+  :end~ target# mark. commitCursor.
+  68 41 202 131 234 4 image l                {length = end - handle - 4} //
+  67 137 20 12 68 137 200 image l saveSpan. } joinSpan$
+
+{A single string may replace a cell, append, or split.
+ An indexed miss retains the original cell.} //
+{ 65 137 192 image l array. stringArray~ 1 eq reject.! //
+  kind~ :op# :op~ splitOp~ eq splitSpan.? //
+  :op~ splitOp~ eq <-? //
+  :op~ appendOp~ eq append.? //
+  :op~ appendOp~ eq update.! // } spanList$
+{ kind~ :action#
+  :action~ memoryTag~ eq saveSpan.? //
+  :action~ memoryTag~ eq <-? //
+  :action~ printOp~ eq spanLine.? //
+  :action~ printOp~ eq <-? //
+  spanList. } useSpan$
+{ loadSpan. useSpan. } storedSpan$
+
+{Refills preserve r8 and r9. Keep the next byte offset and
+ the row handle in those registers until the terminating LF.} //
+{ readCursor. 65 137 193 68 141 64 4 image l
+  65 129 248 image l arenaLimit~ value# dword. listFailure~ target# above.
+  reserve. label~ :read# reserve. label~ :end#
+  :read~ target# mark. getbyteLabel~ target# invoke.
+  128 250 10 image l :end~ target# equal.
+  65 129 248 image l arenaLimit~ value# dword. listFailure~ target# atLeast.
+  67 136 20 4 65 255 192 image l :read~ target# jump.
+  :end~ target# mark. 68 137 194 image l commitCursor.
+  68 41 202 131 234 4 67 137 20 12 68 137 200 image l
+  pending~ arg# saveSpan. } retainInput$
+{ pending~ symbol# symbolCheck. roleRow. roles cellAt~ :text [l]
+  :text~ 1 eq retainInput.? //
+  :text~ 0 eq readInput.? // } inputStatement$
+{ arg~ pending# advance. kind~ following#
+  following~ inputOp~ eq inputStatement.? //
+  following~ inputOp~ eq namedList.! // } nameStatement$
+{ kind~ textTag~ eq <-! //
+  advance. countText.. } countText$
+{ kind~ textTag~ eq <-! //
+  literalSpan. 65 137 192 image l appendCell. appendStrings.. } appendStrings$
+{ array. stringArray~ 1 eq reject.! //
+  kind~ appendOp~ eq {1} {0} if isBatch# } inspectAppend$
+{ rawStart~ posCell# advance. } rewindText$
+{ posCell~ 2 sub rawStart# countText.
+  kind~ memoryTag~ eq {1} {0} if :binding#
+  kind~ nameTag~ eq {1} {0} if :named#
+  :named~ :binding~ add 0 eq rewindText.? //
+  :named~ :binding~ add 0 eq printText.? //
+  :named~ :binding~ add 0 eq <-? //
+  0 isBatch# :named~ 1 eq inspectAppend.? //
+  rewindText.
+  isBatch~ 1 eq appendStrings.? //
+  isBatch~ 1 eq advance.? //
+  isBatch~ 1 eq advance.? //
+  isBatch~ 1 eq <-? //
+  literalSpan. useSpan. } stringStatement$
+
+{ arg~ symbol# symbolCheck. roleRow.
+  roles cellAt~ :text [l] :text~ textOperand# } checkTextSlot$
+
+{ loadSpan. spanItem. } stringItem$
 { reserve. label~ positive#
   65 198 69 0 32 73 255 197 68 137 192 133 192 15 137 image l positive~ target# relative.
   65 198 69 0 45 73 255 197 247 216 image l positive~ target# mark.
@@ -1026,10 +1225,12 @@
   10 octet# putByte. arg~ 0 gt emptyJoin.? // advance. } startLine$
 { load. 133 192 image l reserve. label~ skipItem# skipItem~ target# equal. } testItem$
 { skipItem~ target# mark. } afterItem$
+{ load. 65 137 192 image l followingNumber. } numericItem$
 { arg~ printFlagSlot# printFlagSlot~ 0 >> testItem.? //
   advance. kind~ loadTag~ == reject.! //
   72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
-  load. 65 137 192 image l followingNumber.
+  checkTextSlot. textOperand~ 1 eq stringItem.? //
+  textOperand~ 0 eq numericItem.? //
   printFlagSlot~ 0 >> afterItem.? // } printItem$
 {A runtime fold leaves the condition true only on the empty
  input. Its length slot follows all installed library names.} //
@@ -1393,7 +1594,8 @@
 { advance. kind~ nameTag~ == declineLoop.! //
   arg~ iteratorList~ == declineLoop.! //
   eligible~ 0 == <-? //
-  arg~ symbol# locate. arrayBase~ iteratorBase#
+  arg~ symbol# locate. stringArray~ 1 eq declineLoop.? //
+  eligible~ 0 eq <-? // arrayBase~ iteratorBase#
   advance. kind~ loadTag~ == declineLoop.! //
   arg~ iteratorIndex~ == declineLoop.! //
   advance. kind~ nameTag~ == declineLoop.! //
@@ -1912,7 +2114,8 @@
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ cycleExit# reserve. label~ cycleHead# batchTurns. cycleHead~ target# mark.
   -1 nextLap# 0 closingGuard# 1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
-{ pendingBodies~ 1 eq <-! //
+{ hasRows~ 1 eq <-? //
+  pendingBodies~ 1 eq <-! //
   existing~ -1 lt <-! //
   cycleSite~ 0 lt <-? //
   targets cycleSite~ :entry [l] :entry~ groupStart~ eq <-! //
@@ -2074,7 +2277,15 @@
   banks~ memoryStore~ eq preferInstalled.? //
   banks~ mixedStore~ eq preferMemory.? //
   unrestricted. storeValue. } captureNumber$
+{ checkTextSlot. textOperand~ 1 eq storedSpan.? //
+  textOperand~ 0 eq expression.? // } scalarStatement$
 { kind~ statementTag#
+  statementTag~ rowJoinTag~ eq joinSpan.? //
+  statementTag~ rowJoinTag~ eq <-? //
+  statementTag~ interpolateTag~ eq storedSpan.? //
+  statementTag~ interpolateTag~ eq <-? //
+  statementTag~ loadTag~ eq scalarStatement.? //
+  statementTag~ loadTag~ eq <-? //
   statementTag~ captureTag~ eq captureNumber.? //
   statementTag~ captureTag~ eq <-? //
   statementTag~ finalOrdinalTag~ eq finishOrdinal.? //
@@ -2099,7 +2310,7 @@
   statementTag~ popTag~ == <-? //
   statementTag~ freshTag~ == freshSlot.? //
   statementTag~ freshTag~ == <-? //
-  statementTag~ textTag~ == printText.? //
+  statementTag~ textTag~ == stringStatement.? //
   statementTag~ textTag~ == <-? //
   statementTag~ beginTag~ == beginBody.? //
   statementTag~ beginTag~ == <-? //
@@ -2109,6 +2320,8 @@
   statementTag~ callTag~ == <-? //
   statementTag~ tailTag~ == transfer.? //
   statementTag~ tailTag~ == <-? //
+  statementTag~ decrementTag~ eq decrement.? //
+  statementTag~ decrementTag~ eq <-? //
   statementTag~ incrementTag~ == increment.? //
   statementTag~ incrementTag~ == <-? //
   statementTag~ nameTag~ == nameStatement.? //
@@ -2198,14 +2411,16 @@
   extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
 
 { tape extentCells #l
-header. prelude.
+0 hasRows# 0 cellMode# 0 scanningSpan# header. prelude.
 badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
 0 seededFilter# 0 inCycle# 0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# plainGuard~ trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
-lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
+lastRowStart~ 2 - =~ lastRowStart#
+scoped~ typedPlain~ add 0 gt planBanks.? //
+hasRows~ 1 eq openArena.? //
 hasLaws~ 1 eq specializeLaw.? //
 frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
 ordinalSlot~ 0 gt initialOrdinal.? //

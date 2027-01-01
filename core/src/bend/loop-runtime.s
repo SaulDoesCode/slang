@@ -50,13 +50,20 @@
   69 49 255 image l  {xor r15d,r15d} //
   69 49 246 image l  {xor r14d,r14d} //
   {Allocate 32 lists with 524288 signed words each.} //
-  184 9 0 0 0 49 255 190 0 0 0 4 186 3 0 0 0 65 186 34 0 0 0 73 199 192 255 255 255 255 69 49 201 15 5 72 133 192 image l
+  184 9 0 0 0 49 255 190 image l
+  image mappingSize #l 0 0 0 4 image l
+  186 3 0 0 0 65 186 34 0 0 0 73 199 192 255 255 255 255 69 49 201 15 5 72 133 192 image l
   ioerrorLabel~ target# negative. 73 137 196 image l } prelude$
 
 {Rows end at LF. Accept one other Unicode White_Space character
  in dl, consuming only its continuation bytes. The refill helper
  preserves r8d, the number of cells already stored.} //
-{ getbyteLabel~ target# invoke. 128 250 image l } nextSpaceByte$
+{ getbyteLabel~ target# invoke. } getbyteFromInput$
+{ 76 57 214 image l badLabel~ target# atLeast.
+  138 22 72 255 198 image l } spanByte$  {mov dl,[rsi] / inc rsi} //
+{ scanningSpan~ 1 eq spanByte.? //
+  scanningSpan~ 0 eq getbyteFromInput.? //
+  128 250 image l } nextSpaceByte$
 { reserve. label~ acceptedSpace# reserve. label~ latinSpace#
   reserve. label~ oghamSpace# reserve. label~ generalSpace#
   reserve. label~ mediumSpace#

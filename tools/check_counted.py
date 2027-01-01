@@ -1,6 +1,7 @@
 """Compare counted integer programs through the installed compiler and both CLI routes."""
 import os
 import sys
+from itertools import product
 from pathlib import Path
 from subprocess import check_call, check_output, run
 from tempfile import TemporaryDirectory
@@ -31,6 +32,10 @@ def compare(source, counts=(0,), hosted=False, data=b""):
                     program, "-o", staged], cwd=root / "core", timeout=10)
         assert staged.read_bytes() == app.read_bytes()
         check_call([cli, "standalone", program, "-o", older], cwd=root, timeout=15)
+    check_output_lines(counts, hosted, data)
+
+
+def check_output_lines(counts, hosted, data):
     for count in counts:
         args = ["item"] * count
         expected = check_output([cli, "run", program, *args], input=data, cwd=work, timeout=10)
@@ -142,6 +147,43 @@ with TemporaryDirectory() as temp:
         assert error.returncode == 2 and not error.stdout and b"integer overflow" in error.stderr
     print("Finite operators, script choices, nested calls and isolated lane bindings passed")
 
+    inherit = (root / "examples/standalone-inherit.s").read_text()
+    compare(inherit, (0, 1, 3), hosted=True)
+    for name, shape in (("transfer", (3, 4, 4)), ("row-loops", (4, 4))):
+        source = (root / f"examples/standalone-{name}.s").read_text()
+        compare(source, hosted=True, data=b"x y\nx y z\nx y\n")
+        for sizes in product(*(range(n) for n in shape)):
+            data = "".join("x " * n + "\n" for n in sizes).encode()
+            check_output_lines((0,), True, data)
+        if name == "transfer":
+            # No fourth parent exists. A miss without a prior binding
+            # must fail before emitting a partial row in strict mode.
+            miss = run([app], input=b"x y z\n\nx y\n", capture_output=True, env=isolated, timeout=5)
+            assert miss.returncode == 2 and miss.stderr == b"uninitialized binding\n" and not miss.stdout
+    # Split and rejoin without losing spelling, and read a saved join
+    # after replacing the original. An absent index keeps its old value.
+    compare("{0000  0100} {FFFF 0380} x l x y lcopy {Z} y -1 l= "
+            "y 1 yy [l] {~yy~} > x 1 xx [l] {~xx~} > x 0 xx [l] {~xx~} >")
+    compare("{A} {B} x l {KEEP} prev@ x 10 prev [l] {~prev~} > "
+            "x -2 prev [l] x -3 prev [l] {~prev~} >")
+    compare("{0000} {FFFF} words l words p l/ {X} words 0 l= "
+            "{~p~} row /l row z l/ {~z~} > words v l/ {~v~} >")
+    compare("line <_ {~line~} row /l row joined l/ {~joined~} >", data=b"  0000  FFFF  0380\n")
+    compare("line <_ {~line~} row /l row joined l/ {~joined~} > 2 >", data=b"03  04\n")
+    compare("{abc} row /l row p l/ {~p~} >")
+    compare("{0000} {FFFF} x l x x lcopy x j l/ {~j~} >")
+    compare("{A} row l row l- row p l/ {~p~} > 9 >")
+    for value in ("   ", "0000  0380", "x\ty\r z", "π\u2009ζ\u3000☀", "a\u0085b\u00a0c",
+                  "🕊\u1680β\u205fΩ", "α\u2028€\u2029α\u202fα", "a" * 128):
+        compare(f"{{{value}}} original@ {{~original~}} row /l row joined l/ {{~joined~}} >")
+    compare("a <_ b <_ {~a~} aa /l {~b~} bb /l aa z l/ {~z~} > bb p l/ {~p~} >",
+            data=b"x" * 4095 + "π\u2009ζ\n  0000  01".encode())
+    for bad in ("{text} x l 7 x l", "7 x l {text} x l", "{A} x l 0 x 0 l=",
+                "{x} a@ a~ 1 + =~ >", "{x} a@ 2 a# a~ >", "{A} x l x 0 val [l] val~ 1 + =~ >",
+                "{A} x l x byte_stdout", "{A} x l x y lcopy 4 y l", "{~missing~} row /l"):
+        compile_source(bad, reject=True)
+    print("Lossless text cells, immutable joins, Unicode splits and counted row updates passed")
+
     fill = (root / "examples/standalone-fill.s").read_text()
     compare(fill, hosted=True, data=b"one two\n")
     for row in ("", "one", "19 -10 7", "a b c d e", "π\u2009ζ", "\tfoo  bar\r\n",
@@ -171,6 +213,8 @@ with TemporaryDirectory() as temp:
                 "⟪xs…⟫ missing~ + =~ ⨝ ys into", "⟪xs…⟫ 2 * =~ ⨝ ys into missing."):
         compile_source(bad, reject=True)
     for failure in ("{n~ >} emit$ -1 emit &&&",
+                    "-2147483648 cursor# cursor: cursor~ >",
+                    "{" + "{" + "a" * 128 + "} text@ } fill$ 524288 fill.",
                     "2147483647 1 + =~ 2 / =~ >",
                     "{1 >} hit$ {0 >} miss$ 2147483647 1 + =~ 3 / =~ 2.1 == hit.? miss.! //",
                     "2147483647 xs l ⟪xs…⟫ 1 + =~ 1 - =~ ⨝ ys into 1 >",
