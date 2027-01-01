@@ -827,6 +827,14 @@ In the example, `combine` and `shift` each have their own `:value`. The caller u
 
 [Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. Without explicit initialization the later comparison stays live. The compiler tracks each resolved list separately. For example, `2 row l 4 other l 1 row l 3 other l` gives the two folds independent inputs of 2 and 1, and 4 and 3. Unrelated scalar stores and indexed writes to another list preserve those inputs. A clear cuts off earlier writers. The first use scans the prefix backward under the shared work limit and caches the result. The verifier links the generated iterator body once and follows its arithmetic, first-item branch, index and return path under the shared work limit. It checks a seeded fold's presence slot too. An unknown call since the last clear, an indexed mutation of the input, an unresolved alias or failing arithmetic retains the check. The native loop still executes. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
 
+#### List writes in called frames
+
+[The history example](examples/law-lists.s) appends a sample inside a numeric frame and sums a separate list of corrections. With three arguments the sample is 4. Adding two corrections of 1 and advancing again gives 7. The program prints `inside`, 7 and the history total 4. Replacing the unused word `outside` leaves the entire executable unchanged.
+
+Change `:sample~ history l` to `:sample~ corrections l`. Now the sum includes the extra 4. The result is 11, the history is empty and the program prints `outside`. Changing that word changes the executable. The [compiler suite](tools/check_compiler.py) checks both outcomes against the interpreter for two complete input periods.
+
+The [proof reader](core/src/bend/program.s) records a clear, append or indexed write in the proof copy of the frame. A reached write marks its resolved list for the current input tuple. A later length read or iterator visit checks that mark before using cached values. A write after a completed fold preserves its numeric result. Entering a second fold on the modified list keeps the runtime comparison. Unselected branches, other lists and later tuples retain their own evidence. Unknown effects still stop the proof on a reached path. The native program executes the original writes.
+
 The proof limit is 16 active calls. The [compiler suite](tools/check_compiler.py) exercises a 16-level graph with four calls per level. Skipping that graph compiled in 1.477 ms. Taking it exhausted the shared budget in 199.672 ms and emitted no executable. These are medians of five launches pinned to one CPU. The existing native signed 32-bit overflow check also remains active. Adding 2,147,483,647 inside `shift` stops the executable with status 2 on the first input. The interpreter uses wider numbers and continues.
 
 For a full compiler comparison, run `taskset -c 2 python3 tools/bench_remainder.py --compile target/front/slangc.s target/before/slangc target/front/slangc` with `27dc788` and `885a62b` respectively. The first run measured 35.253 and 39.066 ms. Five repeats gave medians of 29.102–41.453 and 27.425–39.566 ms, with identical output on every compilation. The spread prevents a reliable speed claim.
@@ -864,7 +872,21 @@ target/front/slangc < examples/tail-calls.s > target/front/couriers &&
 
 A forward pass reserves one linker label per resolved name. Complete the group of top-level procedures before the next root statement. A numeric frame requires its signature at the call site. During an open group ordinary calls can reach scripts completed before the group. This excludes a cycle that would leave a return address or live local on the stack. Entry resets private slots. Forward targets keep their own length checks. A backward pass restores any length required by its target.
 
-At `d99172e` direct compilation and the staged `--loops` command produced identical machine code. One call enters the pair. Two relative jumps alternate between the scripts. The example printed 5000001 and 5000000 with a 128 KiB stack. On CPU 2, eleven launches after three warmups gave a median of 0.709 ms to compile and 21.680 ms to execute with ten million and one deliveries. A Rust 1.90 reference with the same two decrements, stopping conditions and output took 6.397 ms at optimization level 3 with overflow checks. Optimized LLVM IR carried the remaining count and east counter around the loop. The final x86-64 loop used registers and a subtraction by two. The Slang pair still reads and writes shared slots between jumps.
+The [emitter](core/src/bend/loop-emit.s) recognizes consecutive procedures that pass to the next member in declaration order and finally back to the first. Public entries still execute the ordinary code. Only the closing jump can enter the register loop. If a caller starts in the middle and a binding is absent, the jump takes the ordinary path. That path can return before reading the missing binding.
+
+Up to six scalar slots stay in registers. The compiler emits the bodies in sequence and writes the slots back at a shared exit. An early return can narrow a range on the continuing path. In the couriers, the remaining count must be positive before each decrement. Both increments retain overflow checks. An immediate update discards the operand's old remainder evidence. Mixed bindings, private resets, other calls and a seventh live slot keep ordinary transfers.
+
+To compare a previous and a current compiler, use the same sources in both runs. The execution benchmark compiles once per compiler and checks both counters after each launch.
+
+```sh
+taskset -c 2 python3 tools/bench_remainder.py --couriers target/final/slangc target/verified-tail/slangc
+taskset -c 2 python3 tools/bench_remainder.py --compile examples/tail-calls.s target/verified-tail/slangc
+taskset -c 2 python3 tools/bench_remainder.py --compile target/verified-tail/slangc.s target/final/slangc target/verified-tail/slangc
+```
+
+For the comparison with `ead57d2`, the old compiler was in `target/final`. The new compiler produced the same executable through the direct and staged paths. It printed 5000001 and 5000000 with a 128 KiB stack. The execution comparison also supplied a Rust 1.90 executable via `--reference`. It reads a signed 32-bit count, alternates checked decrements and increments with the same stopping tests and prints the same two counters. It was built with `-C opt-level=3 -C overflow-checks=yes --emit=llvm-ir,link`. LLVM unrolled two pairs of deliveries and the machine code used `lea` to subtract four. Slang emitted two register decrements, two checked increments and no shared-slot accesses inside the back edge.
+
+Each batch used three warmups and eleven timed launches in rotating order, including input and output. Across four batches, medians ranged from 15.193 to 21.586 ms before, 5.433 to 7.798 ms after and 4.372 to 6.325 ms for Rust. Compiling the example took 2.134 ms in one batch. Compiling identical final compiler source took 35.921–44.822 ms before and 39.596–46.437 ms after. Both compilers produced identical output in that test.
 
 ### Numeric calls in slangc
 
