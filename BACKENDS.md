@@ -825,7 +825,7 @@ The compiler checks a contiguous group of literal numeric scripts, one or more d
 
 In the example, `combine` and `shift` each have their own `:value`. The caller uses its original value after `shift` writes `seen`. The second call to `step.` receives 3, 5 or 7. Changing `missB` leaves the entire executable identical. Change `3 mod` to `4 mod` and the additional input reaches 9, outside the proven domain. With three arguments the executable prints `missB` followed by `10 5`. Both versions still execute the calls and writes.
 
-[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. Without explicit initialization the later comparison stays live. The compiler tracks each resolved list separately. For example, `2 row l 4 other l 1 row l 3 other l` gives the two folds independent inputs of 2 and 1, and 4 and 3. Unrelated scalar stores and indexed writes to another list preserve those inputs. A clear cuts off earlier writers. The first use scans the prefix backward under the shared work limit and caches the result. The verifier links the generated iterator body once and follows its arithmetic, first-item branch, index and return path under the shared work limit. It checks a seeded fold's presence slot too. An unknown call since the last clear, an indexed mutation of the input, an unresolved alias or failing arithmetic retains the check. The native loop still executes. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
+[Optional results](examples/law-optional.s) replay the initial presence flag, prefix writes and selected tail. The first exit produces two values and the second adds a present zero. Their counts are 2 and 3 and their products are 6 and 0. Changing the divisor from 3 to 4 also reaches a list fold. Without explicit initialization the later comparison stays live. The compiler tracks each resolved list separately. For example, `2 row l 4 other l 1 row l 3 other l` gives the two folds independent inputs of 2 and 1, and 4 and 3. Unrelated scalar stores and indexed writes to another list preserve those inputs. A clear cuts off earlier writers. The first use scans the prefix backward under the shared work limit and caches the result. The verifier links the generated iterator body once and follows its arithmetic, first-item branch, index and return path under the shared work limit. It checks a seeded fold's presence slot too. An unknown call since the last clear, an indexed mutation in the root initializer, an unresolved alias or failing arithmetic retains the check. The native loop still executes. A skipped unsupported effect in a linked frame no longer stops replay. Resolving the entire source still precedes publication.
 
 #### List writes in called frames
 
@@ -833,7 +833,11 @@ In the example, `combine` and `shift` each have their own `:value`. The caller u
 
 Change `:sample~ history l` to `:sample~ corrections l`. Now the sum includes the extra 4. The result is 11, the history is empty and the program prints `outside`. Changing that word changes the executable. The [compiler suite](tools/check_compiler.py) checks both outcomes against the interpreter for two complete input periods.
 
-The [proof reader](core/src/bend/program.s) records a clear, append or indexed write in the proof copy of the frame. A reached write marks its resolved list for the current input tuple. A later length read or iterator visit checks that mark before using cached values. A write after a completed fold preserves its numeric result. Entering a second fold on the modified list keeps the runtime comparison. Unselected branches, other lists and later tuples retain their own evidence. Unknown effects still stop the proof on a reached path. The native program executes the original writes.
+The [proof reader](core/src/bend/program.s) links each clear, append and indexed replacement to its resolved list. Replay keeps the initializer intact. Each input gets its own write history, shared by nested calls. Reads consult the latest write to that index first. A clear starts a new history even when the earlier contents are unknown. Literal batches retain their source order. A known negative index counts from the current end. An out-of-range replacement leaves later reads unproved until a clear.
+
+In the [rating example](examples/law-updates.s), three arguments give a provisional score of 4. Replacing the last score in `2 1 0` yields a sum of 7. The bonus makes 8. No input in the period reaches the `over` arm, so changing that text leaves the executable identical. Change the starting scores to `2 2 0` and the same input reaches 9. The comparison and both arms remain in the program.
+
+The iterator records its source version at entry. If a callback writes to that same source during traversal, the proof stops at the change. When the line compiler has already copied the source, the iterator reads the copy and a later traversal sees the new original. Unknown effects and unresolved aliases retain runtime checks. The native program still performs the writes. Each history search spends the shared proof budget. Replay can record up to 65,536 changes per input before falling back.
 
 The proof limit is 16 active calls. The [compiler suite](tools/check_compiler.py) exercises a 16-level graph with four calls per level. Skipping that graph compiled in 1.477 ms. Taking it exhausted the shared budget in 199.672 ms and emitted no executable. These are medians of five launches pinned to one CPU. The existing native signed 32-bit overflow check also remains active. Adding 2,147,483,647 inside `shift` stops the executable with status 2 on the first input. The interpreter uses wider numbers and continues.
 
@@ -1161,6 +1165,45 @@ Each process reads 32,768 bytes once and prints 320 sums. The harness alternates
 | 127 in a binding | 40.860 | 2.207 |
 
 For the literal 127 run, an optimized Rust 1.90 reference took 3.963 ms (3.395–8.034 ms). Slang took 2.036–3.374 ms. The reference passed the slice through `black_box` on each repetition and summed selected bytes as signed 32-bit values in a separate function. The optimized LLVM IR widened two groups of four bytes. The final machine code used `pcmpgtb`, unpacking and `paddd`. The Slang executable used `pminub`, `pcmpeqb`, `pandn`, `psadbw` and `paddq`. These results describe this workload on the test machine.
+
+#### Packed maps and conditional folds
+
+Both forms below use the existing byte iterator. The fold tests each byte while the seed stays in the accumulator.
+
+```slang
+std/line.s.
+127 cutoff#
+row byte_stdin
+row spill {cutoff~ gt} filter {2 mul inc} map sum >
+7 row spill {dup cutoff~ gt {sub} {drop} if} fold >
+```
+
+The [emitter](core/src/bend/loop-emit.s) verifies the expanded operations and their destinations. A map may multiply by 1 through 8 and add or subtract a signed byte literal. A fold can use `add` or `sub`. A named byte also works, as in `7 row spill {item@ item~ 127 gt {item~ sub} {} if} fold`. Putting the seed before a separate `filter` can expose the seed itself to the predicate. These two forms have different behavior on an empty selection.
+
+After one scalar test, the SSE2 loop compares 16 bytes at a time. The map sums both selected bytes and selected ones. Applying the scale once and multiplying the offset by the hit count gives the final contribution. A lane mask and `bsr` retain the last selected value through trailing misses. An all-miss map leaves the old result and its presence flag untouched. The fold tracks hits separately so selecting a zero byte can still publish a result. A scalar tail finishes the traversal. Bounds on every prefix protect signed arithmetic. Near an integer limit, the original checked updates preserve the first failing operation. Mixed bindings, unsupported callbacks and word lists retain scalar behavior.
+
+Run the [benchmark](tools/bench_remainder.py) with the previous compiler at `caae7f9` and the new one at `de425e0`.
+
+```sh
+before=target/base/slangc
+after=target/verified/slangc
+taskset -c 2 python3 tools/bench_remainder.py --filtered 127 --threshold-slot --scale chain "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --filtered 127 --threshold-slot --filtered-fold "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --filtered 255 --threshold-slot --scale chain "$before" "$after"
+taskset -c 2 python3 tools/bench_remainder.py --compile target/verified/slangc.s "$before" "$after"
+```
+
+Each process reads 32,768 bytes once, then prints 320 reductions. Times include launch and I/O. Each cell is the median of three batch medians, with three warmups and eleven timed runs per batch in rotating order. The harness checked every output.
+
+| Workload | Before, ms | After, ms | Checked Rust, ms | Rust without overflow checks, ms |
+|---|---:|---:|---:|---:|
+| Double and increment selected bytes | 20.892 | 3.232 | 14.781 | 22.755 |
+| Subtract selected bytes from 7 | 97.066 | 2.644 | 10.112 | 5.477 |
+| Double and increment, no hits | 34.859 | 2.748 | Unmeasured | Unmeasured |
+
+The Rust 1.90 references used optimization level 3 and a separate non-inlined function over a slice passed through `black_box` each time. Each converted bytes to `i32`, filtered against a runtime cutoff of 127 and evaluated either `map(|x| x*2+1).sum()` or `fold(7, |a,x| a-x)`. Pass each matching executable with `--reference`. The checked LLVM IR used signed overflow intrinsics. The executable used scalar `add` or `sub` and `jno`. Without overflow checks LLVM used scalar selects for the map and two groups of four widened lanes for the fold. The executable used `lea` and `cmovge` for the map and `pcmpgtd`, `pand` and `psubd` for the fold. Slang emitted `pminub`, `pcmpeqb`, `pmovmskb`, `psadbw` and `paddq` directly.
+
+Compiling the final compiler source to identical ELF output took 49.121 ms before and 48.788 ms after. Batch medians ranged from 43.687 to 79.730 ms and 45.230 to 74.786 ms respectively. That spread leaves compilation speed unresolved.
 
 #### Earlier seeded measurements
 
