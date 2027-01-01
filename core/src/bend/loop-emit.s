@@ -1054,41 +1054,70 @@
 { 1 pairOpcode# } registerSum$
 { 41 pairOpcode# } registerDifference$
 { pairLeft~ symbol# numericStore~ storage# destination. remember. } bindPair$
-{A direct filter contributes four records before the update.
- Together with five update records and the increment that makes
- ten pairs of cells. The scalar loop already checked the comparison,
- the guard and the final increment. Reject extra map instructions
- or a temporary whose last write would be visible after a miss.} //
+{The filter contributes four records, the sum five, and the
+ increment one. In between, accept only a checked affine map
+ that writes one result slot. No aliases with the input, cutoff
+ or total are possible if the register assignments below match.} //
 { filterCutoff~ symbol# assignedRegister.
   registerIndex~ 3 eq <-! //
   1 boundCutoff# } registerCutoff$
+{ tape mapAt~ mapKind [l] mapAt;
+  tape mapAt~ mapValue [l] mapAt; } mapPair$
+{ mapLiteral~ 1 lt <-? //
+  mapLiteral~ 8 gt <-? //
+  mapLiteral~ packedScale# 1 mapAccepted# } acceptScale$
+{ mapLiteral~ -128 lt <-? //
+  mapLiteral~ 127 gt <-? //
+  mapOp~ addOp~ eq {1} {-1} if :sign#
+  mapLiteral~ :sign~ mul packedOffset# 1 mapAccepted# } acceptOffset$
+{ 0 mapAccepted# mapPair. mapKind~ loadTag~ eq <-! //
+  mapValue~ mapInput~ eq <-! //
+  mapPair. mapKind~ literalTag~ eq <-! //
+  mapValue~ mapLiteral# mapPair. mapKind~ commandTag~ eq <-! //
+  mapValue~ commandBase~ add mapOp#
+  mapPair. mapKind~ resultTag~ eq <-! //
+  mapPair. mapKind~ storeTag~ eq <-! //
+  mapValue~ pairRight~ eq <-! //
+  mapOp~ multiplyOp~ eq acceptScale.? //
+  mapOp~ addOp~ eq acceptOffset.? //
+  mapOp~ subtractOp~ eq acceptOffset.? // } inspectMap$
+{ mapOp~ multiplyOp~ eq {1} {0} if mapAccepted#
+  mapAccepted~ 0 eq <-? //
+  pairRight~ mapInput# inspectMap.
+  mapOp~ multiplyOp~ eq {0} {mapAccepted~} if mapAccepted# } inspectOffset$
+{ 0 mapAccepted#
+  filterCells~ 30 eq {1} {0} if :single#
+  filterCells~ 40 eq {1} {0} if :double#
+  :single~ :double~ add 0 eq <-? //
+  pairRight~ symbol# assignedRegister.
+  registerIndex~ 3 boundCutoff~ add eq <-! //
+  itemSlot~ mapInput# inspectMap. mapAccepted~ 0 eq <-? //
+  filterCells~ 40 eq inspectOffset.? //
+  mapAccepted~ mappedFilter# } inspectTransform$
 { itemStride~ 1 eq <-! //
   pairOpcode~ 1 eq <-! //
   firstMiss~ 0 lt <-? //
-  posCell~ loopWork~ sub 20 eq <-! //
-  loopWork~ :at# tape :at~ :left [l] :left~ loadTag~ eq <-! //
-  :at; tape :at~ :source [l] :source~ itemSlot~ eq <-! //
-  :at; tape :at~ :right [l] :at; tape :at~ :cutoff [l]
-  :at; tape :at~ :tag [l] :tag~ commandTag~ eq <-! //
-  :at; tape :at~ :test [l] :at; tape :at~ :skip [l]
-  :skip~ skipItemTag~ eq <-! //
-  :cutoff~ filterCutoff#
-  :right~ loadTag~ eq registerCutoff.? //
-  :right~ literalTag~ eq {1} {boundCutoff~} if 1 eq <-! //
-  :test~ commandBase~ add packedPredicate#
-  1 firstPair# } filteredUpdate$
-{Only a whole unguarded update reads just the accumulator and
- the next item. The first pass already assigned both results.
- The loop can therefore publish the copy once, even on a singleton.} //
+  posCell~ loopWork~ sub filterCells#
+  loopWork~ mapAt# mapPair. mapKind~ loadTag~ eq <-! //
+  mapValue~ itemSlot~ eq <-! //
+  mapPair. mapValue~ filterCutoff#
+  mapKind~ loadTag~ eq registerCutoff.? //
+  mapKind~ literalTag~ eq {1} {boundCutoff~} if 1 eq <-! //
+  mapPair. mapKind~ commandTag~ eq <-! //
+  mapValue~ commandBase~ add :predicate#
+  mapPair. mapKind~ skipItemTag~ eq <-! //
+  filterCells~ 20 eq inspectTransform.! //
+  filterCells~ 20 eq {1} {mappedFilter~} if firstPair#
+  :predicate~ packedPredicate# } filteredUpdate$
 { kind~ incrementTag~ eq <-! //
   firstPair~ 0 eq filteredUpdate.? //
   firstPair~ 0 eq <-? //
-  pairRight~ itemSlot~ eq <-! //
-  pairLeft~ itemSlot~ eq <-? //
-  {R8D to R10D hold the index, bound and item. A cutoff in R11D
-   moves the accumulator to ESI.} //
-  pairLeft~ symbol# assignedRegister. registerIndex~ 3 boundCutoff~ add eq <-! //
+  mappedFilter~ 0 eq {itemSlot~} {pairRight~} if :source#
+  pairRight~ :source~ eq <-! //
+  pairLeft~ symbol# assignedRegister.
+  registerIndex~ 3 boundCutoff~ add mappedFilter~ add eq <-! //
   pairOpcode~ updateOpcode# pairLeft~ updateSlot# } wholeUpdate$
+
 { registerPair. overflow. bindPair. advance.
   wholeUpdate. 1 usedPair# } applyUpdate$
 { 137 pairOpcode# registerPair. } emitCopy$
@@ -1336,7 +1365,8 @@
  the same four or five initialized slots as a hit. Other callbacks
  still need their first successful pass before entering here.} //
 { reserve. label~ registerEntry# registerEntry~ target# mark. } markTransfer$
-{ 1 registerLoop# 0 exitCopy# 0 updateSlot# 0 packedPredicate# 0 boundCutoff# forgetRanges.
+{ 1 registerLoop# 0 exitCopy# 0 updateSlot# 0 packedPredicate# 0 boundCutoff#
+  0 mappedFilter# 1 packedScale# 0 packedOffset# forgetRanges.
   firstMiss~ 0 ge markTransfer.? //
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ loopTest# loopTest~ target# jump.
@@ -1382,6 +1412,21 @@
 { 102 15 222 227 image l } higherByte$      {pmaxub xmm4,xmm3} //
 { 102 15 223 225 102 15 111 204 image l } excludeLanes$  {pandn xmm4,xmm1 then movdqa xmm1,xmm4} //
 { 102 15 219 204 image l } includeLanes$    {pand xmm1,xmm4} //
+{A mapped reduction also needs the number of selected lanes
+ and the final selected index. A trailing group of misses leaves
+ EDX unchanged, preserving the last observable callback result.} //
+{ 186 image l -1 value# dword.                  {no match in a packed group yet} //
+  102 15 239 246 image l                       {pxor xmm6,xmm6} //
+  102 15 116 237 102 15 113 213 15 image l     {eight unsigned words of one} //
+  102 15 103 237 image l } startMap$           {packuswb xmm5,xmm5} //
+{ 102 15 116 255 102 15 239 231 image l } invertMask$  {xor xmm4 with all ones} //
+{ packedPredicate~ greaterOp~ eq invertMask.? //
+  packedPredicate~ lessOp~ eq invertMask.? //
+  includeLanes.
+  102 15 215 204 image l                       {pmovmskb ecx,xmm4} //
+  15 189 201 116 4 65 141 20 8 image l         {bsr ecx,ecx then lea edx,[r8+rcx] on hit} //
+  102 15 219 229 image l                       {pand xmm4,xmm5} //
+  102 15 246 224 102 15 212 244 image l } countLanes$  {sum selected ones into xmm6} //
 {Equality compares the cutoff directly. Min and max equal the
  item on inclusive matches. Invert the mask for strict tests.} //
 { packedPredicate~ equalOp~ eq {227} {225} if :source#
@@ -1391,24 +1436,46 @@
   packedPredicate~ lessOp~ eq higherByte.? //
   packedPredicate~ atLeastOp~ eq higherByte.? //
   102 15 116 225 image l                    {pcmpeqb xmm4,xmm1} //
+  mappedFilter~ 1 eq countLanes.? //
+  mappedFilter~ 1 eq <-? //
   packedPredicate~ greaterOp~ eq excludeLanes.? //
   packedPredicate~ greaterOp~ eq <-? //
   packedPredicate~ lessOp~ eq excludeLanes.? //
   packedPredicate~ lessOp~ eq includeLanes.! // } maskItems$
-{ 65 129 251 image l } compareR11$          {cmp r11d, signed bound} //
-{ 129 254 image l } compareESI$             {cmp esi, signed bound} //
-{ 65 image l updateOpcode~ image l 195 image l } updateR11$
-{ 1 198 image l } addESI$
+{ updateSlot~ symbol# registerTarget.
+  destinationCode~ 56 add :compare# 129 image l :compare~ image l } compareTotal$
+{ updateSlot~ symbol# registerTarget.
+  updateOpcode~ image l destinationCode~ image l } updateTotal$
+{The range covers every prefix, including negative offsets. Even
+ the largest absolute sum fits in a signed word at list capacity.} //
+{ compareTotal. 0 packedOffset~ sub capacity~ mul maxContribution#
+  guardDifference. } negativeMap$
+{ packedOffset~ 0 lt negativeMap.? //
+  compareTotal. packedScale~ 255 mul packedOffset~ add capacity~ mul maxContribution#
+  updateOpcode~ 1 eq guardSum.? //
+  updateOpcode~ 41 eq guardDifference.? // } guardTotal$
+{ 107 192 image l packedScale~ image l } scaleSum$  {imul eax,eax,scale} //
+{ 15 18 206 102 15 212 241 image l           {movhlps xmm1,xmm6 then paddq} //
+  102 15 126 241 image l                     {movd ecx,xmm6} //
+  105 201 image l packedOffset~ value# dword.
+  1 200 image l } biasSum$                   {add eax,ecx} //
+{ packedScale~ 1 eq scaleSum.! //
+  packedOffset~ 0 eq biasSum.! //
+  reserve. label~ :miss#
+  133 210 image l :miss~ target# negative.
+  65 15 182 140 20 image l iteratorBase~ value# dword.   {movzx ecx,byte [r12+rdx+base]} //
+  107 201 image l packedScale~ image l
+  129 193 image l packedOffset~ value# dword.
+  3 boundCutoff~ add :temp# extras :temp~ :slot [l] :slot~ symbol# registerTarget.
+  destinationCode~ 8 add :move# 137 image l :move~ image l
+  :miss~ target# mark. } finishMapSum$
+
 { reserve. label~ scalarTail# reserve. label~ :group#
   {Reserve one item for the scalar tail to publish the final R10D.} //
   68 137 200 68 41 192 image l       {mov eax,r9d / sub eax,r8d} //
   131 232 17 image l scalarTail~ target# below.
   packedPredicate~ 0 gt broadcastCutoff.? //
-  boundCutoff~ 0 eq compareR11.? //
-  boundCutoff~ 1 eq compareESI.? //
-  capacity~ 255 mul maxContribution#
-  updateOpcode~ 1 eq guardSum.? //
-  updateOpcode~ 41 eq guardDifference.? //
+  guardTotal. mappedFilter~ 1 eq startMap.? //
   102 15 239 192 102 15 239 210 image l  {zero xmm0 and xmm2} //
   :group~ target# mark.
   243 67 15 111 140 4 image l iteratorBase~ value# dword.
@@ -1421,12 +1488,13 @@
   :group~ target# atLeast.
   15 18 202 102 15 212 209 image l   {movhlps xmm1,xmm2 / paddq xmm2,xmm1} //
   102 15 126 208 image l             {movd eax,xmm2} //
-  boundCutoff~ 0 eq updateR11.? //
-  boundCutoff~ 1 eq addESI.? //
+  mappedFilter~ 1 eq finishMapSum.? //
+  updateTotal.
   scalarTail~ target# mark. } packedUpdates$
 { registerEntry~ targets firstMiss~ l= } enterOnMiss$
 { pairLeft~ :savedLeft# pairRight~ :savedRight#
-  packedPredicate~ 0 gt enterOnMiss.? //
+  packedPredicate~ 0 gt {1} {0} if :filtered#
+  :filtered~ mappedFilter~ sub 1 eq enterOnMiss.? //
   itemStride~ 1 eq packedUpdates.? //
   itemStride~ 4 eq checkedWords.? //
   :savedLeft~ pairLeft# :savedRight~ pairRight# } groupedUpdates$

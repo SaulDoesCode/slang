@@ -1147,7 +1147,30 @@ with TemporaryDirectory() as temp:
     install(app, execute(compiler, late))
     assert int(execute(app, b"")) == 0
     assert execute(app, b"\x01" * 128, 2) == b"uninitialized binding\n"
-    assert byte_sums not in execute(compiler, slot_filter)
+    # A mapped group needs both the sum of the bytes and the number
+    # selected. Include exact group boundaries and a final scalar miss.
+    assert byte_sums in execute(compiler, slot_filter)
+    for op in ("gt", "ge", "lt", "le", "eq"):
+        predicate = getattr(operator, op)
+        for threshold in ("127", "cutoff~"):
+            for body, factor, bias in (("inc", 1, 1), ("dec", 1, -1), ("3 mul", 3, 0),
+                                       ("2 mul inc", 2, 1), ("8 mul -128 sub", 8, 128),
+                                       ("4 mul -128 add", 4, -128)):
+                raw = (f"std/line.s. 127 cutoff# 3 spare l row byte_stdin row spill "
+                       f"{{{threshold} {op}}} filter {{{body}}} map sum > cutoff~ >").encode()
+                install(app, execute(compiler, raw))
+                assert bytes.fromhex("66 0f d7 cc") in hot_loop(app.read_bytes())
+                for size in (0, 1, 16, 17, 18, 33, 34, 67, 513):
+                    data = ((b"\x7f\x80\xff\x00\x01\x7e" * 12) + bytes(range(256)) * 2)[:size]
+                    expected = sum(factor*x + bias for x in data if predicate(x, 127))
+                    assert execute(app, data).split() == [str(expected).encode(), b"127"]
+    for body in (b"9 mul", b"128 add", b"inc inc", b"dup mul", b"2 mul 2 mul", b"2 mod"):
+        assert byte_sums not in execute(compiler, slot_filter.replace(b"{inc}", b"{" + body + b"}"))
+    for bound in (-1, 256):
+        raw = slot_filter.replace(b"1 cutoff#", f"{bound} cutoff#".encode())
+        install(app, execute(compiler, raw))
+        assert int(execute(app, full)) == (256*len(full) if bound < 0 else 0)
+    print("Filtered byte maps, signed offsets, bounds, named cutoffs and packed sums passed")
     print("Packed filtered sums, signed cutoffs, all five comparisons and scalar fallbacks passed")
     simple = b"std/line.s. row byte_stdin row spill sum >"
     install(app, execute(compiler, simple))
@@ -1618,6 +1641,19 @@ with TemporaryDirectory() as temp:
     # Same word spelling, different write slot. All three hits must
     # be selected before inc starts overwriting the threshold.
     line.write_bytes(definitions)
+    # Rebind the real core arithmetic slot to a visible name. A miss
+    # cannot publish a result, even after a group containing matches.
+    visible = library.replace(b"_R ", b"latest ").replace(b"_R~", b"latest~")
+    install(alternate, execute(compiler, source.replace(packed(library), packed(visible))))
+    for threshold in ("127", "cutoff~"):
+        body = (f"std/line.s. 127 cutoff# 7 latest# row byte_stdin row spill "
+                f"{{{threshold} gt}} filter {{2 mul inc}} map sum > latest~ >").encode()
+        install(app, execute(alternate, body))
+        assert bytes.fromhex("66 0f d7 cc") in app.read_bytes()
+        for data in (bytes(130), b"\xff"+bytes(129), b"\x81"+bytes(14)+b"\xed"+bytes(99),
+                     bytes(50)+b"\xf0"+bytes(15)+b"\x82"+bytes(32), b"\xff"*524288):
+            hits = [2*x+1 for x in data if x>127]
+            assert list(map(int,execute(app,data).split())) == [sum(hits), hits[-1] if hits else 7]
     alias = library.replace(b"1 _R \\+ _R~", b"1 cutoff \\+ cutoff~", 1)
     assert alias != library
     install(alternate, execute(compiler, source.replace(packed(library), packed(alias))))
