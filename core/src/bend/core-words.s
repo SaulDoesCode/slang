@@ -830,6 +830,7 @@
   storeTag~ kind# foldTotal~ argument# saveRecord. runIterator. } runReduction$
 { takeList. reductionFrame. reductionLoop.
   0 callArity# takeInputs. runReduction.
+  finalOrdinalTag~ kind# foldLength~ argument# saveRecord.
   restoreLine. loadTag~ kind# foldTotal~ argument# } reduceList$
 
 

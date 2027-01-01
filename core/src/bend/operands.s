@@ -227,7 +227,10 @@
   comment~ 1 eq <-? //
   literal. } quotation$
 { kind~ tape l argument~ tape l } recordPair$
+{ previousOperand~ yesTag~ eq {1} {plainGuard~} if plainGuard# } guardPair$
 { kind~ 0 eq <-? //
+  kind~ noTag~ eq guardPair.? //
+  kind~ previousOperand#
   nested~ 1 eq recordPair.? //
   nested~ 1 eq <-? //
   kind~ kinds l argument~ arguments l
@@ -255,16 +258,16 @@
 
 {Record tags for the numeric stage protocol. Text encodes its
  width in the tag and its source offset in the second field.} //
-{ 0 scoped# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag# 149 parameterTag# 150 popTag# 151 memoryTag#
+{ 0 scoped# 0 plainGuard# 0 previousOperand# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag# 149 parameterTag# 150 popTag# 151 memoryTag#
   152 branchTag# 153 alternativeTag# 154 joinTag# 155 repeatTag# 156 liveUnlessTag# 157 iteratorExitTag#
   158 minimumTag# 159 maximumTag# 160 startLineTag# 161 printItemTag# 162 lineConditionTag# 163 skipItemTag#
-  164 passYesTag# 165 passNoTag# 166 walkStepTag#
+  164 passYesTag# 165 passNoTag# 166 walkStepTag# 167 countedTag# 168 finalOrdinalTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#
   12 beginTag# 13 endTag#      14 interpolateTag#  16 textTag#
   {ASCII punctuation and decimal digits.} //
-  35 pound#      36 dollar#   39 apostrophe#  45 minus#
+  35 pound#      36 dollar#   38 ampersand# 39 apostrophe#  45 minus#
   46 dot#        47 slash#    48 zero#        57 nine#
   58 colon#      59 semicolon# 60 less#       61 equals#
   63 question#   33 bang#     64 atSign#      92 escape#

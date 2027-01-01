@@ -7,6 +7,97 @@
 { first~ escape~ eq <-! //
   left; bounds. 1 wantCommand# find. code~ -1 lt badWalk.! //
   -2 code~ sub commandBase~ add readOp~ eq badWalk.! // } walkPrimitive$
+{Only resolved procedure names may follow the count. Dotted
+ repeats do not publish an ordinal. The counted form does.} //
+{ fresh. assigned~ argumentCountSlot# } reserveCount$
+{ argumentCountSlot~ 0 eq reserveCount.? // } needCount$
+{ needCount. argumentCountSlot~ argument# loadTag~ kind# } argumentCount$
+{ fresh. assigned~ ordinalSlot# } reserveOrdinal$
+{ ordinalSlot~ 0 eq reserveOrdinal.? //
+  ordinalSlot~ argument# loadTag~ kind# } ordinalReadValue$
+{ takeList. foldList~ argument# requireScript.
+  callArity~ 0 eq badFrame.! //
+  readLine. lineCells~ 2 eq badFrame.! //
+  0 pairAt# emitPair. countedTag~ kind# foldList~ argument# } countedCall$
+{ argcMarker~ keyword# 5 wordSize# tokenIs.
+  matchedWord~ 1 eq argumentCount.? //
+  matchedWord~ 1 eq <-? //
+  ordinalMarker~ keyword# 2 wordSize# tokenIs.
+  matchedWord~ 1 eq ordinalReadValue.? // } builtinRead$
+{ countMarker~ keyword# 3 wordSize# tokenIs.
+  matchedWord~ 1 eq countedCall.? // } countCommand$
+{When a second operand follows a result, use the same private
+ slot as a frame input. The checked operation still runs first.} //
+{ lastRecord~ 0 lt <-? //
+  kinds lastRecord~ :prior [l] :prior~ resultTag~ eq <-! //
+  kind~ :nextKind# argument~ :nextValue#
+  fresh. assigned~ argument# storeTag~ kind# saveRecord.
+  loadTag~ kind# saveRecord.
+  :nextKind~ kind# :nextValue~ argument# } continueResult$
+{ kind~ literalTag~ eq continueResult.? //
+  kind~ loadTag~ eq continueResult.? //
+  saveRecord. } expressionRecord$
+{ last~ tilde~ eq builtinRead.? //
+  first~ ampersand~ eq countCommand.? //
+  kind~ 0 eq <-? //
+  expressionRecord. cursor; 1 handled# } tryCount$
+{ 1 arithmeticOp# } arithmeticWord$
+{ 0 arithmeticOp# 0 comparisonOp#
+  lawOp~ addOp~ == arithmeticWord.? //
+  lawOp~ subtractOp~ == arithmeticWord.? //
+  lawOp~ multiplyOp~ == arithmeticWord.? //
+  lawOp~ remainderOp~ == arithmeticWord.? // } arithmeticOperator$
+{A list fork maps each item through a chain of checked integer
+ operations. Keep the intermediate in the iterator accumulator.
+ The joined column replaces the destination only after its last
+ read, including when both names refer to the same list.} //
+{ {unsupported list fork} > 2 <-- } badFork$
+{ chars forkOpen #l 226 159 170 chars l       {⟪} //
+  chars forkClose #l 226 128 166 226 159 171 chars l  {…⟫} //
+  chars forkJoin #l 226 168 157 chars l       {⨝} //
+  chars intoWord #l 105 110 116 111 chars l } forkWords$
+{ cursor; cursor~ count~ eq badFork.? //
+  fetch. 0 explicitLocal# 0 kind# } forkToken$
+{ classify. kind~ nameTag~ eq badFork.! //
+  explicitLocal~ 0 eq badFork.! //
+  findWord. boundWord~ 0 eq badFork.! // } forkList$
+{ width~ 10 lt badFork.? //
+  right~ 6 sub wordFrom# right~ wordTo# forkClose~ keyword# 6 wordSize# keywordMatch.
+  matchedWord~ 1 eq badFork.! //
+  left~ 3 add left# right~ 6 sub right# bounds. forkList.
+  argument~ foldList# readLine. lineCells~ 0 eq badFork.! // } forkSource$
+{ loadTag~ tape l laneValue~ tape l } loadLane$
+{ last~ tilde~ eq builtinRead.? //
+  kind~ 0 eq classify.? //
+  kind~ literalTag~ eq <-? //
+  kind~ loadTag~ eq badFork.! //
+  explicitLocal~ 0 eq badFork.! //
+  applyBindings. } laneOperand$
+{ forkToken. forkJoin~ keyword# 3 wordSize# tokenIs.
+  matchedWord~ 1 eq <-? //
+  loadLane. laneOperand. kind~ tape l argument~ tape l
+  forkToken. classify. kind~ commandTag~ eq badFork.! //
+  argument~ commandBase~ add lawOp# arithmeticOperator.
+  arithmeticOp~ 1 eq badFork.! //
+  lawOp~ op# loopCommand.
+  forkToken. classify. kind~ resultTag~ eq badFork.! //
+  resultTag~ tape l 0 tape l storeTotal. foldTotal~ laneValue#
+  laneSteps.. } laneSteps$
+{ fresh. assigned~ copyList# } stageJoin$
+{ copyList~ foldList# joinTarget~ copyList# clearCopy. appendSpill. } replaceSource$
+{ forkToken. forkList. argument~ joinTarget#
+  forkToken. intoWord~ keyword# 4 wordSize# tokenIs.
+  matchedWord~ 1 eq badFork.! //
+  joinTarget~ copyList# joinTarget~ foldList~ eq stageJoin.? //
+  loadLane. nameTag~ tape l copyList~ tape l appendOp~ op# loopCommand.
+  iteratorTail. clearCopy. runIterator.
+  joinTarget~ foldList~ eq replaceSource.? //
+  cursor; 1 handled# } joinColumn$
+{ width~ 3 lt <-? //
+  left~ wordFrom# left~ 3 add wordTo# forkOpen~ keyword# 3 wordSize# keywordMatch.
+  matchedWord~ 1 eq <-! //
+  forkSource. iteratorSlots. iteratorHead. foldItem~ laneValue#
+  laneSteps. joinColumn. } tryFork$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -26,6 +117,9 @@
   handled~ 1 eq <-? //
   last~ atSign~ == popLocal.? //
   handled~ 1 == <-? //
+  first~ 226 eq tryFork.? //
+  handled~ 1 eq <-? //
+  tryCount. handled~ 1 eq <-? //
   walkMode~ 1 eq walkPrimitive.? //
   classify. kind~ callTag~ == tryLibrary.? //
   importing~ 1 == <-? //
@@ -34,7 +128,7 @@
   0 receivingLine# applyBindings. checkAction.
   kind~ returnedLine~ == resumeLine.? //
   receivingLine~ 1 == <-? //
-  kind~ 0 >> saveRecord.? //
+  kind~ 0 >> expressionRecord.? //
   cursor; } readStatement$
 {Only numeric data, pops and declared words can enter an unframed
  body. Do not turn unrecognized text into a deferred operation.} //
@@ -129,6 +223,8 @@
 { {undefined law input} > 2 <-- } missingInput$
 { chars lawMarker #l 108 97 119 chars l
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
+  chars countMarker #l 38 38 38 chars l
+  chars ordinalMarker #l 110 126 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
   -1 scratchTag# -2 frameBodyTag# -3 frameCallTag# -4 unknownEffectTag#
   -5 iteratorPointTag# -6 advancePointTag# -7 appendPointTag# -8 listLengthTag#
@@ -148,13 +244,8 @@
 { coreToken. lawClass. kind~ literalTag~ == badLaw.! // } lawInteger$
 { lawClass. kind~ commandTag~ == badLaw.! //
   argument~ commandBase~ + =~ lawOp# } lawCommand$
-{ 1 arithmeticOp# } arithmeticWord$
 { 1 comparisonOp# } proofComparison$
-{ 0 arithmeticOp# 0 comparisonOp#
-  lawOp~ addOp~ == arithmeticWord.? //
-  lawOp~ subtractOp~ == arithmeticWord.? //
-  lawOp~ multiplyOp~ == arithmeticWord.? //
-  lawOp~ remainderOp~ == arithmeticWord.? //
+{ arithmeticOperator.
   lawOp~ lessOp~ == proofComparison.? //
   lawOp~ greaterOp~ == proofComparison.? //
   lawOp~ equalOp~ == proofComparison.? //
@@ -1071,7 +1162,7 @@
   readLine. lineCells~ 0 == badLaw.! //
   fileBytes l- fetch. left~ pos# sourceLength~ length#
   0 explicitLocal# 0 readingEntry# 0 returnTop# 0 returnDepth#
-  fresh. assigned~ argumentCountSlot# limits firstSignature #l
+  1 hasLaws# needCount. limits firstSignature #l
   frames firstBodyRecord #l
   1 readingScript# 0 scriptAnswer# lawScripts. 0 readingScript#
   scriptAnswer~ 0 == badLaw.? //
@@ -1115,7 +1206,7 @@
   scoped~ 1 == <-? //
   0 cursor# ordinaryRecords. } readPlainProgram$
 
-{ loadVocabulary. 0 argumentCountSlot# 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
+{ loadVocabulary. 0 argumentCountSlot# 0 ordinalSlot# 0 hasLaws# 0 programStart# 0 modulesEnabled# 0 coreEnabled# 0 mathEnabled# 0 lineEnabled# -2 listHelper# -3 listFrame#
   -1 returnedLine# -1 variableLine# -2 nonemptyLine# -3 optionalValue# -4 composedLine# -5 mixedExits#
   importWords.
   {The standard library prelude selects static using clauses.} //
@@ -1129,7 +1220,7 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  -1 lawStart# -1 lawBranch# lawNames. 0 inspectAt# inspectSource.
+  -1 lawStart# -1 lawBranch# lawNames. forkWords. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //
   starts l- ends l- scoped~ 1 == scopedSource.? // } readProgram$
 

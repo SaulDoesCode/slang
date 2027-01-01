@@ -135,7 +135,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ walkStepTag~ >> reject.? //
+  rawTag~ finalOrdinalTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -167,6 +167,7 @@
   roles listSourceAt~ :source [l] :source~ 0 << <-? //
   1 roles listSourceAt~ l= } byteCells$
 { 1 trackCondition# } needCondition$
+{ precedingKind~ yesTag~ eq needCondition.? // } adjacentGuard$
 { advance. kind~ 0 == <-? //
   kind~ nameTag~ == noteName.? //
   kind~ appendOp~ == numericCells.? //
@@ -175,6 +176,7 @@
   kind~ byteInputOp~ == byteCells.? //
   kind~ byteLoadOp~ == byteCells.? //
   kind~ liveUnlessTag~ == needCondition.? //
+  kind~ noTag~ eq adjacentGuard.? //
   kind~ memoryTag~ == noteMemory.? //
   kind~ storeTag~ == noteAssignment.? //
   kind~ incrementTag~ == noteNumber.? //
@@ -277,6 +279,27 @@
   repeatDone~ target# equal. again~ target# mark.
   80 image l emitCall. 88 255 200 image l
   again~ target# unequal. repeatDone~ target# mark. advance. } repeatBody$
+{The public n binding starts at the interpreter's missing-value
+ sentinel. Each counted invocation owns its limit and next index
+ on the stack. A nested call can change n without changing either.} //
+{ ordinalSlot~ symbol# numericStore~ storage# destination. save. } publishOrdinal$
+{ 184 image l 404 value# dword. publishOrdinal. } initialOrdinal$
+{ ordinalSlot~ 0 eq <-? //
+  publishOrdinal. } noteOrdinal$
+{ callable. reserve. label~ repeatDone# reserve. label~ again#
+  133 192 image l numericFailure~ target# negative.
+  repeatDone~ target# equal.
+  80 49 192 image l                  {push limit / zero index} //
+  again~ target# mark. noteOrdinal.
+  80 image l emitCall. 88 255 192 image l
+  59 4 36 image l again~ target# below.  {cmp eax,[rsp]} //
+  88 image l repeatDone~ target# mark. advance. } countedBody$
+{The named list reductions run a counted script. An empty list
+ leaves n unchanged. All other results expose the last index.} //
+{ load. reserve. label~ emptyCount#
+  133 192 image l emptyCount~ target# equal.
+  255 200 image l publishOrdinal. emptyCount~ target# mark. } lastOrdinal$
+{ ordinalSlot~ 0 gt lastOrdinal.? // advance. } finishOrdinal$
 { 12 skip# } longer$
 { callable. 5 skip#
   preload~ 0 >>= longer.? //
@@ -459,7 +482,8 @@
  A return through any number of frames leaves the last test live.} //
 { direct~ 32 + =~ setCondition#
   15 image l setCondition~ image l 133 image l conditionOffset~ value# dword. } saveCondition$
-{ 128 189 image l conditionOffset~ value# dword. 0 image l
+{ 128 189 image l conditionOffset~ value# dword. 0 image l } compareCondition$
+{ compareCondition.
   0 leftSlot# 0 operandSlot# isEqual. branch. } liveUnless$
 {The counted iterator's own exit test is invisible to Slang.
  Only comparisons in the supplied loop body can replace ow.} //
@@ -496,6 +520,14 @@
   cycleExit~ target# conditionalJump.
   posCell~ groupCell~ sub 8 eq markContinuation.? //
   advance. commentOp~ expected# consume. } cycleReturn$
+{A compact pair of script guards shares the comment marker.
+ The first call can change the condition. Check its live value
+ before invoking the second script, even after a nested return.} //
+{ guardKind~ yesTag~ eq reject.! //
+  conditionalStore~ 0 eq reject.! //
+  trackCondition~ 1 eq reject.! //
+  arg~ 0 gt reject.! //
+  compareCondition. 117 image l guardedCall. advance. } adjacentUnless$
 { advance. recordCondition.
   kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
   guardKind~ skipItemTag~ == <-? //
@@ -515,7 +547,8 @@
   inverse~ image l
   conditionalStore~ 1 == guardedIncrement.? //
   conditionalStore~ 0 == guardedAction.? //
-  advance. commentOp~ expected# consume. } comparisonGuard$
+  advance. kind~ noTag~ eq adjacentUnless.? //
+  commentOp~ expected# consume. } comparisonGuard$
 { selectComparison. inverse~ 0 eq reject.? //
   57 200 image l comparisonGuard. } comparison$
 {Clamp the mathematical endpoints before evaluating them in
@@ -1245,6 +1278,8 @@
   usedPair~ 1 eq <-? //
   1 constantPair# kind~ literalTag~ == dynamic.! //
   operand. kind~ nextTag#
+  nextTag~ countedTag~ eq countedBody.? //
+  nextTag~ countedTag~ eq <-? //
   nextTag~ repeatTag~ == repeatBody.? //
   nextTag~ repeatTag~ == <-? //
   nextTag~ memoryTag~ == popValue.? //
@@ -1957,6 +1992,8 @@
   finishWalk. } emitWalk$
 
 { kind~ statementTag#
+  statementTag~ finalOrdinalTag~ eq finishOrdinal.? //
+  statementTag~ finalOrdinalTag~ eq <-? //
   statementTag~ walkStepTag~ eq emitWalk.? //
   statementTag~ walkStepTag~ eq <-? //
   statementTag~ lineConditionTag~ == lineCondition.? //
@@ -2081,11 +2118,12 @@ badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 seededFilter# 0 inCycle# 0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 seededFilter# 0 inCycle# 0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# plainGuard~ trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
-argumentCountSlot~ 0 >> specializeLaw.? //
+hasLaws~ 1 eq specializeLaw.? //
 frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
+ordinalSlot~ 0 gt initialOrdinal.? //
 walkMode~ 1 eq walkPrelude.? //
 advance. compile. pendingBodies~ 0 gt unresolved.? // branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. scoped~ 1 == bindingFailure.? // } compileImage$

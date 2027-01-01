@@ -3,10 +3,26 @@
  slot only in the declaring script. Bare data keeps its spelling.} //
 { {invalid private declaration} > 2 <-- } badDeclaration$
 { 1 scoped# } useScopes$
+{ wordFrom~ 0 eq useScopes.? //
+  wordFrom~ 0 eq <-? //
+  wordFrom~ dec pos# peek.
+  ch~ openBrace~ eq useScopes.? //
+  space~ 1 eq useScopes.? // } builtinBoundary$
+{ inspectAt~ 0 eq <-? //
+  inspectAt~ dec wordFrom# chars wordFrom~ :end [l]
+  :end~ 110 eq builtinBoundary.? //
+  :end~ 99 eq <-! //
+  inspectAt~ 4 lt <-? //
+  inspectAt~ 4 sub wordFrom# inspectAt~ inc wordTo#
+  argcMarker~ keyword# 5 wordSize# keywordMatch.
+  matchedWord~ 1 eq builtinBoundary.? // } inspectBuiltin$
+
 { inspectAt~ sourceLength~ == <-? //
   chars inspectAt~ :leadByte [l]
   :leadByte~ colon~ == useScopes.? //
   :leadByte~ 226 == useScopes.? //
+  :leadByte~ ampersand~ eq useScopes.? //
+  :leadByte~ tilde~ eq inspectBuiltin.? //
   scoped~ 1 == <-? //
   inspectAt; inspectSource.. } inspectSource$
 
@@ -290,7 +306,10 @@
 
 {The same scanner supplies all token ranges. Earlier spans survive
  while a child is being parsed. Limit nesting independently of input.} //
-{ ch~ 226 == privateNames.? // } readHeader$
+{ pos~ 3 add length~ gt badDeclaration.? //
+  pos~ wordFrom# pos~ 3 add wordTo# forkOpen~ keyword# 3 wordSize# keywordMatch.
+  matchedWord~ 0 eq privateNames.? // } angleHeader$
+{ ch~ 226 == angleHeader.? // } readHeader$
 { starts cursor #l
   skipspace. pos~ length~ << peek.? //
   pos~ length~ << readHeader.? //
