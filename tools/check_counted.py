@@ -91,9 +91,17 @@ with TemporaryDirectory() as temp:
     for setup in ("4 x@ ", "4 x# ", "4 x@ 9 x# ", "4 x# 9 x@ ",
                   "9 x# 7 prev l prev 8 x [l] ", "9 x# 7 prev l prev 0 x [l] "):
         compare(fork.replace("5 1 4", setup + "5 1 4"))
+    # The first guard sees the original x. A later capture of the same
+    # spelling changes the operand without changing that decision.
+    rewrite = fork.replace("⟪xs", "{{x~ 10 ~incby~ =~} ~} bump$ ⟪xs")
+    compare(rewrite.replace("step. ⨝", "{+} incby` bump. x# step. ⨝"))
+    for relation in ("<<", "<<=", "==", ">>", ">>="):
+        compare(fork.replace(">>=", relation))
+    compare(fork.replace("5 1 4", "3 threshold# 5 1 4").replace("3 >>=", "threshold~ >>="))
     compare(fork.replace("scale.?", "scale.!"))
     compare(fork.replace("ys into ys", "xs into xs"))
-    for malformed in (select.replace("{+} op` ", ""), select.replace("{+}", "{future.}"),
+    for malformed in (fork.replace("3 >>=", "3 +"), fork.replace("3 >>=", "absent~ >>="),
+                      select.replace("{+} op` ", ""), select.replace("{+}", "{future.}"),
                       select.replace("{+}", "{~text~}"), select.replace("3 ~op~", "3 ~other~"),
                       select.replace("{*}", "{1 >}"), select.replace("3 ~op~", "3 ~op~ 9"),
                       "42 op@ " + select, select + " 42 op@",

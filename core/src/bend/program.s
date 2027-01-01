@@ -114,15 +114,36 @@
   width~ 1 eq badChoice.! //
   first~ tilde~ eq badChoice.! //
   pickedCall. } laneQuote$
-{ laneOperand. recordPair.
-  forkToken. laneOperand. recordPair.
+{A capture has already checked memory precedence. Its fresh
+ slot stays fixed until the iterator advances, even when a
+ later capture reuses the spelling. Only move a comparison
+ against a literal. Other reads must still fail in source order.} //
+{ captureAt~ laneBase~ eq <-? //
+  captureAt~ dec :at# bindings :at~ :slot [l]
+  :slot~ testedSlot~ eq <-? //
+  captureAt~ 2 sub captureAt# findCapture.. } findCapture$
+{ testLeft~ loadTag~ eq <-! //
+  testRight~ literalTag~ eq <-! //
+  bindingEnd~ captureAt# findCapture.
+  captureAt~ laneBase~ eq <-? //
+  limits :at #l testedSlot~ limits l thresholdValue~ limits l
+  laneComparison~ limits l -1 :at~ sub directTest# } useCapture$
+{ testLeft~ tape l testedSlot~ tape l
+  testRight~ tape l thresholdValue~ tape l
+  laneComparison~ op# loopCommand. } immediateTest$
+{ laneOperand. kind~ testLeft# argument~ testedSlot#
+  forkToken. laneOperand. kind~ testRight# argument~ thresholdValue#
   forkToken. choiceClass. kind~ commandTag~ eq badChoice.! //
-  recordPair. forkToken. choiceClass.
+  argument~ commandBase~ add laneComparison# laneComparison~ kind#
+  selectComparison. inverse~ 0 eq badChoice.? //
+  forkToken. choiceClass.
   kind~ yesTag~ eq {1} {0} if guardValue#
   kind~ noTag~ eq {1} {0} if :unless#
   guardValue~ :unless~ add 1 eq badChoice.! //
   argument~ lookupName# findTemplate. entryAt~ 0 lt badChoice.? //
-  readTemplate. guardOption. } laneGuard$
+  readTemplate. guardValue~ 1 eq useCapture.? //
+  directTest~ 0 eq immediateTest.? //
+  guardOption. 0 directTest# } laneGuard$
 
 { loadLane. laneOperand. kind~ tape l argument~ tape l
   forkToken. classify. kind~ commandTag~ eq badFork.! //
@@ -1339,7 +1360,7 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane#
+  -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
   hasReplacements~ 1 eq useScopes.? //
   -1 lawStart# -1 lawBranch# lawNames. forkWords. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //

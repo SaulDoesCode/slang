@@ -27,6 +27,8 @@ workloads.add_argument("--seeded", action="store_true", help="left folds with a 
 workloads.add_argument("--filtered", type=int, choices=(0, 127, 247, 255),
                        help="map the bytes above this threshold, sum them and repeat 320 times")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
+workloads.add_argument("--choices", action="store_true",
+                       help="32 passes of guarded operator and script selection over 32,000 items")
 workloads.add_argument("--couriers", action="store_true", help="10,000,001 alternating tail calls")
 workloads.add_argument("--compile", type=Path, metavar="SOURCE",
                        help="time compilation only and require identical ELF output")
@@ -36,9 +38,18 @@ source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
-    parser.error("--reference supports scalar, filtered and seeded reductions and --couriers")
+    parser.error("--reference supports scalar, filtered and seeded reductions, --choices and --couriers")
 if args.runtime_limit and not args.couriers:
     parser.error("--runtime-limit requires --couriers")
+if args.choices:
+    source = (root / "examples/standalone-divergent.s").read_bytes()
+    setup, mapping = source.replace(b"argc~ fill", b"size <_ size~ fill").split("⟪".encode())
+    source = setup + "{ ⟪".encode() + mapping + b"} calculate$ 32 calculate.\n"
+    data = b"32000\n"
+    # The first five values are 8, 9, 0, 1 and 9. From 5 onward
+    # each item contributes twice its index plus 3.
+    total = 8 + 9 + 0 + 1 + 9 + sum(2 * x + 3 for x in range(5, 32000))
+    expected = f"\n {total}".encode() * 32
 if args.couriers:
     source = (root / "examples/tail-calls.s").read_bytes()
     data = b"10000001\n"

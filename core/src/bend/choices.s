@@ -140,16 +140,29 @@
   handled~ 1 eq cursor;? //
   handled~ 1 eq <-? //
   cursor~ dec cursor# fetch. 0 explicitLocal# 0 kind# } choiceQuote$
+{ fresh. assigned~ decisionSlot# } reserveDecision$
 { templateInput~ -1 eq badChoice.! //
   templateKey~ lookupName# requireValue. entryAt~ originalOp#
-  templateOperand~ guardedOp# fresh. assigned~ decisionSlot# saveValue.
+  templateOperand~ guardedOp# directTest~ decisionSlot#
+  decisionSlot~ 0 eq reserveDecision.? //
+  saveValue.
   forkToken. choiceClass. kind~ commandTag~ eq badChoice.! //
   argument~ commandBase~ add commentOp~ eq badChoice.! //
+  decisionSlot~ 0 lt <-? //
   decisionSlot~ choiceTarget# openChoice.
   guardValue~ choiceNumber# choiceLiteral. choiceStore. otherChoice.
   1 guardValue~ sub choiceNumber# choiceLiteral. choiceStore. closeChoice. } guardOption$
+{A negative decision references a comparison on a captured
+ item. Other decisions read the flag saved at the guard.} //
+{ -1 decisionSlot~ sub :at#
+  limits :at~ :source [l] :source~ choiceSource# choiceLoad. :at;
+  limits :at~ :threshold [l] :threshold~ choiceNumber# choiceLiteral. :at;
+  limits :at~ :test [l] :test~ choiceOp# } itemTest$
 { decisionSlot~ choiceSource# choiceLoad.
-  1 choiceNumber# choiceLiteral. equalOp~ choiceOp# choiceCommand. openChoice. } testChoice$
+  1 choiceNumber# choiceLiteral. equalOp~ choiceOp# } savedTest$
+{ decisionSlot~ 0 lt itemTest.? //
+  decisionSlot~ 0 gt savedTest.? //
+  choiceCommand. openChoice. } testChoice$
 { choiceOp~ 0 gt badChoice.! //
   formulaInput~ choiceSource# choiceLoad.
   templateOperand~ choiceNumber# choiceLiteral. choiceCommand.
