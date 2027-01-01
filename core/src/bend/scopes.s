@@ -24,6 +24,10 @@
   inspectAt~ 5 add wordTo# wordTo~ sourceLength~ gt <-? //
   inspectAt~ wordFrom# copyMarker~ keyword# 5 wordSize# keywordMatch.
   matchedWord~ 1 eq useScopes.? // } inspectList$
+{ inspectAt~ 0 eq <-? //
+  inspectAt~ inc sourceLength~ ge <-? //
+  inspectAt~ inc pos# peek. space~ 0 eq <-? //
+  inspectAt~ dec pos# peek. space~ 1 eq useScopes.? // } inspectDivision$
 { inspectAt~ sourceLength~ == <-? //
   chars inspectAt~ :leadByte [l]
   :leadByte~ colon~ == useScopes.? //
@@ -32,6 +36,7 @@
   :leadByte~ escape~ eq useScopes.? //
   :leadByte~ ampersand~ eq useScopes.? //
   :leadByte~ tilde~ eq inspectBuiltin.? //
+  :leadByte~ slash~ eq inspectDivision.? //
   scoped~ 1 == <-? //
   inspectAt; inspectSource.. } inspectSource$
 

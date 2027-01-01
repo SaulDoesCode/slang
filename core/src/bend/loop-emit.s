@@ -135,7 +135,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ captureTag~ >> reject.? //
+  rawTag~ quotientTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -981,6 +981,29 @@
   45 octet# putByte. 247 216 image l
   suffixDigits~ target# mark. digitsLabel~ target# invoke. advance. } printSuffix$
 { 72 141 149 112 255 95 0 73 57 213 image l badLabel~ target# above. } reserveText$
+{For a signed 32-bit dividend and a divisor through 2^8,
+ the exact decimal coefficient fits in 15 significant digits.
+ Split the unsigned magnitude so INT_MIN and negative fractions
+ below one both print with the correct sign.} //
+{ reserve. label~ magnitude#
+  133 192 15 137 image l magnitude~ target# relative.  {test eax,eax / jns} //
+  45 octet# putByte. 247 216 image l                 {neg eax} //
+  magnitude~ target# mark. } unsignedMagnitude$
+{ reserve. label~ fractionEnd# reserve. label~ nextDecimal#
+  emitMask. fractionEnd~ target# equal.
+  46 octet# putByte. nextDecimal~ target# mark.
+  107 192 10 image l                            {imul eax,eax,10} //
+  137 194 193 234 image l exponent~ image l     {mov edx,eax / shr edx,exponent} //
+  128 194 48 65 136 85 0 73 255 197 image l     {write one digit and advance r13} //
+  emitMask. nextDecimal~ target# unequal.
+  fractionEnd~ target# mark. } printRemainder$
+{ arg~ divisor# 0 exponent# 0 masked# findMask.
+  masked~ 1 eq reject.! //
+  exponent~ 8 gt reject.? //
+  reserveText. 10 octet# putByte. 32 octet# putByte.
+  unsignedMagnitude. 80 193 232 image l exponent~ image l   {push rax / shr eax,exponent} //
+  digitsLabel~ target# invoke. 88 image l                   {pop rax} //
+  divisor~ dec upper# printRemainder. advance. } printQuotient$
 { 32 octet# putByte. arg~ textAt# putText. advance. } textItem$
 { kind~ textTag~ eq <-! //
   reserveText. textItem. moreText.. } moreText$
@@ -1324,6 +1347,8 @@
   nextTag~ storeTag~ == <-? //
   nextTag~ nameTag~ == writeList.? //
   nextTag~ nameTag~ == <-? //
+  nextTag~ quotientTag~ eq printQuotient.? //
+  nextTag~ quotientTag~ eq <-? //
   nextTag~ printOp~ == printNumber.? //
   nextTag~ printOp~ == <-? //
   nextTag~ exitOp~ == exitStatus.? //

@@ -44,9 +44,18 @@ with TemporaryDirectory() as temp:
     program, app, staged, older = (work / name for name in ("test.s", "app", "staged", "older"))
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
     for name in ("sum", "score", "pair", "snapshot", "loop",
-                 "choice", "independent", "decisions", "divergent"):
+                 "choice", "independent", "decisions", "divergent", "fraction", "selector"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
+    # Every fractional residue at a denominator of 256, including
+    # leading fractional zeros and the full signed integer range.
+    edges = (-2147483648, -2147483647, -257, -1, 0, 1, 257, 2147483647)
+    compare(" ".join(f"{n} {1 << bits} / =~ >" for bits in range(9) for n in edges))
+    compare(" ".join(f"{n} 256 / =~ >" for n in range(-128, 128)))
+    compare("amount <_ amount~ 8 / =~ > amount~ 5 + =~ 2 / =~ >", data=b"-3\n")
+    for bad in ("1 0 / =~ >", "5 3 / =~ >", "1 -2 / =~ >", "5 512 / =~ >",
+                "1 8 / =~ saved# saved~ >", "1 2 / >", "1 4 / =~ 2 + =~ >"):
+        compile_source(bad, reject=True)
     # Guarded replacement runs at the call site. A later binding
     # can change the same named formula without touching its body.
     select = ("{+} op` {{*} op`} scale$ {{3 ~op~ =~} ~} step$ {step..} inner$ "
@@ -126,6 +135,7 @@ with TemporaryDirectory() as temp:
                 "⟪xs…⟫ missing~ + =~ ⨝ ys into", "⟪xs…⟫ 2 * =~ ⨝ ys into missing."):
         compile_source(bad, reject=True)
     for failure in ("{n~ >} emit$ -1 emit &&&",
+                    "2147483647 1 + =~ 2 / =~ >",
                     "2147483647 xs l ⟪xs…⟫ 1 + =~ 1 - =~ ⨝ ys into 1 >",
                     "0 xs l ⟪xs…⟫ 0 % =~ ⨝ ys into 1 >"):
         compile_source(failure)

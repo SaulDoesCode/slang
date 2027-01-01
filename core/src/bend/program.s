@@ -196,6 +196,18 @@
   clearMarker~ keyword# 2 wordSize# keywordMatch.
   matchedWord~ 1 eq clearNamedList.? // } listPrimitive$
 { tokenLead~ openBrace~ eq choiceQuote.? // } inspectChoiceQuote$
+{Only a printed quotient has no later numeric consumers.
+ Retain the dividend as a normal checked expression.} //
+{ width~ 1 eq <-! //
+  readLine. lineCells~ 4 eq badFrame.! //
+  fileBytes 0 :tag [l] :tag~ literalTag~ eq badFrame.! //
+  fileBytes 1 :base [l]
+  forkToken. choiceClass. kind~ resultTag~ eq badFrame.! //
+  forkToken. choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add printOp~ eq badFrame.! //
+  2 pairAt# emitPair.
+  quotientTag~ kind# :base~ argument# saveRecord.
+  cursor; 1 handled# } printedQuotient$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -221,6 +233,8 @@
   tokenLead~ escape~ eq listPrimitive.? //
   handled~ 1 eq <-? //
   first~ 226 eq tryFork.? //
+  handled~ 1 eq <-? //
+  first~ slash~ eq printedQuotient.? //
   handled~ 1 eq <-? //
   tryCount. handled~ 1 eq <-? //
   walkMode~ 1 eq walkPrimitive.? //
