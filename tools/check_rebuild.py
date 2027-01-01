@@ -56,6 +56,22 @@ def check_plan(planner):
         execute(planner, alphabet + invalid, fail=True)
 
 
+def check_layouts(unit, weighted):
+    assert execute(unit, b"unit\n256\n0 1 0") == b"\n 0\n 0000\n 0081\n 0002"
+    assert execute(weighted, b"weighted\n7\n0 1\n0 -2147483648\n0 2147483647") == (
+        b"\n 7\n 0000\n 0180\n 0000000000000000\n 00000080ffffff7f")
+    # Check the decimal slow path across input refills, including partial UTF-8.
+    for space in (9, 11, 12, 13, 32, 0x85, 0xa0, 0x1680, *range(0x2000, 0x200b),
+                  0x2028, 0x2029, 0x202f, 0x205f, 0x3000):
+        data = b"unit\r\n+16\r\n1".ljust(4095) + chr(space).encode() + b"+0\t1\r\n"
+        assert execute(unit, data) == b"\n 0\n 0080\n 1000\n 2080"
+    for bad in (b"\xc2", b"\xe2\x80", b"\xe2\x80\x8b", b"\xc0\xa0", b"\xe3\x80\x81",
+                b"\x00", b"+", b"-"):
+        execute(unit, b"unit\n2\n0" + bad + b"1\n", fail=True)
+    for bad in (b"1\n0", b"1\n0 1", b"1\n+-1\n0", b"1\n0\n2147483648"):
+        execute(weighted, b"weighted\n1\n" + bad, fail=True)
+
+
 def check_stages(stages, source, compiler):
     spans = execute(stages["scan"], b"97 32 123 945 32 128640 125 32 98\n")
     assert spans.split() == b"0 1 2 7 8 9".split()
@@ -68,7 +84,7 @@ def check_stages(stages, source, compiler):
 
 with TemporaryDirectory() as tmp:
     work = Path(tmp)
-    stage_names = ("scan", "operands", "loops", "walk-plan")
+    stage_names = ("scan", "operands", "loops", "walk-plan", "walk-unit", "walk-weighted")
     manifests = [(root / "tools" / (name + ".sources")).read_bytes()
                  for name in ("compiler", "imports", *stage_names)]
     def stage_file(part):
@@ -104,6 +120,7 @@ with TemporaryDirectory() as tmp:
         elapsed = 1000 * (perf_counter() - start)
         check_stages(stages, source, compiler)
         check_plan(stages["walk-plan"])
+        check_layouts(stages["walk-unit"], stages["walk-weighted"])
         assert execute(graph, b"table.s\n").split() == [b"1", b"modules", b"checked"]
         app = install("app", execute(compiler, program))
         output = execute(app, b"")
@@ -114,7 +131,7 @@ with TemporaryDirectory() as tmp:
         if previous is not None and (matching or generation >= 2):
             assert state == previous
         previous = state
-        print(f"Rebuilt builder, compiler, checker and four stages, generation {generation+1} in {elapsed:.3f} ms")
+        print(f"Rebuilt builder, compiler, checker and {len(stages)} stages, generation {generation+1} in {elapsed:.3f} ms")
     # Compile each manifest directly and also compare two generations
     # of the builder itself. No executable is on PATH during either run.
     direct = install("slang-build", execute(compiler, execute(package, native_manifest)))
@@ -127,7 +144,7 @@ with TemporaryDirectory() as tmp:
     for program_source in (b"missing.", b"{", b"\xff", b"2147483648 >"):
         (work / "broken.s").write_bytes(program_source)
         execute(direct, b"broken.s\n!\n", fail=True)
-    print("Direct manifest builds reproduced all six stages and two builder generations")
+    print(f"Direct manifest builds reproduced all {len(manifests)} stages and two builder generations")
     # The decimal reader must preserve both signed endpoints. A raw
     # operand rejection goes to stdout before any rows are published.
     _, numbers = stage_rows(b"-2147483648 2147483647 >")
@@ -193,7 +210,7 @@ with TemporaryDirectory() as tmp:
     assert execute(install("energy", gathered), b"2\n-4 0 2 -7 3\n") == b"\n -4 -7 3\n 74 3"
     assert execute(install("signal", pipeline), b"2\n-4 0 2 -7 3\n").split() == [b"74", b"-2"]
     assert execute(install("iterations", image), b"3\n").split() == b"4 7 11 6".split()
-    print("Scoped builder reproduced all six sources and scoped compiler rebuilt twice")
+    print(f"Scoped builder reproduced all {len(manifests)} sources and scoped compiler rebuilt twice")
     # Exercise the installed default and the old-seed route in a
     # checkout containing only the sources needed by the builder.
     for name in ("rebuild.sh", "package.s", "source-output.s", "package.sources", "build.sources", "compiler.sources", "imports.sources",
@@ -239,7 +256,7 @@ with TemporaryDirectory() as tmp:
     runtime.write_bytes(original)
     assert rebuild("--builder", driver=driver) == installed
     # Fail at the last stage, after compiling the replacement compiler.
-    final_manifest = work / "tools/walk-plan.sources"
+    final_manifest = work / "tools/walk-weighted.sources"
     final_manifest.write_bytes(b"missing.s\n!\n")
     assert rebuild("--plain", fail=True) == installed
     assert rebuild("--builder", driver=driver, fail=True) == installed

@@ -24,6 +24,7 @@ macro_rules! numeric_stage {
         concat!(
             include_str!("../spans.s"),
             include_str!("../operands.s"),
+            include_str!("../word-bytes.s"),
             include_str!("../loop-link.s"),
             include_str!("../loop-runtime.s"),
             include_str!("../loop-emit.s"),
@@ -318,6 +319,7 @@ mod tests {
             concat!(
                 include_str!("../spans.s"),
                 include_str!("../operands.s"),
+                include_str!("../word-bytes.s"),
                 include_str!("../loop-link.s"),
                 include_str!("../loop-runtime.s"),
                 include_str!("../module-spans.s"),

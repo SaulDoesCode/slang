@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d "$dir/.rebuild.XXXXXX")
 stages="check-imports"
 if [ "$mode" != --imports-only ]; then
-    stages="$stages scan operands loops walk-plan"
+    stages="$stages scan operands loops walk-plan walk-unit walk-weighted"
 fi
 cleanup() {
     for tool in $stages package slang-build slangc first second; do

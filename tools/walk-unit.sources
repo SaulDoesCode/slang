@@ -1,0 +1,5 @@
+tools/core-prelude.s
+core/src/bend/plan-words.s
+core/src/bend/plan-layout.s
+core/src/bend/plan-unit.s
+!

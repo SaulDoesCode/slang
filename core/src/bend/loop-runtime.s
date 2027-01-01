@@ -4,6 +4,8 @@
 { reserve. label~ publishstatusLabel#
   reserve. label~ signedLabel#
   reserve. label~ signedfirstLabel#
+  reserve. label~ signDigit#
+  reserve. label~ rowSpace# 0 readsRows#
   reserve. label~ firstLabel#
   reserve. label~ weightLabel#
   reserve. label~ convertedLabel#
@@ -51,6 +53,41 @@
   184 9 0 0 0 49 255 190 0 0 0 4 186 3 0 0 0 65 186 34 0 0 0 73 199 192 255 255 255 255 69 49 201 15 5 72 133 192 image l
   ioerrorLabel~ target# negative. 73 137 196 image l } prelude$
 
+{Rows end at LF. Accept one other Unicode White_Space character
+ in dl, consuming only its continuation bytes. The refill helper
+ preserves r8d, the number of cells already stored.} //
+{ getbyteLabel~ target# invoke. 128 250 image l } nextSpaceByte$
+{ rowSpace~ target# mark.
+  reserve. label~ acceptedSpace# reserve. label~ latinSpace#
+  reserve. label~ oghamSpace# reserve. label~ generalSpace#
+  reserve. label~ mediumSpace#
+  128 250 32 image l acceptedSpace~ target# equal.
+  128 250 9 image l badLabel~ target# below.
+  128 250 13 image l acceptedSpace~ target# atMost.
+  128 250 194 image l latinSpace~ target# equal.
+  128 250 225 image l oghamSpace~ target# equal.
+  128 250 226 image l generalSpace~ target# equal.
+  {U+3000} //
+  128 250 227 image l badLabel~ target# unequal.
+  nextSpaceByte. 128 image l badLabel~ target# unequal.
+  nextSpaceByte. 128 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  {U+0085 and U+00A0} //
+  latinSpace~ target# mark. nextSpaceByte. 133 image l acceptedSpace~ target# equal.
+  128 250 160 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  {U+1680} //
+  oghamSpace~ target# mark. nextSpaceByte. 154 image l badLabel~ target# unequal.
+  nextSpaceByte. 128 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  {U+2000 through U+200A and U+2028, U+2029, U+202F, U+205F} //
+  generalSpace~ target# mark. nextSpaceByte. 129 image l mediumSpace~ target# equal.
+  128 250 128 image l badLabel~ target# unequal.
+  nextSpaceByte. 128 image l badLabel~ target# below.
+  128 250 138 image l acceptedSpace~ target# atMost.
+  128 250 168 image l acceptedSpace~ target# equal.
+  128 250 169 image l acceptedSpace~ target# equal.
+  128 250 175 image l acceptedSpace~ target# equal. badLabel~ target# jump.
+  mediumSpace~ target# mark. nextSpaceByte. 159 image l badLabel~ target# unequal.
+  acceptedSpace~ target# mark. 195 image l } emitRowSpace$
+
 { 133 219 116 2 255 199 image l } errorToStderr$  {test ebx,ebx / jz +2 / inc edi} //
 {
   49 219 image l  {Normal exit uses status zero even with no output.} //
@@ -58,6 +95,7 @@
   72 141 181 0 0 48 0 76 137 234 72 41 242 image l  {stdout buffer and byte count} //
   flushLabel~ target# unequal.
   137 223 image l exitLabel~ target# jump.
+  readsRows~ 1 eq emitRowSpace.? //
   {Parse signed 32-bit deltas. Check each prefix in 64 bits, allowing} //
   {magnitude 2147483648 only for a negative value.} //
   signedLabel~ target# mark.
@@ -65,9 +103,11 @@
   signedfirstLabel~ target# mark.
   69 49 210 image l  {xor r10d,r10d} //
   49 201 image l  {xor ecx,ecx} //
+  128 250 43 image l signDigit~ target# equal.  {plus, require a digit next} //
   128 250 45 image l  {cmp dl,45} //
   firstLabel~ target# unequal.
   65 255 194 image l  {inc r10d} //
+  signDigit~ target# mark.
   getbyteLabel~ target# invoke.
   firstLabel~ target# mark.
   128 250 48 image l  {cmp dl,48} //

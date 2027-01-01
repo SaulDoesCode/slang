@@ -13,6 +13,24 @@ WALK = ROOT / "core/src/bend/walk.s"
 EMPTY = dict(os.environ, PATH="")
 
 
+def layout_stages(stage):
+    yield stage
+    if rebuilt := os.getenv("SLANG_LAYOUTS"):
+        yield Path(rebuilt).resolve() / stage.name
+
+
+def check_layout(stage, data, expected):
+    for tool in layout_stages(stage):
+        actual = check_output([tool], input=data, env=EMPTY, timeout=10)
+        assert actual == expected, (tool, data[:64], len(expected), len(actual))
+
+
+def reject_layout(stage, data):
+    for tool in layout_stages(stage):
+        result = run([tool], input=data, capture_output=True, env=EMPTY, timeout=10)
+        assert result.returncode == 2 and not result.stdout, (tool, data[:64])
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     run([S3, "stages", "--unit", "-o", OUT], check=True, env=EMPTY)
@@ -28,28 +46,27 @@ def main():
         for n in sorted(sizes):
             mask = (b"1 0 0 1 0 1 1 " * ((n + 6) // 7))[:2*n-1]
             data = f"unit\n{width}\n".encode() + mask + b"\n"
-            actual = check_output([stage], input=data, env=EMPTY)
             scale = width if n <= cutoff else 1
             expected = bytearray(f"\n {0 if n <= cutoff else width}".encode())
             for i, flag in enumerate(mask[::2]):
                 bits = i * scale + ((flag - 48) << 15)
                 expected.extend(b"\n " + bits.to_bytes(2, "little").hex().encode())
-            assert actual == expected, (width, n)
+            check_layout(stage, data, expected)
             if n == 9 or width in (1, 2, 3, 32, 127, 255, 256):
-                assert actual == check_output([S3, "run", WALK], input=data), (width, n)
+                assert expected == check_output([S3, "run", WALK], input=data), (width, n)
                 cases += 1
             cells += n
     bad = [b"weighted\n2\n0", b"unit\n0\n1", b"unit\n257\n0", b"unit\n2\n",
            b"unit\n1\n1 2", b"unit\n1\n11", b"unit\n1\n0 \xff", b"unit\n2\n" + b"1 " * 32769]
     for data in bad:
-        result = run([stage], input=data, capture_output=True, env=EMPTY)
-        assert result.returncode == 2 and not result.stdout
+        reject_layout(stage, data)
     data = b"unit\r\n+00032\r\n" + b" " * 4082 + "1\u20090\t1".encode()
-    assert check_output([stage], input=data, env=EMPTY) == check_output([S3, "run", WALK], input=data)
-    print(f"{len(binary)} bytes, {cells} cells, {cases+1} full comparisons, {len(bad)} rejected")
+    check_layout(stage, data, check_output([S3, "run", WALK], input=data))
+    print(f"{len(list(layout_stages(stage)))} implementations, {cells} cells, {cases+1} full comparisons, {len(bad)} rejected")
 
     if directory := os.getenv("WALK_STAGES"):
-        compare_staged(stage, directory, "byte-count", b"\n 2")
+        for tool in layout_stages(stage):
+            compare_staged(tool, directory, "byte-count", b"\n 2")
 
 
 def compare_staged(stage, directory, name, expected):

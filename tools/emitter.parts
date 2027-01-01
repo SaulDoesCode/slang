@@ -1,3 +1,4 @@
+core/src/bend/word-bytes.s
 core/src/bend/loop-link.s
 core/src/bend/loop-runtime.s
 core/src/bend/loop-emit.s

@@ -799,11 +799,16 @@
   slow~ target# mark. } shortCell$
 { array. resize. splitOp~ expected# consume.
   reserve. label~ cell# reserve. label~ slow# reserve. label~ endRow#
+  1 readsRows# reserve. label~ separator#
   69 49 192 image l cell~ target# mark. shortCell.
   getbyteLabel~ target# invoke. 128 250 10 image l endRow~ target# equal.
+  128 250 32 image l separator~ target# atMost.
+  128 250 128 image l separator~ target# atLeast.
   checkCapacity. signedfirstLabel~ target# invoke. storeCell.
   128 250 32 image l cell~ target# equal.
-  newlineLabel~ target# invoke. endRow~ target# mark.
+  128 250 10 image l endRow~ target# equal.
+  separator~ target# mark. rowSpace~ target# invoke. cell~ target# jump.
+  endRow~ target# mark.
   68 137 133 image l lengthAddress. } readRow$
 { chars textAt~ character [l] textAt; } nextByte$
 { textAt~ textEnd~ == <-? //
@@ -811,7 +816,10 @@
   128 250 image l character~ image l miss~ target# unequal. testBytes.. } testBytes$
 { reserve. label~ miss# reserve. label~ tested# reserve. label~ discard#
   arg~ textAt# testBytes.
-  getbyteLabel~ target# invoke. 128 250 10 image l miss~ target# unequal.
+  reserve. label~ checkTerminator#
+  getbyteLabel~ target# invoke. 128 250 13 image l checkTerminator~ target# unequal.
+  getbyteLabel~ target# invoke. checkTerminator~ target# mark.
+  128 250 10 image l miss~ target# unequal.
   184 1 0 0 0 image l tested~ target# jump.
   discard~ target# mark. getbyteLabel~ target# invoke.
   miss~ target# mark. 128 250 10 image l discard~ target# unequal.
