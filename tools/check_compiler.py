@@ -468,6 +468,47 @@ with TemporaryDirectory() as temp:
         for entry in (b"westward.", b"eastward."):
             compare_program(variant.replace(b"\nwestward.\n", b"\n" + entry + b"\n"), b"41\n")
             assert register_cycle(app.read_bytes(), "41 83 e8 01")
+    # A matched pair advances both counters by half the remaining
+    # distance. The checked loop handles the last turn and any overflow.
+    def paired(image):
+        return bytes.fromhex("d1 e8 44 89") in image
+
+    assert paired(app.read_bytes())
+    for start in (-17, -1, 0, 1, 2, 3, 17, 18):
+        for entry in (b"westward.", b"eastward."):
+            variant = couriers.replace(b"\nwestward.\n", b"\n" + entry + b"\n")
+            compare_program(variant, f"{start}\n".encode())
+            assert paired(app.read_bytes())
+    # Both the core temporary and the plain three-slot form are observable.
+    direct = couriers.replace(b"remaining~ dec", b"remaining~ 1 - =~")
+    for bound_value in (-129, -4, 0, 127, 128):
+        raw = direct.replace(b"remaining~ 0", f"remaining~ {bound_value}".encode())
+        raw = raw.replace(b"0 west# 0 east#", b"-9 west# 19 east#") + b" remaining~ >"
+        compare_program(raw, f"{bound_value+31}\n".encode())
+        assert paired(app.read_bytes())
+    saved = direct.replace(b"=~ remaining#", b"=~ prior# prior~ remaining#") + b" prior~ >"
+    for n in (4, 5, 6, 7):
+        compare_program(saved, f"{n}\n".encode())
+        assert paired(app.read_bytes())
+    # The span is larger than INT_MAX. Avoid iterating billions of
+    # times in the interpreter, and verify the exact boundary result.
+    wide = direct.replace(b"remaining~ 0", b"remaining~ -2147483648")
+    wide = wide.replace(b"0 west# 0 east#", b"-1 west# 0 east#") + b" remaining~ >"
+    install(app, execute(compiler, wide))
+    assert paired(app.read_bytes())
+    assert execute(app, b"2147483647\n").split() == b"2147483647 2147483647 -2147483648".split()
+    for slot in (b"west", b"east"):
+        almost = couriers.replace(b"0 " + slot + b"#", b"2147483644 " + slot + b"#")
+        compare_program(almost, b"6\n")
+        assert paired(app.read_bytes())
+        assert execute(app, b"8\n", 2) == b"integer overflow or invalid divisor\n"
+    for variant in (couriers.replace(b"east;", b"west;"),
+                    direct.replace(b"remaining~ 1 -", b"remaining~ 2 -", 1),
+                    couriers.replace(b"0 le", b"1 le", 1),
+                    couriers.replace(b"0 gt", b"1 gt"),
+                    couriers.replace(b"west;", b"west; west;")):
+        compare_program(variant, b"25\n")
+        assert not paired(app.read_bytes())
     # Matching resolved slots work for a runtime bound too.
     bound = couriers.replace(b"remaining~ 0", b"remaining~ limit~")
     bound = bound.replace(b"0 west#", b"4 limit# 2 other# 0 west#")

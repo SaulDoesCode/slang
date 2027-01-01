@@ -1720,10 +1720,89 @@
   extras registerIndex~ :slot [l] :slot~ symbol# slot.
   128 189 image l emitFlag. 0 image l groupStart~ target# equal.
   remember. registerIndex; requireCycleSlots.. } requireCycleSlots$
+{Each complete pair of turns consumes two units and increments
+ distinct counters. Only the verified closing transfer enters here.
+ Public entries and a partial first lap keep their ordinary code.} //
+{ 0 matchedGuard#
+  advance. kind~ loadTag~ eq <-! //
+  arg~ turnCount~ eq <-! //
+  advance. kind~ literalTag~ eq <-! //
+  arg~ turnLimit~ eq <-! //
+  advance. kind~ greaterOp~ eq {1} {0} if :greater#
+  kind~ atMostOp~ eq {1} {0} if :atMost#
+  :greater~ :atMost~ add 1 eq <-! //
+  :greater~ 1 eq {onGreater~} {onAtMost~} if :sense#
+  advance. kind~ :sense~ eq <-! //
+  1 matchedGuard# } turnGuard$
+{ 0 matchedCopy#
+  arg~ turnCopy~ eq <-! //
+  advance. kind~ loadTag~ eq <-! //
+  arg~ turnCopy~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  1 matchedCopy# } turnCopyBack$
+{ 0 matchedTurn#
+  noTag~ onGreater# yesTag~ onAtMost# turnGuard.
+  matchedGuard~ 1 eq <-! //
+  arg~ 0 eq <-! //
+  advance. kind~ commentOp~ eq <-! //
+  advance. kind~ loadTag~ eq <-! //
+  arg~ turnCount~ eq <-! //
+  advance. kind~ literalTag~ eq <-! //
+  arg~ 1 eq <-! //
+  advance. kind~ subtractOp~ eq <-! //
+  advance. kind~ resultTag~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  1 matchedCopy# registerCount~ 4 eq turnCopyBack.? //
+  matchedCopy~ 1 eq <-! //
+  arg~ turnCount~ eq <-! //
+  advance. kind~ incrementTag~ eq <-! //
+  arg~ turnCounter~ eq <-! //
+  1 matchedTurn# } matchTurn$
+
+{R8 holds the countdown. A core decrement also writes its result
+ to R9. The next two registers hold the counters in source order.
+ Subtract the bound unsigned since a signed span can exceed INT_MAX.
+ Both candidate sums stay in scratch until both fit. On overflow
+ enter the unchanged loop with every original register intact.} //
+{ 112 conditionCode# cycleHead~ target# conditionalJump. } retryTurns$
+{ 69 137 193 image l } saveTurnCopy$  {mov r9d,r8d} //
+{ 68 137 192 image l                    {mov eax,r8d} //
+  45 image l turnLimit~ value# dword.   {sub eax,limit} //
+  209 232 image l                       {shr eax,1} //
+  {mov ecx,first / mov edx,second. The register field starts at bit 3.} //
+  firstTurnReg~ 8 mul :field#
+  68 137 image l :field~ 193 add :fromFirst# :fromFirst~ image l
+  1 193 image l retryTurns.             {add ecx,eax} //
+  68 137 image l :field~ 202 add :fromSecond# :fromSecond~ image l
+  1 194 image l retryTurns.             {add edx,eax} //
+  {mov first,ecx / mov second,edx. The destination uses the low bits.} //
+  65 137 image l firstTurnReg~ 200 add :toFirst# :toFirst~ image l
+  65 137 image l firstTurnReg~ 209 add :toSecond# :toSecond~ image l
+  1 192 65 41 192 image l              {double the pair count and subtract it from r8d} //
+  registerCount~ 4 eq saveTurnCopy.? // } emitTurns$
+{ registerCount~ 3 lt <-? //
+  registerCount~ 4 gt <-? //
+  extras 0 turnCount [l] extras 1 turnCopy [l]
+  groupCell~ 3 add :bound# tape :bound~ turnLimit [l]
+  registerCount~ 2 sub firstTurnReg#
+  extras firstTurnReg~ :first [l] :first~ turnCounter#
+  groupCell~ posCell# matchTurn. matchedTurn~ 1 eq <-! //
+  advance. kind~ tailTag~ eq <-! //
+  advance. kind~ endTag~ eq <-! //
+  posCell~ cycleEnd~ ge <-? //
+  advance. kind~ beginTag~ eq <-! //
+  firstTurnReg~ inc :next# extras :next~ :second [l] :second~ turnCounter#
+  matchTurn. matchedTurn~ 1 eq <-! //
+  passYesTag~ onGreater# passNoTag~ onAtMost# turnGuard.
+  matchedGuard~ 1 eq <-! //
+  advance. kind~ commentOp~ eq advance.? //
+  kind~ endTag~ eq <-! //
+  posCell~ cycleEnd~ eq emitTurns.? // } batchTurns$
+
 { reserve. label~ targets cycleSite~ l= label~ target# mark.
   bindingEpoch; forgetRanges. 0 registerIndex# requireCycleSlots.
   139 transferCode# 0 registerIndex# transferRegisters.
-  reserve. label~ cycleExit# reserve. label~ cycleHead# cycleHead~ target# mark.
+  reserve. label~ cycleExit# reserve. label~ cycleHead# batchTurns. cycleHead~ target# mark.
   -1 nextLap# 0 closingGuard# 1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
 { pendingBodies~ 1 eq <-! //
   existing~ -1 lt <-! //
