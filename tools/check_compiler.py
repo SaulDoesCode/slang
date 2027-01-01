@@ -1171,6 +1171,60 @@ with TemporaryDirectory() as temp:
         install(app, execute(compiler, raw))
         assert int(execute(app, full)) == (256*len(full) if bound < 0 else 0)
     print("Filtered byte maps, signed offsets, bounds, named cutoffs and packed sums passed")
+    # The seed is outside the predicate. A zero byte can be a hit.
+    # Exercise both the duplicated and the named byte across the join.
+    def filtered_fold(op, threshold, relation, named=False, seed=7):
+        body = (f"item@ item~ {threshold} {relation} {{item~ {op}}} {{}}" if named else
+                f"dup {threshold} {relation} {{{op}}} {{drop}}")
+        return (f"std/line.s. 127 cutoff# row byte_stdin {seed} row spill "
+                f"{{{body} if}} fold >").encode()
+
+    for op, sign, limit in (("add", 1, 2147483647), ("sub", -1, -2147483648)):
+        for relation in ("gt", "ge", "lt", "le", "eq"):
+            predicate = getattr(operator, relation)
+            for named in (False, True):
+                raw = filtered_fold(op, "cutoff~" if named else "127", relation, named)
+                sample = b"\x00\x80\x7f\xff" * 9
+                values = " ".join(map(str, sample)) + " row l"
+                compare_program(raw.replace(b"row byte_stdin", values.encode()))
+                assert byte_sums not in app.read_bytes()
+                expected = execute(app, b"")
+                install(app, execute(compiler, raw))
+                assert byte_sums in app.read_bytes()
+                assert execute(app, sample) == expected
+                for size in (0, 1, 16, 17, 18, 33, 34, 65, 513):
+                    data = (bytes(range(256)) * 3)[:size]
+                    total = 7 + sign * sum(x for x in data if predicate(x, 127))
+                    assert int(execute(app, data)) == total
+        edge = filtered_fold(op, "cutoff~", "gt", seed=limit)
+        install(app, execute(compiler, edge))
+        assert byte_sums in app.read_bytes()
+        assert int(execute(app, bytes(65))) == limit
+        for at in (0, 1, 15, 16, 17, 32, 63, 64):
+            data = bytes(at) + b"\xff" + bytes(64-at)
+            assert execute(app, data, 2) == b"integer overflow or invalid divisor\n"
+        for margin in (0, 1):
+            start = limit - sign * (255 * len(full) - margin)
+            install(app, execute(compiler, filtered_fold(op, "127", "gt", seed=start)))
+            data = b"\0" + full[1:]
+            assert int(execute(app, data)) == start + sign * 255 * (len(full)-1)
+            if margin:
+                assert execute(app, full, 2) == b"integer overflow or invalid divisor\n"
+            else:
+                assert int(execute(app, full)) == limit
+    conditional = filtered_fold("sub", "cutoff~", "gt")
+    for cutoff in (-1, 256):
+        install(app, execute(compiler, conditional.replace(b"127 cutoff#", f"{cutoff} cutoff#".encode())))
+        assert int(execute(app, full)) == (7 - 255 * len(full) if cutoff < 0 else 7)
+    mixed = conditional.replace(b"127 cutoff#", b"127 cutoff# 255 cutoff@")
+    install(app, execute(compiler, mixed))
+    assert byte_sums not in app.read_bytes() and int(execute(app, full)) == 7
+    assert byte_sums not in execute(compiler, conditional.replace(b"{sub}", b"{mul}"))
+    late = conditional.replace(b"127 cutoff# ", b"") + b" 127 cutoff#"
+    install(app, execute(compiler, late))
+    assert int(execute(app, b"")) == 7
+    assert execute(app, full, 2) == b"uninitialized binding\n"
+    print("Conditional byte folds, checked seeds, empty selections and scalar fallbacks passed")
     print("Packed filtered sums, signed cutoffs, all five comparisons and scalar fallbacks passed")
     simple = b"std/line.s. row byte_stdin row spill sum >"
     install(app, execute(compiler, simple))
@@ -1654,6 +1708,14 @@ with TemporaryDirectory() as temp:
                      bytes(50)+b"\xf0"+bytes(15)+b"\x82"+bytes(32), b"\xff"*524288):
             hits = [2*x+1 for x in data if x>127]
             assert list(map(int,execute(app,data).split())) == [sum(hits), hits[-1] if hits else 7]
+    for bound in (0, 127):
+        body = filtered_fold("sub", str(bound), "eq")
+        body = body.replace(b"row byte_stdin", b"88 latest# row byte_stdin") + b" latest~ >"
+        install(app, execute(alternate, body))
+        assert byte_sums in app.read_bytes()
+        for data in (b"", b"\xff"*80, b"\xff"+bytes([bound])*32+b"\xff"*48):
+            total = 7 - bound * data.count(bound)
+            assert list(map(int, execute(app, data).split())) == [total, total if bound in data else 88]
     alias = library.replace(b"1 _R \\+ _R~", b"1 cutoff \\+ cutoff~", 1)
     assert alias != library
     install(alternate, execute(compiler, source.replace(packed(library), packed(alias))))

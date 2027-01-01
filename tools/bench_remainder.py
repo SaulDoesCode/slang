@@ -12,6 +12,8 @@ parser.add_argument("--reference", type=Path, action="append", default=[],
                     help="equivalent executable, repeat to compare several")
 parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
+parser.add_argument("--filtered-fold", action="store_true",
+                    help="subtract selected bytes from seven using a conditional fold")
 parser.add_argument("--scale", choices=("inline", "frame", "chain", "identity"),
                     help="double each hit before incrementing, or use identity for a direct sum")
 parser.add_argument("--seeded-passes", type=int, help="repeat a seeded reduction (default 32)")
@@ -47,6 +49,8 @@ if args.seeded:
               + f"{passes} measure.".encode())
     data = b"" if args.empty else bytes(range(256)) * 128
     expected = f"\n {7 - sum(data)}".encode() * passes
+if args.filtered_fold and (args.filtered is None or args.scale):
+    parser.error("--filtered-fold requires --filtered and excludes --scale")
 if (args.threshold_slot or args.scale) and args.filtered is None:
     parser.error("--threshold-slot and --scale require --filtered")
 if args.filtered is not None:
@@ -69,6 +73,10 @@ if args.filtered is not None:
     factor = 2 if args.scale and not direct else 1
     offset = 0 if direct else 1
     expected = f"\n {sum(factor * x + offset for x in data if x > args.filtered)}".encode() * 320
+    if args.filtered_fold:
+        source = (f"std/line.s. {setup}{{7 row spill {{dup {threshold} gt {{sub}} {{drop}} if}} fold >}} "
+                  "measure$ row byte_stdin 320 measure.").encode()
+        expected = f"\n {7 - sum(x for x in data if x > args.filtered)}".encode() * 320
 if args.pipeline:
     source = (b"std/line.s. {row spill {inc} map sum > row spill {127 gt} filter count >} "
               b"measure$ row byte_stdin 32 measure.")

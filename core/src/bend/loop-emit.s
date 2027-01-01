@@ -1311,6 +1311,90 @@
   scalarStep~ 0 == declineLoop.? //
   eligible~ 0 == <-? //
   scalarSteps.. } scalarSteps$
+{A conditional left fold preserves the seed on a miss. Match the
+ expanded records, including both arms of the join. The two forms
+ either bind the byte once or duplicate it and drop it on a miss.
+ Iterator slots come from iteratorSlots. The snapshots are private
+ to this expansion. Only the arithmetic destination can outlive a
+ hit without being overwritten by the final scalar iteration.} //
+{ advance. kind~ expected~ eq declineLoop.! //
+  arg~ foldOperand~ eq declineLoop.! // } foldRecord$
+{ loadTag~ expected# foldRecord. } foldLoad$
+{ storeTag~ expected# foldRecord. } foldStore$
+{ memoryTag~ expected# foldRecord. } foldBind$
+{ foldJoin~ dec foldByte# } useDuplicate$
+{ foldScratch~ foldOperand# foldLoad.
+  foldByte~ foldOperand# foldStore. } saveDuplicate$
+{ foldJoin~ inc foldOperand# foldStore.
+  foldByte~ foldOperand# foldLoad.
+  foldScratch~ foldOperand# foldBind.
+  foldJoin~ inc foldOperand# foldLoad. } dropDuplicate$
+{ foldScratch~ iteratorIndex~ lt declineLoop.! // } checkFoldScratch$
+{ filterCutoff~ iteratorIndex~ lt declineLoop.! //
+  filterCutoff~ foldScratch~ eq declineLoop.? //
+  filterCutoff~ foldOutput~ eq declineLoop.? //
+  filterCutoff~ arg# planRegister. } planFoldCutoff$
+{ extras 2 :item [l]
+  :item~ dec updateSlot#
+  updateSlot~ foldOperand# foldLoad.
+  advance. kind~ storeTag~ eq declineLoop.! //
+  arg~ :saved# :saved~ :item~ gt declineLoop.! //
+  :item~ foldOperand# foldLoad.
+  advance. kind~ memoryTag~ eq declineLoop.! //
+  arg~ foldScratch#
+  foldScratch~ :item~ gt checkFoldScratch.! //
+  foldScratch~ :saved~ lt declineLoop.! //
+  :saved~ foldOperand# foldLoad.
+  advance. kind~ storeTag~ eq declineLoop.! //
+  eligible~ 0 eq <-? //
+  arg~ :total# :total~ :saved~ gt declineLoop.! //
+  :total~ inc copiedByte~ add foldJoin#
+  foldScratch~ foldByte# copiedByte~ 1 eq useDuplicate.? //
+  copiedByte~ 1 eq saveDuplicate.? //
+  foldScratch~ foldOperand# foldLoad.
+  advance. arg~ filterCutoff#
+  kind~ loadTag~ eq {1} {0} if boundCutoff#
+  kind~ literalTag~ eq {1} {boundCutoff~} if 0 eq declineLoop.? //
+  advance. selectComparison. inverse~ 0 eq declineLoop.? //
+  kind~ packedPredicate#
+  branchTag~ expected# foldJoin~ foldOperand# foldRecord.
+  :total~ foldOperand# foldLoad.
+  foldByte~ foldOperand# foldLoad.
+  advance. 0 pairOpcode#
+  kind~ addOp~ eq registerSum.? //
+  kind~ subtractOp~ eq registerDifference.? //
+  pairOpcode~ updateOpcode#
+  updateOpcode~ 0 eq declineLoop.? //
+  resultTag~ expected# 0 foldOperand# foldRecord.
+  advance. kind~ storeTag~ eq declineLoop.! //
+  arg~ foldOutput# foldOutput~ foldOperand# foldLoad.
+  foldJoin~ foldOperand# foldStore.
+  alternativeTag~ expected# foldRecord.
+  :total~ foldOperand# foldLoad.
+  copiedByte~ 1 eq dropDuplicate.? //
+  foldJoin~ foldOperand# foldStore.
+  joinTag~ expected# foldRecord. foldLoad.
+  updateSlot~ foldOperand# foldStore.
+  iteratorIndex~ foldOperand# incrementTag~ expected# foldRecord.
+  current~ foldOperand# tailTag~ expected# foldRecord.
+  eligible~ 0 eq <-? //
+  foldOutput~ iteratorIndex~ lt declineLoop.! //
+  foldOutput~ foldScratch~ eq declineLoop.? //
+  foldScratch~ symbol# slot. banks~ mixedStore~ eq declineLoop.? //
+  foldOutput~ symbol# slot. banks~ mixedStore~ eq declineLoop.? //
+  boundCutoff~ 1 eq planFoldCutoff.? //
+  updateSlot~ arg# planRegister.
+  eligible~ seededFilter# } matchFold$
+{ iteratorList~ 0 eq <-? //
+  listOrigin~ 1 eq <-! //
+  afterTailCell~ loopWork~ sub :width#
+  {25 or 31 two-cell records including increment and tail.} //
+  0 copiedByte# :width~ 50 eq matchFold.? //
+  1 copiedByte# :width~ 62 eq matchFold.? //
+  {Leave other loops of the same width to the ordinary planner.} //
+  loopWork~ posCell# seededFilter~ 1 eq <-? //
+  3 registerCount# 1 eligible# } inspectFold$
+
 { headerComparison~ equalOp~ == declineLoop.! // } requireEquality$
 { loopEntry~ posCell# advance. kind~ loadTag~ == <-! //
   1 eligible# 0 registerCount# 0 iteratorList# 0 iteratorDone#
@@ -1336,6 +1420,8 @@
   advance. kind~ commentOp~ == declineLoop.! //
   eligible~ 0 == <-? //
   posCell~ loopWork# iteratorList~ 0 >> planListRead.? //
+  eligible~ 1 eq inspectFold.? //
+  seededFilter~ 1 eq <-? //
   eligible~ 1 == scalarSteps.? // } inspectExit$
 { registerIndex~ registerCount~ == <-? //
   extras registerIndex~ loopSymbol [l] loopSymbol~ symbol# slot.
@@ -1423,7 +1509,9 @@
 { packedPredicate~ greaterOp~ eq invertMask.? //
   packedPredicate~ lessOp~ eq invertMask.? //
   includeLanes.
-  102 15 215 204 image l                       {pmovmskb ecx,xmm4} //
+  102 15 215 204 image l } selectedMask$      {pmovmskb ecx,xmm4} //
+{ selectedMask. 9 207 image l } collectHits$  {or edi,ecx including zero-valued hits} //
+{ selectedMask.
   15 189 201 116 4 65 141 20 8 image l         {bsr ecx,ecx then lea edx,[r8+rcx] on hit} //
   102 15 219 229 image l                       {pand xmm4,xmm5} //
   102 15 246 224 102 15 212 244 image l } countLanes$  {sum selected ones into xmm6} //
@@ -1436,6 +1524,8 @@
   packedPredicate~ lessOp~ eq higherByte.? //
   packedPredicate~ atLeastOp~ eq higherByte.? //
   102 15 116 225 image l                    {pcmpeqb xmm4,xmm1} //
+  seededFilter~ 1 eq collectHits.? //
+  seededFilter~ 1 eq <-? //
   mappedFilter~ 1 eq countLanes.? //
   mappedFilter~ 1 eq <-? //
   packedPredicate~ greaterOp~ eq excludeLanes.? //
@@ -1470,6 +1560,11 @@
   destinationCode~ 8 add :move# 137 image l :move~ image l
   :miss~ target# mark. } finishMapSum$
 
+{ 137 transferCode# 0 registerIndex# transferRegisters.
+  133 255 image l scalarTail~ target# equal.     {test edi,edi} //
+  updateSlot~ symbol# firstRegister.
+  foldOutput~ symbol# slot. 137 133 image l emitSlot. setFlag. } publishFold$
+
 { reserve. label~ scalarTail# reserve. label~ :group#
   {Reserve one item for the scalar tail to publish the final R10D.} //
   68 137 200 68 41 192 image l       {mov eax,r9d / sub eax,r8d} //
@@ -1489,7 +1584,7 @@
   15 18 202 102 15 212 209 image l   {movhlps xmm1,xmm2 / paddq xmm2,xmm1} //
   102 15 126 208 image l             {movd eax,xmm2} //
   mappedFilter~ 1 eq finishMapSum.? //
-  updateTotal.
+  updateTotal. seededFilter~ 1 eq publishFold.? //
   scalarTail~ target# mark. } packedUpdates$
 { registerEntry~ targets firstMiss~ l= } enterOnMiss$
 { pairLeft~ :savedLeft# pairRight~ :savedRight#
@@ -1511,12 +1606,19 @@
   exitCopy~ 1 eq emitCopy.? //
   137 transferCode# 0 registerIndex# transferRegisters.
   0 measuredLoop# 0 registerLoop# advance. kind~ endTag~ == reject.! // } endRegisterLoop$
+{ 0 mappedFilter# 1 packedScale# 0 packedOffset#
+  139 transferCode# 0 registerIndex# transferRegisters.
+  49 255 image l                       {xor edi,edi} //
+  packedUpdates. body~ target# jump.
+  advance. kind~ endTag~ eq reject.! // } packedFold$
 { current~ 0 == reject.? //
   arg~ current~ == reject.! //
   registerLoop~ closingLoop#
   closingLoop~ 1 == endRegisterLoop.? //
   closingLoop~ 1 == <-? //
-  0 eligible# scoped~ 1 == planLoop.? //
+  0 seededFilter# 0 eligible# scoped~ 1 == planLoop.? //
+  seededFilter~ 1 eq packedFold.? //
+  seededFilter~ 1 eq <-? //
   eligible~ 1 == startRegisterLoop.? //
   eligible~ 1 == <-? //
   body~ target# jump. hoist.
@@ -1846,7 +1948,7 @@ badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
 pinned checkWidth #l
-0 inCycle# 0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
+0 seededFilter# 0 inCycle# 0 pendingBodies# 0 edgeTop# 0 measuredLoop# 0 registerLoop# 0 trackCondition# 1 bindingEpoch# 0 branchState# 1 generation# 0 sourceIdentity# 0 current# 0 posCell# 0 slotCount# 0 listCount# forgetBound.
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 argumentCountSlot~ 0 >> specializeLaw.? //
