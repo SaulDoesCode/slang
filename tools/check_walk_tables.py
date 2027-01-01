@@ -53,11 +53,15 @@ def compare(rows, parents, stops):
     width = int(words[256])
     queue = list(map(int, words[257:257+len(rows)]))
     assert sorted(queue) == list(range(len(rows))) and queue[0] == 0
-    assert all(queue.index(parents[i]) < queue.index(i) for i in queue[1:])
+    rank = {state: i for i, state in enumerate(queue)}
+    assert all(rank[parents[i]] < rank[i] for i in queue[1:])
     cells = [int.from_bytes(bytes.fromhex(w.decode()), "little") for w in words[257+len(rows):]]
     assert len(cells) == width * len(rows)
     assert all((cell & 0x7fff) < len(rows) for cell in cells)
-    packed = bytes((cell & 127) | ((cell >> 15) << 7) for cell in cells)
+    if len(rows) <= 128:
+        packed = bytes((cell & 127) | ((cell >> 15) << 7) for cell in cells)
+    else:
+        packed = b"".join(cell.to_bytes(2, "little") for cell in cells)
     # Locate both actual RIP-relative table references, independent of ELF layout.
     image = compile_walk(compiler, src)
     def address(at):
@@ -67,14 +71,15 @@ def compare(rows, parents, stops):
     table = address(image.index(bytes.fromhex("4c 8d 15"), start+7))
     assert table == address(start)+256 and image[table:table+len(packed)] == packed
     # Resolve independently in byte space so a shared planner error is visible.
-    explicit = [dict(reversed(row)) for row in rows]
+    resolved = {}
     for state in queue:
+        destinations = resolved[parents[state]].copy() if state else [0]*256
+        for byte, dest in reversed(rows[state]):
+            destinations[byte] = dest
+        resolved[state] = destinations
         for byte, column in enumerate(classes):
-            parent = state
-            while parent and byte not in explicit[parent]:
-                parent = parents[parent]
-            dest = explicit[parent].get(byte, 0)
-            assert packed[state*width+column] == dest + 128*stops[dest]
+            dest = destinations[byte]
+            assert cells[state*width+column] == dest + 32768*stops[dest]
     return src
 
 
@@ -106,6 +111,12 @@ for size in range(257):
         rows[0][:0] = [(byte, 1), (byte, 2)]
         rows[order[1]].insert(0, (byte, 0))
     compare(rows, parents, [rng.randrange(2) for _ in parents])
+# Exercise the low byte, the high byte and the stop bit independently.
+for n in (129, 256, 257, 1024):
+    rows = [[(97, n-1), (98, 128), (98, 0)]] + [[] for _ in range(n-1)]
+    rows[-1] = [(97, 0), (255, n-2)]
+    compare(rows, [0, *range(2, n), 0], [int(i % 3 == 0) for i in range(n)])
+
 for n in (8, 64, 128):
     parents = [0, *range(2, n), 0]
     rows = [[(97, n-1), (98, 1)]] + [[] for _ in range(n-1)]
@@ -119,4 +130,4 @@ for n in (8, 64, 128):
         for command in [[args.s3, "run", root / "core/src/bend/walk.s"]] + (
                 [[args.plan]] if args.plan else []):
             assert run(command, input=data, capture_output=True, timeout=10).returncode == 2
-print("All 257 alphabet sizes, reversed parents, stop bits, duplicate edges and cycles passed")
+print("All 257 alphabet sizes, byte and word tables, reversed parents, stop bits, duplicate edges and cycles passed")

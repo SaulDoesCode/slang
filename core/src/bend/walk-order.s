@@ -45,6 +45,7 @@
   orderState; visitParents.. } visitParents$
 
 { walkStates~ 1 << badOrder.? //
+  walkStates~ 32768 >> badOrder.? //
   fileBytes parentStart~ orderRoot [l] orderRoot~ 0 == badOrder.! //
   0 walkStride# 0 orderByte# findGap.
   fileBytes columnStart #l 0 orderByte# assignColumns.

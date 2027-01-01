@@ -99,14 +99,23 @@ with TemporaryDirectory() as temp:
     rating = (root / "examples/byte-rating.s").read_text()
     compare_walk(rating.replace("0 2 0 -3 weights", "7 -1 0 8 weights"), [b"6162616261", b"61"])
     compare_walk(rating.replace("0 2 0 -3 weights", "0 1 weights"), [b"6162616261"])
-    # The highest seven-bit destination still carries a separate stop flag.
+    # The destination and stop flag must survive both cell widths.
     def boundary_graph(states):
         empty = " {}" * (states - 1)
         return (f"61{empty} labels \\l\n0{' 1' * (states-1)} bases \\l\n"
                 f"{states-1} edges \\l\n{'0 ' * states}failure \\l\n"
                 f"{'0 ' * (states-1)}1 stops \\l\ninput <_\n" + walked[walked.index("0 pos#"):])
-    compare_walk(boundary_graph(128), [b"6161", b"00"])
-    execute(compiler, boundary_graph(129).encode(), 2)
+    for states in (128, 129, 256, 257, 1024):
+        body = boundary_graph(states)
+        compare_walk(body, [b"6161", b"00", b"61", b"", b"6161zz"])
+        compare_walk(body.replace("input <_", "61616161 input@"), [b""])
+        # A nonterminal destination with bit seven set must continue.
+        continued = body.replace("1 stops", "0 stops")
+        compare_walk(continued, [b"616161", b"616100"])
+    # A word can address state 32767, including the all-ones stopped cell.
+    install(app, execute(compiler, boundary_graph(32768).encode()))
+    assert execute(app, b"6161").split() == [b"1", b"32767", b"2", b"32767"]
+    execute(compiler, boundary_graph(32769).encode(), 2)
     # The first duplicate wins. State one inherits from a later row.
     # An explicit edge to zero masks a matching inherited transition.
     graph = (walked.replace("61 62 61 {}", "{6161ff} {62} {61} {}")

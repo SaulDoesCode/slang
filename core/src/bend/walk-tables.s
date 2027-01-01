@@ -1,7 +1,7 @@
 {Literal byte walks share the ordinary scanner, binding slots and
  linker. The five leading list declarations describe sparse rows.
  Build a transition byte for each state and input class.
- The high bit marks a stop, leaving seven bits for the next state.} //
+ The high bit marks a stop, leaving seven or fifteen destination bits.} //
 { {invalid byte walk} > 2 <-- } badWalk$
 { cursor~ count~ ge badWalk.? //
   fetch. } walkToken$
@@ -34,7 +34,8 @@
   walkName~ stopNames~ eq badWalk.? // } distinctName$
 
 { fileBytes l- walkColumn. walkFrom~ labelRows# walkWidth~ walkStates#
-  walkStates~ stopMask~ gt badWalk.? //
+  walkStates~ 32768 gt badWalk.? //
+  walkStates~ 128 gt {32768} {128} if stopMask#
   walkName~ rowNames# 0 baseNames# 0 edgeNames# 0 parentNames# 0 stopNames#
   capacity~ columnLimit# walkNumbers. stateWidth. distinctName. walkName~ baseNames#
   fileBytes edgeStart #l walkStates~ columnLimit# walkNumbers.
@@ -100,7 +101,7 @@
 { initialCells~ 0 eq <-? //
   packedState~ chars l
   initialCells~ dec initialCells# reserveCells.. } reserveCells$
-{ 128 stopMask# readColumns. cursor~ :resume#
+{ readColumns. cursor~ :resume#
   0 orderByte# reserveAlphabet. fileBytes edgeEnds #l 0 rowIndex# scanLabels. orderWalk.
   chars walkClasses #l
   walkClasses~ 256 add orderCells~ add 32 add capacity~ gt badWalk.? //

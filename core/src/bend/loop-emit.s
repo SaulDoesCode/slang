@@ -1787,6 +1787,12 @@
   :done~ target# mark. 137 141 image l walkLengthField. } readHexLine$
 { walkCell~ walkEnd~ eq <-? //
   chars walkCell~ :cell [l] :cell~ image l walkCell; emitWalkCells.. } emitWalkCells$
+{The linker's bit splitter leaves the low byte in magnitude.
+ A wide row stores the stop flag in bit 15, in little-endian order.} //
+{ walkCell~ walkEnd~ eq <-? //
+  chars walkCell~ :cell [l] :cell~ magnitude#
+  15 bit# 8 stopBit# 0 octet# magnitude~ 256 ge splitBits.? //
+  magnitude~ image l octet~ image l walkCell; emitWideCells.. } emitWideCells$
 { literalLeft~ 0 eq <-? //
   literalLeft~ dec literalLeft# literalStart~ literalLeft~ add :at#
   chars :at~ :byte [l] :byte~ image l emitLiteralBytes.. } emitLiteralBytes$
@@ -1802,7 +1808,9 @@
   :begin~ target# jump.
   fixedInput~ 0 eq embedClasses.? //
   walkRows~ target# mark. walkTable~ walkCell#
-  orderCells~ walkTable~ add walkEnd# emitWalkCells.
+  orderCells~ walkTable~ add walkEnd#
+  stopMask~ 128 eq emitWalkCells.? //
+  stopMask~ 128 eq emitWideCells.! //
   fixedInput~ 1 eq embedWalkInput.? //
   :begin~ target# mark. fixedInput~ 0 eq loadWalkInput.? // } walkPrelude$
 { 68 139 141 image l walkLengthField.              {mov r9d,length} //
@@ -1827,6 +1835,12 @@
   0 arg# setLineCondition. walkStatus~ -1 lt callWalkFailure.? //
   :after~ target# mark. advance. } finishWalk$
 { lineLengthCheck. finishWalk. } checkWalkInput$
+{ 65 15 182 4 2 image l       {movzx eax,byte [r10+rax]} //
+  255 193 168 128 image l } byteTransition$   {inc ecx / test al,128} //
+{ 65 15 183 4 66 image l      {movzx eax,word [r10+rax*2]} //
+  255 193 246 196 128 image l } wordTransition$  {inc ecx / test ah,128} //
+{ 131 224 127 image l } byteDestination$        {and eax,127} //
+{ 37 255 127 0 0 image l } wordDestination$     {and eax,32767} //
 { walkMode~ 1 eq reject.! //
   walkSite. forgetRanges. forgetBound.
   walkPosition~ 0 eq checkWalkInput.? //
@@ -1845,12 +1859,13 @@
   fixedInput~ 1 eq readLiteralByte.? //
   105 192 image l walkStride~ value# dword.        {imul eax,eax,stride} //
   1 208 image l                                   {add eax,edx} //
-  65 15 182 4 2 image l                          {movzx eax,byte [r10+rax]} //
-  255 193 168 image l stopMask~ image l            {inc ecx / test al,stop bit} //
+  stopMask~ 128 eq byteTransition.? //
+  stopMask~ 128 eq wordTransition.! //
   :finish~ target# unequal.
   68 57 201 image l :next~ target# below.
   :finish~ target# mark.
-  131 224 image l stopMask~ dec :mask# :mask~ image l
+  stopMask~ 128 eq byteDestination.? //
+  stopMask~ 128 eq wordDestination.! //
   137 133 image l emitSlot.
   walkPosition~ symbol# slot. 137 141 image l emitSlot.
   finishWalk. } emitWalk$
