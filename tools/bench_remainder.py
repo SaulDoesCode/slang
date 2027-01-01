@@ -27,6 +27,8 @@ workloads.add_argument("--seeded", action="store_true", help="left folds with a 
 workloads.add_argument("--filtered", type=int, choices=(0, 127, 247, 255),
                        help="map the bytes above this threshold, sum them and repeat 320 times")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
+workloads.add_argument("--row-loops", action="store_true",
+                       help="20,000 rounds of three inherited rows with three overrides each")
 workloads.add_argument("--choices", action="store_true",
                        help="32 passes of guarded operator and script selection over 32,000 items")
 workloads.add_argument("--couriers", action="store_true", help="10,000,001 alternating tail calls")
@@ -38,9 +40,18 @@ source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
-    parser.error("--reference supports scalar, filtered and seeded reductions, --choices and --couriers")
+    parser.error("--reference supports scalar, filtered and seeded reductions, --row-loops, --choices and --couriers")
 if args.runtime_limit and not args.couriers:
     parser.error("--runtime-limit requires --couriers")
+if args.row_loops:
+    source = (root / "examples/standalone-row-loops.s").read_bytes()
+    loop = b"count~ inherit &&&"
+    assert source.count(loop) == 1
+    source = source.replace(loop, b"{ " + loop + b" } update$ 20000 update.")
+    data = b"a b c\nx y z\n"
+    # Descending edge order gives column zero its final value.
+    # Column two survives inheritance through all three states.
+    expected = b"\n 0700 0880 0200"
 if args.choices:
     source = (root / "examples/standalone-divergent.s").read_bytes()
     setup, mapping = source.replace(b"argc~ fill", b"size <_ size~ fill").split("⟪".encode())

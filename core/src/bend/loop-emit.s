@@ -1117,22 +1117,43 @@
 { conditionOffset~ 4 add value# dword. } arenaCursor$
 { listLimit~ listBytes~ mul arenaBase#
   arenaBase~ 2 mul arenaLimit#
-  mappingSize~ patch# arenaLimit~ value# write32.
-  199 133 image l arenaCursor. arenaBase~ value# dword. } openArena$
+  {Pad the mapping by one word for short copies at capacity.} //
+  mappingSize~ patch# arenaLimit~ 8 add value# write32.
+  {Copy literal spans once before any script runs. The binding
+   stack is free after scope resolution and holds the pool in
+   source order until the linker appends it to the image.} //
+  bindings l- reserve. label~ poolLabel#
+  72 141 53 image l poolLabel~ target# relative.       {lea rsi,[rip+pool]} //
+  73 141 188 36 image l arenaBase~ value# dword.       {lea rdi,[r12+base]} //
+  185 image l image poolSizePatch #l space32. 243 164 image l
+  199 133 image l arenaCursor. image arenaPatch #l space32. } openArena$
+{ poolIndex~ poolBytes~ eq <-? //
+  bindings poolIndex~ :byte [l] :byte~ image l poolIndex; appendPool.. } appendPool$
+{ poolLabel~ target# mark. bindings poolBytes #l
+  poolSizePatch~ patch# poolBytes~ value# write32.
+  arenaPatch~ patch# arenaBase~ poolBytes~ add value# write32.
+  0 poolIndex# appendPool. } finishArena$
 { 139 133 image l arenaCursor. } readCursor$
 { 72 141 20 15 76 41 226 image l         {rdx = rdi + rcx - r12} //
   72 129 250 image l arenaLimit~ value# dword.
   listFailure~ target# above. } fitSpan$
 { 137 149 image l arenaCursor. } commitCursor$
+{The destination is always the unallocated tail. For up to eight
+ bytes copy one machine word and commit only the actual length.
+ The padding is never published or counted as spare capacity.} //
+{ 131 249 8 119 11 image l          {cmp ecx,8 / ja long} //
+  76 139 30 76 137 31 image l       {mov r11,[rsi] / mov [rdi],r11} //
+  72 1 207 235 2 image l            {add rdi,rcx / skip rep movsb} //
+  243 164 image l } appendBytes$
 { readCursor. 73 141 124 4 4 image l      {lea rdi,[r12+rax+4]} //
   fitSpan. 137 79 252 image l              {store length} //
-  commitCursor. 243 164 image l } copySpan$   {rep movsb} //
+  commitCursor. appendBytes. } copySpan$
 { 73 141 52 4 139 14 72 131 198 4 image l } spanSource$  {rsi = bytes, ecx = length} //
 { textAt~ textEnd~ eq <-? //
-  nextByte. character~ image l literalBytes.. } literalBytes$
-{ reserve. label~ :after# :after~ target# invoke.
-  arg~ textAt# literalBytes. :after~ target# mark.
-  94 185 image l textWidth~ value# dword. copySpan. advance. } literalSpan$
+  nextByte. character~ bindings l literalBytes.. } literalBytes$
+{ bindings :offset #l
+  184 image l arenaBase~ :offset~ add value# dword.  {mov eax,handle} //
+  textWidth~ bindings l 0 0 0 bindings l arg~ textAt# literalBytes. advance. } literalSpan$
 { 1 cellMode# load. 0 cellMode# advance. } loadSpan$
 { 1 cellMode# arg~ symbol# memoryStore~ storage# destination.
   0 cellMode# save. remember. advance. } saveSpan$
@@ -1157,7 +1178,11 @@
   76 141 20 14 69 49 192 69 49 201 image l  {r10 = rsi + rcx, zero count and start} //
   :scan~ target# mark. 73 137 243 76 57 214 image l
   :end~ target# atLeast.
-  spanByte. 1 scanningSpan# classifySpace. 0 scanningSpan#
+  spanByte.
+  {No byte between ASCII space and the first multibyte lead
+   can start a Unicode whitespace sequence.} //
+  128 250 32 118 9 128 250 194 image l nonspace~ target# below.
+  1 scanningSpan# classifySpace. 0 scanningSpan#
   flushWord. :scan~ target# jump.
   nonspace~ target# mark.
   77 133 201 77 15 68 203 image l             {if no pending word, r9 = r11} //
@@ -1176,7 +1201,7 @@
   69 133 192 image l :cell~ target# equal.
   185 1 0 0 0 image l fitSpan. 198 7 32 72 255 199 image l
   :cell~ target# mark. 67 139 132 132 image l baseAddress.
-  spanSource. fitSpan. 243 164 65 255 192 image l :next~ target# jump.
+  spanSource. fitSpan. appendBytes. 65 255 192 image l :next~ target# jump.
   :end~ target# mark. commitCursor.
   68 41 202 131 234 4 image l                {length = end - handle - 4} //
   67 137 20 12 68 137 200 image l saveSpan. } joinSpan$
@@ -2464,4 +2489,5 @@ frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
 ordinalSlot~ 0 gt initialOrdinal.? //
 walkMode~ 1 eq walkPrelude.? //
 advance. compile. pendingBodies~ 0 gt unresolved.? // branchState~ 0 == reject.! // current~ 0 == reject.! //
-runtime. scoped~ 1 == bindingFailure.? // } compileImage$
+runtime. scoped~ 1 == bindingFailure.? //
+hasRows~ 1 eq finishArena.? // } compileImage$

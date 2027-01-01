@@ -214,6 +214,17 @@ with TemporaryDirectory() as temp:
                 "{x} a@ a~ 1 + =~ >", "{x} a@ 2 a# a~ >", "{A} x l x 0 val [l] val~ 1 + =~ >",
                 "{A} x l x byte_stdout", "{A} x l x y lcopy 4 y l", "{~missing~} row /l"):
         compile_source(bad, reject=True)
+    for width in range(1, 11):
+        # Check both sides of the native short copy, including adjacent
+        # multi-byte text and a subsequent edit to the re-split copy.
+        cells = "0" * width + " " + "A" * (11 - width) + " Ω"
+        compare(f"{{{cells}}} src@ {{~src~}} x /l x first l/ "
+                "{~first~} y /l {change} y 0 l= {~first~} > y second l/ {~second~} >")
+    # Constants are allocated once. Recopying the literal on every
+    # call would consume the entire text arena before the final read.
+    word = "a" * 128
+    compile_source("{{" + word + "} text@ } fill$ 524288 fill. {~text~} >")
+    assert check_output([app], cwd=work, env=isolated, timeout=5) == b"\n " + word.encode()
     print("Lossless text cells, immutable joins, Unicode splits and counted row updates passed")
 
     fill = (root / "examples/standalone-fill.s").read_text()
@@ -247,7 +258,7 @@ with TemporaryDirectory() as temp:
     for failure in ("{n~ >} emit$ -1 emit &&&",
                     "-2147483648 cursor# cursor: cursor~ >",
                     "2147483647 1 + =~ 8 / =~ 0.25 + =~ score# score~ >",
-                    "{" + "{" + "a" * 128 + "} text@ } fill$ 524288 fill.",
+                    "{" + "a" * 128 + "} xs l { xs text l/ } fill$ 524288 fill.",
                     "2147483647 1 + =~ 2 / =~ >",
                     "{1 >} hit$ {0 >} miss$ 2147483647 1 + =~ 3 / =~ 2.1 == hit.? miss.! //",
                     "2147483647 xs l ⟪xs…⟫ 1 + =~ 1 - =~ ⨝ ys into 1 >",
