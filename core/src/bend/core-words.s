@@ -803,11 +803,11 @@
   tape iteratorBody #l } iteratorHead$
 {Before a proof group, remember the exact body between the
  generated item read and increment. The emitter takes bounds
- back after replay. The last cell caches the linked body.} //
+ back after replay. Cache the linked body and the version at entry.} //
 { tape :end #l
   foldLoop~ bounds l foldList~ bounds l
   foldIndex~ bounds l foldItem~ bounds l
-  iteratorBody~ bounds l :end~ bounds l 0 bounds l } indexIterator$
+  iteratorBody~ bounds l :end~ bounds l 0 0 bounds l } indexIterator$
 { lawStart~ 0 ge indexIterator.? //
   incrementTag~ tape l foldIndex~ tape l tailTag~ tape l foldLoop~ tape l
   endTag~ tape l 0 tape l } iteratorTail$

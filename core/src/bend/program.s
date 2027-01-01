@@ -131,8 +131,8 @@
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
   -1 scratchTag# -2 frameBodyTag# -3 frameCallTag# -4 unknownEffectTag#
-  -5 iteratorPointTag# -6 advancePointTag# -7 changedListTag# -8 listLengthTag#
-  7 iteratorFields# 65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
+  -5 iteratorPointTag# -6 advancePointTag# -7 appendPointTag# -8 listLengthTag#
+  -9 replacePointTag# -10 clearPointTag# 8 iteratorFields# 65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   -1 newestPromise# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
@@ -338,34 +338,106 @@
 { recordValue~ linkedBody# enterBody. } enterFrame$
 { recordValue~ proofSlot# proofAddress.
   0 fileBytes epochAt~ l= } resetPoint$
-{Only a reached write invalidates the initializer for this tuple.
- A nested call shares the epoch of its caller. The next tuple starts
- from the original immutable facts without copying the lists.} //
-{ recordValue~ prefixSlots~ add :changed#
-  proofEpoch~ stores :changed~ l= 0 proofDepth# } changeList$
-{ wantedList~ prefixSlots~ add :at# stores :at~ :changed [l]
-  :changed~ proofEpoch~ eq abandonReplay.? // } checkListEpoch$
-{ recordValue~ wantedList# checkListEpoch. completeCoverage~ 0 eq <-? //
-  stores wantedList~ :end [l] stores :end~ :length [l]
-  :length~ proofValue# pushPoint. } lengthPoint$
-{Revisit the iterator call after each body. Check the list again
- in case a nested frame wrote to the source during the fold.} //
+{Each tuple owns a short log above its scalar proof slots in
+ fileBytes. The prefix stays immutable. Each reached write links
+ back to the previous write to that list. Clearing starts a new
+ chain. A new epoch reuses the space without touching other tuples.} //
+{ stores listHeadAt~ :head [l] :head~ changeHead#
+  changeHead~ 3 add :size# fileBytes :size~ :length [l] :length~ liveLength# } changedLength$
+{ stores literalEnd~ :length [l] :length~ liveLength# } prefixLength$
+{ wantedList~ prefixSlots~ add changedAt#
+  changedAt~ prefixSlots~ add listHeadAt#
+  stores wantedList~ literalEnd [l] -1 changeHead# -1 liveLength#
+  literalEnd~ 0 gt prefixLength.? //
+  stores changedAt~ :epoch [l]
+  :epoch~ proofEpoch~ eq changedLength.? // } listSnapshot$
+{ changeCell~ fileBytes l } appendChange$
+{ changeCell~ fileBytes changeCursor~ l= } replaceChange$
+{ fileBytes :size #l
+  changeCursor~ :size~ gt badLaw.? //
+  changeCursor~ :size~ eq appendChange.? //
+  changeCursor~ :size~ lt replaceChange.? //
+  changeCursor; } writeChange$
+{ -1 liveLength# } forgetLength$
+{ proofDepth~ 1 eq forgetLength.! //
+  liveLength~ changeIndex# liveLength~ 0 lt <-? //
+  liveLength; } appendPoint$
+{ rhs~ liveLength~ add changeIndex# } wrapIndex$
+{ proofDepth~ 2 eq forgetLength.! //
+  liveLength~ 0 lt <-? //
+  rhs~ changeIndex# rhs~ 0 lt wrapIndex.? //
+  changeIndex~ 0 lt forgetLength.? //
+  changeIndex~ liveLength~ ge forgetLength.? // } replacePoint$
+{ -1 changeHead# -1 changeIndex# 0 lhs# 0 liveLength# } clearPoint$
+{ recordValue~ wantedList# listSnapshot.
+  literalEnd~ 0 eq <-? //
+  changeCursor~ changeLimit~ ge abandonReplay.? //
+  completeCoverage~ 0 eq <-? //
+  -1 changeIndex#
+  recordKind~ clearPointTag~ eq clearPoint.? //
+  recordKind~ replacePointTag~ eq replacePoint.? //
+  recordKind~ appendPointTag~ eq appendPoint.? //
+  proofEpoch~ stores changedAt~ l= changeCursor~ stores listHeadAt~ l=
+  changeHead~ changeCell# writeChange.
+  changeIndex~ changeCell# writeChange.
+  lhs~ changeCell# writeChange.
+  liveLength~ changeCell# writeChange. } logWrite$
+{A multi-value append ends in the normalized list name and
+ command. Read the contiguous literal records in source order.
+ The arithmetic replay stack only retains its first two inputs.} //
+{ appendAt~ appendEnd~ eq <-? //
+  chargeProof. frames appendAt~ :tag [l] appendAt;
+  :tag~ literalTag~ eq abandonReplay.! //
+  completeCoverage~ 0 eq <-? //
+  frames appendAt~ :value [l] appendAt; :value~ lhs# logWrite.
+  completeCoverage~ 0 eq <-? //
+  appendRun.. } appendRun$
+{ recordAt~ 4 sub appendEnd#
+  appendEnd~ proofDepth~ 2 mul sub appendAt#
+  appendAt~ 0 lt abandonReplay.? //
+  completeCoverage~ 0 eq <-? //
+  1 proofDepth# appendRun. } replayRun$
+{ recordKind~ appendPointTag~ eq {1} {0} if :appending#
+  proofDepth~ 1 gt {1} {0} if :many#
+  :appending~ :many~ mul :batch#
+  :batch~ 1 eq replayRun.? //
+  :batch~ 0 eq logWrite.? //
+  0 proofDepth# } changeList$
+{ listSnapshot. liveLength~ 0 lt abandonReplay.? // } requireListVersion$
+{ recordValue~ wantedList# requireListVersion. completeCoverage~ 0 eq <-? //
+  liveLength~ proofValue# pushPoint. } lengthPoint$
 { recordValue~ proofSlot# readProof. completeCoverage~ 0 eq <-? //
   proofValue; bindProof. } advanceKnownItem$
+{ literalEnd~ 0 le badLaw.? //
+  literalEnd~ proofValue~ sub dec :offset#
+  stores :offset~ :value [l] :value~ proofValue# } originalItem$
+{ changeHead~ 2 add :at# fileBytes :at~ :value [l] :value~ proofValue# } changedItem$
+{ changeHead~ 0 lt originalItem.? //
+  changeHead~ 0 lt <-? //
+  chargeProof. changeHead~ inc :at# fileBytes :at~ :index [l]
+  :index~ proofValue~ eq {1} {0} if :hit#
+  :hit~ 1 eq changedItem.? //
+  :hit~ 1 eq <-? //
+  fileBytes changeHead~ :prior [l] :prior~ changeHead# resolveItem.. } resolveItem$
+{Do not change the snapshot under a running iterator. A new
+ traversal starts at zero and can observe the later version.} //
+{ changeHead~ bounds versionAt~ l= } pinListVersion$
 { bounds recordValue~ :index [l] :index~ proofSlot# readProof.
   completeCoverage~ 0 eq <-? //
   recordValue~ dec :source# bounds :source~ :list [l]
-  :list~ wantedList# checkListEpoch. completeCoverage~ 0 eq <-? //
-  stores :list~ :end [l] stores :end~ :length [l]
-  proofValue~ :length~ eq admit.? //
-  proofValue~ :length~ eq <-? //
+  :list~ wantedList# requireListVersion. completeCoverage~ 0 eq <-? //
+  recordValue~ 5 add versionAt# proofValue~ 0 eq pinListVersion.? //
+  bounds versionAt~ :version [l] :version~ changeHead~ eq abandonReplay.! //
+  completeCoverage~ 0 eq <-? //
+  proofValue~ liveLength~ eq admit.? //
+  proofValue~ liveLength~ eq <-? //
   proofValue~ 0 lt badLaw.? //
-  proofValue~ :length~ gt badLaw.? //
-  :end~ proofValue~ sub dec :offset#
-  recordValue~ inc :at# bounds :at~ :item [l]
-  stores :offset~ :value [l] :item~ proofSlot# :value~ proofValue# bindProof.
+  proofValue~ liveLength~ gt badLaw.? //
+  resolveItem. recordValue~ inc :at# bounds :at~ :item [l]
+  :item~ proofSlot# bindProof.
   :at~ 3 add :cache# bounds :cache~ :entry [l]
   0 admitted# recordAt~ 2 sub recordAt# :entry~ linkedBody# enterBody. } visitItem$
+
 { returnTop~ 2 - =~ returnTop# returnDepth~ 1 - =~ returnDepth#
   frames returnTop~ :resume [l] :resume~ recordAt#
   returnTop~ 1 + =~ :at# frames :at~ :limit [l] :limit~ recordEnd# } resumeProof$
@@ -407,7 +479,9 @@
   recordKind~ scratchTag~ eq skipSegment.? //
   recordKind~ frameBodyTag~ eq skipSegment.? //
   recordKind~ frameCallTag~ eq enterFrame.? //
-  recordKind~ changedListTag~ eq changeList.? //
+  recordKind~ appendPointTag~ eq changeList.? //
+  recordKind~ clearPointTag~ eq changeList.? //
+  recordKind~ replacePointTag~ eq changeList.? //
   recordKind~ listLengthTag~ eq lengthPoint.? //
   recordKind~ iteratorPointTag~ eq visitItem.? //
   recordKind~ advancePointTag~ eq advanceKnownItem.? //
@@ -552,6 +626,8 @@
 
 { 0 completeCoverage# } missTuple$
 { sampleCount~ cycleLength~ == <-? //
+  proofSlots~ 2 mul changeCursor#
+  changeCursor~ caseLimit~ 4 mul add changeLimit#
   proofEpoch; argumentCountSlot~ proofSlot# sampleCount~ proofValue# bindProof.
   entryFrom~ recordAt# entryEnd~ recordEnd# 0 proofDepth# evaluateClause.
   completeCoverage~ 0 eq <-? //
@@ -631,7 +707,10 @@
 { firstTerm~ 0 == lawToken.? //
   0 firstTerm# 0 foundCall# entryCall. foundCall~ 1 == <-? //
   numericTerm. entryTerms.. } entryTerms$
-{ 0 sampleCount# checkCycle. } verifyEntry$
+{ 0 sampleCount# checkCycle.
+  {A later entry can introduce more scalar slots. Retire the log
+   before those cells can become binding epochs.} //
+  fileBytes l- 0 proofSlots# } verifyEntry$
 { frames newTerms #l 1 firstTerm# entryTerms.
   depthInClause~ 0 == badLaw.! //
   comparisonSeen~ 1 == badLaw.? //
@@ -713,10 +792,10 @@
  cells are indexed by resolved list name. Zero means unseen, minus
  one means unknown. A positive address points to the length, with
  items immediately before it in reverse order. The second block
- records the last write epoch by the same slot. A miss only scans
+ holds write epochs and the third holds log positions. A miss scans
  the root prefix once for that name, under the shared proof budget.} //
 { prefixSlot~ prefixSlots~ ge <-? //
-  0 0 stores l prefixSlot; reserveLists.. } reserveLists$
+  0 0 0 stores l prefixSlot; reserveLists.. } reserveLists$
 { bounds iteratorEnd #l lastRecord~ prefixHead# 0 prefixSlots#
   prefixHead~ 0 lt <-? //
   iteratorEnd~ 0 eq <-? //
@@ -781,10 +860,9 @@
   {An empty list needs an explicit clear.} //
   :length~ prefixState~ add 0 eq <-? //
   :end~ stores wantedList~ l= :length~ stores l } cacheList$
-{ -1 literalListLength# wantedList~ prefixSlots~ ge <-? //
-  stores wantedList~ :address [l] :address~ 0 eq cacheList.? //
-  stores wantedList~ :end [l] :end~ 0 lt <-? //
-  stores :end~ :length [l] :length~ literalListLength# } listEvidence$
+{An unknown prefix can still be cleared on the selected path.
+ Link the read now and require an exact length when replay reaches it.} //
+{ stores wantedList~ :address [l] :address~ 0 eq cacheList.? // } listEvidence$
 
 { iteratorAt~ 2 add :at# bounds :at~ :start [l] :at;
   bounds :at~ :stop [l] :at;
@@ -796,7 +874,8 @@
   frameEntry~ inc :limit# frames :end #l :end~ frames :limit~ l= } queueIterator$
 
 { iteratorAt; bounds iteratorAt~ :list [l]
-  :list~ wantedList# listEvidence. literalListLength~ 0 lt <-? //
+  :list~ prefixSlots~ ge <-? //
+  :list~ wantedList# listEvidence.
   iteratorAt; iteratorAt~ 4 add :cache#
   bounds :cache~ :entry [l] :entry~ 0 eq queueIterator.? //
   iteratorPointTag~ frames traceAt~ l= iteratorAt~ frames traceValueAt~ l=
@@ -845,27 +924,28 @@
   frames :command~ :tag [l] :tag~ commandTag~ eq <-! //
   :command~ inc :field# frames :field~ :op [l]
   :op~ commandBase~ add lengthOp~ eq <-! //
-  savedValue~ wantedList# listEvidence. literalListLength~ 0 lt <-? //
+  savedValue~ prefixSlots~ ge <-? //
+  savedValue~ wantedList# listEvidence.
   listLengthTag~ frames traceAt~ l=
   storeTag~ frames :second~ l=
   commentOp~ commandBase~ sub :comment# :comment~ frames :field~ l=
   1 linkedList# } knownLength$
 
 {In the proof copy, turn the list name into a no-op and the final
- command into a write to that resolved list. Evaluate the value
+ command into a typed write to that resolved list. Evaluate the value
  and any index normally. The executable keeps the original writes.} //
 { commandTag~ frames traceAt~ l=
   commentOp~ commandBase~ sub :comment# :comment~ frames traceValueAt~ l=
-  changedListTag~ frames writeAt~ l= writeAt~ inc :operand#
+  writeKind~ frames writeAt~ l= writeAt~ inc :operand#
   savedValue~ frames :operand~ l= 1 linkedList# } linkWrite$
 { writeAt~ inc :at# frames :at~ :id [l]
   :id~ commandBase~ add :op#
-  :op~ appendOp~ eq linkWrite.? //
-  :op~ clearOp~ eq linkWrite.? // } resizeTrace$
+  appendPointTag~ writeKind# :op~ appendOp~ eq linkWrite.? //
+  clearPointTag~ writeKind# :op~ clearOp~ eq linkWrite.? // } resizeTrace$
 { writeAt~ 2 add writeAt# writeAt~ traceLimit~ ge <-? //
   frames writeAt~ :tag [l] :tag~ commandTag~ eq <-! //
   writeAt~ inc :at# frames :at~ :id [l]
-  :id~ commandBase~ add writeOp~ eq linkWrite.? // } indexedTrace$
+  replacePointTag~ writeKind# :id~ commandBase~ add writeOp~ eq linkWrite.? // } indexedTrace$
 { savedValue~ prefixSlots~ ge <-? //
   traceAt~ 2 add writeAt# frames traceLimit #l writeAt~ traceLimit~ ge <-? //
   frames writeAt~ :tag [l]
@@ -877,7 +957,9 @@
   linkedList~ 0 eq unprovedStep.? // } traceList$
 { savedKind~ frameBodyTag~ eq <-? //
   savedKind~ advancePointTag~ eq <-? //
-  savedKind~ changedListTag~ eq <-? //
+  savedKind~ appendPointTag~ eq <-? //
+  savedKind~ replacePointTag~ eq <-? //
+  savedKind~ clearPointTag~ eq <-? //
   savedKind~ nameTag~ eq traceList.? //
   savedKind~ nameTag~ eq <-? //
   savedKind~ lineConditionTag~ eq <-? //

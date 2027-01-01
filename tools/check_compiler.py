@@ -736,9 +736,43 @@ with TemporaryDirectory() as temp:
               + reached[reached.index("{x~ 1 +"):])
     check_law(with_list("1 2 row l", seeded), 4, True, second_arm)
     check_law(with_list("row l-", seeded), 4, False, second_arm)
-    for change in ("row l-", "12 row l", "8 row 0 l="):
+    # Only the fourth tuple reaches the fold. Its result is five plus
+    # the left difference of the updated list, or five on an empty row.
+    for change, covered in (
+        ("row l-", True), ("12 row l", False), ("8 row 0 l=", False),
+        ("6 row 0 l=", True), ("7 row 0 l=", False),
+        ("2 row -1 l=", True), ("1 row -1 l=", False),
+        ("9 row 0 l= 5 row 0 l=", True), ("5 row 0 l= 9 row 0 l=", False),
+        ("row l- 6 row l 4 row l", True), ("row l- 7 row l 4 row l", False),
+        ("row l- 4 4 row l 6 row 0 l=", True),
+        ("row l- 4 4 row l 7 row 0 l=", False),
+        ("3 row l row l- 1 row l", True), ("1 row 2 l=", False),
+        ("1 row -3 l=", False), ("6 row 0 l= 9 other l 4 row -1 l=", True),
+    ):
         altered = reached.replace(":unused@", ":unused@ " + change)
-        check_law(with_list("4 4 row l", altered), 4, False, second_arm)
+        observed = altered + "\nrow countAfter #l countAfter~ > row lsum >"
+        check_law(with_list("4 4 row l", observed), 4, covered, second_arm)
+    # A reached clear starts a fresh list even with an unknown prefix.
+    # A batch keeps its source order and the later overwrite wins.
+    for batch, covered in (("9 4 3", True), ("9 4 2", False), ("1 4 9", False)):
+        altered = reached.replace(":unused@", f":unused@ row l- {batch} row l")
+        check_law(with_list("8 start# start~ row l", altered), 4, covered, second_arm)
+    # The callback changes a future item in the original list. The
+    # running fold reads its snapshot and the caller sees the write.
+    mutate = "{1 frame :arg@ 12 row 2 l= :arg~ endframe} 'touch' >< "
+    snapshot = reached.replace("{sub}", "{touch sub}") + "\nrow lsum >"
+    for initial, covered in (("4 4 0", True), ("9 4 0", False)):
+        check_law(with_list(initial + " row l " + mutate, snapshot), 4, covered, second_arm)
+    # A second invocation sees a new version, even when the iterator
+    # body is linked only once. The first result remains unchanged.
+    read_again = reached.replace("samples sum",
+                                "samples sum :before# 6 row 0 l= :value~ samples sum :before~ add 5 sub")
+    check_law(with_list("4 4 row l", read_again), 4, True, second_arm)
+    check_law(with_list("4 4 row l", read_again.replace("6 row 0", "7 row 0")), 4, False, second_arm)
+    print("Replayed replacements, ordered appends, clears and traversal snapshots passed")
+    rating = law_source("updates")
+    check_law(rating, 4, True, ("{over}", "{exceeded}"))
+    check_law(rating.replace("2 1 0 scores", "2 2 0 scores"), 4, False, ("{over}", "{exceeded}"))
     logged = law_source("lists")
     for destination in ("history", "corrections"):
         body = logged.replace(":sample~ history l", f":sample~ {destination} l")
