@@ -44,7 +44,7 @@ with TemporaryDirectory() as temp:
     program, app, staged, older = (work / name for name in ("test.s", "app", "staged", "older"))
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
     for name in ("sum", "score", "pair", "snapshot", "loop",
-                 "choice", "independent", "decisions", "divergent", "fraction", "selector"):
+                 "choice", "independent", "decisions", "divergent", "fraction", "selector", "float-guard"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
     # Every fractional residue at a denominator of 256, including
@@ -56,6 +56,24 @@ with TemporaryDirectory() as temp:
     for bad in ("1 0 / =~ >", "5 3 / =~ >", "1 -2 / =~ >", "5 512 / =~ >",
                 "1 8 / =~ saved# saved~ >", "1 2 / >", "1 4 / =~ 2 + =~ >"):
         compile_source(bad, reject=True)
+    # Exercise both sides of each integer cut and every comparison.
+    # Exact tenths, nonintegral negative cuts and the precision limit
+    # distinguish floor from truncation and rounding before division.
+    for divisor, threshold, floor in (
+        (3, "2.1", 6), (3, "-2.1", -7), (3, "2", 6),
+        (10, "-0.1", -1), (10, "0.3", 3), (1, "0.000001", 0),
+        (1000, "999999.999999", 999999999), (1000, "-999999.999999", -1000000000),
+        (999, "999999.001001", 998999001), (999, "-999999.001001", -998999002),
+    ):
+        compare("{1 >} hit$ {0 >} miss$ " + " ".join(
+            f"{x} {divisor} / =~ {threshold} {relation} hit.? miss.! //"
+            for x in (-2147483648, floor - 1, floor, floor + 1, 2147483647)
+            for relation in ("<<", "<<=", "==", ">>", ">>=")))
+    compare("{1 >} hit$ {0 >} miss$ amount <_ amount~ 2 + =~ 3 / =~ -2.1 >>= hit.? miss.! //", data=b"-9\n")
+    for expression in ("0 / =~ 0.1", "-3 / =~ 0.1", "1001 / =~ 0.1", "3 / =~ 0.0000001",
+                       "3 / =~ 1000000", "3 / =~ 1.", "3 / =~ 2..1", "3 / =~ bad~",
+                       "3 / =~ 2.1x", "3 / =~ 2.1 3 +", "3 / =~ -", "3 / =~ 1e2"):
+        compile_source(f"{{1 >}} hit$ {{0 >}} miss$ 6 {expression} >>= hit.? miss.! //", reject=True)
     # Guarded replacement runs at the call site. A later binding
     # can change the same named formula without touching its body.
     select = ("{+} op` {{*} op`} scale$ {{3 ~op~ =~} ~} step$ {step..} inner$ "
@@ -97,6 +115,16 @@ with TemporaryDirectory() as temp:
     compare(rewrite.replace("step. ⨝", "{+} incby` bump. x# step. ⨝"))
     for relation in ("<<", "<<=", "==", ">>", ">>="):
         compare(fork.replace(">>=", relation))
+    # The same relation can select a different operation for each item.
+    # Both saved and direct decisions must use the signed boundary.
+    ratio = fork.replace("5 1 4 0 6 2", "-8 -7 -6 0 6 7 8")
+    for relation in ("<<", "<<=", "==", ">>", ">>="):
+        compare(ratio.replace("3 >>=", f"3 / =~ -2.1 {relation}"))
+    compare(ratio.replace("3 >>=", "10 / =~ 0.6 ==").replace("scale.?", "scale.!"))
+    compare(rewrite.replace("step. ⨝", "{+} incby` bump. x# step. ⨝")
+            .replace("3 >>=", "2 / =~ 1.5 >>="))
+    for bad in ("0 / =~ 1.5", "2 / 1.5", "2 / =~ 1.5x", "x~ / =~ 1.5"):
+        compile_source(fork.replace("3 >>=", bad + " >>="), reject=True)
     compare(fork.replace("5 1 4", "3 threshold# 5 1 4").replace("3 >>=", "threshold~ >>="))
     compare(fork.replace("scale.?", "scale.!"))
     compare(fork.replace("ys into ys", "xs into xs"))
@@ -144,6 +172,7 @@ with TemporaryDirectory() as temp:
         compile_source(bad, reject=True)
     for failure in ("{n~ >} emit$ -1 emit &&&",
                     "2147483647 1 + =~ 2 / =~ >",
+                    "{1 >} hit$ {0 >} miss$ 2147483647 1 + =~ 3 / =~ 2.1 == hit.? miss.! //",
                     "2147483647 xs l ⟪xs…⟫ 1 + =~ 1 - =~ ⨝ ys into 1 >",
                     "0 xs l ⟪xs…⟫ 0 % =~ ⨝ ys into 1 >"):
         compile_source(failure)

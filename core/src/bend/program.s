@@ -114,6 +114,74 @@
   width~ 1 eq badChoice.! //
   first~ tilde~ eq badChoice.! //
   pickedCall. } laneQuote$
+{A quotient consumed by a comparison needs no runtime decimal.
+ With at most six digits on either side and divisor 1..1000,
+ distinct operands differ by at least 1e-9. Near the boundary
+ the binary64 spacing is at most 2^-33. Equal rationals round
+ alike. Scale the threshold once, leaving the dividend intact.} //
+{ digitPos~ beginDigits~ sub cutPlaces#
+  cutPlaces~ 1 lt badFrame.? // cutPlaces~ 6 gt badFrame.? //
+  right~ :end# digitPos~ right# beginDigits~ digitPos#
+  0 number# decimal. :end~ right# 0 number~ sub cutMagnitude# } readMagnitude$
+{ cutPlaces~ 6 eq <-? //
+  cutMagnitude~ 10 mul cutMagnitude# cutPlaces; padMillionths.. } padMillionths$
+{ digitPos; digitPos~ beginDigits# digits.
+  digitPos~ right~ eq badFrame.! //
+  readMagnitude. padMillionths.
+  cutMagnitude~ denominator~ mul :product#
+  :product~ 1000000 mod cutResidue#
+  {After removing the residue the multiplier is one modulo
+   999999 and the quotient is strictly less than 1000.} //
+  :product~ cutResidue~ sub 999999 mod :carry#
+  cutBoundary~ :carry~ add cutBoundary# } fractionalPart$
+{ chars digitPos~ :separator [l] :separator~ dot~ eq badFrame.! // fractionalPart. } decimalPoint$
+{ 0 cutBoundary~ sub cutBoundary#
+  cutResidue~ 0 eq <-? //
+  cutBoundary~ dec cutBoundary# } negativeBoundary$
+{ left~ digitPos# first~ minus~ eq skipSign.? //
+  digitPos~ beginDigits# digits. readMagnitude.
+  cutMagnitude~ denominator~ mul cutBoundary# 0 cutResidue#
+  digitPos~ right~ lt decimalPoint.? //
+  first~ minus~ eq negativeBoundary.? // } readBoundary$
+{Nonintegral cuts lie strictly above their floor. Equality
+ still evaluates the dividend, even for a guaranteed miss.} //
+{ greatestInteger~ cutBoundary# greaterOp~ cutRelation# } impossibleMatch$
+{ cutRelation~ equalOp~ eq impossibleMatch.? //
+  cutRelation~ lessOp~ eq {atMostOp~} {cutRelation~} if cutRelation#
+  cutRelation~ atLeastOp~ eq {greaterOp~} {cutRelation~} if cutRelation# } betweenIntegers$
+{ choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add cutRelation# cutRelation~ kind#
+  selectComparison. inverse~ 0 eq badFrame.? // } readRelation$
+{ forkToken. choiceClass. kind~ resultTag~ eq badFrame.! //
+  forkToken. } quotientConsumer$
+{ denominator~ 1 lt badFrame.? //
+  denominator~ 1000 gt badFrame.? //
+  readBoundary. forkToken. readRelation.
+  cutResidue~ 0 gt betweenIntegers.? // } scaledRelation$
+{ scaledRelation.
+  2 pairAt# emitPair.
+  literalTag~ kind# cutBoundary~ argument# saveRecord.
+  commandTag~ kind# cutRelation~ commandBase~ sub argument# saveRecord. } compareQuotient$
+{ choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add printOp~ eq badFrame.! //
+  2 pairAt# emitPair.
+  quotientTag~ kind# denominator~ argument# saveRecord. } printedQuotient$
+{ width~ 1 eq <-! //
+  readLine. lineCells~ 4 eq badFrame.! //
+  fileBytes 0 :tag [l] :tag~ literalTag~ eq badFrame.! //
+  fileBytes 1 denominator [l]
+  quotientConsumer.
+  {A signed number starts with a minus or digit. The print
+   word follows the digits in ASCII. Validate both forms.} //
+  first~ nine~ le {1} {0} if :test#
+  :test~ 1 eq compareQuotient.? //
+  :test~ 0 eq printedQuotient.? //
+  cursor; 1 handled# } quotientUse$
+
+{ width~ 1 eq badFork.! //
+  testRight~ literalTag~ eq badFork.! //
+  thresholdValue~ denominator# quotientConsumer. scaledRelation.
+  cutBoundary~ thresholdValue# } laneQuotient$
 {A capture has already checked memory precedence. Its fresh
  slot stays fixed until the iterator advances, even when a
  later capture reuses the spelling. Only move a comparison
@@ -133,9 +201,10 @@
   laneComparison~ op# loopCommand. } immediateTest$
 { laneOperand. kind~ testLeft# argument~ testedSlot#
   forkToken. laneOperand. kind~ testRight# argument~ thresholdValue#
-  forkToken. choiceClass. kind~ commandTag~ eq badChoice.! //
-  argument~ commandBase~ add laneComparison# laneComparison~ kind#
-  selectComparison. inverse~ 0 eq badChoice.? //
+  forkToken. first~ slash~ eq {1} {0} if :divided#
+  :divided~ 1 eq laneQuotient.? //
+  :divided~ 0 eq readRelation.? //
+  cutRelation~ laneComparison#
   forkToken. choiceClass.
   kind~ yesTag~ eq {1} {0} if guardValue#
   kind~ noTag~ eq {1} {0} if :unless#
@@ -217,18 +286,6 @@
   clearMarker~ keyword# 2 wordSize# keywordMatch.
   matchedWord~ 1 eq clearNamedList.? // } listPrimitive$
 { tokenLead~ openBrace~ eq choiceQuote.? // } inspectChoiceQuote$
-{Only a printed quotient has no later numeric consumers.
- Retain the dividend as a normal checked expression.} //
-{ width~ 1 eq <-! //
-  readLine. lineCells~ 4 eq badFrame.! //
-  fileBytes 0 :tag [l] :tag~ literalTag~ eq badFrame.! //
-  fileBytes 1 :base [l]
-  forkToken. choiceClass. kind~ resultTag~ eq badFrame.! //
-  forkToken. choiceClass. kind~ commandTag~ eq badFrame.! //
-  argument~ commandBase~ add printOp~ eq badFrame.! //
-  2 pairAt# emitPair.
-  quotientTag~ kind# :base~ argument# saveRecord.
-  cursor; 1 handled# } printedQuotient$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -255,7 +312,7 @@
   handled~ 1 eq <-? //
   first~ 226 eq tryFork.? //
   handled~ 1 eq <-? //
-  first~ slash~ eq printedQuotient.? //
+  first~ slash~ eq quotientUse.? //
   handled~ 1 eq <-? //
   tryCount. handled~ 1 eq <-? //
   walkMode~ 1 eq walkPrimitive.? //
