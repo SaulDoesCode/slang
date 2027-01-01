@@ -99,15 +99,15 @@
   argument~ lookupName# findTemplate. laneCall. } namedLaneCall$
 { -1 chosenBody~ sub entryAt# entryAt~ 0 lt badChoice.? //
   readTemplate. laneFormula. } runChosenBody$
-{ testChoice. guardedOp~ chosenBody# runChosenBody. otherChoice. } pickedArm$
+{ decisionSlot~ 0 eq <-? //
+  originalOp~ :older# testChoice. guardedOp~ chosenBody# runChosenBody. otherChoice.
+  scriptDepth; :older~ entryAt# readValue. pickedArms.. } pickedArms$
 { singleFrom~ left# singleTo~ right# bounds. readKey.
   templateKey~ lookupName# requireValue. readValue.
-  fresh. assigned~ choiceTarget#
-  originalOp~ :default# decisionSlot~ :flag#
-  :flag~ 0 gt pickedArm.? //
-  :default~ chosenBody# runChosenBody.
-  :flag~ 0 gt closeChoice.? //
-  choiceTarget~ laneValue# } pickedCall$
+  fresh. assigned~ choiceTarget# 0 scriptDepth# pickedArms.
+  originalOp~ chosenBody# runChosenBody.
+  scriptDepth~ closeChoice. choiceTarget~ laneValue# } pickedCall$
+
 { quoteRange. forkToken.
   last~ grave~ eq installLiteral.? //
   handled~ 1 eq <-? //

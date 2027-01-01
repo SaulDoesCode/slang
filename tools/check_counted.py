@@ -56,6 +56,18 @@ with TemporaryDirectory() as temp:
     compile_source(select.replace("{step..}", "{step.}"), reject=True)
     compile_source(select.replace("inner..", "inner."), reject=True)
     compare(select.replace("4 inner..", "argc~ 4 + =~ inner.."), (0, 3))
+    chain = ("{+} op` {{*} op`} scale$ {{-} op`} lower$ {{3 ~op~ =~} ~} step$ "
+             "{step.. {2 ~op~ =~} ~} both$ argc~ 2 >>= scale.? // "
+             "argc~ 4 >>= lower.? // 8 both.. >")
+    compare(chain, counts)
+    compare(chain.replace("8 both..", "{both.. {3 ~op~ =~} ~} third$ 8 third.."), counts)
+    compare("{+} op` {{x~ 2 ~op~ =~} ~} apply$ 4 x# apply. > 9 x# apply. >")
+    compare("{+} op` {{x~ 2 ~op~ =~} ~} apply$ 4 x@ 9 x# apply. >")
+    composed = (root / "examples/standalone-selector.s").read_text()
+    compare(composed.replace("4 / =~ >", ">"), counts)
+    divergent = (root / "examples/standalone-divergent.s").read_text()
+    compare(divergent.replace("⟪xs", "{{second.} pick`} reset$ ⟪xs")
+            .replace("choose.? //", "choose.? // x~ 7 >>= reset.? //"), counts)
     # No selected arithmetic can execute speculatively. Both the
     # unselected overflow and zero divisor must stay unreachable.
     safe = ("{+} op` {{%} op`} swap$ {{0 ~op~ =~} ~} step$ "
