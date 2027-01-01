@@ -739,6 +739,28 @@ with TemporaryDirectory() as temp:
     for change in ("row l-", "12 row l", "8 row 0 l="):
         altered = reached.replace(":unused@", ":unused@ " + change)
         check_law(with_list("4 4 row l", altered), 4, False, second_arm)
+    # Write inside a nested numeric frame, then inspect the mutated
+    # list after the proof site. Only reads of that list lose evidence.
+    for change in ("other l-", "12 other l", "8 other 0 l=", "8 other :unused~ l=",
+                   ":unused~ other l", "8 9 other l"):
+        altered = reached.replace(":unused@", ":unused@ " + change)
+        observed = altered + "\nother countAfter #l countAfter~ > other lsum >"
+        check_law(with_list("4 4 row l 7 2 other l", observed), 4, True, second_arm)
+    # A write on a path that exits before the fold must not leak into
+    # the tuple that reaches it. Touching the row on that tuple does.
+    touch = "{1 frame :arg@ 12 row 0 l= :arg~ endframe} 'touch' >< "
+    selective = reached.replace("{1 frame :unused@", touch + "{1 frame :unused@")
+    selective = selective.replace(":value~ samples sum",
+                                  ":value~ 4 lt {1 touch} {4} if samples sum")
+    check_law(with_list("4 4 row l", selective), 4, True, second_arm)
+    check_law(with_list("4 4 row l", selective.replace("4 lt {1 touch}", "4 eq {4 touch}")), 4, False, second_arm)
+    # A mutation after a completed fold leaves its result available.
+    # A second read through the same linked frame sees the changed list.
+    after = reached.replace("samples sum", "samples sum :delta# 12 row 0 l= :delta~")
+    check_law(with_list("4 4 row l", after), 4, True, second_arm)
+    twice = after.replace(":delta~ endframe", ":value~ samples sum :delta~ add 5 sub endframe")
+    check_law(with_list("4 4 row l", twice), 4, False, second_arm)
+    print("Reached list writes, selected branches and caller-visible list effects passed")
     # Both a repeated call and a changing branch use the same linked
     # body. The result for the first tuple cannot leak into the next.
     repeated = reached.replace("samples sum", "samples sum :first# :value~ samples sum :first~ add 5 sub")

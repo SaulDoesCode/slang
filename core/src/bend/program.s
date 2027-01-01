@@ -131,7 +131,7 @@
   chars requiresMarker #l 114 101 113 117 105 114 101 115 chars l
   chars argcMarker #l 97 114 103 99 126 chars l
   -1 scratchTag# -2 frameBodyTag# -3 frameCallTag# -4 unknownEffectTag#
-  -5 iteratorPointTag# -6 advancePointTag#
+  -5 iteratorPointTag# -6 advancePointTag# -7 changedListTag# -8 listLengthTag#
   7 iteratorFields# 65536 caseLimit# 8000000 proofFuel# 16 axisLimit#
   0 proofEpoch# 0 proofSlots# 1 cycleLength# 15 returnLimit#
   -1 newestPromise# } lawNames$
@@ -338,14 +338,24 @@
 { recordValue~ linkedBody# enterBody. } enterFrame$
 { recordValue~ proofSlot# proofAddress.
   0 fileBytes epochAt~ l= } resetPoint$
-{The list is immutable for every admitted path. Revisit the
- iterator call after each body, using the real index slot.
- Each iterator points to its own list, including nested folds.} //
+{Only a reached write invalidates the initializer for this tuple.
+ A nested call shares the epoch of its caller. The next tuple starts
+ from the original immutable facts without copying the lists.} //
+{ recordValue~ prefixSlots~ add :changed#
+  proofEpoch~ stores :changed~ l= 0 proofDepth# } changeList$
+{ wantedList~ prefixSlots~ add :at# stores :at~ :changed [l]
+  :changed~ proofEpoch~ eq abandonReplay.? // } checkListEpoch$
+{ recordValue~ wantedList# checkListEpoch. completeCoverage~ 0 eq <-? //
+  stores wantedList~ :end [l] stores :end~ :length [l]
+  :length~ proofValue# pushPoint. } lengthPoint$
+{Revisit the iterator call after each body. Check the list again
+ in case a nested frame wrote to the source during the fold.} //
 { recordValue~ proofSlot# readProof. completeCoverage~ 0 eq <-? //
   proofValue; bindProof. } advanceKnownItem$
 { bounds recordValue~ :index [l] :index~ proofSlot# readProof.
   completeCoverage~ 0 eq <-? //
   recordValue~ dec :source# bounds :source~ :list [l]
+  :list~ wantedList# checkListEpoch. completeCoverage~ 0 eq <-? //
   stores :list~ :end [l] stores :end~ :length [l]
   proofValue~ :length~ eq admit.? //
   proofValue~ :length~ eq <-? //
@@ -397,6 +407,8 @@
   recordKind~ scratchTag~ eq skipSegment.? //
   recordKind~ frameBodyTag~ eq skipSegment.? //
   recordKind~ frameCallTag~ eq enterFrame.? //
+  recordKind~ changedListTag~ eq changeList.? //
+  recordKind~ listLengthTag~ eq lengthPoint.? //
   recordKind~ iteratorPointTag~ eq visitItem.? //
   recordKind~ advancePointTag~ eq advanceKnownItem.? //
   recordKind~ freshTag~ eq resetPoint.? //
@@ -700,10 +712,11 @@
 {Borrow the emitter's stores until law replay finishes. The first
  cells are indexed by resolved list name. Zero means unseen, minus
  one means unknown. A positive address points to the length, with
- items immediately before it in reverse order. A miss only scans
+ items immediately before it in reverse order. The second block
+ records the last write epoch by the same slot. A miss only scans
  the root prefix once for that name, under the shared proof budget.} //
 { prefixSlot~ prefixSlots~ ge <-? //
-  0 stores l prefixSlot; reserveLists.. } reserveLists$
+  0 0 stores l prefixSlot; reserveLists.. } reserveLists$
 { bounds iteratorEnd #l lastRecord~ prefixHead# 0 prefixSlots#
   prefixHead~ 0 lt <-? //
   iteratorEnd~ 0 eq <-? //
@@ -824,9 +837,8 @@
   classifyOperator.
   arithmeticOp~ comparisonOp~ add :recognized#
   :recognized~ 0 eq unprovedStep.? // } traceCommand$
-{Only the compiler's length read has the shape name, name,
- length. A clear, append, indexed write or other use stops the
- proof on that path. The executable still reads the real list.} //
+{Keep the source identity until replay. Even a known length can
+ be stale after a write on the selected path.} //
 { traceAt~ 4 add :command# frames :end #l :command~ :end~ ge <-? //
   traceAt~ 2 add :second# frames :second~ :name [l]
   :name~ nameTag~ eq <-! //
@@ -834,13 +846,38 @@
   :command~ inc :field# frames :field~ :op [l]
   :op~ commandBase~ add lengthOp~ eq <-! //
   savedValue~ wantedList# listEvidence. literalListLength~ 0 lt <-? //
-  literalTag~ frames traceAt~ l= literalListLength~ frames traceValueAt~ l=
+  listLengthTag~ frames traceAt~ l=
   storeTag~ frames :second~ l=
   commentOp~ commandBase~ sub :comment# :comment~ frames :field~ l=
-  1 linkedLength# } knownLength$
-{ 0 linkedLength# knownLength. linkedLength~ 0 eq unprovedStep.? // } traceList$
+  1 linkedList# } knownLength$
+
+{In the proof copy, turn the list name into a no-op and the final
+ command into a write to that resolved list. Evaluate the value
+ and any index normally. The executable keeps the original writes.} //
+{ commandTag~ frames traceAt~ l=
+  commentOp~ commandBase~ sub :comment# :comment~ frames traceValueAt~ l=
+  changedListTag~ frames writeAt~ l= writeAt~ inc :operand#
+  savedValue~ frames :operand~ l= 1 linkedList# } linkWrite$
+{ writeAt~ inc :at# frames :at~ :id [l]
+  :id~ commandBase~ add :op#
+  :op~ appendOp~ eq linkWrite.? //
+  :op~ clearOp~ eq linkWrite.? // } resizeTrace$
+{ writeAt~ 2 add writeAt# writeAt~ traceLimit~ ge <-? //
+  frames writeAt~ :tag [l] :tag~ commandTag~ eq <-! //
+  writeAt~ inc :at# frames :at~ :id [l]
+  :id~ commandBase~ add writeOp~ eq linkWrite.? // } indexedTrace$
+{ savedValue~ prefixSlots~ ge <-? //
+  traceAt~ 2 add writeAt# frames traceLimit #l writeAt~ traceLimit~ ge <-? //
+  frames writeAt~ :tag [l]
+  :tag~ commandTag~ eq resizeTrace.? //
+  :tag~ literalTag~ eq indexedTrace.? //
+  :tag~ loadTag~ eq indexedTrace.? // } traceWrite$
+{ 0 linkedList# knownLength.
+  linkedList~ 0 eq traceWrite.? //
+  linkedList~ 0 eq unprovedStep.? // } traceList$
 { savedKind~ frameBodyTag~ eq <-? //
   savedKind~ advancePointTag~ eq <-? //
+  savedKind~ changedListTag~ eq <-? //
   savedKind~ nameTag~ eq traceList.? //
   savedKind~ nameTag~ eq <-? //
   savedKind~ lineConditionTag~ eq <-? //
