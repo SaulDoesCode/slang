@@ -742,12 +742,33 @@ with TemporaryDirectory() as temp:
                   "{ 6 row l } fill$ fill. row l- 2 row l 1 row l",
                   "2 row l 7 other l 0 i# 3 other i~ l= 1 row l"):
         check_law(with_list(setup), 4, True, second_arm)
-    for setup in ("", "18 3 row l", "4 4 row l 8 row 1 l=",
-                  "18 row l 2 other l 3 row l", "4 row l 1 row 0 l= 1 row l",
+    for setup in ("", "18 3 row l",
+                  "18 row l 2 other l 3 row l",
                   "1 x# x~ row l 1 row l", "3 row l 9 x# x~ row l",
                   "{ 6 row l } fill$ fill. 2 row l 1 row l",
                   "1 row l row spill row gather"):
         check_law(with_list(setup), 4, False, second_arm)
+    # Normalize indexes against the length when the store occurs.
+    # Replaying writes backward or using the final length changes coverage.
+    for setup, covered in (
+        ("4 4 row l 8 row 1 l=", True), ("4 row l 1 row 0 l= 1 row l", True),
+        ("9 4 row l 6 row 0 l=", True), ("6 4 row l 7 row 0 l=", False),
+        ("9 4 row l 7 row 0 l= 6 row 0 l=", True),
+        ("9 4 row l 6 row 0 l= 7 row 0 l=", False),
+        ("9 row l 6 row -1 l= 4 row l", True), ("9 row l 7 row -1 l= 4 row l", False),
+        ("9 4 row l 6 row -2 l=", True), ("9 4 row l 7 row -2 l=", False),
+        ("4 4 row l 7 row 2 l=", False), ("4 4 row l 1 row -3 l=", False),
+        ("4 row l 1 row 1 l= 4 row l", False),
+        ("4 4 row l 1 row -2147483648 l=", False),
+        ("4 4 row l 1 row 2147483647 l=", False),
+        ("9 1 row l 6 row -2 l= 4 row -1 l= 0 row l", True),
+        ("4 4 row l 6 x# x~ row 0 l=", False), ("4 4 row l 0 i# 6 row i~ l=", False),
+        ("{ 7 row 0 l= } change$ 4 4 row l change. 6 row 0 l=", False),
+        ("{ 7 row 0 l= } change$ 4 4 row l change. row l- 9 4 row l 6 row 0 l=", True),
+    ):
+        observed = reached + "\nrow lsum >"
+        check_law(with_list(setup, observed), 4, covered, second_arm)
+    print("Root list replacements, source order, changing lengths and unknown aliases passed")
     # Both iterators must use their own reversed literals, even when
     # their appends alternate and only the final tuple reads both.
     paired = reached.replace("samples sum", "samples sum :first# other spill {sub} fold sum :first~ add")
@@ -758,7 +779,9 @@ with TemporaryDirectory() as temp:
         ("7 row l 2 other l 4 2 row l 1 other l", True),
         ("2 row l 4 other l 1 row l 1 other l", False),
         ("4 row l 4 other l 1 row l 3 other l", False),
-        ("2 row l 4 other l 1 row l 3 other l 1 other 0 l=", False),
+        ("2 row l 4 other l 1 row l 3 other l 1 other 0 l=", True),
+        ("9 row l 7 other l 2 row -1 l= 4 other -1 l= 1 row l 3 other l", True),
+        ("9 row l 7 other l 2 row -1 l= 5 other -1 l= 1 row l 3 other l", False),
     ]:
         check_law(with_list(setup, paired), 4, covered, second_arm)
     seeded = ("std/line.s. {1 frame :value@ 8 row spill {sub} fold endframe} 'width' >< "

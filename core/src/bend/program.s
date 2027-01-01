@@ -362,12 +362,13 @@
 { proofDepth~ 1 eq forgetLength.! //
   liveLength~ changeIndex# liveLength~ 0 lt <-? //
   liveLength; } appendPoint$
-{ rhs~ liveLength~ add changeIndex# } wrapIndex$
-{ proofDepth~ 2 eq forgetLength.! //
-  liveLength~ 0 lt <-? //
-  rhs~ changeIndex# rhs~ 0 lt wrapIndex.? //
+{ changeIndex~ liveLength~ add changeIndex# } wrapIndex$
+{ liveLength~ 0 lt <-? //
+  changeIndex~ 0 lt wrapIndex.? //
   changeIndex~ 0 lt forgetLength.? //
-  changeIndex~ liveLength~ ge forgetLength.? // } replacePoint$
+  changeIndex~ liveLength~ ge forgetLength.? // } replacementIndex$
+{ proofDepth~ 2 eq forgetLength.! //
+  rhs~ changeIndex# replacementIndex. } replacePoint$
 { -1 changeHead# -1 changeIndex# 0 lhs# 0 liveLength# } clearPoint$
 { recordValue~ wantedList# listSnapshot.
   literalEnd~ 0 eq <-? //
@@ -827,7 +828,18 @@
 { prefixAt~ 0 lt loseList.? //
   prefixAt~ 0 lt <-? //
   prefixRecord. prefixTag~ literalTag~ eq requireIndexLoad.! //
-  prefixState~ 0 eq overwriteList.? // } indexedWrite$
+  prefixState~ 0 eq <-! //
+  prefixValue~ :index# prefixTag~ :kind#
+  prefixName. prefixState~ 0 eq <-! //
+  prefixValue~ wantedList~ eq <-! //
+  :kind~ literalTag~ eq loseList.! //
+  prefixAt~ 0 lt loseList.? //
+  prefixState~ 0 eq <-! //
+  prefixRecord. prefixTag~ literalTag~ eq loseList.! //
+  prefixState~ 0 eq <-! //
+  {The scan runs backward. Remember where the later appends end.
+   The remaining cells will give the length at this write.} //
+  stores :later #l :index~ fileBytes l prefixValue~ fileBytes l :later~ fileBytes l } indexedWrite$
 
 { prefixValue~ commandBase~ add :op#
   :op~ appendOp~ eq literalAppend.? //
@@ -854,9 +866,25 @@
 { prefixState~ 0 eq <-! //
   prefixAt~ 0 lt <-? //
   prefixRecord. prefixEffect. scanPrefix.. } scanPrefix$
+{Read the saved replacements in source order. The original items
+ sit immediately before the length in reverse order, so later
+ appends change the live length but never move the first item.} //
+{ editCursor~ dec editCursor# fileBytes editCursor~ editField [l] } previousField$
+{ editCursor~ 0 eq <-? //
+  chargeProof. previousField. prefixLimit~ editField~ sub liveLength#
+  previousField. editField~ :value# previousField. editField~ changeIndex#
+  replacementIndex. liveLength~ 0 lt loseList.? //
+  liveLength~ 0 lt <-? //
+  prefixLimit~ changeIndex~ sub dec :offset# :value~ stores :offset~ l=
+  applyReplacements.. } applyReplacements$
 { stores :start #l prefixHead~ prefixAt# 0 prefixState# scanPrefix.
+  {The trace has moved into frames. Release its scratch list for
+   the scalar proof slots before evaluating any input tuple.} //
+  stores prefixLimit #l fileBytes editCursor #l
+  prefixState~ 0 ge applyReplacements.? //
+  fileBytes l-
   -1 stores wantedList~ l= prefixState~ 0 lt <-? //
-  stores :end #l :end~ :start~ sub :length#
+  prefixLimit~ :end# :end~ :start~ sub :length#
   {An empty list needs an explicit clear.} //
   :length~ prefixState~ add 0 eq <-? //
   :end~ stores wantedList~ l= :length~ stores l } cacheList$
