@@ -1795,12 +1795,11 @@
   :done~ target# mark. 137 141 image l walkLengthField. } readHexLine$
 { walkCell~ walkEnd~ eq <-? //
   chars walkCell~ :cell [l] :cell~ image l walkCell; emitWalkCells.. } emitWalkCells$
-{The linker's bit splitter leaves the low byte in magnitude.
- A wide row stores the stop flag in bit 15, in little-endian order.} //
+{Wide rows and instruction operands use the same little-endian writer.} //
 { walkCell~ walkEnd~ eq <-? //
-  chars walkCell~ :cell [l] :cell~ magnitude#
-  15 bit# 8 stopBit# 0 octet# magnitude~ 256 ge splitBits.? //
-  magnitude~ image l octet~ image l walkCell; emitWideCells.. } emitWideCells$
+  chars walkCell~ :cell [l] :cell~ halfValue# appendHalf.
+  walkCell; emitWideCells.. } emitWideCells$
+
 { literalLeft~ 0 eq <-? //
   literalLeft~ dec literalLeft# literalStart~ literalLeft~ add :at#
   chars :at~ :byte [l] :byte~ image l emitLiteralBytes.. } emitLiteralBytes$

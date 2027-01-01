@@ -5,16 +5,17 @@
   digits ones~ :tail [l] :tail~ byteTail l
   1 remainingSteps# advanceWord.
   byteIndex; cacheBytes.. } cacheBytes$
-{ byteIndex~ 8 eq <-? //
-  image byteIndex~ :octet [l]
-  byteHead :octet~ :head [l] :head~ output l
-  byteTail :octet~ :tail [l] :tail~ output l
-  byteIndex; writePair.. } writePair$
+{ splitHalf.
+  byteHead halfLow~ :first [l]  :first~ output l
+  byteTail halfLow~ :second [l] :second~ output l
+  byteHead halfHigh~ :third [l] :third~ output l
+  byteTail halfHigh~ :last [l]  :last~ output l } writeHexHalf$
+{ splitWord. lowerHalf~ halfValue# writeHexHalf.
+  upperHalf~ halfValue# writeHexHalf. } writeSigned$
 { rowIndex~ walkStates~ eq <-? //
-  image l-
-  lefts rowIndex~ value [l] dword.
-  rights rowIndex~ value [l] dword.
-  10 32 output l 0 byteIndex# writePair.
+  10 32 output l
+  lefts rowIndex~ value [l] writeSigned.
+  rights rowIndex~ value [l] writeSigned.
   output :used #l :used~ 65536 ge flushRows.? //
   rowIndex; writePairs.. } writePairs$
 
@@ -25,5 +26,5 @@ leftCount~ walkStates~ eq badLayout.! //
 rightLine <_ {~rightLine~} rights /l rights rightCount #l
 rightCount~ walkStates~ eq badLayout.! //
 
-prepareWords. preparePowers. resetWord. 0 byteIndex# cacheBytes.
+prepareWords. resetWord. 0 byteIndex# cacheBytes.
 publishLayout. 0 rowIndex# writePairs. flushRows.

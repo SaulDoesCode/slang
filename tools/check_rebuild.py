@@ -72,6 +72,24 @@ def check_layouts(unit, weighted):
         execute(weighted, b"weighted\n1\n" + bad, fail=True)
 
 
+def check_words(compiler):
+    # Every bit pattern in either half, including both signed endpoints.
+    writer = (work / "core/src/bend/word-bytes.s").read_bytes()
+    source = b"std/core.s.\n" + writer + b"""
+{ at~ count~ eq <-? //
+  values at~ value [l] dword.
+  image patch #l space32. write32.
+  at; encode.. } encode$
+row <_ {~row~} values /l values count #l
+0 at# encode. image byte_stdout
+"""
+    tool = install("words", execute(compiler, source))
+    values = [(high << 16) + ((high + 32768) & 65535)
+              for high in range(-32768, 32768)]
+    expected = b"".join(v.to_bytes(4, "little", signed=True) * 2 for v in values)
+    assert execute(tool, " ".join(map(str, values)).encode()) == expected
+
+
 def check_stages(stages, source, compiler):
     spans = execute(stages["scan"], b"97 32 123 945 32 128640 125 32 98\n")
     assert spans.split() == b"0 1 2 7 8 9".split()
@@ -132,6 +150,7 @@ with TemporaryDirectory() as tmp:
             assert state == previous
         previous = state
         print(f"Rebuilt builder, compiler, checker and {len(stages)} stages, generation {generation+1} in {elapsed:.3f} ms")
+    check_words(compiler)
     # Compile each manifest directly and also compare two generations
     # of the builder itself. No executable is on PATH during either run.
     direct = install("slang-build", execute(compiler, execute(package, native_manifest)))
