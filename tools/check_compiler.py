@@ -520,10 +520,10 @@ with TemporaryDirectory() as temp:
     # A read-only scalar consumes R9D and can move the last counter
     # into ESI. The copy, both counters and the bound must be distinct.
     runtime = bound.replace(b"4 limit#", b"limit <_") + b" remaining~ limit~ >"
-    for source in (runtime, runtime.replace(b"remaining~ dec", b"remaining~ 1 - =~")):
+    for layout in (runtime, runtime.replace(b"remaining~ dec", b"remaining~ 1 - =~")):
         for start, stop in ((0, 0), (-9, -12), (5, 7), (39, 4), (40, 4)):
             for entry in (b"westward.", b"eastward."):
-                variant = source.replace(b"\nwestward.\n", b"\n" + entry + b"\n")
+                variant = layout.replace(b"\nwestward.\n", b"\n" + entry + b"\n")
                 compare_program(variant, f"{start}\n{stop}\n".encode())
                 assert paired(app.read_bytes()) and bytes.fromhex("44 29 c8 d1 e8") in app.read_bytes()
     install(app, execute(compiler, runtime.replace(b"0 west#", b"-1 west#")))

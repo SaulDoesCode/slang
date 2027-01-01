@@ -2,11 +2,11 @@
 
 ## Next compiler session
 
-1. **Compile the counted integer programs that still use the hosted ELF assembler.** Start with [sum](examples/standalone-sum.s) and [score](examples/standalone-score.s). Lower `argc~ fill &&&` and its `n~` through the existing script and list machinery. Preserve an enclosing ordinal on nested calls. Lower the line form `⟪xs…⟫ … ⨝ odds into` through the shared map implementation too. At `135f288` the counted fill and line form each failed in isolation with the library available. A literal list followed by `xs lsum >` already compiled. Require the original programs to work from `slangc` alone.
+1. **Resolve finite operator choices in Slang.** Start with [choice](examples/standalone-choice.s). Its counted fill, integer map, sum and score now compile. Resolve the two literal definitions of `op` through the guarded `scale` call and the `inner` and `step` scripts. Compile the selected operation at its use site. Reject an open set of replacements before publishing an ELF. Extend the same analysis to [independent](examples/standalone-independent.s) and [decisions](examples/standalone-decisions.s) inside list forks. Keep each item's bindings separate and preserve checked failure order.
 
-2. **Move scalar decisions through the same reader and linker.** Carry integer results from the counted programs into both arms of a branch and previously declared scripts. Keep a differential inventory of `examples/standalone-*.s` against the older CLI. Track binary64 operations, dynamic selectors and text rows separately. The [Slang linker](core/src/bend/loop-link.s) already writes Linux x86-64 ELF. Avoid another assembler implementation.
+2. **Keep text rows alive across list operations.** [Inherit](examples/standalone-inherit.s), [transfer](examples/standalone-transfer.s) and [row loops](examples/standalone-row-loops.s) need lossless cells such as `0000` and a joined row that can be read again. Extend the existing indexed read, write, split and join paths. Test replacement, an out-of-range read and a later use of a copied row. The numeric terminal join and count-only split already work.
 
-3. **Extend checked loop batching to stable bounds.** [The couriers](examples/tail-calls.s) now batch complete turns for identical literal bounds. Prove when a bound read from a slot stays fixed across both members. Cover aliased writes, mixed bindings, changed comparisons and division failures. Keep the checked loop available on every unproved path.
+3. **Carry real arithmetic through the freestanding compiler.** Start with [fraction](examples/standalone-fraction.s) and [lanes](examples/standalone-lanes.s). Keep division and ordered binary64 operations distinct from the checked integer path. Reuse the Slang reader, emitter and linker. Compare values, rounding and printed output with the interpreter and hosted assembler before taking on [ordered](examples/standalone-ordered.s) and [balance](examples/standalone-balance.s).
 
 ## Deferred library and database work
 
@@ -19,6 +19,33 @@ See [language and library plans](#slang-language-and-library-plans) and [creativ
 ## Current implementation and checks
 
 Read [Writing Slang](STYLE.md) before changing library code. Use the public words in [DATA.md](DATA.md). The interpreter and strict native compiler both use the standard library. Strict native still emits Rust. Freestanding compilation is a separate target.
+
+### Standalone counted programs
+
+Direct `slangc` builds rose from 1 of 35 unchanged `examples/standalone-*.s` files at `188dc08` to 7 after `87f8113` and `97a2b3a`. [Sum](examples/standalone-sum.s), [score](examples/standalone-score.s), [pair](examples/standalone-pair.s), [snapshot](examples/standalone-snapshot.s), [loop](examples/standalone-loop.s) and [fill](examples/standalone-fill.s) joined [refine](examples/standalone-refine.s). The six additions produced the same output as the interpreter and the hosted assembler. The staged CLI produced identical executables to the direct compiler.
+
+Run `SLANGC=target/dev/slangc python3 tools/check_counted.py --inventory` with an installed CLI and matching sibling stages. The inventory measures compilation only. Exit 0 means success and 2 means rejection. The older default `s3 standalone` builds 23.
+
+| Compiler coverage | Examples |
+| --- | --- |
+| Both | fill, loop, pair, score, snapshot, sum |
+| Direct only | refine |
+| Hosted only, operator choices | choice, decisions, divergent, float-guard, independent, selector |
+| Hosted only, real arithmetic | balance, dyadic, fraction, lanes, ordered, real |
+| Hosted only, text rows and clocks | inherit, row-loops, transfer, clock, elapsed |
+| Neither of these two routes | chains, columns, graph, groups, heads, links, partition, probe, signatures, successors, width |
+
+**Counted semantics.** A nested `&&&` has its own index and limit. Its last visible `n~` survives return until the next iteration writes a new ordinal. A zero trip leaves it unchanged. The shared iterator handles integer list forks with checked addition, subtraction, multiplication and remainder. An in-place join stages the result before clearing the source. A second script guard reads the condition left by the first call.
+
+The compiler streams `l/` only for a final matching interpolation and print. It counts Unicode-delimited words without parsing numbers when the split list has no use beyond its immediate length. Other splits still require numeric cells. Compile programs importing `std/line.s.` from `core/` so the reader can validate the library. On CPU 2 the median compilation times including launch and pipes were 2.811 ms for sum, 2.421 ms for score and 3.676 ms for pair.
+
+### Checked countdown pairs
+
+**Stable runtime limits at `dedf851`.** The two turns and closing guard must all read the same resolved bound. It occupies a distinct register from the countdown, optional copy and both counters. Mixed bindings, extra writes, a changed comparison or a remainder step stay on the checked path. Tests cover both public entries and a span of 4,294,967,295.
+
+Run [the benchmark](tools/bench_remainder.py) with `--couriers --runtime-limit` and compilers built from `97a2b3a` and `dedf851`. For inputs 10,000,005 and 4 the median of three batch medians was 13.035 ms before and 2.568 ms after. The equivalent checked Rust 1.90.0 loop took 8.107 ms with optimization level 3 and panic abort. Its optimized LLVM IR kept the loop and its machine code stepped by four. Slang subtracted the bound, shifted once and checked both additions before writing either counter. CPU 2, three warmups and eleven rotating measurements per batch, including process launch and pipes. Compilation was timed separately at 2.315 ms. This is a specialized two-turn pattern.
+
+### Earlier compiler work
 
 - **Checked countdown pairs at `135f288`.** The [emitter](core/src/bend/loop-emit.s) recognizes two guarded turns with a shared countdown and distinct increments. It computes the unsigned distance to a signed bound, halves it and checks both candidate sums before writing either. An odd final turn and any possible overflow use the original loop. Both public entries remain intact. For 10,000,001 deliveries the median of three batch medians was 11.330 ms before, 1.912 ms after and 8.591 ms for checked Rust 1.90 at optimization level 3. LLVM and the Rust machine code retained a loop with a step of two. Slang used a shift and two checked sums for all complete pairs. Use [the benchmark](tools/bench_remainder.py) with `--couriers` and an optional `--reference`. Each batch includes process launch and pipes on CPU 2 with three warmups and 11 rotating runs.
 - **Self-hosted walk stages at `b47dfc4`, `b1bc35e` and `399deaf`.** A full [rebuild](tools/rebuild.sh) now supplies [sparse planning](tools/walk-plan.sources), [unit](tools/walk-unit.sources) and [weighted](tools/walk-weighted.sources) layouts and [recursive refinement](tools/walk-refine.sources) from Slang. The refiner uses the same source as `--refine-loops`. On a repeated trie it kept six rows out of 993 and retained the complete table when given an illegal merge. The separate staged CLI still needs its hosted `elf` helper. Direct `slangc` builds and builder-only upgrades need neither that helper nor Rust.
