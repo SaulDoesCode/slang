@@ -11,7 +11,7 @@ from bench_compact import source, verify
 from native_unit import EMPTY, ROOT, S3, WALK
 
 OUT = ROOT / "target/native-refine"
-STAGE = OUT / "walk-refine"
+STAGE = Path(os.getenv("SLANG_LAYOUTS", OUT)).resolve() / "walk-refine"
 
 
 def request(left, right, rows):
@@ -100,7 +100,8 @@ def compare_stages(baseline):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    run([S3, "stages", "--refine", "-o", OUT], check=True, env=EMPTY)
+    if "SLANG_LAYOUTS" not in os.environ:
+        run([S3, "stages", "--refine", "-o", OUT], check=True, env=EMPTY)
     if baseline := os.getenv("REFINE_BASELINE"):
         compare_stages(Path(baseline).resolve())
     rng = Random(301)

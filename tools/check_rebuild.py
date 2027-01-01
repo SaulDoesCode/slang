@@ -102,7 +102,7 @@ def check_stages(stages, source, compiler):
 
 with TemporaryDirectory() as tmp:
     work = Path(tmp)
-    stage_names = ("scan", "operands", "loops", "walk-plan", "walk-unit", "walk-weighted")
+    stage_names = ("scan", "operands", "loops", "walk-plan", "walk-unit", "walk-weighted", "walk-refine")
     manifests = [(root / "tools" / (name + ".sources")).read_bytes()
                  for name in ("compiler", "imports", *stage_names)]
     def stage_file(part):
@@ -138,6 +138,9 @@ with TemporaryDirectory() as tmp:
         elapsed = 1000 * (perf_counter() - start)
         check_stages(stages, source, compiler)
         check_plan(stages["walk-plan"])
+        # Equal weight pairs, but only states 1 and 2 share a successor class.
+        request = b"refine\n1\n0 0 0 1\n0 0 0 0\n0\n3\n3\n3\n"
+        assert execute(stages["walk-refine"], request).split() == b"0 1 1 2".split()
         check_layouts(stages["walk-unit"], stages["walk-weighted"])
         assert execute(graph, b"table.s\n").split() == [b"1", b"modules", b"checked"]
         app = install("app", execute(compiler, program))
@@ -174,13 +177,16 @@ with TemporaryDirectory() as tmp:
                        env={"PATH": ""}, capture_output=True, timeout=5)
         assert rejected.returncode == 2 and not rejected.stderr
         assert rejected.stdout.strip() == b"unsupported loop operand"
-    # Diagnostic input rows stay plain while every stage uses core.
+    # The refiner uses the same unmodified source as --refine-loops.
     prelude = b"std/core.s.\n"
-    for raw in (builder, source, checker, *diagnostics):
+    stage_sources = dict(zip(stage_names, diagnostics))
+    refiner = stage_sources.pop("walk-refine")
+    assert refiner.strip() == (work / "examples/standalone-refine.s").read_bytes().strip()
+    for raw in (builder, source, checker, *stage_sources.values()):
         assert raw.startswith(prelude) and raw.count(prelude) == 1
     execute(compiler, source.removeprefix(prelude), fail=True)
     table = execute(package, b"@core/src/bend/vocabulary.txt\n!diagnose.").removesuffix(b"diagnose.\n")
-    assert table in source and table not in diagnostics[stage_names.index("loops")]
+    assert table in source and table not in stage_sources["loops"]
 
     scoped = install("scoped-compiler", execute(compiler, source))
     scoped_builder = install("scoped-package", execute(scoped, builder))
@@ -275,7 +281,7 @@ with TemporaryDirectory() as tmp:
     runtime.write_bytes(original)
     assert rebuild("--builder", driver=driver) == installed
     # Fail at the last stage, after compiling the replacement compiler.
-    final_manifest = work / "tools/walk-weighted.sources"
+    final_manifest = work / "tools/walk-refine.sources"
     final_manifest.write_bytes(b"missing.s\n!\n")
     assert rebuild("--plain", fail=True) == installed
     assert rebuild("--builder", driver=driver, fail=True) == installed

@@ -63,6 +63,8 @@ with TemporaryDirectory() as directory:
     installed = folder / "ordinary"
     check_call([s3, "stages", "--refine-loops", "-o", installed])
     assert (installed / "walk-refine").read_bytes() == native.read_bytes()
+    if directory := os.getenv("SLANG_LAYOUTS"):
+        assert (Path(directory) / "walk-refine").read_bytes() == native.read_bytes()
     compare([(0, 0)], [[0]])
     compare([(-2147483648, 2147483647), (0, 0), (0, 0)], [[2], [0], [1]])
     compare([(0, 0), (0, 0), (-1, 1)], [[1, 2], [2, 0], [2, 2]])
@@ -265,6 +267,7 @@ line <_ {~line~} values /l values count #l count~ >""")
     for program, status, output in [
         ("0 row l row 1 x [l] x~ >", 2, None),
         ("{ 1 x# } unused$ x~ >", 2, None),
+        ("{ 1 > } a$ { a.. } b$ b.", 0, b"\n 1"),
         ("42 > 7 <--", 7, b"\n 42"),
         ("2 <--", 2, b""),
         ("2147483647 1 + =~ x# x~ >", 2, None),
@@ -283,7 +286,7 @@ line <_ {~line~} values /l values count #l count~ >""")
                     "row <_ {~row~} row /l", "1 2 << undefined.? //",
                     "{ later. } early$ { 5 > } later$ early.",
                     "{ 1 2 << again.? // } again$ again.",
-                    "{ 1 > } a$ { a.. } b$ b.", "{ spin.. 1 > } spin$ spin.",
+                    "{ 1 > } a$ { a.. 2 > } b$ b.", "{ spin.. 1 > } spin$ spin.",
                     "1 2 + =~ x# x~ >_", "x@ l-", "local: l-", "name{value} l-",
                     "1 ::local#", "1 name# {oops} late$", "broken {tag", "x <_ {~x~~x~} a /l",
                     "{ 1 a~~# a~~ > } show$ show.", "{ '~value~' > } show$ show.",
