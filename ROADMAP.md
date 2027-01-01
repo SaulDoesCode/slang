@@ -2,11 +2,11 @@
 
 ## Next compiler session
 
-1. **Resolve finite operator choices in Slang.** Start with [choice](examples/standalone-choice.s). Its counted fill, integer map, sum and score now compile. Resolve the two literal definitions of `op` through the guarded `scale` call and the `inner` and `step` scripts. Compile the selected operation at its use site. Reject an open set of replacements before publishing an ELF. Extend the same analysis to [independent](examples/standalone-independent.s) and [decisions](examples/standalone-decisions.s) inside list forks. Keep each item's bindings separate and preserve checked failure order.
+1. **Keep text rows alive across list operations.** Start with [inherit](examples/standalone-inherit.s), then [transfer](examples/standalone-transfer.s) and [row loops](examples/standalone-row-loops.s). Keep leading zeros, spaces and nonnumeric words such as `FFFF` intact across indexed reads, writes, split, copy and join. Check that a missed read preserves the prior binding and that editing a copy leaves its source unchanged. Numeric terminal joins and count-only splits already work.
 
-2. **Keep text rows alive across list operations.** [Inherit](examples/standalone-inherit.s), [transfer](examples/standalone-transfer.s) and [row loops](examples/standalone-row-loops.s) need lossless cells such as `0000` and a joined row that can be read again. Extend the existing indexed read, write, split and join paths. Test replacement, an out-of-range read and a later use of a copied row. The numeric terminal join and count-only split already work.
+2. **Carry fractional values through locals and lists.** [Lanes](examples/standalone-lanes.s) needs a signed quarter step and an eighth offset in each cell. [Dyadic](examples/standalone-dyadic.s) keeps an exact fractional score across a branch. Reuse the existing signed quotient printer for exact results. Track the scale through every consumer and check intermediate range before specializing.
 
-3. **Carry real arithmetic through the freestanding compiler.** Start with [fraction](examples/standalone-fraction.s) and [lanes](examples/standalone-lanes.s). Keep division and ordered binary64 operations distinct from the checked integer path. Reuse the Slang reader, emitter and linker. Compare values, rounding and printed output with the interpreter and hosted assembler before taking on [ordered](examples/standalone-ordered.s) and [balance](examples/standalone-balance.s).
+3. **Preserve ordered binary64 arithmetic.** [Real](examples/standalone-real.s), [ordered](examples/standalone-ordered.s) and [balance](examples/standalone-balance.s) need rounded results that survive arithmetic, ordered sums and output. Check operations and printed values against the interpreter. Keep the direct integer comparison described below limited to its proven domain.
 
 ## Deferred library and database work
 
@@ -22,22 +22,39 @@ Read [Writing Slang](STYLE.md) before changing library code. Use the public word
 
 ### Standalone counted programs
 
-Direct `slangc` builds rose from 1 of 35 unchanged `examples/standalone-*.s` files at `188dc08` to 7 after `87f8113` and `97a2b3a`. [Sum](examples/standalone-sum.s), [score](examples/standalone-score.s), [pair](examples/standalone-pair.s), [snapshot](examples/standalone-snapshot.s), [loop](examples/standalone-loop.s) and [fill](examples/standalone-fill.s) joined [refine](examples/standalone-refine.s). The six additions produced the same output as the interpreter and the hosted assembler. The staged CLI produced identical executables to the direct compiler.
+Direct `slangc` builds rose from 1 of 35 unchanged `examples/standalone-*.s` files at `188dc08` to 7 at `d49c91e` and 14 at `8b16b7d`. [Sum](examples/standalone-sum.s), [score](examples/standalone-score.s), [pair](examples/standalone-pair.s), [snapshot](examples/standalone-snapshot.s), [loop](examples/standalone-loop.s) and [fill](examples/standalone-fill.s) joined [refine](examples/standalone-refine.s). The first six additions produced the same output as the interpreter and the hosted assembler. The staged CLI produced identical executables to the direct compiler.
 
 Run `SLANGC=target/dev/slangc python3 tools/check_counted.py --inventory` with an installed CLI and matching sibling stages. The inventory measures compilation only. Exit 0 means success and 2 means rejection. The older default `s3 standalone` builds 23.
 
 | Compiler coverage | Examples |
 | --- | --- |
-| Both | fill, loop, pair, score, snapshot, sum |
+| Both | choice, decisions, divergent, fill, float-guard, fraction, independent, loop, pair, score, selector, snapshot, sum |
 | Direct only | refine |
-| Hosted only, operator choices | choice, decisions, divergent, float-guard, independent, selector |
-| Hosted only, real arithmetic | balance, dyadic, fraction, lanes, ordered, real |
+| Hosted only, real arithmetic | balance, dyadic, lanes, ordered, real |
 | Hosted only, text rows and clocks | inherit, row-loops, transfer, clock, elapsed |
 | Neither of these two routes | chains, columns, graph, groups, heads, links, partition, probe, signatures, successors, width |
 
+**Guarded replacement.** [Choice resolution](core/src/bend/choices.s) follows literal operations and script names through nested calls. The latest applicable assignment wins. Only the chosen arm executes. `12b2ade` and `59a9ca1` cover choice, decisions, divergent and independent. In a list fork each capture has a fresh slot and observes memory precedence. At `a8c7fe5` a positive guard on a captured number and a literal can branch at the use site. Other guards keep a saved decision. A new capture with the same spelling cannot change an earlier decision.
+
+**Division.** At `df83705` a terminal `n 8 / =~ >` prints the exact signed result for any positive literal power of two through 256. This covers fraction and selector. At `8b16b7d` the [reader](core/src/bend/program.s) also accepts immediate comparisons such as `score~ 3 / =~ 2.1 >>=` in float-guard and in list forks. For an integer score this comparison reduces to `score~ 6 >>`. Positive literal divisors range from 1 to 1000. Signed decimal thresholds have one to six whole digits and up to six fractional digits. Distinct values are separated by at least 1e-9, more than the binary64 spacing near any allowed threshold. For equality with a nonintegral boundary the dividend still executes and can fail. Storing a general fractional result remains open.
+
+**Checks.** [Counted tests](tools/check_counted.py) compare the seven new examples at eight argument counts with interpreted and hosted runs. The staged CLI and direct compiler emit identical executables. Cases cover all 256 signed residues around zero, nine power-of-two divisors, both signed extremes, 250 scalar threshold comparisons, guarded forks, rebindings and skipped failures. Run `python3 tools/check_rebuild.py target/dev/slangc --match-seed` to check two generations and the nine stage images.
+
+**Guard performance.** Run `taskset -c 2 python3 tools/bench_remainder.py OLD/slangc NEW/slangc --choices`. This fills 32,000 integers once and repeats the divergent map and sum 32 times. Each line is 1024063992. The median of three batch medians was 12.003 ms at `df83705` and 8.572 ms at `a8c7fe5` (28.6% less elapsed time). The final compiler emitted the same executable for this workload. Individual batch medians ranged from 11.505 to 14.032 ms before and 7.014 to 11.079 ms after. Each batch rotates the programs for three warmups and eleven timed runs including launch and pipes. A local Rust 1.90 comparison with a materialized vector, checked arithmetic and `-C opt-level=3 -C overflow-checks=yes -C panic=abort` measured 5.218 ms. Optimized LLVM IR retained checked addition for the last offset and sum. The x86-64 code branches on overflow in both places. Compilation was timed separately with `--compile examples/standalone-float-guard.s` at 4.085 ms.
+
 **Counted semantics.** A nested `&&&` has its own index and limit. Its last visible `n~` survives return until the next iteration writes a new ordinal. A zero trip leaves it unchanged. The shared iterator handles integer list forks with checked addition, subtraction, multiplication and remainder. An in-place join stages the result before clearing the source. A second script guard reads the condition left by the first call.
 
-The compiler streams `l/` only for a final matching interpolation and print. It counts Unicode-delimited words without parsing numbers when the split list has no use beyond its immediate length. Other splits still require numeric cells. Compile programs importing `std/line.s.` from `core/` so the reader can validate the library. On CPU 2 the median compilation times including launch and pipes were 2.811 ms for sum, 2.421 ms for score and 3.676 ms for pair.
+The compiler streams `l/` only for a final matching interpolation and print. It counts Unicode-delimited words without parsing numbers when the split list has no use beyond its immediate length. Other splits still require numeric cells. Compile programs importing `std/line.s.` from `core/` so the reader can validate the library. Use the installed compiler or the staged command below. The embedded `--loops` route alone lacks the stage's `byte_load` instruction and reports “expected literal module declaration” for choice.
+
+```sh
+cd core
+../target/dev/slangc < ../examples/standalone-choice.s > ../target/choice
+../target/release/s3 standalone --stages ../target/dev --loops ../examples/standalone-choice.s -o ../target/choice-staged
+cmp ../target/choice ../target/choice-staged
+../target/choice-staged a b c d
+```
+
+On CPU 2 the median compilation times including launch and pipes were 2.811 ms for sum, 2.421 ms for score and 3.676 ms for pair.
 
 ### Checked countdown pairs
 
