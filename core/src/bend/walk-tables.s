@@ -26,12 +26,12 @@
   walkFrom~ walkWidth~ add columnEnd#
   numericColumn. :next~ cursor# } walkNumbers$
 { walkWidth~ walkStates~ eq badWalk.! // } stateWidth$
-{ walkName~ rowNames~ eq {1} {0} if tableName#
-  walkName~ baseNames~ eq {1} {tableName~} if tableName#
-  walkName~ edgeNames~ eq {1} {tableName~} if tableName#
-  walkName~ parentNames~ eq {1} {tableName~} if tableName#
-  walkName~ stopNames~ eq {1} {tableName~} if tableName# } isTable$
-{ isTable. tableName~ 1 eq badWalk.? // } distinctName$
+{ walkName~ rowNames~ eq badWalk.? //
+  walkName~ baseNames~ eq badWalk.? //
+  walkName~ edgeNames~ eq badWalk.? //
+  walkName~ parentNames~ eq badWalk.? //
+  walkName~ stopNames~ eq badWalk.? // } distinctName$
+
 { fileBytes l- walkColumn. walkFrom~ labelRows# walkWidth~ walkStates#
   walkStates~ stopMask~ gt badWalk.? //
   walkName~ rowNames# 0 baseNames# 0 edgeNames# 0 parentNames# 0 stopNames#
@@ -128,14 +128,29 @@
   cursor; fetch. shorten. 0 explicitLocal# intern.
   explicitLocal~ 1 eq badWalk.? //
   argument~ walkName# distinctName. walkName~ walkInput# cursor; } fixedWalk$
-{ cursor~ dec cursor# walkLine. } readWalkLine$
-{ lawStart~ 0 ge badWalk.? //
-  skipWalkComments. planWalk.
-  cursor; walkToken. 0 fixedInput#
+{Additional numeric lists use the ordinary list records. Their
+ cells stay mutable and need no special treatment in a walk.} //
+{ walkOperand. kind~ literalTag~ eq <-! //
+  saveRecord. cursor; walkValues.. } walkValues$
+{ walkValues.
+  kind~ nameTag~ eq badWalk.! //
+  argument~ walkName# distinctName. saveRecord.
+  cursor; walkToken. escapedAppend. listEnd~ 1 eq badWalk.! //
+  commandTag~ kind# appendOp~ commandBase~ sub argument# saveRecord. cursor; } walkList$
+{ skipWalkComments. cursor; walkToken.
   last~ atSign~ eq fixedWalk.? //
-  fixedInput~ 0 eq readWalkLine.? //
+  fixedInput~ 1 eq <-? //
+  first~ less~ eq {1} {0} if :line#
+  cursor~ dec cursor#
+  :line~ 1 eq walkLine.? //
+  :line~ 1 eq <-? //
+  walkList. walkInputs.. } walkInputs$
+{ lawStart~ 0 ge badWalk.? //
+  skipWalkComments. planWalk. 0 fixedInput# walkInputs.
+
   {The reader recognizes byte_walk and the guarded exit by spelling.} //
   chars walkKeyword #l 92 98 121 116 101 95 119 97 108 107 chars l
+  chars histogramKeyword #l 98 121 116 101 95 104 105 115 116 chars l
   chars unlessExit #l 60 45 45 33 chars l } prepareWalk$
 
 { walkSymbol. walkName~ expectedName~ eq badWalk.! //
@@ -143,20 +158,33 @@
 { walkOperand. kind~ loadTag~ eq badWalk.! //
   applyBindings. argument~ walkSlot# cursor; } walkSource$
 { walkSymbol. implicit. argument~ walkSlot~ eq badWalk.! // } sameDestination$
-{ walkOperand. kind~ literalTag~ eq badWalk.! //
-  argument~ 0 lt badWalk.? //
+{ argument~ 0 lt badWalk.? //
   argument~ 255 gt badWalk.? //
   argument~ failureStatus# cursor; walkToken. unlessExit~ keyword# 4 wordSize# tokenIs.
-  matchedWord~ 1 eq badWalk.! //
+  matchedWord~ 1 eq badWalk.! // } walkCode$
+{ applyBindings. argument~ 0 eq badWalk.? //
+  guardedScript. -1 argument~ sub failureStatus# } walkHandler$
+{The next statement may ignore the result. Encode a checked
+ exit as its status, a named handler below -1 and no guard as -1.} //
+{ walkOperand. kind~ literalTag~ eq walkCode.? //
+  kind~ noTag~ eq walkHandler.? //
+  failureStatus~ -1 eq <-? //
   cursor; walkOperand. kind~ commandTag~ eq badWalk.! //
   argument~ commandBase~ add commentOp~ eq badWalk.! //
   cursor; } walkFailure$
-{ owner~ 0 eq badWalk.? //
-  arity~ 0 gt badWalk.? //
-  fetch. first~ quoteChar# left~ inc inner# right~ dec limit# literal.
+
+{ fetch. first~ quoteChar# left~ inc inner# right~ dec limit# literal.
   kind~ interpolateTag~ eq badWalk.! //
   applyBindings. argument~ walkInput~ eq badWalk.! //
-  cursor; walkSource. walkSlot~ walkPosition#
+  cursor; } matchInput$
+{ -1 failureStatus# cursor~ count~ lt walkFailure.? //
+  chars :site #l :site~ 3 add capacity~ gt badWalk.? //
+  walkPosition~ chars l walkState~ chars l failureStatus~ chars l
+  walkStepTag~ kind# :site~ argument# saveRecord.
+  1 handled# } saveWalk$
+{ owner~ 0 eq badWalk.? //
+  arity~ 0 gt badWalk.? //
+  matchInput. walkSource. walkSlot~ walkPosition#
   walkSource. walkSlot~ walkState#
   walkPosition~ walkState~ eq badWalk.? //
   rowNames~ expectedName# matchTable.
@@ -166,12 +194,22 @@
   stopNames~ expectedName# matchTable.
   walkPosition~ walkSlot# sameDestination.
   walkState~ walkSlot# sameDestination.
-  cursor; -1 failureStatus# cursor~ count~ lt walkFailure.? //
-  chars :site #l :site~ 3 add capacity~ gt badWalk.? //
-  walkPosition~ chars l walkState~ chars l failureStatus~ chars l
-  walkStepTag~ kind# :site~ argument# saveRecord.
-  1 walkUsed# 1 handled# } walkCall$
+  cursor; saveWalk. 1 walkUsed# } walkCall$
+{When only the status of byte_hist is observed, validation of
+ the same line already supplies it. Reject every use of the text
+ destination in symbolCheck, even in code preceding the check.
+ Slot zero cannot denote a cursor.} //
+{ owner~ 0 eq badWalk.! //
+  fixedInput~ 1 eq badWalk.? //
+  unusedHistogram~ 0 eq badWalk.! //
+  matchInput. walkSymbol. distinctName. walkName~ walkInput~ eq badWalk.? //
+  walkName~ unusedHistogram# cursor;
+  0 walkPosition# 0 walkState# saveWalk. } histogramCheck$
+{ cursor~ 2 add :command# :command~ count~ ge <-? //
+  cursor~ :saved# :command~ cursor# fetch. histogramKeyword~ keyword# 9 wordSize# tokenIs.
+  :saved~ cursor# fetch. matchedWord~ 1 eq histogramCheck.? // } tryHistogram$
 { first~ openBrace~ eq <-! //
+  tryHistogram. handled~ 1 eq <-? //
   cursor~ 10 add :command# :command~ count~ ge <-? //
   cursor~ :saved# :command~ cursor# fetch. walkKeyword~ keyword# 10 wordSize# tokenIs.
   :saved~ cursor# fetch. matchedWord~ 1 eq walkCall.? // } tryWalk$

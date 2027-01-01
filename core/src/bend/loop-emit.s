@@ -39,6 +39,7 @@
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
+  symbol~ unusedHistogram~ eq reject.? //
   grow. } symbolCheck$
 {Use inclusive bounds for successful executions. Every call and
  script boundary starts a generation. Conditional writes also
@@ -641,12 +642,23 @@
   operandFacts~ 0 >> <-? //
   fileBytes rowStart #l rowStart~ lastRowStart~ >> <-? //
   kind~ remainderOp~ == remainderDomain.? // } proveDomain$
+{ reserve. label~ firstNegative# reserve. label~ printed#
+  133 192 image l firstNegative~ target# negative.
+  numberLabel~ target# invoke. printed~ target# jump.
+  firstNegative~ target# mark.
+  102 65 199 69 0 10 32 65 198 69 2 45 73 131 197 3 247 216 image l digitsLabel~ target# invoke.
+  printed~ target# mark. } firstNumber$
+{ 72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
+  firstNumber. advance. } printNumber$
 { lower~ rightLow# upper~ rightHigh# operandFacts~ rightFacts# unrestricted.
   kind~ addOp~ == plus.? //
   kind~ subtractOp~ == minus.? //
   kind~ multiplyOp~ == multiply.? //
   kind~ remainderOp~ == remainder.? //
-  proveDomain. advance. resultTag~ expected# consume. storeValue. } arithmetic$
+  proveDomain. advance. resultTag~ expected# consume.
+  kind~ printOp~ eq {1} {0} if :print#
+  :print~ 1 eq printNumber.? //
+  :print~ 0 eq storeValue.? // } arithmetic$
 
 {Lists use separate two-MiB regions. Array IDs follow first use.
  A missed read keeps the previous destination.} //
@@ -867,14 +879,6 @@
 { reserveText. 10 octet# putByte. textItem. moreText.
   kind~ suffixTag~ == printSuffix.? //
   printOp~ expected# consume. } printText$
-{ reserve. label~ firstNegative# reserve. label~ printed#
-  133 192 image l firstNegative~ target# negative.
-  numberLabel~ target# invoke. printed~ target# jump.
-  firstNegative~ target# mark.
-  102 65 199 69 0 10 32 65 198 69 2 45 73 131 197 3 247 216 image l digitsLabel~ target# invoke.
-  printed~ target# mark. } firstNumber$
-{ 72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
-  firstNumber. advance. } printNumber$
 { reserve. label~ positive#
   65 198 69 0 32 73 255 197 68 137 192 133 192 15 137 image l positive~ target# relative.
   65 198 69 0 45 73 255 197 247 216 image l positive~ target# mark.
@@ -908,7 +912,8 @@
 { 128 189 image l memoryFlag. 0 image l
   15 69 141 image l memoryAddress. } secondMemory$
 { 185 image l arg~ value# dword. arg~ lower# arg~ upper# } secondLiteral$
-{ kind~ loadTag~ == reject.! //
+{ kind~ interpolateTag~ eq loadSet.? //
+  kind~ loadTag~ == reject.! //
   dynamic. arg~ symbol# slot. checkRead. readRange.
   registerLoop~ 1 == secondRegister.? //
   registerLoop~ 1 == <-? //
@@ -1476,8 +1481,18 @@
   reserve. label~ walkFailed# } walkSite$
 
 { slot. banks~ numericStore~ eq reject.! // checkRead. } walkBinding$
+{ -1 walkStatus~ sub arg# callable. emitCall. } callWalkFailure$
+{ 1 arg# setLineCondition.
+  reserve. label~ :after# :after~ target# jump.
+  walkFailed~ target# mark.
+  walkStatus~ 0 ge walkExit.? //
+  0 arg# setLineCondition. walkStatus~ -1 lt callWalkFailure.? //
+  :after~ target# mark. advance. } finishWalk$
+{ lineLengthCheck. finishWalk. } checkWalkInput$
 { walkMode~ 1 eq reject.! //
   walkSite. forgetRanges. forgetBound.
+  walkPosition~ 0 eq checkWalkInput.? //
+  walkPosition~ 0 eq <-? //
   reserve. label~ :finish# reserve. label~ :next#
   walkPosition~ symbol# walkBinding. 139 141 image l emitSlot.
   walkState~ symbol# walkBinding. 139 133 image l emitSlot.
@@ -1499,11 +1514,7 @@
   131 224 image l stopMask~ dec :mask# :mask~ image l
   137 133 image l emitSlot.
   walkPosition~ symbol# slot. 137 141 image l emitSlot.
-  1 arg# setLineCondition.
-  reserve. label~ :after# :after~ target# jump.
-  walkFailed~ target# mark.
-  walkStatus~ 0 ge walkExit.? //
-  0 arg# setLineCondition. :after~ target# mark. advance. } emitWalk$
+  finishWalk. } emitWalk$
 
 { kind~ statementTag#
   statementTag~ walkStepTag~ eq emitWalk.? //

@@ -1,6 +1,12 @@
 { last~ dot~ == badImport.! // } requireLibrary$
 { kind~ nameTag~ eq <-! //
   argument~ walkName# distinctName. walkName~ walkInput~ eq badWalk.? // } protectTables$
+{ last~ atSign~ eq <-! //
+  storeTag~ kind# stem. applyBindings. memoryTag~ kind# saveRecord.
+  1 handled# cursor; } memoryBinding$
+{ first~ escape~ eq <-! //
+  left; bounds. 1 wantCommand# find. code~ -1 lt badWalk.! //
+  -2 code~ sub commandBase~ add readOp~ eq badWalk.! // } walkPrimitive$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -16,8 +22,11 @@
   tokenLead~ apostrophe~ == quoteOperand.? //
   tokenLead~ apostrophe~ == <-? //
   libraryTop~ 1 == requireLibrary.? //
+  coreEnabled~ 0 eq memoryBinding.? //
+  handled~ 1 eq <-? //
   last~ atSign~ == popLocal.? //
   handled~ 1 == <-? //
+  walkMode~ 1 eq walkPrimitive.? //
   classify. kind~ callTag~ == tryLibrary.? //
   importing~ 1 == <-? //
   libraryTop~ 1 == badImport.? //
@@ -964,7 +973,7 @@
   importWords.
   {The standard library prelude selects static using clauses.} //
   chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l
-  0 walkMode# 0 walkUsed#
+  0 walkMode# 0 walkUsed# 0 unusedHistogram#
   0 pos# sourceLength~ length# preludeToken. tokenRange. 14 wordSize# keywordMatch.
   matchedWord~ 1 == enableModules.? //
   chars keyword #l 115 116 100 47 99 111 114 101 46 115 46 chars l

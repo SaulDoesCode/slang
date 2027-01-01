@@ -67,7 +67,7 @@ with TemporaryDirectory() as temp:
         install(app, execute(compiler, raw))
         assert execute(app, data) == expected, raw
 
-    # Both walk examples use the program's actual input and cursor
+    # The walk examples use the program's actual input and cursor
     # destinations. An empty suffix leaves both positions unchanged.
     counted = (root / "examples/byte-count.s").read_text()
     walked = (root / "examples/byte-walk.s").read_text()
@@ -78,7 +78,7 @@ with TemporaryDirectory() as temp:
         for data in inputs:
             expected = run([cli, "run", example], input=data, cwd=work, capture_output=True, timeout=5)
             actual = run([app], input=data, env={"PATH": ""}, cwd=work, capture_output=True, timeout=5)
-            assert expected.returncode in (0, 1) and not expected.stderr, expected.stderr[:140]
+            assert expected.returncode in (0, 1, 64, 65) and not expected.stderr, expected.stderr[:140]
             assert (actual.returncode, actual.stdout, actual.stderr) == (
                 expected.returncode, expected.stdout, b""), (body, data[:40], actual, expected)
 
@@ -87,6 +87,26 @@ with TemporaryDirectory() as temp:
                            b"61" * 4097 + b"6261", b"6162610", b"ffG1", b"61 62",
                            b"616261ffzz\n", b"00" * 4096 + b"0g"])
     compare_walk(walked, [b""])
+    for mode in ("stream", "score", "rating", "resume"):
+        walk_body = (root / f"examples/byte-{mode}.s").read_text()
+        compare_walk(walk_body, [b"", b"61", b"6162", b"61626161", b"6162616261",
+                                 b"ABff6162616261\n", b"6162610", b"616261gg",
+                                 b"6162" * 1025 + b"61\r\n"])
+    resume = (root / "examples/byte-resume.s").read_text()
+    for variant in (resume + "\nhistogram~ >", resume.replace("input <_", "input <_ 1 histogram#"),
+                    resume.replace("outside.!", "unknown.!"), resume.replace("histogram", "edges")):
+        execute(compiler, variant.encode(), 2)
+    rating = (root / "examples/byte-rating.s").read_text()
+    compare_walk(rating.replace("0 2 0 -3 weights", "7 -1 0 8 weights"), [b"6162616261", b"61"])
+    compare_walk(rating.replace("0 2 0 -3 weights", "0 1 weights"), [b"6162616261"])
+    # The highest seven-bit destination still carries a separate stop flag.
+    def boundary_graph(states):
+        empty = " {}" * (states - 1)
+        return (f"61{empty} labels \\l\n0{' 1' * (states-1)} bases \\l\n"
+                f"{states-1} edges \\l\n{'0 ' * states}failure \\l\n"
+                f"{'0 ' * (states-1)}1 stops \\l\ninput <_\n" + walked[walked.index("0 pos#"):])
+    compare_walk(boundary_graph(128), [b"6161", b"00"])
+    execute(compiler, boundary_graph(129).encode(), 2)
     # The first duplicate wins. State one inherits from a later row.
     # An explicit edge to zero masks a matching inherited transition.
     graph = (walked.replace("61 62 61 {}", "{6161ff} {62} {61} {}")
