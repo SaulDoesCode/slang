@@ -1861,6 +1861,7 @@ fn native_sparse_planner_checks_the_graph_before_emitting_rows() {
     flags[98] = "1";
     let mask = flags.join(" ");
     let valid = format!("{mask}\n0 3 0 2\n1 0 1 0\n2 97 1 97 2\n0\n1 98 3\n1 97 2");
+    fs::write(dir.join("walk-order.s"), include_str!("../../core/src/bend/walk-order.s")).unwrap();
     fs::write(dir.join("walk.s"), include_str!("../../core/src/bend/walk.s")).unwrap();
     let expected = execute(Command::new(env!("CARGO_BIN_EXE_s3")).args(["run", "walk.s"]), &valid);
     assert!(expected.status.success());

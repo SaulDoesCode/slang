@@ -196,7 +196,10 @@ const WRITER: Stage = Stage {
     name: "writer",
     source: include_str!("llvm.s"),
 };
-pub const WALK: Stage = Stage { name: "walk", source: include_str!("walk.s") };
+pub const WALK: Stage = Stage {
+    name: "walk",
+    source: concat!(include_str!("walk-order.s"), "1 orderEmbedded#\n", include_str!("walk.s")),
+};
 pub const ELF: Stage = Stage { name: "elf", source: include_str!("elf.s") };
 pub const STAGES: [Stage; 4] = [SCAN, BLOCKS, LOWER, WRITER];
 

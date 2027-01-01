@@ -1743,6 +1743,7 @@
 { reserve. label~ :next# reserve. label~ :done#
   reserve. label~ :carriage# reserve. label~ discardHex#
   reserve. label~ :failed#
+  76 141 21 image l classLabel~ target# relative.   {lea r10,[rip+classes]} //
   49 201 image l                     {xor ecx,ecx} //
   :next~ target# mark. getbyteLabel~ target# invoke.
   128 250 10 image l :done~ target# equal.
@@ -1752,6 +1753,7 @@
   getbyteLabel~ target# invoke.
   128 250 10 image l :failed~ target# equal.
   decodeDigit. 68 9 194 image l      {or edx,r8d} //
+  65 15 182 20 18 image l          {movzx edx,byte [r10+rdx]} //
   65 136 148 12 image l walkDataField. 255 193 image l
   :next~ target# jump.
   :carriage~ target# mark. getbyteLabel~ target# invoke.
@@ -1771,11 +1773,14 @@
 { 16 1024 mul 1024 mul walkCapacity#
   listLimit~ 8 sub listLimit# listLimit~ listBytes~ mul walkDataBase#
   readHexLine. } loadWalkInput$
+{ reserve. label~ classLabel# classLabel~ target# mark.
+  walkClasses~ walkCell# walkTable~ walkEnd# emitWalkCells. } embedClasses$
 { walkInput~ symbol# lineRole~ role# recordRole.
   reserve. label~ :begin# reserve. label~ walkRows#
   :begin~ target# jump.
+  fixedInput~ 0 eq embedClasses.? //
   walkRows~ target# mark. walkTable~ walkCell#
-  walkStates~ 256 mul walkTable~ add walkEnd# emitWalkCells.
+  orderCells~ walkTable~ add walkEnd# emitWalkCells.
   fixedInput~ 1 eq embedWalkInput.? //
   :begin~ target# mark. fixedInput~ 0 eq loadWalkInput.? // } walkPrelude$
 { 68 139 141 image l walkLengthField.              {mov r9d,length} //
@@ -1816,7 +1821,8 @@
   :next~ target# mark.
   fixedInput~ 0 eq readWalkByte.? //
   fixedInput~ 1 eq readLiteralByte.? //
-  193 224 8 9 208 image l                         {index = state times 256 plus byte} //
+  105 192 image l walkStride~ value# dword.        {imul eax,eax,stride} //
+  1 208 image l                                   {add eax,edx} //
   65 15 182 4 2 image l                          {movzx eax,byte [r10+rax]} //
   255 193 168 image l stopMask~ image l            {inc ecx / test al,stop bit} //
   :finish~ target# unequal.

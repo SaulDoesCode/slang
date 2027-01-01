@@ -1,6 +1,6 @@
 {Literal byte walks share the ordinary scanner, binding slots and
  linker. The five leading list declarations describe sparse rows.
- Build a dense transition byte for each state and input octet.
+ Build a transition byte for each state and input class.
  The high bit marks a stop, leaving seven bits for the next state.} //
 { {invalid byte walk} > 2 <-- } badWalk$
 { cursor~ count~ ge badWalk.? //
@@ -20,6 +20,7 @@
 { cursor~ columnEnd~ eq <-? //
   fetch. 0 kind# left~ digitPos# parseNumber.
   kind~ literalTag~ eq badWalk.! //
+  argument~ 0 lt badWalk.? //
   argument~ columnLimit~ ge badWalk.? //
   argument~ fileBytes l cursor; numericColumn.. } numericColumn$
 { walkColumn. cursor~ :next# walkFrom~ cursor#
@@ -40,8 +41,7 @@
   distinctName. walkName~ edgeNames# walkWidth~ edgeCount#
   fileBytes parentStart #l walkNumbers. stateWidth. distinctName. walkName~ parentNames#
   fileBytes stopStart #l 2 columnLimit# walkNumbers. stateWidth. distinctName. walkName~ stopNames#
-  fileBytes parentStart~ :root [l] :root~ 0 eq badWalk.! //
-  fileBytes readyStart #l } readColumns$
+  fileBytes orderFlags #l } readColumns$
 
 { hexDigit~ 65 lt badWalk.? //
   hexDigit~ 70 le <-? //
@@ -59,7 +59,8 @@
  duplicate byte wins, as in the sparse Slang planner.} //
 { hexAt~ left~ eq <-? //
   previousDigit. hexValue~ :low# previousDigit.
-  hexValue~ 16 mul :low~ add rowAddress~ add :at#
+  hexValue~ 16 mul :low~ add columnStart~ add :field#
+  fileBytes :field~ :column [l] rowAddress~ :column~ add :at#
   edgeAt~ dec edgeAt# fileBytes edgeAt~ :next [l]
   :next~ successor# packSuccessor. packedState~ chars :at~ l=
   overlayEdges.. } overlayEdges$
@@ -70,41 +71,42 @@
   :width~ 512 gt badWalk.? //
   fileBytes rowIndex~ :base [l] :base~ 2 mul :width~ add edgeCount~ 2 mul gt badWalk.? //
   :base~ edgeStart~ add edgeAt# right~ hexAt# } rowBounds$
+{Mark the alphabet before assigning any column numbers.} //
+{ orderByte~ 256 eq <-? //
+  0 fileBytes l orderByte; reserveAlphabet.. } reserveAlphabet$
 { hexAt~ left~ eq <-? //
-  hexAt~ 2 sub hexAt# edgeAt; countEdges.. } countEdges$
-{ copyColumn~ 256 eq <-? //
+  previousDigit. hexValue~ :low# previousDigit.
+  hexValue~ 16 mul :low~ add orderFlags~ add :flag#
+  1 fileBytes :flag~ l= edgeAt; markLabels.. } markLabels$
+{ rowIndex~ walkStates~ eq <-? //
+  rowBounds. markLabels. edgeAt~ fileBytes l rowIndex; scanLabels.. } scanLabels$
+{ orderByte~ 256 eq <-? //
+  columnStart~ orderByte~ add :at# fileBytes :at~ :column [l]
+  :column~ chars l orderByte; keepColumns.. } keepColumns$
+
+{ copyColumn~ walkStride~ eq <-? //
   parentAddress~ copyColumn~ add :from# chars :from~ :cell [l]
   rowAddress~ copyColumn~ add :to# :cell~ chars :to~ l=
   copyColumn; inheritBytes.. } inheritBytes$
 { parentStart~ rowIndex~ add :field# fileBytes :field~ :parent [l]
-  readyStart~ :parent~ add :flag# fileBytes :flag~ :done [l]
-  :done~ 0 eq <-? //
-  :parent~ 256 mul walkTable~ add parentAddress#
-  0 copyColumn# inheritBytes. 1 canBuild# } inheritParent$
-{ readyStart~ rowIndex~ add :flag# fileBytes :flag~ :done [l]
-  :done~ 1 eq <-? //
-  rowIndex~ 256 mul walkTable~ add rowAddress#
-  rowIndex~ 0 eq {1} {0} if canBuild#
+  :parent~ walkStride~ mul walkTable~ add parentAddress#
+  0 copyColumn# inheritBytes. } inheritParent$
+{ walkVisit~ walkStates~ eq <-? //
+  queueStart~ walkVisit~ add :at# fileBytes :at~ :state [l]
+  :state~ rowIndex# rowIndex~ walkStride~ mul walkTable~ add rowAddress#
   rowIndex~ 0 gt inheritParent.? //
-  canBuild~ 0 eq <-? //
-  rowBounds. countEdges. right~ hexAt# overlayEdges.
-  1 fileBytes :flag~ l= readyRows; } buildRow$
-{ rowIndex~ walkStates~ eq <-? //
-  buildRow. rowIndex; buildRows.. } buildRows$
-{ readyRows~ :before# 0 rowIndex# buildRows.
-  readyRows~ walkStates~ eq <-? //
-  readyRows~ :before~ eq badWalk.? //
-  finishRows.. } finishRows$
-{ rowIndex~ walkStates~ eq <-? //
-  0 fileBytes l rowIndex; reserveRows.. } reserveRows$
+  rowBounds. edgeEnds~ rowIndex~ add :end# fileBytes :end~ :edge [l]
+  :edge~ edgeAt# overlayEdges. walkVisit; buildRows.. } buildRows$
 { initialCells~ 0 eq <-? //
   packedState~ chars l
   initialCells~ dec initialCells# reserveCells.. } reserveCells$
-{ 128 stopMask# readColumns. cursor~ :resume# 0 rowIndex# reserveRows.
-  chars walkTable #l walkStates~ 256 mul initialCells#
-  walkTable~ initialCells~ add 32 add capacity~ gt badWalk.? //
-  0 successor# packSuccessor. reserveCells.
-  0 readyRows# finishRows. fileBytes l- :resume~ cursor# } planWalk$
+{ 128 stopMask# readColumns. cursor~ :resume#
+  0 orderByte# reserveAlphabet. fileBytes edgeEnds #l 0 rowIndex# scanLabels. orderWalk.
+  chars walkClasses #l
+  walkClasses~ 256 add orderCells~ add 32 add capacity~ gt badWalk.? //
+  0 orderByte# keepColumns. chars walkTable #l
+  orderCells~ initialCells# 0 successor# packSuccessor. reserveCells.
+  0 walkVisit# buildRows. fileBytes l- :resume~ cursor# } planWalk$
 
 {The scope reader keeps the same spans for the table prefix and
  the executable statements. Skip only complete brace comments.} //
@@ -119,7 +121,8 @@
   cursor; } walkLine$
 { hexAt~ left~ eq <-? //
   previousDigit. hexValue~ :low# previousDigit.
-  hexValue~ 16 mul :low~ add :byte# :byte~ chars l
+  hexValue~ 16 mul :low~ add walkClasses~ add :at#
+  chars :at~ :column [l] :column~ chars l
   literalBytes; literalOctets.. } literalOctets$
 { 1 fixedInput# cursor~ dec cursor# fetch. unwrapRow.
   right~ left~ sub 2 mod 0 eq badWalk.! //

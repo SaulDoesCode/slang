@@ -42,23 +42,12 @@ alphabet <_ links <_
   leftline <_ rightline <_ {~leftline~} lefts /l {~rightline~} rights /l
   count~ pair &&& } specialize$
 { {invalid fallback graph} > 2 <-- } bad$
-{ used n~ flag [l] flag~ 0 == 1 width#? // } missing$
-{ used n~ flag [l]
-  flag~ 0 == 0 classes l? //
-  flag~ 0 == 0 >? <-? //
-  width~ classes l
-  width~ > width; } classify$
-{Build reverse links in flat lists. Root has no parent.} //
-{ -1 heads l } init$
-{ n~ 0 == <-? //
-  parents n~ parent [l] parent~ count~ >>= bad.?
-  heads parent~ head [l] head~ siblings l
-  n~ heads parent~ l= } link$
-{ child~ 0 << <-? //
-  child~ queue l siblings child~ next [l] {~next~} child@ expand. } expand$
-{ queue size #l n~ size~ >>= bad.?
-  queue n~ state [l] state~ >
-  heads state~ child [l] expand. } visit$
+{ parents n~ orderInput [l] orderInput~ fileBytes l } copyParent$
+{ columnStart~ n~ + =~ classAt# fileBytes classAt~ classValue [l]
+  classValue~ classes l classValue~ > } emitColumn$
+{ queueStart~ n~ + =~ stateAt# fileBytes stateAt~ queuedState [l]
+  queuedState~ queue l queuedState~ > } emitState$
+
 {Read one stop bit per state
  and one sparse row per line, each with a count and label/target pairs.} //
 { packcell. {~cell~} words l
@@ -78,13 +67,11 @@ alphabet <_ links <_
 { rows n~ packed [l] {~packed~} > } emit$
 { 1 scale#
   {~alphabet~} used /l {~links~} parents /l parents count #l
-  0 width# 256 missing &&& 256 classify &&&
-  width~ count~ * =~ 524288 >> bad.?
-  width~ >
-  count~ init &&&
-  -1 siblings l
-  count~ link &&&
-  0 queue l count~ visit &&&
+  orderEmbedded~ 1 == walk-order.s.! //
+  used fileBytes lcopy 0 orderFlags# fileBytes parentStart #l
+  count~ walkStates# count~ copyParent &&& orderWalk.
+  256 emitColumn &&& walkStride~ width# width~ >
+  count~ emitState &&&
   bits <_
   {~bits~} stops /l
   count~ prepare &&&
