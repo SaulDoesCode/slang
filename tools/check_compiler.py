@@ -67,6 +67,53 @@ with TemporaryDirectory() as temp:
         install(app, execute(compiler, raw))
         assert execute(app, data) == expected, raw
 
+    # Both walk examples use the program's actual input and cursor
+    # destinations. An empty suffix leaves both positions unchanged.
+    counted = (root / "examples/byte-count.s").read_text()
+    walked = (root / "examples/byte-walk.s").read_text()
+
+    def compare_walk(body, inputs):
+        example.write_text(body)
+        install(app, execute(compiler, body.encode()))
+        for data in inputs:
+            expected = run([cli, "run", example], input=data, cwd=work, capture_output=True, timeout=5)
+            actual = run([app], input=data, env={"PATH": ""}, cwd=work, capture_output=True, timeout=5)
+            assert expected.returncode in (0, 1) and not expected.stderr, expected.stderr[:140]
+            assert (actual.returncode, actual.stdout, actual.stderr) == (
+                expected.returncode, expected.stdout, b""), (body, data[:40], actual, expected)
+
+    compare_walk(counted, [b"", b"\n", b"6162616261", b"61626161\r\n",
+                           b"61626162616261\n", b"00" * 2047 + b"616261\n",
+                           b"61" * 4097 + b"6261", b"6162610", b"ffG1", b"61 62",
+                           b"616261ffzz\n", b"00" * 4096 + b"0g"])
+    compare_walk(walked, [b""])
+    # The first duplicate wins. State one inherits from a later row.
+    # An explicit edge to zero masks a matching inherited transition.
+    graph = (walked.replace("61 62 61 {}", "{6161ff} {62} {61} {}")
+             .replace("0 1 2 3 bases", "0 3 4 5 bases")
+             .replace("1 2 3 edges", "1 0 2 3 0 edges")
+             .replace("0 0 0 1 failure", "0 2 0 1 failure")
+             .replace("6162616261 input@", "input <_"))
+    compare_walk(graph, [b"61626162", b"616162", b"FF6162", b"6162zy", b"ff00"])
+    for seed in ("-1 pos# 1 state#", "7 pos# 2 state#", "1 pos# 4 state#", "5 pos# 3 state#"):
+        compare_walk(walked.replace("0 pos# 0 state#", seed), [b""])
+    checked = counted.replace("1 <--!", "7 <--!")
+    install(app, execute(compiler, checked.encode()))
+    failure = run([app], input=b"616261zz", cwd=work, capture_output=True, timeout=5)
+    assert (failure.returncode, failure.stdout, failure.stderr) == (7, b"", b"")
+    for old, new in [
+        ("61 62 61 {}", "61 6 61 {}"), ("61 62 61 {}", "61 0z 61 {}"),
+        ("0 1 2 3 bases", "0 9 2 3 bases"), ("1 2 3 edges", "1 2 4 edges"),
+        ("0 0 0 1 failure", "0 2 1 1 failure"), ("0 0 0 1 stops", "0 0 1 stops"),
+        ("0 0 0 1 stops", "0 0 0 1 failure"), ("input <_", "input <_ 9 bases l"),
+        ("stops pos state", "stops pos pos"), ("labels bases edges", "labels edges bases"),
+        ("input <_", "input <_ 1 input#"), ("1 <--!", "1 <--?"),
+        ("pos~ prev#", "⟨labels⟩private pos~ prev#"), ("0 pos#", "0 pos# 7 pos@"),
+    ]:
+        assert old in counted
+        execute(compiler, counted.replace(old, new).encode(), 2)
+    print("Byte walks, overlap, duplicate labels, fallback, invalid hex and cursor preservation passed")
+
     # Same initial bytes, width and last byte force a collision.
     # A command can also name a slot without hiding the operation.
     compare_program(("std/core.s. 3 area# 7 aria# 8 arαa# 9 arβa# 4 +# "

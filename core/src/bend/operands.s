@@ -258,7 +258,7 @@
 { 0 scoped# 145 freshTag# 146 incYesTag# 147 incNoTag# 148 suffixTag# 149 parameterTag# 150 popTag# 151 memoryTag#
   152 branchTag# 153 alternativeTag# 154 joinTag# 155 repeatTag# 156 liveUnlessTag# 157 iteratorExitTag#
   158 minimumTag# 159 maximumTag# 160 startLineTag# 161 printItemTag# 162 lineConditionTag# 163 skipItemTag#
-  164 passYesTag# 165 passNoTag#
+  164 passYesTag# 165 passNoTag# 166 walkStepTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#

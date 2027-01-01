@@ -1,5 +1,9 @@
 { last~ dot~ == badImport.! // } requireLibrary$
+{ kind~ nameTag~ eq <-! //
+  argument~ walkName# distinctName. walkName~ walkInput~ eq badWalk.? // } protectTables$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
+  0 handled# walkMode~ 1 eq tryWalk.? //
+  handled~ 1 eq <-? //
   selectAction. handled~ 1 == <-? //
   tryImport. importing~ 1 == <-? //
   libraryContext. 0 foundSpill# libraryTop~ 0 == trySpill.? //
@@ -17,6 +21,7 @@
   classify. kind~ callTag~ == tryLibrary.? //
   importing~ 1 == <-? //
   libraryTop~ 1 == badImport.? //
+  walkMode~ 1 eq protectTables.? //
   0 receivingLine# applyBindings. checkAction.
   kind~ returnedLine~ == resumeLine.? //
   receivingLine~ 1 == <-? //
@@ -123,7 +128,8 @@
   -1 newestPromise# } lawNames$
 { lawMarker~ keyword# 3 wordSize# tokenIs. } lawWord$
 { cursor~ count~ == <-? //
-  fetch. lawWord. matchedWord~ 1 == <-? //
+  fetch. detectWalk.
+  lawWord. matchedWord~ 1 == <-? //
   cursor; detectLaw.. } detectLaw$
 { preludeToken. start~ length~ == badLaw.? //
   start~ left# pos~ right# bounds. } lawToken$
@@ -942,12 +948,13 @@
 { cursor~ scopeStart# detectLaw.
   cursor~ count~ << findGroup.? //
   scopeStart~ cursor# } locateLaw$
-{ beginScopes. locateLaw. walkScopes.
+{ beginScopes. locateLaw. walkMode~ 1 eq prepareWalk.? // walkScopes.
   lawStart~ 0 >>= compileLaws.? //
   openPasses~ 0 gt unresolved.? //
+  walkMode~ walkUsed~ eq badWalk.! //
   endCell~ rootRecords# checkSelectors. scripts l- known l- arrays l- } scopedSource$
 { 0 pos# sourceLength~ length# 0 nested# 0 started#
-  collect. detectLaw.
+  collect. detectLaw. walkMode~ 1 eq useScopes.? //
   cursor~ count~ << useScopes.? //
   scoped~ 1 == <-? //
   0 cursor# ordinaryRecords. } readPlainProgram$
@@ -957,6 +964,7 @@
   importWords.
   {The standard library prelude selects static using clauses.} //
   chars keyword #l 115 116 100 47 109 111 100 117 108 101 115 46 115 46 chars l
+  0 walkMode# 0 walkUsed#
   0 pos# sourceLength~ length# preludeToken. tokenRange. 14 wordSize# keywordMatch.
   matchedWord~ 1 == enableModules.? //
   chars keyword #l 115 116 100 47 99 111 114 101 46 115 46 chars l

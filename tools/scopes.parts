@@ -1,4 +1,5 @@
 core/src/bend/scopes.s
 core/src/bend/imports.s
 core/src/bend/core-words.s
+core/src/bend/walk-tables.s
 core/src/bend/program.s

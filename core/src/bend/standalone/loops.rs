@@ -43,6 +43,7 @@ macro_rules! compiler {
             include_str!("../scopes.s"),
             include_str!("../imports.s"),
             include_str!("../core-words.s"),
+            include_str!("../walk-tables.s"),
             include_str!("../program.s"),
             include_str!($driver),
         )

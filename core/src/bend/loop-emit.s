@@ -134,7 +134,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ passNoTag~ >> reject.? //
+  rawTag~ walkStepTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -1412,7 +1412,102 @@
   -2 stores symbol~ l=
   199 133 image l emitSlot. space32.
   198 133 image l emitFlag. 0 image l advance. } freshSlot$
+{Decode one complete hexadecimal line before entering the program.
+ Reserve the last eight list banks for the 16 MiB byte input limit.
+ ECX counts decoded octets. A failed read leaves a negative length
+ so the source failure guard runs only if the walk is reached.} //
+{ 262144 value# dword. } walkLengthField$  {above the scalar flags} //
+{ walkDataBase~ value# dword. } walkDataField$
+{ reserve. label~ :digit#
+  131 234 48 131 250 9 image l       {sub edx,'0' / cmp edx,9} //
+  :digit~ target# atMost.
+  131 202 32 131 234 49 image l      {fold case / subtract 'a' minus '0'} //
+  131 250 5 image l discardHex~ target# above.
+  131 194 10 image l :digit~ target# mark. } decodeDigit$
+{ reserve. label~ :next# reserve. label~ :done#
+  reserve. label~ :carriage# reserve. label~ discardHex#
+  reserve. label~ :failed#
+  49 201 image l                     {xor ecx,ecx} //
+  :next~ target# mark. getbyteLabel~ target# invoke.
+  128 250 10 image l :done~ target# equal.
+  128 250 13 image l :carriage~ target# equal.
+  129 249 image l walkCapacity~ value# dword. discardHex~ target# atLeast.
+  decodeDigit. 65 137 208 65 193 224 4 image l  {mov r8d,edx / shl r8d,4} //
+  getbyteLabel~ target# invoke.
+  128 250 10 image l :failed~ target# equal.
+  decodeDigit. 68 9 194 image l      {or edx,r8d} //
+  65 136 148 12 image l walkDataField. 255 193 image l
+  :next~ target# jump.
+  :carriage~ target# mark. getbyteLabel~ target# invoke.
+  128 250 13 image l :carriage~ target# equal.
+  128 250 10 image l :done~ target# equal.
+  discardHex~ target# mark. getbyteLabel~ target# invoke.
+  128 250 10 image l discardHex~ target# unequal.
+  :failed~ target# mark. 185 image l -1 value# dword.
+  :done~ target# mark. 137 141 image l walkLengthField. } readHexLine$
+{ walkCell~ walkEnd~ eq <-? //
+  chars walkCell~ :cell [l] :cell~ image l walkCell; emitWalkCells.. } emitWalkCells$
+{ literalLeft~ 0 eq <-? //
+  literalLeft~ dec literalLeft# literalStart~ literalLeft~ add :at#
+  chars :at~ :byte [l] :byte~ image l emitLiteralBytes.. } emitLiteralBytes$
+{ reserve. label~ literalLabel# literalLabel~ target# mark.
+  literalBytes~ literalLeft# emitLiteralBytes. } embedWalkInput$
+{ 16 1024 mul 1024 mul walkCapacity#
+  listLimit~ 8 sub listLimit# listLimit~ listBytes~ mul walkDataBase#
+  readHexLine. } loadWalkInput$
+{ walkInput~ symbol# lineRole~ role# recordRole.
+  reserve. label~ :begin# reserve. label~ walkRows#
+  :begin~ target# jump.
+  walkRows~ target# mark. walkTable~ walkCell#
+  walkStates~ 256 mul walkTable~ add walkEnd# emitWalkCells.
+  fixedInput~ 1 eq embedWalkInput.? //
+  :begin~ target# mark. fixedInput~ 0 eq loadWalkInput.? // } walkPrelude$
+{ 68 139 141 image l walkLengthField.              {mov r9d,length} //
+  69 133 201 image l walkFailed~ target# negative. } lineLengthCheck$
+{ 76 141 29 image l literalLabel~ target# relative. {lea r11,[rip+bytes]} //
+  65 185 image l literalBytes~ value# dword. } literalLengthCheck$
+{ 65 15 182 148 12 image l walkDataField. } readWalkByte$
+{ 65 15 182 20 11 image l } readLiteralByte$       {movzx edx,byte [r11+rcx]} //
+{ 187 image l walkStatus~ value# dword.
+  publishstatusLabel~ target# jump. } walkExit$
+{ arg~ :at# chars :at~ :position [l] :at;
+  chars :at~ :state [l] :at; chars :at~ :status [l]
+  :position~ walkPosition# :state~ walkState# :status~ walkStatus#
+  reserve. label~ walkFailed# } walkSite$
+
+{ slot. banks~ numericStore~ eq reject.! // checkRead. } walkBinding$
+{ walkMode~ 1 eq reject.! //
+  walkSite. forgetRanges. forgetBound.
+  reserve. label~ :finish# reserve. label~ :next#
+  walkPosition~ symbol# walkBinding. 139 141 image l emitSlot.
+  walkState~ symbol# walkBinding. 139 133 image l emitSlot.
+  61 image l walkStates~ value# dword. walkFailed~ target# atLeast.
+  fixedInput~ 0 eq lineLengthCheck.? //
+  fixedInput~ 1 eq literalLengthCheck.? //
+  68 57 201 image l walkFailed~ target# above.     {cmp ecx,r9d} //
+  :finish~ target# equal.
+  76 141 21 image l walkRows~ target# relative.    {lea r10,[rip+rows]} //
+  :next~ target# mark.
+  fixedInput~ 0 eq readWalkByte.? //
+  fixedInput~ 1 eq readLiteralByte.? //
+  193 224 8 9 208 image l                         {index = state times 256 plus byte} //
+  65 15 182 4 2 image l                          {movzx eax,byte [r10+rax]} //
+  255 193 168 image l stopMask~ image l            {inc ecx / test al,stop bit} //
+  :finish~ target# unequal.
+  68 57 201 image l :next~ target# below.
+  :finish~ target# mark.
+  131 224 image l stopMask~ dec :mask# :mask~ image l
+  137 133 image l emitSlot.
+  walkPosition~ symbol# slot. 137 141 image l emitSlot.
+  1 arg# setLineCondition.
+  reserve. label~ :after# :after~ target# jump.
+  walkFailed~ target# mark.
+  walkStatus~ 0 ge walkExit.? //
+  0 arg# setLineCondition. :after~ target# mark. advance. } emitWalk$
+
 { kind~ statementTag#
+  statementTag~ walkStepTag~ eq emitWalk.? //
+  statementTag~ walkStepTag~ eq <-? //
   statementTag~ lineConditionTag~ == lineCondition.? //
   statementTag~ lineConditionTag~ == <-? //
   statementTag~ startLineTag~ == startLine.? //
@@ -1540,5 +1635,6 @@ fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart# scoped~ 1 == planBanks.? //
 argumentCountSlot~ 0 >> specializeLaw.? //
 frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
+walkMode~ 1 eq walkPrelude.? //
 advance. compile. pendingBodies~ 0 gt unresolved.? // branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. scoped~ 1 == bindingFailure.? // } compileImage$
