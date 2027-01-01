@@ -2,13 +2,13 @@
 
 ## Next compiler session
 
-1. **Compile byte walks directly with slangc.** [byte-count.s](examples/byte-count.s) still reports an unsupported operand. The forward passes now link. Extend the reader for escaped list primitives, literal label rows and checked hexadecimal input. Reuse the Slang transition planner. Verify overlaps, invalid input, cursor progress and termination.
+1. **Carry live numeric values around tail cycles.** [The couriers](examples/tail-calls.s) demonstrate the cost of repeatedly loading and storing a countdown. Reuse the measured loop's register assignment across compatible script entries. Publish observable values on every exit and keep checks for missing bindings and overflow.
 
-2. **Carry live numeric values around tail cycles.** [The couriers](examples/tail-calls.s) demonstrate the cost of repeatedly loading and storing a countdown. Reuse the measured loop's register assignment across compatible script entries. Publish observable values on every exit and keep checks for missing bindings and overflow.
+2. **Track list changes inside called frames.** Initializers now have separate evidence. A reached write during replay can still end the proof. Track the affected list across calls and selected branches while preserving checks for unknown aliases.
 
-3. **Track list changes inside called frames.** Initializers now have separate evidence. A reached write during replay can still end the proof. Track the affected list across calls and selected branches while preserving checks for unknown aliases.
+3. **Fuse more byte reductions.** Direct comparison followed by sum is packed. Extend the range proof to a simple arithmetic map between the filter and sum, and to filtered folds with explicit seeds. Check near-limit seeds, first failures and empty selections.
 
-4. **Fuse more byte reductions.** Direct comparison followed by sum is packed. Extend the range proof to a simple arithmetic map between the filter and sum, and to filtered folds with explicit seeds. Check near-limit seeds, first failures and empty selections.
+4. **Share the transition planner across compiler profiles.** The six byte walk examples now compile directly. Bring the sparse column and parent ordering passes from [walk.s](core/src/bend/walk.s) into the freestanding subset, then compare every packed transition across the two representations. Keep checks for duplicate labels, explicit transitions to zero and cycles. Measure larger graphs before raising the 128-state limit.
 
 ## Deferred library and database work
 
@@ -22,6 +22,8 @@ See [language and library plans](#slang-language-and-library-plans) and [creativ
 
 Read [Writing Slang](STYLE.md) before changing library code. Use the public words in [DATA.md](DATA.md). The interpreter and strict native compiler both use the standard library. Strict native still emits Rust. Freestanding compilation is a separate target.
 
+- [Direct byte walks](BACKENDS.md#byte-walks-through-slangc) at `f2da198` and `cad3fd1` compile all six `examples/byte-*.s` files. Against `e0c47b1`, the 159-example survey produced 43 unchanged executables, six new ones and 110 rejections by both compilers. All six direct images matched the staged frontend. The [compiler suite](tools/check_compiler.py) passed 48 groups. An additional 180 interpreter comparisons covered 60 generated graphs. The previous builder, a fresh seed and two isolated self-rebuilds gave compiler SHA-256 `fbc49c332f9cb84de1ec842ca08eec144eca3d8dff3246cdc0512fd64964ded2`.
+- Compiling [byte-count.s](examples/byte-count.s) took 1.779 ms. Compiling the same final compiler source with the previous and new compilers took 34.056 and 31.946 ms respectively with overlapping ranges. Use `python3 tools/bench_remainder.py --compile examples/byte-count.s target/final/slangc` to repeat the first measurement. The [execution comparison](BACKENDS.md#byte-walks-through-slangc) includes input decoding.
 - [Forward tail calls](BACKENDS.md#forward-tail-calls) at `d99172e` support shared labels, private resets and both guard senses. The staged and direct compilers produced the same courier executable. It completed 10,000,001 transfers with a 128 KiB stack.
 - [List proofs](core/src/bend/program.s) at `05dd650` cache evidence by resolved name, combine interleaved literal appends and stop at a clear. The compiler passed 46 test groups, isolated rebuilds and the staged frontend comparison.
 - [Direct filtered sums](BACKENDS.md#direct-filtered-byte-sums) at `3acac14` use SSE2 for five byte comparisons with checked fallback. The 127 cutoff workload took 2.725 ms versus 47.687 ms before and 3.963 ms for optimized Rust. The final change passed 17 affected groups, including the new mask tests. Two identical self-rebuilds produced SHA-256 `0c158dc82e90fd74b42b52bb24221adb92477a61631d6dd0ecd58dc05d651a95`. Compiling the final source on CPU 2 took 27.200 ms with `113de89` and 27.056 ms with `3acac14`, with overlapping ranges and identical output.

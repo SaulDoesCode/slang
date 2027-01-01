@@ -284,6 +284,25 @@ Run `python3 tools/llvm/bench_memory.py` on Linux after a release build. Set `S3
 
 Branch joins reuse successful merge probes and move unique statements. Cached function exit states retain bindings and release the emitted statements. The fusion pass counts reads only for eligible maps. For large scalar programs the compiler can extract closed branch bodies of at least 48 statements into helpers, with at most 96 parameters and 96 outputs. This trades more small functions for smaller individual functions during Rust compilation.
 
+### Byte walks through slangc
+
+The Linux x86-64 compiler accepts all six `examples/byte-*.s` sources directly. Starting with a working Slang builder, compile and run a weighted scan from the repository root.
+
+```sh
+sh tools/rebuild.sh target/front/slang-build target/final --builder
+target/final/slangc < examples/byte-rating.s > target/rating &&
+    chmod +x target/rating
+printf '6162616261\n' | target/rating
+```
+
+The line represents `ababa`. [byte-stream.s](examples/byte-stream.s) prints the successive cursor and state pairs `3 3` and `5 3`. [byte-score.s](examples/byte-score.s) reports two matches and a score of −4. [byte-rating.s](examples/byte-rating.s) prints 14. A malformed line prints `invalid hex` and exits 65 in the rating program.
+
+[The reader](core/src/bend/walk-tables.s) takes five literal lists in order for hex labels, base offsets, destinations, fallback parents and stop bits. The names are chosen by the program. Optional numeric lists such as weights go through the ordinary list emitter. The input is a literal binding or one hex line. Inside a script, `\byte_walk` reads and updates the same two distinct numeric bindings. A failure preserves both. The source may ignore the status, exit with a constant code or call a previously defined handler. [byte-resume.s](examples/byte-resume.s) uses the status of `byte_hist` to distinguish malformed hex from an invalid offset. The compiler uses the same validation for both operations and rejects a reference to the histogram result. General histogram text production remains outside this profile.
+
+The [emitter](core/src/bend/loop-emit.s) shares one decoded input and one read-only table across calls. It reserves eight of the 32 list banks for a line of up to 16 MiB decoded. Literal input stays in the image. Each state has 256 cells. The high bit marks a stop and the low seven bits identify the destination, limiting this representation to 128 states. Cyclic parents and out-of-range destinations fail during compilation. Explicit edges override inherited edges, with the first duplicate winning. The sparse planner described below remains separate.
+
+For a whole-process comparison at `cad3fd1`, feed [byte-count.s](examples/byte-count.s) either `00` repeated 262,144 times or `6162` repeated 131,072 times, then a newline. The first input has no hits and the second has 131,071. Median elapsed times on CPU 2 were 4.683 and 4.098 ms for Slang versus 5.390 and 5.286 ms for a Rust 1.90 reference built with `-C opt-level=3`. The reference read one line, checked and decoded hex pairs into a vector and counted overlapping `aba` windows. LLVM unrolled the 24-bit comparisons four ways. Its x86-64 code combined word and byte loads for each comparison. Slang used a byte lookup and stop-bit test. Each median covers 11 alternating runs after three warmups, including launch, pipes, decoding and output. The timing ranges overlap. These results do not isolate the scan loop.
+
 ### Freestanding byte scans
 
 [walk.s](core/src/bend/walk.s) assigns columns to the used bytes, reserves column zero for missing bytes when needed and orders states so each fallback row precedes its descendants. A cycle leaves the queue incomplete and stops compilation. Slang builds each row from its parent and applies explicit transitions backwards so the first duplicate label wins. It emits each target as a little-endian word with the stop flag in bit 15. Rust verifies dimensions, class separation, dependency order, target bounds and stop flags before appending the input. For counted scans, a second call to `walk.s` selects row offsets or state IDs, encodes one replacement word per state and packs signed weight pairs. Rust checks those results against the source updates and substitutes the words in the table. The compiler caches the plan per loop across branches and verifies each starting cursor separately. Both `walk` and `elf` have new input modes. Rebuild older stage directories with `s3 stages --standalone -o target/stages` before using `--stages`. The planner runs at compile time only.
