@@ -135,7 +135,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ finalOrdinalTag~ >> reject.? //
+  rawTag~ captureTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -2039,7 +2039,19 @@
   walkPosition~ symbol# slot. 137 141 image l emitSlot.
   finishWalk. } emitWalk$
 
+{A lane's numeric assignment hides an outer number, but an
+ installed memory value still wins. Select it only on a hit.
+ No caller storage is changed by the capture.} //
+{ 128 189 image l emitFlag. 0 image l
+  15 69 133 image l emitSlot. } preferInstalled$
+{ arg~ :outer# advance. kind~ loadTag~ eq reject.! //
+  operand. :outer~ symbol# slot.
+  banks~ memoryStore~ eq preferInstalled.? //
+  banks~ mixedStore~ eq preferMemory.? //
+  unrestricted. storeValue. } captureNumber$
 { kind~ statementTag#
+  statementTag~ captureTag~ eq captureNumber.? //
+  statementTag~ captureTag~ eq <-? //
   statementTag~ finalOrdinalTag~ eq finishOrdinal.? //
   statementTag~ finalOrdinalTag~ eq <-? //
   statementTag~ walkStepTag~ eq emitWalk.? //

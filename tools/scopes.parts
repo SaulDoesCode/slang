@@ -3,4 +3,5 @@ core/src/bend/imports.s
 core/src/bend/core-words.s
 core/src/bend/walk-order.s
 core/src/bend/walk-tables.s
+core/src/bend/choices.s
 core/src/bend/program.s

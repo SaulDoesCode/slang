@@ -41,12 +41,6 @@
   first~ ampersand~ eq countCommand.? //
   kind~ 0 eq <-? //
   expressionRecord. cursor; 1 handled# } tryCount$
-{ 1 arithmeticOp# } arithmeticWord$
-{ 0 arithmeticOp# 0 comparisonOp#
-  lawOp~ addOp~ == arithmeticWord.? //
-  lawOp~ subtractOp~ == arithmeticWord.? //
-  lawOp~ multiplyOp~ == arithmeticWord.? //
-  lawOp~ remainderOp~ == arithmeticWord.? // } arithmeticOperator$
 {A list fork maps each item through a chain of checked integer
  operations. Keep the intermediate in the iterator accumulator.
  The joined column replaces the destination only after its last
@@ -59,8 +53,6 @@
   chars clearMarker #l 108 45 chars l               {l-} //
   chars joinMarker #l 108 47 chars l                {l/} //
   chars intoWord #l 105 110 116 111 chars l } forkWords$
-{ cursor; cursor~ count~ eq badFork.? //
-  fetch. 0 explicitLocal# 0 kind# } forkToken$
 { classify. kind~ nameTag~ eq badFork.! //
   explicitLocal~ 0 eq badFork.! //
   findWord. boundWord~ 0 eq badFork.! // } forkList$
@@ -76,16 +68,82 @@
   kind~ loadTag~ eq badFork.! //
   explicitLocal~ 0 eq badFork.! //
   applyBindings. } laneOperand$
-{ forkToken. forkJoin~ keyword# 3 wordSize# tokenIs.
-  matchedWord~ 1 eq <-? //
-  loadLane. laneOperand. kind~ tape l argument~ tape l
+
+{A lane owns its captured numbers and replacements. Capture the
+ current result before evaluating a later guard. Reusing a name
+ creates a fresh slot so earlier references retain their value.} //
+{ laneValue~ 0 gt badChoice.! //
+  stem. explicitLocal~ 0 eq badChoice.! //
+  argument~ extras l bindingEnd~ :inside# laneBase~ bindingEnd# resolve.
+  :inside~ bindingEnd#
+  assigned~ 0 gt {assigned~} {argument~} if :outer#
+  newLocal. assigned~ choiceTarget#
+  captureTag~ tape l :outer~ tape l
+  laneValue~ choiceSource# choiceLoad. choiceStore. 0 laneValue# } captureLane$
+{ templateInput~ argument# resolve. assigned~ 0 gt badChoice.! //
+  laneValue~ 0 eq badChoice.! //
+  assigned~ formulaInput# } capturedInput$
+{ laneValue~ 0 gt badChoice.! //
+  laneValue~ formulaInput# } stackedInput$
+{ templateInput~ 0 lt badChoice.? //
+  templateInput~ 0 eq stackedInput.? //
+  templateInput~ 0 gt capturedInput.? //
+  formula. } laneFormula$
+{ entryAt~ 0 lt badChoice.? //
+  readTemplate. fresh. assigned~ choiceTarget# laneFormula.
+  choiceTarget~ laneValue# } laneCall$
+{ choiceClass. kind~ callTag~ eq {1} {0} if :call#
+  kind~ tailTag~ eq {1} {0} if :tail#
+  :call~ :tail~ add 1 eq badChoice.! //
+  laneValue~ 0 gt singleInput.? //
+  argument~ lookupName# findTemplate. laneCall. } namedLaneCall$
+{ -1 chosenBody~ sub entryAt# entryAt~ 0 lt badChoice.? //
+  readTemplate. laneFormula. } runChosenBody$
+{ testChoice. guardedOp~ chosenBody# runChosenBody. otherChoice. } pickedArm$
+{ singleFrom~ left# singleTo~ right# bounds. readKey.
+  templateKey~ lookupName# requireValue. readValue.
+  fresh. assigned~ choiceTarget#
+  originalOp~ :default# decisionSlot~ :flag#
+  :flag~ 0 gt pickedArm.? //
+  :default~ chosenBody# runChosenBody.
+  :flag~ 0 gt closeChoice.? //
+  choiceTarget~ laneValue# } pickedCall$
+{ quoteRange. forkToken.
+  last~ grave~ eq installLiteral.? //
+  handled~ 1 eq <-? //
+  width~ 1 eq badChoice.! //
+  first~ tilde~ eq badChoice.! //
+  pickedCall. } laneQuote$
+{ laneOperand. recordPair.
+  forkToken. laneOperand. recordPair.
+  forkToken. choiceClass. kind~ commandTag~ eq badChoice.! //
+  recordPair. forkToken. choiceClass.
+  kind~ yesTag~ eq {1} {0} if guardValue#
+  kind~ noTag~ eq {1} {0} if :unless#
+  guardValue~ :unless~ add 1 eq badChoice.! //
+  argument~ lookupName# findTemplate. entryAt~ 0 lt badChoice.? //
+  readTemplate. guardOption. } laneGuard$
+
+{ loadLane. laneOperand. kind~ tape l argument~ tape l
   forkToken. classify. kind~ commandTag~ eq badFork.! //
   argument~ commandBase~ add lawOp# arithmeticOperator.
   arithmeticOp~ 1 eq badFork.! //
   lawOp~ op# loopCommand.
   forkToken. classify. kind~ resultTag~ eq badFork.! //
-  resultTag~ tape l 0 tape l storeTotal. foldTotal~ laneValue#
-  laneSteps.. } laneSteps$
+  resultTag~ tape l 0 tape l storeTotal. foldTotal~ laneValue# } laneArithmetic$
+{ first~ openBrace~ eq {1} {0} if :quoted#
+  :quoted~ 1 eq laneQuote.? //
+  :quoted~ 1 eq <-? //
+  last~ :suffix#
+  :suffix~ pound~ eq captureLane.? //
+  :suffix~ pound~ eq <-? //
+  :suffix~ dot~ eq namedLaneCall.? //
+  :suffix~ dot~ eq <-? //
+  laneValue~ 0 eq laneGuard.? //
+  laneValue~ 0 gt laneArithmetic.? // } laneStep$
+{ forkToken. 0 handled# forkJoin~ keyword# 3 wordSize# tokenIs.
+  matchedWord~ 1 eq <-? //
+  laneStep. laneSteps.. } laneSteps$
 { fresh. assigned~ copyList# } stageJoin$
 { copyList~ foldList# joinTarget~ copyList# clearCopy. appendSpill. } replaceSource$
 { forkToken. forkList. argument~ joinTarget#
@@ -100,7 +158,11 @@
   left~ wordFrom# left~ 3 add wordTo# forkOpen~ keyword# 3 wordSize# keywordMatch.
   matchedWord~ 1 eq <-! //
   forkSource. iteratorSlots. iteratorHead. foldItem~ laneValue#
-  laneSteps. joinColumn. } tryFork$
+  bindingEnd~ laneBase# valueHead~ :outerValues#
+  1 inLane# -1 valueHead# laneSteps.
+  laneValue~ 0 gt badFork.! //
+  0 inLane# laneBase~ bindingEnd# :outerValues~ valueHead#
+  joinColumn. } tryFork$
 {Copy lists through the same checked iterator as gather. A copy
  into the same list preserves all its cells without a temporary.} //
 { takeList. foldList~ copyList# takeList.
@@ -133,6 +195,7 @@
   first~ escape~ eq <-! //
   clearMarker~ keyword# 2 wordSize# keywordMatch.
   matchedWord~ 1 eq clearNamedList.? // } listPrimitive$
+{ tokenLead~ openBrace~ eq choiceQuote.? // } inspectChoiceQuote$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -143,6 +206,8 @@
   0 iteratorKind# libraryTop~ 0 == tryIteration.? //
   iteratorKind~ 0 >> <-? //
   first~ tokenLead#
+  hasReplacements~ 1 eq inspectChoiceQuote.? //
+  handled~ 1 eq <-? //
   tokenLead~ openBrace~ == quoteOperand.? //
   tokenLead~ openBrace~ == <-? //
   tokenLead~ apostrophe~ == quoteOperand.? //
@@ -163,7 +228,9 @@
   importing~ 1 == <-? //
   libraryTop~ 1 == badImport.? //
   walkMode~ 1 eq protectTables.? //
-  0 receivingLine# applyBindings. checkAction.
+  0 receivingLine# applyBindings. tryChoice.
+  handled~ 1 eq <-? //
+  checkAction.
   kind~ returnedLine~ == resumeLine.? //
   receivingLine~ 1 == <-? //
   kind~ 0 >> expressionRecord.? //
@@ -1258,11 +1325,13 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
+  -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane#
+  hasReplacements~ 1 eq useScopes.? //
   -1 lawStart# -1 lawBranch# lawNames. forkWords. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //
   starts l- ends l- scoped~ 1 == scopedSource.? // } readProgram$
 
 {Both input protocols resolve the complete source before linking.} //
-{ ordinaryContinuation. 0 remaining# 0 offsetInSource# validateSource.
+{ 0 hasReplacements# ordinaryContinuation. 0 remaining# 0 offsetInSource# validateSource.
   remaining~ 0 == invalid.! //
-  readProgram. compileImage. 0 writerIndex# checkWriters. } buildProgram$
+  readProgram. compileImage. checkKeys. 0 writerIndex# checkWriters. } buildProgram$

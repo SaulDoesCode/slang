@@ -20,8 +20,10 @@
   inputByte~ 240 eq shortestFour.? //
   inputByte~ 244 eq lastScalar.? //
   inputByte~ 244 gt invalid.? // } leadingByte$
+{ 1 hasReplacements# } noteReplacement$
 { offsetInSource~ sourceLength~ eq <-? //
   chars offsetInSource~ inputByte [l]
+  inputByte~ grave~ eq noteReplacement.? //
   remaining~ pendingBytes#
   pendingBytes~ 0 eq leadingByte.? //
   pendingBytes~ 0 eq continuation.! //

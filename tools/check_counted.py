@@ -43,8 +43,47 @@ with TemporaryDirectory() as temp:
     work = Path(temp)
     program, app, staged, older = (work / name for name in ("test.s", "app", "staged", "older"))
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
-    for name in ("sum", "score", "pair", "snapshot", "loop"):
+    for name in ("sum", "score", "pair", "snapshot", "loop",
+                 "choice", "independent", "decisions", "divergent"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
+
+    # Guarded replacement runs at the call site. A later binding
+    # can change the same named formula without touching its body.
+    select = ("{+} op` {{*} op`} scale$ {{3 ~op~ =~} ~} step$ {step..} inner$ "
+              "argc~ 2 >>= scale.? // 4 inner.. > {-} op` 8 inner.. >")
+    compare(select, (0, 1, 2, 3))
+    compare(select.replace("scale.?", "scale.!"), (0, 2))
+    compile_source(select.replace("{step..}", "{step.}"), reject=True)
+    compile_source(select.replace("inner..", "inner."), reject=True)
+    compare(select.replace("4 inner..", "argc~ 4 + =~ inner.."), (0, 3))
+    # No selected arithmetic can execute speculatively. Both the
+    # unselected overflow and zero divisor must stay unreachable.
+    safe = ("{+} op` {{%} op`} swap$ {{0 ~op~ =~} ~} step$ "
+            "argc~ 1 == swap.? // 12 step.. >")
+    compare(safe, (0, 2))
+    huge = safe.replace("{%}", "{*}").replace("0 ~op~", "2 ~op~").replace("12 step.", "1073741824 step.")
+    compare(huge)
+    fork = ("std/line.s. 5 1 4 0 6 2 xs l {{*} op`} scale$ {{x~ 2 ~op~ =~} ~} step$ "
+            "⟪xs…⟫ x# {+} op` x~ 3 >>= scale.? // step. ⨝ ys into ys lsum >")
+    compare(fork)
+    # A lane shadows numbers but still observes installed memory.
+    for setup in ("4 x@ ", "4 x# ", "4 x@ 9 x# ", "4 x# 9 x@ ",
+                  "9 x# 7 prev l prev 8 x [l] ", "9 x# 7 prev l prev 0 x [l] "):
+        compare(fork.replace("5 1 4", setup + "5 1 4"))
+    compare(fork.replace("scale.?", "scale.!"))
+    compare(fork.replace("ys into ys", "xs into xs"))
+    for malformed in (select.replace("{+} op` ", ""), select.replace("{+}", "{future.}"),
+                      select.replace("{+}", "{~text~}"), select.replace("3 ~op~", "3 ~other~"),
+                      select.replace("{*}", "{1 >}"), select.replace("3 ~op~", "3 ~op~ 9"),
+                      "42 op@ " + select, select + " 42 op@",
+                      fork.replace("x# {+} op`", "x#"), fork.replace("op`", "x`").replace("~op~", "~x~"), fork.replace("x~ 2", "absent~ 2"),
+                      fork.replace("step. ⨝", "missing. ⨝"), fork.replace("step. ⨝", "⨝")):
+        compile_source(malformed, reject=True)
+    for checked in (safe, huge):
+        compile_source(checked)
+        error = run([app, "x"], cwd=work, env=isolated, capture_output=True, timeout=5)
+        assert error.returncode == 2 and not error.stdout and b"integer overflow" in error.stderr
+    print("Finite operators, script choices, nested calls and isolated lane bindings passed")
 
     fill = (root / "examples/standalone-fill.s").read_text()
     compare(fill, hosted=True, data=b"one two\n")
