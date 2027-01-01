@@ -10,6 +10,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
 parser.add_argument("--reference", type=Path, action="append", default=[],
                     help="equivalent executable, repeat to compare several")
+parser.add_argument("--runtime-limit", action="store_true",
+                    help="read the courier stopping point from a second line")
 parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
 parser.add_argument("--filtered-fold", action="store_true",
@@ -35,9 +37,15 @@ data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
     parser.error("--reference supports scalar, filtered and seeded reductions and --couriers")
+if args.runtime_limit and not args.couriers:
+    parser.error("--runtime-limit requires --couriers")
 if args.couriers:
     source = (root / "examples/tail-calls.s").read_bytes()
     data = b"10000001\n"
+    if args.runtime_limit:
+        source = source.replace(b"remaining~ 0", b"remaining~ limit~")
+        source = source.replace(b"0 west#", b"limit <_ 0 west#")
+        data = b"10000005\n4\n"
     expected = b"\n 5000001 5000000"
 if args.empty and not args.seeded:
     parser.error("--empty requires --seeded")

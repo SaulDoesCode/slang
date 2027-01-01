@@ -1797,7 +1797,7 @@
 { 0 matchedGuard#
   advance. kind~ loadTag~ eq <-! //
   arg~ turnCount~ eq <-! //
-  advance. kind~ literalTag~ eq <-! //
+  advance. kind~ limitKind~ eq <-! //
   arg~ turnLimit~ eq <-! //
   advance. kind~ greaterOp~ eq {1} {0} if :greater#
   kind~ atMostOp~ eq {1} {0} if :atMost#
@@ -1823,46 +1823,58 @@
   advance. kind~ subtractOp~ eq <-! //
   advance. kind~ resultTag~ eq <-! //
   advance. kind~ storeTag~ eq <-! //
-  1 matchedCopy# registerCount~ 4 eq turnCopyBack.? //
+  1 matchedCopy# turnSlots~ 4 eq turnCopyBack.? //
   matchedCopy~ 1 eq <-! //
   arg~ turnCount~ eq <-! //
   advance. kind~ incrementTag~ eq <-! //
   arg~ turnCounter~ eq <-! //
   1 matchedTurn# } matchTurn$
 
-{R8 holds the countdown. A core decrement also writes its result
- to R9. The next two registers hold the counters in source order.
- Subtract the bound unsigned since a signed span can exceed INT_MAX.
- Both candidate sums stay in scratch until both fit. On overflow
- enter the unchanged loop with every original register intact.} //
+{The countdown is always R8D. A loaded bound must occupy R9D
+ by itself. The exact turn matcher accounts for every writer,
+ so the copy and the two increments cannot alias that bound.
+ Keep both checked sums in scratch until they have succeeded.} //
 { 112 conditionCode# cycleHead~ target# conditionalJump. } retryTurns$
-{ 69 137 193 image l } saveTurnCopy$  {mov r9d,r8d} //
+{ turnCopy~ symbol# assignedRegister.
+  registerCode~ 192 add :copy#
+  69 137 image l :copy~ image l } saveTurnCopy$  {mov copy,r8d} //
+{ 45 image l turnLimit~ value# dword. } subtractLimit$
+{ 68 41 200 image l } subtractBound$   {sub eax,r9d} //
 { 68 137 192 image l                    {mov eax,r8d} //
-  45 image l turnLimit~ value# dword.   {sub eax,limit} //
-  209 232 image l                       {shr eax,1} //
-  {mov ecx,first / mov edx,second. The register field starts at bit 3.} //
-  firstTurnReg~ 8 mul :field#
-  68 137 image l :field~ 193 add :fromFirst# :fromFirst~ image l
+  limitKind~ literalTag~ eq subtractLimit.? //
+  limitKind~ loadTag~ eq subtractBound.? //
+  209 232 image l                       {shr eax,1 for the unsigned distance} //
+  firstCounter~ symbol# secondRegister.
   1 193 image l retryTurns.             {add ecx,eax} //
-  68 137 image l :field~ 202 add :fromSecond# :fromSecond~ image l
+  secondCounter~ symbol# 194 accumulator# readRegister.
   1 194 image l retryTurns.             {add edx,eax} //
-  {mov first,ecx / mov second,edx. The destination uses the low bits.} //
-  65 137 image l firstTurnReg~ 200 add :toFirst# :toFirst~ image l
-  65 137 image l firstTurnReg~ 209 add :toSecond# :toSecond~ image l
+  firstCounter~ symbol# registerTarget. 137 image l
+  destinationCode~ 8 add :fromFirst# :fromFirst~ image l
+  secondCounter~ symbol# registerTarget. 137 image l
+  destinationCode~ 16 add :fromSecond# :fromSecond~ image l
   1 192 65 41 192 image l              {double the pair count and subtract it from r8d} //
-  registerCount~ 4 eq saveTurnCopy.? // } emitTurns$
+  turnSlots~ 4 eq saveTurnCopy.? // } emitTurns$
+{ extras 1 :bound [l] :bound~ turnLimit~ eq <-! //
+  registerCount~ dec turnSlots# 2 copyIndex# 1 stableLimit# } boundRegister$
 { registerCount~ 3 lt <-? //
-  registerCount~ 4 gt <-? //
-  extras 0 turnCount [l] extras 1 turnCopy [l]
-  groupCell~ 3 add :bound# tape :bound~ turnLimit [l]
+  registerCount~ 5 gt <-? //
+  groupCell~ 2 add :at# tape :at~ limitKind [l]
+  :at; tape :at~ turnLimit [l]
+  registerCount~ turnSlots# 1 copyIndex#
+  limitKind~ literalTag~ eq {1} {0} if stableLimit#
+  limitKind~ loadTag~ eq boundRegister.? //
+  stableLimit~ 1 eq <-! //
+  turnSlots~ 3 lt <-? //
+  turnSlots~ 4 gt <-? //
+  extras 0 turnCount [l] extras copyIndex~ turnCopy [l]
   registerCount~ 2 sub firstTurnReg#
-  extras firstTurnReg~ :first [l] :first~ turnCounter#
+  extras firstTurnReg~ firstCounter [l] firstCounter~ turnCounter#
   groupCell~ posCell# matchTurn. matchedTurn~ 1 eq <-! //
   advance. kind~ tailTag~ eq <-! //
   advance. kind~ endTag~ eq <-! //
   posCell~ cycleEnd~ ge <-? //
   advance. kind~ beginTag~ eq <-! //
-  firstTurnReg~ inc :next# extras :next~ :second [l] :second~ turnCounter#
+  firstTurnReg~ inc :next# extras :next~ secondCounter [l] secondCounter~ turnCounter#
   matchTurn. matchedTurn~ 1 eq <-! //
   passYesTag~ onGreater# passNoTag~ onAtMost# turnGuard.
   matchedGuard~ 1 eq <-! //

@@ -513,9 +513,44 @@ with TemporaryDirectory() as temp:
     bound = couriers.replace(b"remaining~ 0", b"remaining~ limit~")
     bound = bound.replace(b"0 west#", b"4 limit# 2 other# 0 west#")
     compare_program(bound, b"40\n")
-    assert register_cycle(app.read_bytes(), "41 83 e8 01")
+    assert register_cycle(app.read_bytes(), "41 83 e8 01") and paired(app.read_bytes())
     compare_program(bound.replace(b"limit~ gt", b"other~ gt"), b"40\n")
-    assert register_cycle(app.read_bytes(), "44 89 c0")
+    assert register_cycle(app.read_bytes(), "44 89 c0") and not paired(app.read_bytes())
+
+    # A read-only scalar consumes R9D and can move the last counter
+    # into ESI. The copy, both counters and the bound must be distinct.
+    runtime = bound.replace(b"4 limit#", b"limit <_") + b" remaining~ limit~ >"
+    for source in (runtime, runtime.replace(b"remaining~ dec", b"remaining~ 1 - =~")):
+        for start, stop in ((0, 0), (-9, -12), (5, 7), (39, 4), (40, 4)):
+            for entry in (b"westward.", b"eastward."):
+                variant = source.replace(b"\nwestward.\n", b"\n" + entry + b"\n")
+                compare_program(variant, f"{start}\n{stop}\n".encode())
+                assert paired(app.read_bytes()) and bytes.fromhex("44 29 c8 d1 e8") in app.read_bytes()
+    install(app, execute(compiler, runtime.replace(b"0 west#", b"-1 west#")))
+    assert execute(app, b"2147483647\n-2147483648\n").split() == [
+        b"2147483647", b"2147483647", b"-2147483648", b"-2147483648"]
+    for slot in (b"west", b"east"):
+        near = runtime.replace(b"0 " + slot + b"#", b"2147483644 " + slot + b"#")
+        compare_program(near, b"10\n4\n")
+        assert paired(app.read_bytes())
+        assert execute(app, b"12\n4\n", 2) == b"integer overflow or invalid divisor\n"
+    for changed in (runtime.replace(b"limit~", b"west~"),
+                    runtime.replace(b"limit~", b"east~"),
+                    runtime.replace(b"limit <_", b"0 limit# limit <_"),
+                    runtime.replace(b"limit~ le", b"other~ le", 1),
+                    runtime.replace(b"east;", b"east; other;")):
+        compare_program(changed, b"29\n4\n")
+        assert not paired(app.read_bytes())
+    aliased_copy = runtime.replace(b"remaining~ dec", b"remaining~ 1 - =~ limit# limit~")
+    aliased_copy = aliased_copy.replace(b"limit <_", b"bound <_ bound~ limit#")
+    compare_program(aliased_copy, b"29\n4\n")
+    assert not paired(app.read_bytes())
+    fail = runtime.replace(b"west;", b"west; limit~ 0 % =~ other#")
+    install(app, execute(compiler, fail))
+    assert not paired(app.read_bytes())
+    assert execute(app, b"4\n4\n").split() == [b"0", b"0", b"4", b"4"]
+    assert execute(app, b"5\n4\n", 2) == b"integer overflow or invalid divisor\n"
+    print("Stable runtime bounds, both register layouts, aliases and checked fallback passed")
     # A later guard with another bound, slot or sense cannot discharge
     # the header. The last turn can return before the decrement.
     for close in (b"-1 gt", b"0 ge", b"east~ 0 gt"):
