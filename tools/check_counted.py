@@ -49,7 +49,8 @@ with TemporaryDirectory() as temp:
     program, app, staged, older = (work / name for name in ("test.s", "app", "staged", "older"))
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
     for name in ("sum", "score", "pair", "snapshot", "loop",
-                 "choice", "independent", "decisions", "divergent", "fraction", "selector", "float-guard"):
+                 "choice", "independent", "decisions", "divergent", "fraction", "selector", "float-guard",
+                 "lanes", "dyadic"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
     # Every fractional residue at a denominator of 256, including
@@ -59,8 +60,39 @@ with TemporaryDirectory() as temp:
     compare(" ".join(f"{n} 256 / =~ >" for n in range(-128, 128)))
     compare("amount <_ amount~ 8 / =~ > amount~ 5 + =~ 2 / =~ >", data=b"-3\n")
     for bad in ("1 0 / =~ >", "5 3 / =~ >", "1 -2 / =~ >", "5 512 / =~ >",
-                "1 8 / =~ saved# saved~ >", "1 2 / >", "1 4 / =~ 2 + =~ >"):
+                "1 3 / =~ saved# saved~ >", "1 2 / >", "1 4 / =~ 0.1 + =~ >"):
         compile_source(bad, reject=True)
+    # A scaled slot keeps its original checked dividend. Exercise
+    # independent scales and a later numeric operation in each arm.
+    compare("1 8 / =~ saved# saved~ > 1 4 / =~ 2 + =~ >")
+    compare("5 8 / =~ 0.25 + =~ a# -3 4 / =~ 0.125 + =~ b# "
+            "a~ > b~ > a~ 0.5 * =~ 0.125 + =~ > b~ -0.25 - =~ >")
+    compare("amount <_ amount~ 1 - =~ 8 / =~ 0.25 + =~ result# "
+            "result~ 0.5 * =~ second# second~ > result~ >", data=b"-9\n")
+    compare("42 score# { ⟨score⟩private argc~ 4 / =~ 0.125 + =~ score# score~ > } show$ "
+            "show. show. score~ >", (0, 1, 5))
+    compare("{ 3 2 / =~ :portion# :portion~ > } show$ show. show.")
+    for bias in ("0.125", "-0.125", "0.03125"):
+        compare(" ".join(f"{x} 1 / =~ {bias} + =~ >" for x in edges))
+        for dest in ("xs", "mapped"):
+            compare(" ".join(map(str, edges)) + " xs l ⟪xs…⟫ 4 / =~ " +
+                    f"{bias} + =~ ⨝ {dest} into {dest} joined l/ {{~joined~}} >")
+    compare("{1 >} hi$ {0 >} lo$ argc~ 8 / =~ 0.25 + =~ a# "
+            "a~ 0.5 >>= hi.? lo.! //", counts)
+    for threshold in ("-16384.125", "-0.375", "0.125", "0.375", "16384.125", "-0.3"):
+        compare("{1 >} hi$ {0 >} lo$ " + " ".join(
+            f"{n} 4 / =~ 0.125 + =~ {threshold} {op} hi.? lo.! //"
+            for n in (-65537, -65536, -2, -1, 0, 1, 65535, 65536, 65537)
+            for op in ("==", "<<", ">>=")))
+    for bad in ("2 8 / =~ a# 1 a# a~ >", "1 a# 2 8 / =~ a# a~ >",
+                "1 a@ 2 8 / =~ a# a~ >", "2 8 / =~ a# 4 2 / =~ a# a~ >",
+                "2 8 / =~ a# a~ 0.1 + =~ >", "2 8 / =~ a# a~ 1.5 * =~ >",
+                "1 xs l ⟪xs…⟫ 3 / =~ ⨝ ys into ys j l/ {~j~} >",
+                "1 xs l ⟪xs…⟫ 2 / =~ ⨝ ys into xs j l/ {~j~} >",
+                "1 xs l ⟪xs…⟫ 2 / =~ ⨝ ys into ys 0 result [l] result~ >",
+                "1 xs l ⟪xs…⟫ 2 / =~ ⨝ ys into ys j l/ {~j~} > 1 >"):
+        compile_source(bad, reject=True)
+    print("Exact decimal lanes, scaled slots, wide intermediates and checked consumers passed")
     # Exercise both sides of each integer cut and every comparison.
     # Exact tenths, nonintegral negative cuts and the precision limit
     # distinguish floor from truncation and rounding before division.
@@ -214,6 +246,7 @@ with TemporaryDirectory() as temp:
         compile_source(bad, reject=True)
     for failure in ("{n~ >} emit$ -1 emit &&&",
                     "-2147483648 cursor# cursor: cursor~ >",
+                    "2147483647 1 + =~ 8 / =~ 0.25 + =~ score# score~ >",
                     "{" + "{" + "a" * 128 + "} text@ } fill$ 524288 fill.",
                     "2147483647 1 + =~ 2 / =~ >",
                     "{1 >} hit$ {0 >} miss$ 2147483647 1 + =~ 3 / =~ 2.1 == hit.? miss.! //",

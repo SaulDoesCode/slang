@@ -136,7 +136,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ decrementTag~ >> reject.? //
+  rawTag~ scaledItemTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -164,7 +164,7 @@
  including scripts compiled before their callers.} //
 { roles stringsAt~ :old [l] :old~ 1 eq <-? //
   1 roles stringsAt~ l= 1 rowChange# 1 hasRows# } markStrings$
-{ roles cellAt~ :old [l] :old~ 1 eq <-? //
+{ roles cellAt~ :old [l] :old~ 2 eq reject.? // :old~ 1 eq <-? //
   1 roles cellAt~ l= 1 rowChange# 1 hasRows# } markString$
 { symbolCheck. roleRow. markStrings. } stringList$
 { symbolCheck. roleRow. markString. } stringSlot$
@@ -213,6 +213,10 @@
   :delayed~ 1 eq markStrings.? //
   roles stringsAt~ :text [l] :text~ 0 eq <-? //
   :slot~ symbol# stringSlot. } delayedRow$
+{A scaled local holds the original checked dividend. Reject
+ other writers and reads that would discard its scale.} //
+{ noteNumber. roles cellAt~ :prior [l] :prior~ 1 eq reject.? //
+  2 roles cellAt~ l= } noteScale$
 { 1 trackCondition# } needCondition$
 { precedingKind~ yesTag~ eq needCondition.? // } adjacentGuard$
 { advance. kind~ 0 == <-? //
@@ -230,6 +234,7 @@
   kind~ assignIfTag~ eq noteNumber.? //
   kind~ assignUnlessTag~ eq noteNumber.? //
   kind~ storeTag~ == noteAssignment.? //
+  kind~ scaledStoreTag~ eq noteScale.? //
   kind~ incrementTag~ == noteNumber.? //
   kind~ decrementTag~ eq noteNumber.? //
   kind~ incYesTag~ == noteNumber.? //
@@ -269,7 +274,10 @@
   registerLoop~ 0 == reload.? // } load$
 { 184 image l arg~ value# dword.
   arg~ lower# arg~ upper# } emitLiteral$
+{ 2 cellMode# load. 0 cellMode# } loadScaled$
 { unrestricted.
+  kind~ scaledReadTag~ eq loadScaled.? //
+  kind~ scaledReadTag~ eq <-? //
   kind~ literalTag~ == emitLiteral.? //
   kind~ literalTag~ == <-? //
   kind~ forwardedTag~ == readRange.? //
@@ -288,6 +296,7 @@
   ensureFlag. remember. advance.
   banks~ mixedStore~ == reuse.! // } storeAs$
 { numericStore~ storage# storeAs. } storeValue$
+{ 2 cellMode# storeTag~ kind# storeValue. 0 cellMode# } storeScaled$
 {Every direct caller writes the incoming slots before entry.
  A pop binds memory, while a final number binding uses numeric
  storage. Mixed slots select memory at lookup time.} //
@@ -1075,6 +1084,27 @@
   unsignedMagnitude. 80 193 232 image l exponent~ image l   {push rax / shr eax,exponent} //
   digitsLabel~ target# invoke. 88 image l                   {pop rax} //
   divisor~ dec upper# printRemainder. advance. } printQuotient$
+{The affine numerator can exceed a signed word. Widen before
+ applying either constant. Only the integer part is passed to
+ the unsigned decimal printer. The low bits give the fraction.} //
+{ limits scaleAt~ :base [l] :base~ divisor# scaleAt;
+  limits scaleAt~ :factor [l] scaleAt; limits scaleAt~ :bias [l]
+  0 exponent# 0 masked# findMask. masked~ 1 eq reject.! //
+  exponent~ 5 gt reject.? //
+  72 99 192 image l                            {movsxd rax,eax} //
+  72 105 192 image l :factor~ value# dword.     {imul rax,rax,factor} //
+  72 5 image l :bias~ value# dword.             {add rax,bias} //
+  reserve. label~ :positive#
+  72 133 192 15 137 image l :positive~ target# relative.
+  45 octet# putByte. 72 247 216 image l         {neg rax} //
+  :positive~ target# mark.
+  80 72 193 232 image l exponent~ image l
+  digitsLabel~ target# invoke. 88 image l
+  divisor~ dec upper# printRemainder. advance. } scaledDigits$
+{ arg~ scaleAt# reserveText. 10 octet# putByte. 32 octet# putByte.
+  scaledDigits. } printScaled$
+{ arg~ scaleAt# advance. kind~ loadTag~ eq reject.! //
+  load. reserveText. 32 octet# putByte. scaledDigits. } scaledItem$
 { 32 octet# putByte. arg~ textAt# putText. advance. } textItem$
 { kind~ textTag~ eq <-! //
   reserveText. textItem. moreText.. } moreText$
@@ -1229,7 +1259,8 @@
 { arg~ printFlagSlot# printFlagSlot~ 0 >> testItem.? //
   advance. kind~ loadTag~ == reject.! //
   72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
-  checkTextSlot. textOperand~ 1 eq stringItem.? //
+  checkTextSlot. textOperand~ 2 eq reject.? //
+  textOperand~ 1 eq stringItem.? //
   textOperand~ 0 eq numericItem.? //
   printFlagSlot~ 0 >> afterItem.? // } printItem$
 {A runtime fold leaves the condition true only on the empty
@@ -1544,6 +1575,10 @@
   nextTag~ repeatTag~ == <-? //
   nextTag~ memoryTag~ == popValue.? //
   nextTag~ memoryTag~ == <-? //
+  nextTag~ scaledStoreTag~ eq storeScaled.? //
+  nextTag~ scaledStoreTag~ eq <-? //
+  nextTag~ scaledPrintTag~ eq printScaled.? //
+  nextTag~ scaledPrintTag~ eq <-? //
   nextTag~ storeTag~ == storeValue.? //
   nextTag~ storeTag~ == <-? //
   nextTag~ nameTag~ == writeList.? //
@@ -2143,7 +2178,7 @@
 
 {Private slots reset on every entry, including tail transfers.} //
 { 198 133 image l memoryFlag. 0 image l } clearMemory$
-{ arg~ symbol# slot. forgetRange.
+{ checkTextSlot. textOperand~ cellMode# arg~ symbol# slot. 0 cellMode# forgetRange.
   banks~ mixedStore~ == clearMemory.? //
   -2 stores symbol~ l=
   199 133 image l emitSlot. space32.
@@ -2277,9 +2312,12 @@
   banks~ memoryStore~ eq preferInstalled.? //
   banks~ mixedStore~ eq preferMemory.? //
   unrestricted. storeValue. } captureNumber$
-{ checkTextSlot. textOperand~ 1 eq storedSpan.? //
+{ checkTextSlot. textOperand~ 2 eq reject.? //
+  textOperand~ 1 eq storedSpan.? //
   textOperand~ 0 eq expression.? // } scalarStatement$
 { kind~ statementTag#
+  statementTag~ scaledItemTag~ eq scaledItem.? //
+  statementTag~ scaledItemTag~ eq <-? //
   statementTag~ rowJoinTag~ eq joinSpan.? //
   statementTag~ rowJoinTag~ eq <-? //
   statementTag~ interpolateTag~ eq storedSpan.? //

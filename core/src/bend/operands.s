@@ -266,6 +266,7 @@
   158 minimumTag# 159 maximumTag# 160 startLineTag# 161 printItemTag# 162 lineConditionTag# 163 skipItemTag#
   164 passYesTag# 165 passNoTag# 166 walkStepTag# 167 countedTag# 168 finalOrdinalTag# 169 captureTag# 170 quotientTag#
   171 rowJoinTag# 172 assignIfTag# 173 assignUnlessTag# 174 decrementTag#
+  175 scaledReadTag# 176 scaledStoreTag# 177 scaledPrintTag# 178 scaledItemTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#

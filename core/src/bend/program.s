@@ -158,25 +158,104 @@
   denominator~ 1000 gt badFrame.? //
   readBoundary. forkToken. readRelation.
   cutResidue~ 0 gt betweenIntegers.? // } scaledRelation$
-{ scaledRelation.
-  2 pairAt# emitPair.
-  literalTag~ kind# cutBoundary~ argument# saveRecord.
-  commandTag~ kind# cutRelation~ commandBase~ sub argument# saveRecord. } compareQuotient$
+{Exact values share the integer carrier. A descriptor records
+ (dividend * factor + bias) / denominator. Keep the denominator
+ at most 32 and the absolute bias at most 32 million. Then
+ each intermediate is exactly representable and the decimal
+ output needs at most ten whole and five fractional digits.} //
+{ candidateUnit~ denominator~ eq <-? //
+  candidateUnit~ denominator~ gt badFrame.? //
+  candidateUnit~ 2 mul candidateUnit# checkUnit.. } checkUnit$
+{ denominator~ 32 gt badFrame.? //
+  1 candidateUnit# checkUnit.
+  scaleBias~ -32000000 lt badFrame.? //
+  scaleBias~ 32000000 gt badFrame.? // } exactScale$
+{ exactScale. limits scaleEntry #l
+  denominator~ limits l scaleMultiple~ limits l scaleBias~ limits l } recordScale$
+{ entryAt~ 2 add :at# limits :at~ :unit [l] :at;
+  limits :at~ :multiple [l] :at; limits :at~ :bias [l]
+  :unit~ denominator# :multiple~ scaleMultiple# :bias~ scaleBias# } restoreScale$
+{ classify. kind~ storeTag~ eq badFrame.! // applyBindings.
+  argument~ lookupName# scaleHead~ entryAt# findChoice.
+  entryAt~ 0 ge badFrame.? //
+  limits :head #l scaleHead~ limits l lookupName~ limits l
+  :head~ scaleHead# recordScale.
+  scaledStoreTag~ kind# lookupName~ argument# saveRecord. } bindScale$
 { choiceClass. kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
-  2 pairAt# emitPair.
-  quotientTag~ kind# denominator~ argument# saveRecord. } printedQuotient$
+  recordScale. scaledPrintTag~ kind# scaleEntry~ argument# saveRecord. } outputScale$
+{ last~ pound~ eq {1} {0} if :store#
+  :store~ 1 eq bindScale.? //
+  :store~ 0 eq outputScale.? // } finishScale$
+{Divide a signed boundary by a power of two, rounding down.
+ Split it into signed high and unsigned low halves. After
+ removing the low remainder, multiplying by 65536 / factor
+ gives the low quotient modulo 65535. The product fits in a
+ signed word because this path only handles factors of 2 or more.} //
+{ unitProduct~ 65536 eq <-? //
+  unitProduct~ 2 mul unitProduct# halfWeight~ 2 mul halfWeight#
+  weighHalf.. } weighHalf$
+{ upperHalf~ 65536 sub upperHalf# } signHalf$
+{ scaleMultiple~ unitProduct# 1 halfWeight# weighHalf.
+  cutBoundary~ value# splitWord. cutBoundary~ 0 lt signHalf.? //
+  lowerHalf~ scaleMultiple~ mod :rest#
+  :rest~ cutResidue~ add cutResidue#
+  lowerHalf~ :rest~ sub halfWeight~ mul 65535 mod :low#
+  upperHalf~ halfWeight~ mul :low~ add cutBoundary# } reduceCut$
+{ cutBoundary~ scaleBias~ sub cutBoundary#
+  scaleMultiple~ 1 gt reduceCut.? //
+  cutResidue~ 0 gt betweenIntegers.? //
+  literalTag~ kind# cutBoundary~ argument# saveRecord.
+  commandTag~ kind# cutRelation~ commandBase~ sub argument# saveRecord. } testScale$
+{ denominator~ 2 mul denominator# exactScale. } doubleUnit$
+{ readBoundary. cutResidue~ 0 eq <-? //
+  doubleUnit. scaleMultiple~ 2 mul scaleMultiple#
+  scaleBias~ 2 mul scaleBias# alignFraction.. } alignFraction$
+{ scaleBias~ cutBoundary~ add scaleBias# } addFraction$
+{ scaleBias~ cutBoundary~ sub scaleBias# } subtractFraction$
+{ alignFraction. cutRelation~ addOp~ eq addFraction.? //
+  cutRelation~ subtractOp~ eq subtractFraction.? // } shiftFraction$
+{ denominator~ :unit# 2 denominator# readBoundary.
+  cutBoundary~ 1 eq badFrame.! // cutResidue~ 0 eq badFrame.! //
+  :unit~ denominator# doubleUnit. } halveFraction$
+{ exactScale. cursor~ dec cursor# fetch.
+  cutRelation~ addOp~ eq {1} {0} if :plus#
+  cutRelation~ subtractOp~ eq {1} {0} if :minus#
+  cutRelation~ multiplyOp~ eq {1} {0} if :half#
+  :plus~ :minus~ add :half~ add 1 eq badFrame.! //
+  :half~ 1 eq halveFraction.? //
+  :half~ 0 eq shiftFraction.? //
+  exactScale. cursor; quotientConsumer. } adjustFraction$
+{ first~ nine~ gt <-? //
+  denominator~ 1 lt badFrame.? // denominator~ 1000 gt badFrame.? //
+  readBoundary. forkToken. choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add cutRelation# cutRelation~ kind#
+  selectComparison. inverse~ 0 gt {1} {0} if scaleTest#
+  scaleTest~ 1 eq <-? //
+  adjustFraction. fractionTerms.. } fractionTerms$
+{ 0 scaleTest# fractionTerms.
+  scaleTest~ 1 eq testScale.? //
+  scaleTest~ 0 eq finishScale.? //
+  cursor; 1 handled# } scalarScale$
+{ scaleHead~ 0 lt <-? //
+  kind~ loadTag~ eq <-! //
+  argument~ lookupName# scaleHead~ entryAt# findChoice. entryAt~ 0 lt <-? //
+  restoreScale. scaledReadTag~ kind# saveRecord.
+  forkToken. scalarScale. } useScale$
+{ choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add printOp~ eq badFrame.! //
+  quotientTag~ kind# denominator~ argument# saveRecord.
+  cursor; 1 handled# } printedQuotient$
+{ 1 scaleMultiple# 0 scaleBias# quotientConsumer. } beginScale$
 { width~ 1 eq <-! //
   readLine. lineCells~ 4 eq badFrame.! //
   fileBytes 0 :tag [l] :tag~ literalTag~ eq badFrame.! //
-  fileBytes 1 denominator [l]
-  quotientConsumer.
-  {A signed number starts with a minus or digit. The print
-   word follows the digits in ASCII. Validate both forms.} //
-  first~ nine~ le {1} {0} if :test#
-  :test~ 1 eq compareQuotient.? //
-  :test~ 0 eq printedQuotient.? //
-  cursor; 1 handled# } quotientUse$
+  fileBytes 1 :base [l] :base~ denominator# 2 pairAt# emitPair.
+  beginScale.
+  first~ nine~ gt {1} {0} if :lead#
+  last~ pound~ eq {0} {1} if :plain# :plain~ :lead~ mul :print#
+  :print~ 1 eq printedQuotient.? //
+  :print~ 0 eq scalarScale.? // } quotientUse$
 
 { width~ 1 eq badFork.! //
   testRight~ literalTag~ eq badFork.! //
@@ -214,8 +293,18 @@
   directTest~ 0 eq immediateTest.? //
   guardOption. 0 directTest# } laneGuard$
 
-{ loadLane. laneOperand. kind~ tape l argument~ tape l
-  forkToken. classify. kind~ commandTag~ eq badFork.! //
+{ width~ 1 eq badFork.! //
+  laneRight~ literalTag~ eq badFork.! //
+  laneConstant~ denominator# beginScale.
+  0 scaleTest# fractionTerms. scaleTest~ 0 eq badFork.! //
+  forkJoin~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 eq badFork.! //
+  recordScale. scaleEntry~ laneScale# cursor~ dec cursor# } divideLane$
+{ laneOperand. kind~ laneRight# argument~ laneConstant#
+  forkToken. first~ slash~ eq {1} {0} if :quotient#
+  :quotient~ 1 eq divideLane.? //
+  :quotient~ 1 eq <-? //
+  loadLane. laneRight~ tape l laneConstant~ tape l
+  classify. kind~ commandTag~ eq badFork.! //
   argument~ commandBase~ add lawOp# arithmeticOperator.
   arithmeticOp~ 1 eq badFork.! //
   lawOp~ op# loopCommand.
@@ -236,9 +325,15 @@
   laneStep. laneSteps.. } laneSteps$
 { fresh. assigned~ copyList# } stageJoin$
 { copyList~ foldList# joinTarget~ copyList# clearCopy. appendSpill. } replaceSource$
+{Only a final join can read a column of unscaled dividends.
+ Every cell is written before the printing iterator starts.} //
+{ owner~ 0 eq badFork.! //
+  cursor~ 6 add count~ eq badFork.! //
+  joinTarget~ scaledColumn# } terminalScale$
 { forkToken. forkList. argument~ joinTarget#
   forkToken. intoWord~ keyword# 4 wordSize# tokenIs.
   matchedWord~ 1 eq badFork.! //
+  laneScale~ 0 ge terminalScale.? //
   joinTarget~ copyList# joinTarget~ foldList~ eq stageJoin.? //
   loadLane. nameTag~ tape l copyList~ tape l appendOp~ op# loopCommand.
   iteratorTail. clearCopy. runIterator.
@@ -247,6 +342,7 @@
 { width~ 3 lt <-? //
   left~ wordFrom# left~ 3 add wordTo# forkOpen~ keyword# 3 wordSize# keywordMatch.
   matchedWord~ 1 eq <-! //
+  laneScale~ 0 ge badFork.? //
   forkSource. iteratorSlots. iteratorHead. foldItem~ laneValue#
   bindingEnd~ laneBase# valueHead~ :outerValues#
   1 inLane# -1 valueHead# laneSteps.
@@ -267,6 +363,7 @@
   rowJoinTag~ kind# foldList~ argument# saveRecord.
   memoryTag~ kind# :destination~ argument# saveRecord.
   cursor; 1 handled# } saveJoin$
+{ foldList~ scaledColumn~ eq badFork.! // } checkColumn$
 {A terminal join can stream directly into the output buffer.
  Require an exact read of the destination and no later use.} //
 { cursor~ 3 add count~ eq {1} {0} if :terminal#
@@ -283,7 +380,8 @@
   explicitLocal~ 0 eq badFrame.! //
   forkToken. classify. kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
-  foldList~ joinedList# printListItems. cursor; 1 handled# } outputJoin$
+  laneScale~ 0 ge checkColumn.? //
+  foldList~ joinedList# printListItems. -1 laneScale# cursor; 1 handled# } outputJoin$
 { first~ escape~ eq {left~ inc} {left~} if wordFrom# right~ wordTo#
   copyMarker~ keyword# 5 wordSize# keywordMatch.
   matchedWord~ 1 eq snapshotList.? //
@@ -345,6 +443,7 @@
   walkMode~ 1 eq protectTables.? //
   0 receivingLine# applyBindings. tryChoice.
   handled~ 1 eq <-? //
+  useScale. handled~ 1 eq <-? //
   checkAction.
   kind~ returnedLine~ == resumeLine.? //
   receivingLine~ 1 == <-? //
@@ -1440,7 +1539,7 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
+  -1 scaleHead# -1 laneScale# -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
   hasReplacements~ 1 eq useScopes.? //
   -1 lawStart# -1 lawBranch# lawNames. forkWords. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //
@@ -1449,4 +1548,4 @@
 {Both input protocols resolve the complete source before linking.} //
 { 0 hasReplacements# ordinaryContinuation. 0 remaining# 0 offsetInSource# validateSource.
   remaining~ 0 == invalid.! //
-  readProgram. compileImage. checkKeys. 0 writerIndex# checkWriters. } buildProgram$
+  readProgram. laneScale~ 0 ge badFork.? // compileImage. checkKeys. 0 writerIndex# checkWriters. } buildProgram$

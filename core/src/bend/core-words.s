@@ -1025,8 +1025,12 @@
 { copyList~ clearTarget# emptyList. } clearCopy$
 { fresh. assigned~ copyList# clearCopy. appendSpill. } copySpill$
 { 0 argument# lineConditionTag~ kind# saveRecord. changesGuard. } finishSpill$
+{ printItemTag~ tape l 0 tape l } ordinaryItem$
+{ scaledItemTag~ tape l laneScale~ tape l } fractionalItem$
 { iteratorSlots. iteratorHead.
-  printItemTag~ tape l 0 tape l loadTag~ tape l foldItem~ tape l
+  laneScale~ 0 lt ordinaryItem.? //
+  laneScale~ 0 ge fractionalItem.? //
+  loadTag~ tape l foldItem~ tape l
   iteratorTail. startLineTag~ kind# joinedList~ argument# saveRecord.
   runIterator. } printListItems$
 { 0 joinedList# printListItems. finishSpill. } printSpill$
