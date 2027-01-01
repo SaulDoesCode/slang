@@ -1,0 +1,4 @@
+tools/core-prelude.s
+core/src/bend/walk-order.s
+core/src/bend/plan-rows.s
+!

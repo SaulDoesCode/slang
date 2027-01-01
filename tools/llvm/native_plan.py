@@ -22,14 +22,18 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     run([S3, "stages", "--plan", "-o", OUT], check=True, env=EMPTY)
     stage = OUT / "walk-plan"
+    stages = [stage]
+    if rebuilt := os.getenv("SLANG_PLAN"):
+        stages.append(Path(rebuilt).resolve())
     rng = Random(718)
     cases = 0
 
     def compare(data):
         nonlocal cases
         expected = check_output([S3, "run", WALK], input=data)
-        actual = check_output([stage], input=data, env=EMPTY)
-        assert actual == expected, (cases, len(data), len(actual), len(expected))
+        for tool in stages:
+            actual = check_output([tool], input=data, env=EMPTY)
+            assert actual == expected, (tool, cases, len(data), len(actual), len(expected))
         cases += 1
 
     # Permute state IDs so parents can occur after children. Include both
@@ -58,14 +62,15 @@ def main():
     data = graph(set(range(15)), [0, *range(n-1)], [0]*(n-1)+[1], rows)
     expected = ("".join(f"\n {x}" for x in [*range(1, 16), *([0]*241), 16, *range(n)]) +
                 ("\n" + " 0000"*15 + " ffff")*n).encode()
-    assert check_output([stage], input=data, env=EMPTY) == expected
-    print(f"{stage.stat().st_size} bytes, {cases} complete walk.s comparisons, "
+    for tool in stages:
+        assert check_output([tool], input=data, env=EMPTY) == expected, tool
+    print(f"{len(stages)} planners, {cases} complete walk.s comparisons each, "
           f"{n*16} maximum-layout cells checked")
     directory = os.getenv("WALK_STAGES")
     commands = [[S3, "run", WALK]]
     if directory and (Path(directory) / "walk").is_file():
         commands.append([Path(directory).resolve() / "walk"])
-    commands.append([stage])
+    commands.extend([tool] for tool in stages)
     reference = check_output([stage], input=dense)
     elapsed = {cmd[-1]: [] for cmd in commands}
     for i in range(10):
@@ -77,10 +82,11 @@ def main():
             if i:
                 elapsed[cmd[-1]].append(duration * 1000)
     for name, timings in elapsed.items():
-        print(f"{Path(name).name} 12 x 256 dense median including process and pipes: "
+        print(f"{name} 12 x 256 dense median including process and pipes: "
               f"{median(timings):.3f} ms")
     if directory:
-        compare_staged(stage, directory, "byte-walk", b"\n 3 3\n 5 3")
+        for tool in stages:
+            compare_staged(tool, directory, "byte-walk", b"\n 3 3\n 5 3")
 
 
 if __name__ == "__main__":
