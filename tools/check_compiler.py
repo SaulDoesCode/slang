@@ -739,6 +739,11 @@ with TemporaryDirectory() as temp:
     for change in ("row l-", "12 row l", "8 row 0 l="):
         altered = reached.replace(":unused@", ":unused@ " + change)
         check_law(with_list("4 4 row l", altered), 4, False, second_arm)
+    logged = law_source("lists")
+    for destination in ("history", "corrections"):
+        body = logged.replace(":sample~ history l", f":sample~ {destination} l")
+        check_law(body, 4, destination == "history", ("{outside}", "{changed}"))
+
     # Write inside a nested numeric frame, then inspect the mutated
     # list after the proof site. Only reads of that list lose evidence.
     for change in ("other l-", "12 other l", "8 other 0 l=", "8 other :unused~ l=",

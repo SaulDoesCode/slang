@@ -9,7 +9,7 @@ import argparse
 parser = argparse.ArgumentParser()
 parser.add_argument("compilers", type=Path, nargs="+")
 parser.add_argument("--reference", type=Path, action="append", default=[],
-                    help="equivalent reduction executable, repeat to compare several")
+                    help="equivalent executable, repeat to compare several")
 parser.add_argument("--threshold-slot", action="store_true",
                     help="read the filter threshold from a numeric binding")
 parser.add_argument("--scale", choices=("inline", "frame", "chain", "identity"),
@@ -23,6 +23,7 @@ workloads.add_argument("--seeded", action="store_true", help="left folds with a 
 workloads.add_argument("--filtered", type=int, choices=(0, 127, 247, 255),
                        help="map the bytes above this threshold, sum them and repeat 320 times")
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
+workloads.add_argument("--couriers", action="store_true", help="10,000,001 alternating tail calls")
 workloads.add_argument("--compile", type=Path, metavar="SOURCE",
                        help="time compilation only and require identical ELF output")
 args = parser.parse_args()
@@ -31,7 +32,11 @@ source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
-    parser.error("--reference supports the scalar, filtered and seeded reductions")
+    parser.error("--reference supports scalar, filtered and seeded reductions and --couriers")
+if args.couriers:
+    source = (root / "examples/tail-calls.s").read_bytes()
+    data = b"10000001\n"
+    expected = b"\n 5000001 5000000"
 if args.empty and not args.seeded:
     parser.error("--empty requires --seeded")
 if args.seeded_passes is not None and (not args.seeded or args.seeded_passes < 1):
