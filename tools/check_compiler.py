@@ -487,6 +487,13 @@ with TemporaryDirectory() as temp:
                 f"{{ turn; turn~ 3 << a..? }} b$ 0 turn# {start} total# a. total~ >")
         install(app, execute(compiler, body.encode()))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    # An immediate update changes the residue table as well as the
+    # bounds. The second lap reaches 2 * (1 + 1) and must overflow.
+    shifted = (b"std/core.s. { turn~ 2 % =~ tmp# visits; tmp~ 1 + =~ tmp# "
+               b"tmp~ 2 * =~ twice# twice~ 2147483644 + =~ value# b.. } a$ "
+               b"{ turn; turn~ 3 << a..? } b$ 0 turn# 0 visits# a. value~ >")
+    install(app, execute(compiler, shifted))
+    assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
     # Six slots fit, including ESI and EDI. A seventh, a mixed bank,
     # or an observable call keeps ordinary transfer semantics.
     for width in (5, 6):

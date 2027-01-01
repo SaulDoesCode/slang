@@ -1156,7 +1156,9 @@
   cycleConstant~ rightLow# cycleConstant~ rightHigh#
   cycleImmediate. immediateField~ 0 eq sumRange.? //
   immediateField~ 0 eq differenceRange.! //
-  bindPair. saveRange.
+  {The interval has moved. Its previous residue table and source
+   identity still describe the operand, so neither can be reused.} //
+  bindPair. 0 operandFacts# saveRange.
   writeBack~ 1 eq keepTemporary.? //
   advance. 1 usedPair# } cycleUpdate$
 { advance. kind~ literalTag~ eq <-! //
