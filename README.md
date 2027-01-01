@@ -129,6 +129,7 @@ The standard library, loaded with `std/name.s.` (or everything general with `std
 - [time](core/std/time.s) — utcnow utcparts utcdate unixtime unixdate isoutc isoparse weekday yearday daystart leapyear monthdays tomillis frommillis timeok
 - [field](CREATIVE.md#draw-once-use-for-collision-too) — signed distances, capsules, box and circle masks, cutouts, strokes and edge coverage
 - [color](CREATIVE.md#work-in-linear-light) — sRGB conversion, linear blending, luminance and RGB bytes
+- [dither](CREATIVE.md#dither-a-limited-palette) — ordered grayscale and RGB dithering for limited palettes
 - [music](CREATIVE.md#schedule-a-voice) — pitch, beat scheduling, decibels, equal-power pan and gated ADSR
 - [media](CREATIVE.md#encode-a-file-in-memory) — PCM16, WAVE and P6 pixmaps. [Beacon](examples/beacon.s) makes a game icon and a pickup sound
 - [archive](DATA.md#archives-and-books) — gzip compression, tarballs, ZIP files and EPUB 3 publishing · [make a book and distribute it](examples/book.s)

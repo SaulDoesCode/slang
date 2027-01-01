@@ -130,6 +130,37 @@ Subtract the center from the query point for translation. Negative sizes clamp t
 
 Use `srgblinear` and `linearsrgb` for one normalized channel. `R G B rgblinear` decodes display bytes. `r g b rgbbytes` and `r g b rgbhex` encode linear channels with clipping and nearest-byte rounding. `r g b luminance` returns relative luminance. Supply linear primaries to `r g b r2 g2 b2 t rgbmix`. The weight clamps to 0…1. The result is opaque. Equal parts black and white yield `bcbcbc`. Decode palettes outside the pixel loop when rendering many pixels.
 
+## Dither a limited palette
+
+[Ordered dithering](core/std/dither.s) alternates neighboring palette colors to simulate intermediate shades. Apply it to display bytes after converting from linear light. Use screen coordinates for a stationary pattern or local coordinates to make the pattern move with a sprite.
+
+```slang
+std/core.s.
+std/dither.s.
+
+128 0 0 255 dither8 >            {255} //
+128 1 0 255 dither8 >            {0} //
+128 190 24 1 0 85 ditherrgb >    {85 170 0} //
+```
+
+| Word | Inputs | Result |
+| --- | --- | --- |
+| `bayer8` | x y | Rank from 0 through 63, repeated every eight pixels |
+| `dither8` | value x y spacing | One quantized display byte |
+| `ditherrgb` | red green blue x y spacing | Three display bytes sharing the same rank, so grays stay neutral |
+
+Use integer coordinates and channels. Negative coordinates wrap. Channels clamp to 0 through 255. Spacing sets the distance between palette entries. Use 255 for two shades, 85 for four, 51 for six or 17 for sixteen. Any positive divisor of 255 works. Other integer spacings leave the clamped value unchanged.
+
+The [freestanding filter](examples/dither.s) reads a positive width and spacing as decimal lines followed by raw grayscale bytes. It emits one byte per input pixel, including a partial final row. Run from the repository root with an installed compiler in `target/front`.
+
+```sh
+(cd core && ../target/front/slangc < ../examples/dither.s > ../target/front/dither) &&
+    chmod +x target/front/dither
+{ printf '256\n85\n'; cat gray.raw; } | target/front/dither > four-shades.raw
+```
+
+The input can contain up to 524,288 samples. Run `python3 tools/check_dither.py target/front/slangc` with the current CLI in `target/release/s3` to check the embedded library and the freestanding filter against an independently constructed Bayer matrix.
+
 ## Schedule a voice
 
 ```

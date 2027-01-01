@@ -17,6 +17,10 @@ for (const file of ['site/machine.js', 'studio/web/s-web.js', 'studio/web/s-web.
   assert.equal(rt.runText(read('examples/standalone-sum.s'), 1000000), 'done', file)
   assert.equal(output, '\n 16', file)
   output = ''
+  const dither = new Rt({ lib: LIB, write: text => { output += text } })
+  assert.equal(dither.runText('std/dither.s. 99 128 13 4 51 dither8 > 128 190 24 1 0 85 ditherrgb >', 1000000), 'done', file)
+  assert.equal(output, '\n 99 102\n 85 170 0', file)
+  output = ''
   const scoped = new Rt({ lib: LIB, write: text => { output += text } })
   assert.equal(scoped.runText(read('examples/private.s'), 1000000), 'done', file)
   assert.equal(output, '\n inner\n count 5\n middle\n 9\n 77\n outer', file)
