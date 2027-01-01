@@ -430,7 +430,7 @@ with TemporaryDirectory() as temp:
     assert execute(app, b"10000001\n").split() == [b"5000001", b"5000000"]
     # The closing transfer loads the shared register set once.
     # No slot or presence traffic belongs inside this back edge.
-    def register_cycle(image):
+    def register_cycle(image, starts_with=None):
         first = image.find(bytes.fromhex("44 8b 85"))
         if first < 0:
             return False
@@ -445,10 +445,39 @@ with TemporaryDirectory() as temp:
                     loop = image[target:end]
                     assert all(bytes.fromhex(code) not in loop for code in
                                ("8b 85", "89 85", "8b 8d", "80 bd", "c6 85", "ff 85"))
+                    if starts_with is not None:
+                        assert loop.startswith(bytes.fromhex(starts_with)), loop[:28].hex()
                     return True
         return False
 
-    assert register_cycle(app.read_bytes())
+    # The closing transfer proves the first return cannot fire. Land
+    # on the decrement, retaining the guard on the original entry.
+    assert register_cycle(app.read_bytes(), "41 83 e8 01")
+    for guard, transfer in ((b"0 gt <-!", b"0 le westward..!"),
+                            (b"0 le <-?", b"0 gt westward..?")):
+        variant = couriers.replace(b"0 le <-?", guard, 1).replace(b"0 gt westward..?", transfer)
+        for entry in (b"westward.", b"eastward."):
+            compare_program(variant.replace(b"\nwestward.\n", b"\n" + entry + b"\n"), b"41\n")
+            assert register_cycle(app.read_bytes(), "41 83 e8 01")
+    # Matching resolved slots work for a runtime bound too.
+    bound = couriers.replace(b"remaining~ 0", b"remaining~ limit~")
+    bound = bound.replace(b"0 west#", b"4 limit# 2 other# 0 west#")
+    compare_program(bound, b"40\n")
+    assert register_cycle(app.read_bytes(), "41 83 e8 01")
+    compare_program(bound.replace(b"limit~ gt", b"other~ gt"), b"40\n")
+    assert register_cycle(app.read_bytes(), "44 89 c0")
+    # A later guard with another bound, slot or sense cannot discharge
+    # the header. The last turn can return before the decrement.
+    for close in (b"-1 gt", b"0 ge", b"east~ 0 gt"):
+        test = couriers.replace(b"remaining~ 0 gt westward..?",
+                                (close if b"~" in close else b"remaining~ " + close) + b" westward..?")
+        compare_program(test, b"40\n")
+        assert register_cycle(app.read_bytes(), "41 83 f8 00")
+    # An observable operation before the guard must execute on every lap.
+    leading = couriers.replace(b"{ remaining~", b"{ calls; remaining~", 1)
+    leading = leading.replace(b"0 west#", b"0 calls# 0 west#") + b" calls~ >"
+    compare_program(leading, b"33\n")
+    assert register_cycle(app.read_bytes(), "41 ff c0")
     # Enter in the middle, take both return senses and observe each
     # counter after a second invocation that starts at another member.
     relay = ("{ left~ 0 >> <-! // left~ 1 - =~ left# red; greenway.. } redway$ "

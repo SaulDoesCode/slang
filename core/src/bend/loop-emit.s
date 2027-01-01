@@ -303,12 +303,26 @@
   targets cycleSite #l passLabel~ target# jump. } jumpBody$
 { direct~ inverse# yesTag~ kind# } invertSense$
 { 15 image l conditionCode~ 16 add :branch# :branch~ image l relative. } conditionalJump$
+{ nextLap~ cycleHead# } useContinuation$
+{Only a pure two-operand header can be bypassed. Match the tag
+ and value of each operand. The emitted branch sense accounts for
+ both kinds of return and both kinds of conditional tail transfer.} //
+{ groupCell~ 4 add headerCell~ eq useContinuation.? //
+  groupCell~ 4 add headerCell~ eq <-? //
+  tape headerCell~ :opening [l] tape closingCell~ :closing [l]
+  :opening~ :closing~ eq <-! //
+  headerCell; closingCell; sameCycleInputs.. } sameCycleInputs$
+{ nextLap~ 0 lt <-? //
+  conditionCode~ continueIf~ eq <-! //
+  groupCell~ headerCell# sameCycleInputs. } matchContinuation$
 { kind~ passNoTag~ eq {1} {0} if :unless#
+  posCell~ 8 sub closingCell#
   advance. kind~ commentOp~ eq advance.? //
   {The final pass can fall through to writeback. Earlier passes
    continue directly into the next member unless the guard misses.} //
   posCell~ cycleEnd~ eq {1} {0} if closingGuard#
   closingGuard~ :unless~ eq {inverse~} {direct~} if conditionCode#
+  closingGuard~ 1 eq matchContinuation.? //
   closingGuard~ 1 eq {cycleHead~} {cycleExit~} if target# conditionalJump. } cycleGuard$
 { inCycle~ 1 eq cycleGuard.? //
   inCycle~ 1 eq <-? //
@@ -472,8 +486,16 @@
   kind~ greaterOp~ == isGreater.? //
   kind~ atMostOp~ == isAtMost.? //
   kind~ atLeastOp~ == isAtLeast.? // } selectComparison$
+{ tape groupCell~ :first [l] :first~ loadTag~ eq <-! //
+  groupCell~ 2 add :at# tape :at~ :second [l]
+  :second~ loadTag~ eq {1} {0} if :bound#
+  :second~ literalTag~ eq {1} {0} if :bound~ add 1 eq <-! //
+  kind~ noTag~ eq {direct~} {inverse~} if continueIf#
+  reserve. label~ nextLap# nextLap~ target# mark. } markContinuation$
 { kind~ noTag~ eq {inverse~} {direct~} if conditionCode#
-  cycleExit~ target# conditionalJump. advance. commentOp~ expected# consume. } cycleReturn$
+  cycleExit~ target# conditionalJump.
+  posCell~ groupCell~ sub 8 eq markContinuation.? //
+  advance. commentOp~ expected# consume. } cycleReturn$
 { advance. recordCondition.
   kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
   guardKind~ skipItemTag~ == <-? //
@@ -1694,7 +1716,7 @@
   bindingEpoch; forgetRanges. 0 registerIndex# requireCycleSlots.
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ cycleExit# reserve. label~ cycleHead# cycleHead~ target# mark.
-  0 closingGuard# 1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
+  -1 nextLap# 0 closingGuard# 1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
 { pendingBodies~ 1 eq <-! //
   existing~ -1 lt <-! //
   cycleSite~ 0 lt <-? //
