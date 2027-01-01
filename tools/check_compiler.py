@@ -438,7 +438,7 @@ with TemporaryDirectory() as temp:
         if stores < 0:
             return False
         for at in range(first, stores):
-            if image[at] == 0xe9 or image[at:at+2] in (b"\x0f\x8f", b"\x0f\x85"):
+            if image[at] == 0xe9 or (image[at] == 0x0f and 0x80 <= image[at+1] <= 0x8f):
                 end = at + (5 if image[at] == 0xe9 else 6)
                 target = end + int.from_bytes(image[end-4:end], "little", signed=True)
                 if first < target < at:
@@ -474,6 +474,18 @@ with TemporaryDirectory() as temp:
                f"1 turn# {start} total# a. total~ >")
         install(app, execute(compiler, raw.encode()))
         assert register_cycle(app.read_bytes())
+        assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
+    # Test the signed immediate boundaries, the generic operand path
+    # and the extra live destination produced by a core update.
+    for delta in (-129, -128, -1, 0, 1, 127, 128):
+        body = (f"{{ mark~ {delta} + =~ prior# prior~ mark# b.. }} a$ "
+                "{ turn; turn~ 5 << a..? } b$ 0 turn# 9 mark# a. mark~ prior~ >")
+        compare_program(body.encode())
+    for update, start in (("1 +", 2147483646), ("1 -", -2147483647),
+                          ("-128 +", -2147483520), ("-128 -", 2147483519)):
+        body = (f"std/core.s. {{ total~ {update} =~ total# b.. }} a$ "
+                f"{{ turn; turn~ 3 << a..? }} b$ 0 turn# {start} total# a. total~ >")
+        install(app, execute(compiler, body.encode()))
         assert execute(app, b"", 2) == b"integer overflow or invalid divisor\n"
     # Six slots fit, including ESI and EDI. A seventh, a mixed bank,
     # or an observable call keeps ordinary transfer semantics.

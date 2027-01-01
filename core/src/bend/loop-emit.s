@@ -302,10 +302,14 @@
 { passBound~ 0 ge loadBound.? //
   targets cycleSite #l passLabel~ target# jump. } jumpBody$
 { direct~ inverse# yesTag~ kind# } invertSense$
-{ kind~ passNoTag~ eq invertSense.? //
-  15 image l inverse~ 16 add :miss# :miss~ image l
-  cycleExit~ target# relative. advance.
-  kind~ commentOp~ eq advance.? // } cycleGuard$
+{ 15 image l conditionCode~ 16 add :branch# :branch~ image l relative. } conditionalJump$
+{ kind~ passNoTag~ eq {1} {0} if :unless#
+  advance. kind~ commentOp~ eq advance.? //
+  {The final pass can fall through to writeback. Earlier passes
+   continue directly into the next member unless the guard misses.} //
+  posCell~ cycleEnd~ eq {1} {0} if closingGuard#
+  closingGuard~ :unless~ eq {inverse~} {direct~} if conditionCode#
+  closingGuard~ 1 eq {cycleHead~} {cycleExit~} if target# conditionalJump. } cycleGuard$
 { inCycle~ 1 eq cycleGuard.? //
   inCycle~ 1 eq <-? //
   passTarget. kind~ passNoTag~ eq invertSense.? //
@@ -468,12 +472,9 @@
   kind~ greaterOp~ == isGreater.? //
   kind~ atMostOp~ == isAtMost.? //
   kind~ atLeastOp~ == isAtLeast.? // } selectComparison$
-{ kind~ noTag~ eq {inverse~} {direct~} if :condition#
-  15 image l :condition~ 16 add :take# :take~ image l
-  cycleExit~ target# relative. advance. commentOp~ expected# consume. } cycleReturn$
-{ selectComparison. inverse~ 0 eq reject.? //
-  57 200 image l advance.
-  recordCondition.
+{ kind~ noTag~ eq {inverse~} {direct~} if conditionCode#
+  cycleExit~ target# conditionalJump. advance. commentOp~ expected# consume. } cycleReturn$
+{ advance. recordCondition.
   kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
   guardKind~ skipItemTag~ == <-? //
   guardKind~ branchTag~ == branch.? //
@@ -492,7 +493,9 @@
   inverse~ image l
   conditionalStore~ 1 == guardedIncrement.? //
   conditionalStore~ 0 == guardedAction.? //
-  advance. commentOp~ expected# consume. } comparison$
+  advance. commentOp~ expected# consume. } comparisonGuard$
+{ selectComparison. inverse~ 0 eq reject.? //
+  57 200 image l comparisonGuard. } comparison$
 {Clamp the mathematical endpoints before evaluating them in
  the compiler. Remember clipping at either end of the interval.
  A bound describes only results that reach the next instruction.} //
@@ -514,15 +517,16 @@
   rhs~ 0 << subtractingNegative.? //
   clipped~ 1 == <-? //
   lhs~ rhs~ - =~ endpoint# } differenceEndpoint$
-{ measuredLoop~ 0 == overflow.? //
-  measuredLoop~ 0 == <-? //
+{ measuredLoop~ inCycle~ add :checkedLoop#
+  :checkedLoop~ 0 eq overflow.? //
+  :checkedLoop~ 0 eq <-? //
   lowClipped~ clipped~ + =~ :unsafeEnds# :unsafeEnds~ 0 >> overflow.? // } checkEndpoints$
-{ 1 200 image l
-  leftLow~ lhs# rightLow~ rhs# sumEndpoint. endpoint~ lower# clipped~ lowClipped#
-  leftHigh~ lhs# rightHigh~ rhs# sumEndpoint. endpoint~ upper# checkEndpoints. } plus$
-{ 41 200 image l
-  leftLow~ lhs# rightHigh~ rhs# differenceEndpoint. endpoint~ lower# clipped~ lowClipped#
-  leftHigh~ lhs# rightLow~ rhs# differenceEndpoint. endpoint~ upper# checkEndpoints. } minus$
+{ leftLow~ lhs# rightLow~ rhs# sumEndpoint. endpoint~ lower# clipped~ lowClipped#
+  leftHigh~ lhs# rightHigh~ rhs# sumEndpoint. endpoint~ upper# checkEndpoints. } sumRange$
+{ leftLow~ lhs# rightHigh~ rhs# differenceEndpoint. endpoint~ lower# clipped~ lowClipped#
+  leftHigh~ lhs# rightLow~ rhs# differenceEndpoint. endpoint~ upper# checkEndpoints. } differenceRange$
+{ 1 200 image l sumRange. } plus$
+{ 41 200 image l differenceRange. } minus$
 { rightLow~ -1 == <-! //
   0 lhs# leftHigh~ rhs# differenceEndpoint. endpoint~ lower#
   leftLow~ rhs# differenceEndpoint. endpoint~ upper# } negateRange$
@@ -1121,7 +1125,57 @@
   arg~ pairLeft# posCell~ :resume# matchPair.
   usedPair~ 1 eq <-? //
   loadTag~ kind# pairLeft~ arg# :resume~ posCell# } tryPair$
+{A signed byte immediate acts directly on its resident register.
+ On the continuing edge of an early return the opposite condition
+ holds. Use the same range refinement as a selected branch. The
+ cycle starts with no assumptions about a previous lap.} //
+{ pairLeft~ symbol# registerTarget.
+  destinationCode~ immediateField~ add :operand#
+  131 image l :operand~ image l immediateValue~ image l } cycleImmediate$
+{ pairLeft~ symbol# slot. unrestricted. storedRange. } residentRange$
+{ residentRange. pairLeft~ testSlotA# lower~ testLowA# upper~ testHighA#
+  0 testSlotB# cycleConstant~ testLowB# cycleConstant~ testHighB#
+  guardKind~ noTag~ eq {direct~} {inverse~} if edge# refineEdge. } continuingRange$
+{ 56 immediateField# cycleImmediate. comparisonGuard.
+  guardKind~ yesTag~ eq continuingRange.? //
+  guardKind~ noTag~ eq continuingRange.? //
+  1 usedPair# } cycleCompare$
+{ advance. kind~ loadTag~ eq <-! //
+  arg~ cycleCopy~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  arg~ pairLeft~ eq <-! //
+  1 writeBack# } copyToSource$
+{ pairLeft~ pairRight# cycleCopy~ pairLeft# emitCopy. bindPair. } keepTemporary$
+{ kind~ addOp~ eq {0} {40} if immediateField#
+  advance. kind~ resultTag~ eq <-! //
+  advance. kind~ storeTag~ eq <-! //
+  arg~ cycleCopy# 0 writeBack#
+  cycleCopy~ pairLeft~ eq copyToSource.! //
+  cycleCopy~ pairLeft~ eq {1} {writeBack~} if :matched# :matched~ 1 eq <-! //
+  residentRange. lower~ leftLow# upper~ leftHigh#
+  cycleConstant~ rightLow# cycleConstant~ rightHigh#
+  cycleImmediate. immediateField~ 0 eq sumRange.? //
+  immediateField~ 0 eq differenceRange.! //
+  bindPair. saveRange.
+  writeBack~ 1 eq keepTemporary.? //
+  advance. 1 usedPair# } cycleUpdate$
+{ advance. kind~ literalTag~ eq <-! //
+  arg~ -128 lt <-? //
+  arg~ 127 gt <-? //
+  arg~ cycleConstant# arg~ 256 mod immediateValue#
+  advance. selectComparison.
+  inverse~ 0 gt cycleCompare.? //
+  usedPair~ 1 eq <-? //
+  kind~ addOp~ eq {1} {0} if :sum#
+  :sum~ 1 eq cycleUpdate.? //
+  :sum~ 1 eq <-? //
+  kind~ subtractOp~ eq cycleUpdate.? // } matchImmediate$
+{ kind~ loadTag~ eq <-! //
+  arg~ pairLeft# posCell~ :resume# matchImmediate.
+  usedPair~ 1 eq <-? //
+  loadTag~ kind# pairLeft~ arg# :resume~ posCell# } tryImmediate$
 { 0 usedPair# measuredLoop~ 1 eq tryPair.? //
+  inCycle~ 1 eq tryImmediate.? //
   usedPair~ 1 eq <-? //
   1 constantPair# kind~ literalTag~ == dynamic.! //
   operand. kind~ nextTag#
@@ -1464,7 +1518,7 @@
   bindingEpoch; forgetRanges. 0 registerIndex# requireCycleSlots.
   139 transferCode# 0 registerIndex# transferRegisters.
   reserve. label~ cycleExit# reserve. label~ cycleHead# cycleHead~ target# mark.
-  1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
+  0 closingGuard# 1 registerLoop# 1 inCycle# groupCell~ posCell# advance. } enterCycle$
 { pendingBodies~ 1 eq <-! //
   existing~ -1 lt <-! //
   cycleSite~ 0 lt <-? //
@@ -1474,7 +1528,8 @@
   1 eligible# 0 registerCount# extras l- inspectRing.
   cycleEnd~ posCell# eligible~ 0 eq <-? //
   registerCount~ 0 gt enterCycle.? // } planCycle$
-{ cycleHead~ target# jump. cycleExit~ target# mark.
+{ cycleHead~ target# closingGuard~ 0 eq jump.? //
+  cycleExit~ target# mark.
   137 transferCode# 0 registerIndex# transferRegisters.
   0 registerLoop# 0 inCycle# 195 image l } leaveCycle$
 { posCell~ cycleEnd~ eq leaveCycle.? //
