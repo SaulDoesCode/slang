@@ -105,6 +105,27 @@ with TemporaryDirectory() as temp:
     for invalid in ("ys 0 item [l] item <_ item~ >", "7 ys l", "ys byte_stdout", "ys lprod >", "{x} ys l",
                     "ys 0 item [l] 3 item# item~ >", "ys zz lcopy 3 zz 0 l="):
         compile_source(column + invalid, reject=True)
+    # Pairs start after the checked first iteration. Check all cells,
+    # including signed limits, either tail and a nonzero source bank.
+    packed_divide = bytes.fromhex("66 0f 5e c3")
+    pipeline = "3 / =~ 0.1 + =~ -1.25 * =~ 0.75 - =~ 7 / =~"
+    values = [-2147483648, -9, 0, 7, 2147483647, 5, -33, 1, -2]
+    for length in (1, 2, 3, 4, 8, 9):
+        cells = " ".join(map(str, values[:length]))
+        compare("7 pad l pad size #l " + cells + " xs l ⟪xs…⟫ " + pipeline +
+                " ⨝ column into column joined l/ {~joined~} >")
+        assert packed_divide in app.read_bytes()
+    # A fifth literal, a live binding and checked integer work
+    # must each stay on the scalar route.
+    for prefix, steps in (("", pipeline + " 0.5 * =~"),
+                          ("2 3 / =~ bias# ", "3 / =~ bias~ + =~"),
+                          ("", "4 - =~ 3 / =~")):
+        compare(prefix + "1 2 3 4 5 xs l ⟪xs…⟫ " + steps +
+                " ⨝ column into column joined l/ {~joined~} >")
+        assert packed_divide not in app.read_bytes()
+    compile_source("std/line.s. {1 xs l} fill$ 524288 fill &&& "
+                   "⟪xs…⟫ 3 / =~ ⨝ ys into ys len #l len~ > ys -1 last [l] last~ >")
+    assert check_output([app], cwd=work, env=isolated, timeout=5) == b"\n 524288\n 0.3333333333333333"
     print("Ordered sums, column snapshots, real memory precedence and bounds passed")
     # A scaled slot keeps its original checked dividend. Exercise
     # independent scales and a later numeric operation in each arm.

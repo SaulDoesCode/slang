@@ -1730,8 +1730,8 @@
   arg~ subtractOp~ eq {92} {realOpcode~} if realOpcode#
   arg~ multiplyOp~ eq {89} {realOpcode~} if realOpcode#
   arg~ slash~ eq {94} {realOpcode~} if realOpcode#
-  realOpcode~ 0 eq reject.? //
-  242 15 image l realOpcode~ image l 193 image l } realArithmetic$
+  realOpcode~ 0 eq reject.? // } selectRealOpcode$
+{ selectRealOpcode. 242 15 image l realOpcode~ image l 193 image l } realArithmetic$
 { 114 direct# 115 inverse# } realLess$
 { 118 direct# 119 inverse# } realAtMost$
 { 119 direct# 118 inverse# } realGreater$
@@ -1997,6 +1997,30 @@
   loopWork~ posCell# seededFilter~ 1 eq <-? //
   3 registerCount# 1 eligible# } inspectFold$
 
+{A measured map may broadcast its constants after the first
+ checked pass. Require exactly one item read, a constant chain,
+ one append to a distinct column and the ordinary increment.
+ Keep all bindings, calls and integer math on the scalar path.} //
+{ advance. kind~ realLiteralTag~ eq <-! //
+  mapConstants~ 5 eq <-? //
+  advance. kind~ realMathTag~ eq <-! //
+  mapConstants; countConstants.. } countConstants$
+{ iteratorList~ 0 eq <-? //
+  listOrigin~ 1 eq <-? //
+  advance. kind~ loadTag~ eq <-! //
+  extras 2 :item [l] arg~ :item~ eq <-! //
+  advance. kind~ realStartTag~ eq <-! //
+  1 mapConstants# countConstants.
+  kind~ realAppendTag~ eq <-! //
+  arg~ iteratorList~ eq <-? //
+  arg~ mapDestination#
+  advance. kind~ incrementTag~ eq <-! //
+  arg~ iteratorIndex~ eq <-! //
+  advance. kind~ tailTag~ eq <-! //
+  posCell~ afterTailCell~ eq <-! //
+  1 pairedMap# } checkRealMap$
+{ realArrays~ 0 eq <-? //
+  checkRealMap. loopWork~ posCell# } inspectRealMap$
 { headerComparison~ equalOp~ == declineLoop.! // } requireEquality$
 { loopEntry~ posCell# advance. kind~ loadTag~ == <-! //
   1 eligible# 0 registerCount# 0 iteratorList# 0 iteratorDone#
@@ -2022,6 +2046,8 @@
   advance. kind~ commentOp~ == declineLoop.! //
   eligible~ 0 == <-? //
   posCell~ loopWork# iteratorList~ 0 >> planListRead.? //
+  eligible~ 1 eq inspectRealMap.? //
+  pairedMap~ 1 eq <-? //
   eligible~ 1 eq inspectFold.? //
   seededFilter~ 1 eq <-? //
   eligible~ 1 == scalarSteps.? // } inspectExit$
@@ -2212,12 +2238,46 @@
   49 255 image l                       {xor edi,edi} //
   packedUpdates. body~ target# jump.
   advance. kind~ endTag~ eq reject.! // } packedFold$
+{XMM1 and XMM2 build the same rounded literal as a scalar step.
+ XMM3 through XMM7 each hold two copies for the map.} //
+{ 102 15 20 201 image l               {unpcklpd xmm1,xmm1} //
+  102 15 40 image l mapRegister~ 8 mul 193 add image l   {movapd xmmN,xmm1} //
+  mapRegister; } broadcastReal$
+{ advance. kind~ realLiteralTag~ eq <-! //
+  realLiteral. broadcastReal. advance. prepareTerms.. } prepareTerms$
+{ loopWork~ 2 add posCell# advance. arg~ value# rightInteger.
+  3 mapRegister# broadcastReal. prepareTerms. } prepareConstants$
+{ advance. kind~ realLiteralTag~ eq <-! //
+  advance. selectRealOpcode.
+  102 15 image l realOpcode~ image l mapRegister~ 192 add image l
+  mapRegister; applyTerms.. } applyTerms$
+{The first append established a live output. If the output length
+ differs from the next source index, the usual checked loop owns
+ the rest. Otherwise each pair fits because the source fits.
+ Return to the ordinary header for a single tail or the exit.} //
+{ mapDestination~ symbol# locate. stringArray~ realMode~ eq reject.! //
+  139 transferCode# 0 registerIndex# transferRegisters.
+  68 59 133 image l lengthAddress. body~ target# unequal.
+  prepareConstants. reserve. label~ :pair# reserve. label~ :tail#
+  68 137 192 image l                       {eax = first unprocessed index} //
+  :pair~ target# mark. 141 80 1 68 57 202 image l :tail~ target# atLeast.
+  243 65 15 126 132 132 image l iteratorBase~ value# dword.
+  243 15 230 192 102 15 94 195 image l    {cvtdq2pd xmm0,xmm0 / divpd xmm0,xmm3} //
+  loopWork~ 4 add posCell# 4 mapRegister# applyTerms.
+  102 65 15 17 132 196 image l baseAddress.  {movupd [r12+rax*8+base],xmm0} //
+  131 192 2 image l :pair~ target# jump.
+  :tail~ target# mark. 137 133 image l lengthAddress.
+  65 137 192 69 139 148 132 image l iteratorBase~ 4 sub value# dword.
+  137 transferCode# 0 registerIndex# transferRegisters.
+  body~ target# jump. afterTailCell~ posCell# advance. kind~ endTag~ eq reject.! // } pairedColumn$
 { current~ 0 == reject.? //
   arg~ current~ == reject.! //
   registerLoop~ closingLoop#
   closingLoop~ 1 == endRegisterLoop.? //
   closingLoop~ 1 == <-? //
-  0 seededFilter# 0 eligible# scoped~ 1 == planLoop.? //
+  0 pairedMap# 0 seededFilter# 0 eligible# scoped~ 1 == planLoop.? //
+  pairedMap~ 1 eq pairedColumn.? //
+  pairedMap~ 1 eq <-? //
   seededFilter~ 1 eq packedFold.? //
   seededFilter~ 1 eq <-? //
   eligible~ 1 == startRegisterLoop.? //
