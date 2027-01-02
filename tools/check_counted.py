@@ -102,7 +102,7 @@ with TemporaryDirectory() as temp:
             "⟪xs…⟫ 3 / =~ ⨝ ys into ys lsum >")
     compare("std/line.s. -2 2 7 xs l ⟪xs…⟫ 8 / =~ 0.125 + =~ ⨝ ys into "
             "ys 0 result [l] result~ > ys lsum >")
-    for invalid in ("7 ys l", "ys byte_stdout", "ys lprod >", "{x} ys l",
+    for invalid in ("ys 0 item [l] item <_ item~ >", "7 ys l", "ys byte_stdout", "ys lprod >", "{x} ys l",
                     "ys 0 item [l] 3 item# item~ >", "ys zz lcopy 3 zz 0 l="):
         compile_source(column + invalid, reject=True)
     print("Ordered sums, column snapshots, real memory precedence and bounds passed")
@@ -267,6 +267,27 @@ with TemporaryDirectory() as temp:
     word = "a" * 128
     compile_source("{{" + word + "} text@ } fill$ 524288 fill. {~text~} >")
     assert check_output([app], cwd=work, env=isolated, timeout=5) == b"\n " + word.encode()
+    compile_source("{" + word + "} xs l { xs text l/ } fill$ 524288 fill. {~text~} >")
+    assert check_output([app], cwd=work, env=isolated, timeout=5) == b"\n " + word.encode()
+    # Rewrite over 160 MiB while retaining a snapshot, an old join,
+    # two references to the same word and a missed read. No live list grows.
+    compile_source("{abc} {def} src l src a l/ {~a~} retained l "
+                   "{~a~} parts /l parts saved lcopy parts 1 old [l] {~old~} retained l "
+                   "{{" + word + "} xs l xs tmp l/ {~tmp~} parts /l xs l- } rewrite$ "
+                   "700000 rewrite. saved 0 key [l] saved 9 old [l] "
+                   "{~key~} > {~old~} > {~a~} > retained joined l/ {~joined~} >")
+    assert check_output([app], cwd=work, env=isolated, timeout=8) == b"\n abc\n def\n abc def\n abc def def"
+    rows = (root / "examples/standalone-row-loops.s").read_text()
+    loop = "count~ inherit &&&"
+    assert rows.count(loop) == 1
+    compile_source(rows.replace(loop, "{ " + loop + " } update$ 1200000 update."))
+    assert check_output([app], input=b"a b c\nx y z\n", cwd=work,
+                        env=isolated, timeout=8) == b"\n 0700 0880 0200"
+    # Distinct joined strings kept by the list remain live. Reclamation
+    # cannot make a larger live set fit, and failure publishes no stdout.
+    compile_source("9 > {" + word + "} xs l {xs tmp l/ {~tmp~} history l} keep$ 510000 keep.")
+    full = run([app], cwd=work, capture_output=True, env=isolated, timeout=8)
+    assert full.returncode == 2 and not full.stdout and b"capacity" in full.stderr, full
     print("Lossless text cells, immutable joins, Unicode splits and counted row updates passed")
 
     fill = (root / "examples/standalone-fill.s").read_text()
@@ -300,7 +321,6 @@ with TemporaryDirectory() as temp:
     for failure in ("{n~ >} emit$ -1 emit &&&",
                     "-2147483648 cursor# cursor: cursor~ >",
                     "2147483647 1 + =~ 8 / =~ 0.25 + =~ score# score~ >",
-                    "{" + "a" * 128 + "} xs l { xs text l/ } fill$ 524288 fill.",
                     "2147483647 1 + =~ 2 / =~ >",
                     "{1 >} hit$ {0 >} miss$ 2147483647 1 + =~ 3 / =~ 2.1 == hit.? miss.! //",
                     "2147483647 xs l ⟪xs…⟫ 1 + =~ 1 - =~ ⨝ ys into 1 >",

@@ -1155,14 +1155,21 @@
   kind~ suffixTag~ == printSuffix.? //
   printOp~ expected# consume. } printText$
 {Text cells are offsets into immutable length-prefixed spans.
- The first half of the mapping still holds all 32 list banks.
- Checked allocation never changes the address of an older row.} //
+ Lists occupy the first 32 banks. Live handles move together
+ when the compiler-generated collector reclaims old rows.} //
 { conditionOffset~ 4 add value# dword. } arenaCursor$
 { capacity~ 8 mul listBytes# mappingSize~ patch# listLimit~ listBytes~ mul value# write32. } widenLists$
-{ listLimit~ listBytes~ mul arenaBase#
-  arenaBase~ 67108864 add arenaLimit#
-  {Pad the mapping by one word for short copies at capacity.} //
-  mappingSize~ patch# arenaLimit~ 8 add value# write32.
+{The first 64 MiB of text holds the literal pool and live spans.
+ The second is scratch. Linux backs only the pages we touch.
+ A high bit in an old length means that this span has already
+ moved. Repeated handles receive the same new offset.} //
+{ conditionOffset~ 8 add value# dword. } collectionPoint$
+{ 1024 1024 mul :mib# 64 :mib~ mul arenaBytes# listLimit~ listBytes~ mul arenaBase#
+  arenaBase~ arenaBytes~ add arenaLimit#
+  reserve. label~ collectEntry# 0 hasAllocation#
+  mappingSize~ patch# arenaLimit~ arenaBytes~ add 8 add value# write32.
+  199 133 image l collectionPoint. 48 :mib~ mul arenaBase~ add value# dword.
+
   {Copy literal spans once before any script runs. The binding
    stack is free after scope resolution and holds the pool in
    source order until the linker appends it to the image.} //
@@ -1173,10 +1180,66 @@
   199 133 image l arenaCursor. image arenaPatch #l space32. } openArena$
 { poolIndex~ poolBytes~ eq <-? //
   bindings poolIndex~ :byte [l] :byte~ image l poolIndex; appendPool.. } appendPool$
+{Collect between operations, never in a partially written span.
+ The source of a split lives in eax. It is a root even when it
+ is also the destination of the next assignment.} //
+{ 1 hasAllocation# reserve. label~ :ready#
+  139 149 image l arenaCursor. 59 149 image l collectionPoint.
+  :ready~ target# below. collectEntry~ target# invoke. :ready~ target# mark. } pollArena$
+{ 49 192 image l pollArena. } pollEmpty$
+{Visit one handle at r8. Skip zero and the permanent literals.
+ RDI advances only on the first visit. The list loop owns r9.} //
+{ reserve. label~ :done# reserve. label~ :moved#
+  visitEntry~ target# mark.
+  65 139 0 61 image l dynamicStart~ value# dword.  {mov eax,[r8] / cmp eax,start} //
+  :done~ target# below.
+  73 141 52 4 139 14 133 201 image l      {rsi = source / test length} //
+  :moved~ target# negative.
+  72 137 248 76 41 224 45 image l arenaBytes~ value# dword.  {eax = new offset} //
+  72 137 242 131 193 4 243 164 image l    {remember source and copy header plus bytes} //
+  15 186 232 31 137 2 137 193 image l     {set bit 31, forward the original header} //
+  :moved~ target# mark.
+  15 186 241 31 65 137 8 image l          {clear bit 31 / mov [r8],ecx} //
+  :done~ target# mark. 195 image l } emitVisitor$
+{ visitEntry~ target# invoke. } visitHandle$
+{ reserve. label~ :skip# roles bankAt~ :bank [l]
+  :bank~ mixedStore~ eq {memoryFlags~} {flagsBase~} if :flags#
+  :bank~ mixedStore~ eq {memoryBase~} {0} if :base#
+  128 189 image l :flags~ symbol~ add value# dword. 0 image l :skip~ target# equal.
+  76 141 133 image l symbol~ 4 mul :base~ add value# dword.  {lea r8,[rbp+slot]} //
+  visitHandle. :skip~ target# mark. } scalarRoot$
+{ arrays symbol~ :id [l] :id~ 0 lt <-? //
+  reserve. label~ :next# reserve. label~ :end#
+  68 139 141 image l :id~ 4 mul lengthsBase~ add value# dword.  {r9d = length} //
+  69 133 201 image l :end~ target# equal.
+  77 141 132 36 image l :id~ listBytes~ mul value# dword.     {r8 = first cell} //
+  :next~ target# mark. visitHandle.
+  73 131 192 4 65 255 201 image l :next~ target# unequal.
+  :end~ target# mark. } listRoot$
+{ rootIndex~ slotCount~ eq <-? //
+  rootIndex~ symbol# roleRow.
+  roles cellAt~ :scalar [l] :scalar~ 1 eq scalarRoot.? //
+  roles stringsAt~ :list [l] :list~ 1 eq listRoot.? //
+  rootIndex; emitRoots.. } emitRoots$
+{After the move, allow at least half of the remaining space
+ before the next scan, even when the retained set is large.} //
+{ 72 137 249 76 41 225 129 233 image l arenaBytes~ value# dword.
+  137 141 image l arenaCursor.                         {ecx = new cursor} //
+  141 129 image l arenaLimit~ value# dword. 209 232 image l
+  137 133 image l collectionPoint.                    {eax = midpoint} //
+  129 233 image l dynamicStart~ value# dword.
+  73 141 180 36 image l scratchStart~ value# dword.
+  73 141 188 36 image l dynamicStart~ value# dword.
+  243 164 88 195 image l } restoreSpans$              {copy back, pop rax, ret} //
+{ arenaBase~ poolBytes~ add dynamicStart# dynamicStart~ arenaBytes~ add scratchStart#
+  reserve. label~ visitEntry# emitVisitor.
+  collectEntry~ target# mark. 80 73 141 188 36 image l scratchStart~ value# dword.
+  73 137 224 image l visitHandle.                      {r8 = saved argument at rsp} //
+  0 rootIndex# emitRoots. restoreSpans. } emitCollector$
 { poolLabel~ target# mark. bindings poolBytes #l
   poolSizePatch~ patch# poolBytes~ value# write32.
   arenaPatch~ patch# arenaBase~ poolBytes~ add value# write32.
-  0 poolIndex# appendPool. } finishArena$
+  0 poolIndex# appendPool. hasAllocation~ 1 eq emitCollector.? // } finishArena$
 { 139 133 image l arenaCursor. } readCursor$
 { 72 141 20 15 76 41 226 image l         {rdx = rdi + rcx - r12} //
   72 129 250 image l arenaLimit~ value# dword.
@@ -1217,7 +1280,7 @@
   76 137 217 76 41 201 76 137 206 image l     {rcx = r11 - r9 / rsi = r9} //
   copySpan. storeCell. 94 69 49 201 image l   {restore cursor and clear r9} //
   :empty~ target# mark. } flushWord$
-{ resize. spanSource. reserve. label~ :scan# reserve. label~ :end#
+{ resize. pollArena. spanSource. reserve. label~ :scan# reserve. label~ :end#
   reserve. label~ nonspace#
   76 141 20 14 69 49 192 69 49 201 image l  {r10 = rsi + rcx, zero count and start} //
   :scan~ target# mark. 73 137 243 76 57 214 image l
@@ -1239,7 +1302,7 @@
 { arg~ symbol# locate. stringArray~ 1 eq reject.! //
   advance. kind~ memoryTag~ eq reject.! //
   reserve. label~ :next# reserve. label~ :cell# reserve. label~ :end#
-  readCursor. 65 137 193 73 141 124 4 4 image l  {r9d = handle, rdi = output} //
+  pollEmpty. readCursor. 65 137 193 73 141 124 4 4 image l  {r9d = handle, rdi = output} //
   69 49 192 49 201 image l fitSpan.
   :next~ target# mark. 68 59 133 image l lengthAddress. :end~ target# atLeast.
   69 133 192 image l :cell~ target# equal.
@@ -1267,7 +1330,7 @@
 
 {Refills preserve r8 and r9. Keep the next byte offset and
  the row handle in those registers until the terminating LF.} //
-{ readCursor. 65 137 193 68 141 64 4 image l
+{ pollEmpty. readCursor. 65 137 193 68 141 64 4 image l
   65 129 248 image l arenaLimit~ value# dword. listFailure~ target# above.
   reserve. label~ :read# reserve. label~ :end#
   :read~ target# mark. getbyteLabel~ target# invoke.
@@ -1278,6 +1341,7 @@
   68 41 202 131 234 4 67 137 20 12 68 137 200 image l
   pending~ arg# saveSpan. } retainInput$
 { pending~ symbol# symbolCheck. roleRow. roles cellAt~ :text [l]
+  :text~ 2 ge reject.? //
   :text~ 1 eq retainInput.? //
   :text~ 0 eq readInput.? // } inputStatement$
 { arg~ pending# advance. kind~ following#
