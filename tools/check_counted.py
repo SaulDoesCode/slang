@@ -41,7 +41,7 @@ def check_output_lines(counts, hosted, data):
         expected = check_output([cli, "run", program, *args], input=data, cwd=work, timeout=10)
         for exe in ([app, older] if hosted else [app]):
             actual = check_output([exe, *args], input=data, cwd=work, env=isolated, timeout=10)
-            assert actual == expected, (source, count, exe, expected, actual)
+            assert actual == expected, (program.read_text(), count, exe, expected, actual)
 
 
 with TemporaryDirectory() as temp:
@@ -50,7 +50,7 @@ with TemporaryDirectory() as temp:
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
     for name in ("sum", "score", "pair", "snapshot", "loop",
                  "choice", "independent", "decisions", "divergent", "fraction", "selector", "float-guard",
-                 "lanes", "dyadic", "real"):
+                 "lanes", "dyadic", "real", "ordered", "balance"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
     # Constant appends straddle the inline and block-copy paths.
@@ -86,6 +86,26 @@ with TemporaryDirectory() as temp:
                 "1 3 / =~ a# a~ unknown~ + =~ >", "2 3 / =~ 0.1 + >",
                 "2 3 / =~ 0.1 % =~ >", "1 3 / =~ 0.1234567 + =~ >"):
         compile_source(bad, reject=True)
+    # Ordered binary64 columns keep the rounded result of every operation.
+    # A reassociated sum or a reduction of integer dividends differs here.
+    column = "std/line.s. 1 2 -3 xs l ⟪xs…⟫ 3 / =~ ⨝ ys into "
+    compare(column + "ys joined l/ {~joined~} >")
+    compare(column + "ys -1 item [l] item~ > ys -4 item [l] item~ >")
+    compare(column + "ys ys lcopy ys lsum > n~ > ys l- ys lsum > n~ >")
+    compare(column + "ys copy lcopy 4 7 / =~ copy -1 l= 2 3 / =~ copy 3 l= "
+            "copy lsum > ys lsum > copy line l/ {~line~} >")
+    compare(column + "4 7 / =~ tmp# ys 3 tmp [l] tmp~ > ys 0 tmp [l] "
+            "9 7 / =~ tmp# tmp~ > tmp~ ys 1 l= ys lsum >")
+    compare(column + "4 7 / =~ ys l ys len #l len~ > ys lsum >")
+    compare(column + "ys l- ys joined l/ {~joined~} >")
+    compare("std/line.s. 2147483647 1 -2147483647 xs l "
+            "⟪xs…⟫ 3 / =~ ⨝ ys into ys lsum >")
+    compare("std/line.s. -2 2 7 xs l ⟪xs…⟫ 8 / =~ 0.125 + =~ ⨝ ys into "
+            "ys 0 result [l] result~ > ys lsum >")
+    for invalid in ("7 ys l", "ys byte_stdout", "ys lprod >", "{x} ys l",
+                    "ys 0 item [l] 3 item# item~ >", "ys zz lcopy 3 zz 0 l="):
+        compile_source(column + invalid, reject=True)
+    print("Ordered sums, column snapshots, real memory precedence and bounds passed")
     # A scaled slot keeps its original checked dividend. Exercise
     # independent scales and a later numeric operation in each arm.
     compare("1 8 / =~ saved# saved~ > 1 4 / =~ 2 + =~ >")
@@ -111,9 +131,7 @@ with TemporaryDirectory() as temp:
     for bad in ("2 8 / =~ a# 1 a# a~ >", "1 a# 2 8 / =~ a# a~ >",
                 "1 a@ 2 8 / =~ a# a~ >", "2 8 / =~ a# 4 2 / =~ a# a~ >",
                 "2 8 / =~ a# a~ 0.1 + =~ >", "2 8 / =~ a# a~ 1.5 * =~ >",
-                "1 xs l ⟪xs…⟫ 3 / =~ ⨝ ys into ys j l/ {~j~} >",
                 "1 xs l ⟪xs…⟫ 2 / =~ ⨝ ys into xs j l/ {~j~} >",
-                "1 xs l ⟪xs…⟫ 2 / =~ ⨝ ys into ys 0 result [l] result~ >",
                 "1 xs l ⟪xs…⟫ 2 / =~ ⨝ ys into ys j l/ {~j~} > 1 >"):
         compile_source(bad, reject=True)
     print("Exact decimal lanes, scaled slots, wide intermediates and checked consumers passed")

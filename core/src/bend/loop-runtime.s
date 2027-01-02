@@ -326,6 +326,8 @@
   72 137 249 72 41 225 72 137 230 image l   {rcx = rdi - rsp, rsi = rsp} //
   72 129 196 128 1 0 0 image l              {release the 384-byte frame} //
   65 95 65 94 65 93 65 92 93 91 image l
+  {Joined items skip the leading newline. Keep the space.} //
+  72 139 68 36 8 72 1 198 72 41 193 image l
   76 137 239 72 141 20 15 72 41 234 image l
   72 129 250 0 0 96 0 image l badLabel~ target# above.
-  243 164 73 137 253 195 image l } emitDecimalKernel$
+  243 164 73 137 253 194 8 0 image l } emitDecimalKernel$

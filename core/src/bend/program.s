@@ -250,9 +250,29 @@
 { classify. kind~ storeTag~ eq badFrame.! // applyBindings.
   findReal. entryAt~ 0 lt registerReal.? //
   realStoreTag~ kind# saveRecord. } bindReal$
-{ choiceClass. kind~ commandTag~ eq badFrame.! //
+{ realLists~ entryAt# findChoice. } findRealList$
+{ argument~ lookupName# findRealList. entryAt~ 0 ge <-? //
+  limits :head #l realLists~ limits l argument~ limits l :head~ realLists# } registerColumn$
+{ forkToken. laneOperand. saveRecord.
+  forkToken. choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add writeOp~ eq badFrame.! //
+  saveRecord. } columnIndex$
+{ applyBindings. argument~ :list# registerColumn.
+  forkToken. choiceClass.
+  kind~ commandTag~ eq {1} {0} if :command#
+  argument~ commandBase~ add appendOp~ eq {1} {0} if :append#
+  :command~ :append~ mul :append#
+  :append~ 0 eq {realWriteTag~} {realAppendTag~} if kind#
+  :list~ argument# saveRecord.
+  :append~ 1 eq <-? //
+  cursor~ dec cursor# columnIndex. } writeColumn$
+{ choiceClass. kind~ nameTag~ eq {1} {0} if :list#
+  :list~ 1 eq writeColumn.? //
+  :list~ 1 eq <-? //
+  kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
   realPrintTag~ kind# 0 argument# saveRecord. } outputReal$
+
 { 1000000 cutResidue~ sub cutResidue# } complementFraction$
 { first~ minus~ eq complementFraction.? // } signedFraction$
 { 1 denominator# readBoundary.
@@ -299,6 +319,35 @@
   kind~ loadTag~ eq <-! //
   findReal. entryAt~ 0 lt <-? //
   realReadTag~ kind# saveRecord. forkToken. realResult. } useReal$
+{A read writes memory only on a hit. Record the destination
+ type here and leave the bounds check to the normal index path.} //
+{ realLists~ 0 lt <-? //
+  kind~ commandTag~ eq <-! //
+  argument~ commandBase~ add readOp~ eq <-! //
+  lastRecord~ 0 lt badFrame.? //
+  bodies lastRecord~ :index [l] :index~ 0 lt badFrame.? //
+  bodies :index~ :source [l] :source~ 0 lt badFrame.? //
+  kinds :source~ :tag [l] :tag~ nameTag~ eq <-! //
+  arguments :source~ :column [l] :column~ lookupName# findRealList.
+  entryAt~ 0 lt <-? //
+  argument~ :saved# arguments lastRecord~ :target [l]
+  :target~ argument# findReal. entryAt~ 0 lt registerReal.? //
+  :saved~ argument# } checkColumnRead$
+{Only use a native sum for a verified addition frame with zero
+ identity. Resolve the actual definition, including private names.} //
+{ realLists~ 0 lt <-? //
+  kind~ nameTag~ eq <-! //
+  lastRecord~ 0 lt <-? //
+  kinds lastRecord~ :prior [l] :prior~ nameTag~ eq <-! //
+  arguments lastRecord~ :source [l] :source~ lookupName# findRealList.
+  entryAt~ 0 lt <-? //
+  findWord. boundWord~ 0 eq <-? //
+  callArity~ listFrame~ eq <-! //
+  takeList. reductionFrame. identityValue~ 0 eq badCore.! //
+  updateLead~ openBrace~ eq badCore.? //
+  reductionCommand~ commandBase~ add addOp~ eq badCore.! //
+  readLine. lineCells~ 0 eq badFrame.! //
+  realSumTag~ kind# foldList~ argument# saveRecord. forkToken. realResult. } useRealSum$
 { denominator~ 1 lt badFrame.? //
   realStartTag~ kind# denominator~ argument# choiceRecord. 0 kind# } realDividend$
 { realDividend. realResult. } roundedQuotient$
@@ -373,9 +422,24 @@
   directTest~ 0 eq immediateTest.? //
   guardOption. 0 directTest# } laneGuard$
 
+{ forkJoin~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 eq <-? //
+  realTerm. inverse~ 0 gt badFork.? //
+  roundedTerms.. } roundedTerms$
+{ loadLane. realDividend. roundedTerms.
+  1 roundedLane# cursor~ dec cursor# } roundedColumn$
+{Keep the exact grid for final prints. A reusable column stores
+ the rounded result of each operation, in program order.} //
+{ 1 needsReal# owner~ 0 gt <-? //
+  count~ 8 lt <-? //
+  cursor~ :saved# count~ 8 sub cursor# fetch.
+  forkJoin~ keyword# 3 wordSize# tokenIs.
+  :saved~ cursor# fetch. matchedWord~ 0 eq {1} {0} if needsReal#
+  needsReal~ 0 eq choosePrecision.? // } columnPrecision$
 { width~ 1 eq badFork.! //
   laneRight~ literalTag~ eq badFork.! //
   laneConstant~ denominator# beginScale.
+  columnPrecision. needsReal~ 1 eq roundedColumn.? //
+  roundedLane~ 1 eq <-? //
   0 scaleTest# fractionTerms. scaleTest~ 0 eq badFork.! //
   forkJoin~ keyword# 3 wordSize# tokenIs. matchedWord~ 1 eq badFork.! //
   recordScale. scaleEntry~ laneScale# cursor~ dec cursor# } divideLane$
@@ -410,12 +474,17 @@
 { owner~ 0 eq badFork.! //
   cursor~ 6 add count~ eq badFork.! //
   joinTarget~ scaledColumn# } terminalScale$
+{ joinTarget~ foldList~ eq badFork.? //
+  joinTarget~ argument# registerColumn.
+  realAppendTag~ tape l joinTarget~ tape l } appendRealLane$
+{ loadLane. nameTag~ tape l copyList~ tape l appendOp~ op# loopCommand. } appendIntegerLane$
 { forkToken. forkList. argument~ joinTarget#
   forkToken. intoWord~ keyword# 4 wordSize# tokenIs.
   matchedWord~ 1 eq badFork.! //
   laneScale~ 0 ge terminalScale.? //
   joinTarget~ copyList# joinTarget~ foldList~ eq stageJoin.? //
-  loadLane. nameTag~ tape l copyList~ tape l appendOp~ op# loopCommand.
+  roundedLane~ 1 eq appendRealLane.? //
+  roundedLane~ 0 eq appendIntegerLane.? //
   iteratorTail. clearCopy. runIterator.
   joinTarget~ foldList~ eq replaceSource.? //
   cursor; 1 handled# } joinColumn$
@@ -425,15 +494,21 @@
   laneScale~ 0 ge badFork.? //
   forkSource. iteratorSlots. iteratorHead. foldItem~ laneValue#
   bindingEnd~ laneBase# valueHead~ :outerValues#
-  1 inLane# -1 valueHead# laneSteps.
+  0 roundedLane# 1 inLane# -1 valueHead# laneSteps.
   laneValue~ 0 gt badFork.! //
   0 inLane# laneBase~ bindingEnd# :outerValues~ valueHead#
   joinColumn. } tryFork$
 {Copy lists through the same checked iterator as gather. A copy
  into the same list preserves all its cells without a temporary.} //
+{ copyList~ argument# registerColumn.
+  realCopyTag~ kind# saveRecord.
+  nameTag~ kind# foldList~ argument# saveRecord. } copyReals$
+{ copyList~ foldList~ eq <-? // clearCopy. appendSpill. } copyWordsList$
 { takeList. foldList~ copyList# takeList.
-  copyList~ foldList~ eq clearCopy.! //
-  copyList~ foldList~ eq appendSpill.! //
+  foldList~ lookupName# findRealList.
+  entryAt~ 0 ge {1} {0} if :real#
+  :real~ 1 eq copyReals.? //
+  :real~ 0 eq copyWordsList.? //
   cursor; 1 handled# } snapshotList$
 { takeList. foldList~ clearTarget# emptyList.
   cursor; 1 handled# } clearNamedList$
@@ -444,6 +519,8 @@
   memoryTag~ kind# :destination~ argument# saveRecord.
   cursor; 1 handled# } saveJoin$
 { foldList~ scaledColumn~ eq badFork.! // } checkColumn$
+{ startLineTag~ kind# foldList~ argument# saveRecord.
+  realJoinTag~ kind# saveRecord. } printColumn$
 {A terminal join can stream directly into the output buffer.
  Require an exact read of the destination and no later use.} //
 { cursor~ 3 add count~ eq {1} {0} if :terminal#
@@ -461,7 +538,10 @@
   forkToken. classify. kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
   laneScale~ 0 ge checkColumn.? //
-  foldList~ joinedList# printListItems. -1 laneScale# cursor; 1 handled# } outputJoin$
+  foldList~ joinedList# foldList~ lookupName# findRealList.
+  entryAt~ 0 ge printColumn.? //
+  entryAt~ 0 lt printListItems.? //
+  -1 laneScale# cursor; 1 handled# } outputJoin$
 { first~ escape~ eq {left~ inc} {left~} if wordFrom# right~ wordTo#
   copyMarker~ keyword# 5 wordSize# keywordMatch.
   matchedWord~ 1 eq snapshotList.? //
@@ -524,6 +604,7 @@
   0 receivingLine# applyBindings. tryChoice.
   handled~ 1 eq <-? //
   useReal. handled~ 1 eq <-? //
+  checkColumnRead. useRealSum. handled~ 1 eq <-? //
   useScale. handled~ 1 eq <-? //
   checkAction.
   kind~ returnedLine~ == resumeLine.? //
@@ -1620,7 +1701,7 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  -1 realHead# -1 scaleHead# -1 laneScale# -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
+  -1 realLists# -1 realHead# -1 scaleHead# -1 laneScale# -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
   hasReplacements~ 1 eq useScopes.? //
   -1 lawStart# -1 lawBranch# lawNames. forkWords. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //

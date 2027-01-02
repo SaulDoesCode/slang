@@ -269,6 +269,8 @@
   175 scaledReadTag# 176 scaledStoreTag# 177 scaledPrintTag# 178 scaledItemTag#
   179 realStartTag# 180 realReadTag# 181 realStoreTag# 182 realPrintTag#
   183 realLiteralTag# 184 realRightTag# 185 realMathTag# 186 realTestTag#
+  187 realAppendTag# 188 realSumTag#
+  189 realCopyTag# 190 realWriteTag# 191 realJoinTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#

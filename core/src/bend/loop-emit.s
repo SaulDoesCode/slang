@@ -136,7 +136,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ realTestTag~ >> reject.? //
+  rawTag~ realJoinTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -163,18 +163,27 @@
  graph until every read, copy and subsequent split agrees,
  including scripts compiled before their callers.} //
 { roles stringsAt~ :old [l] :old~ 1 eq <-? //
+  :old~ realMode~ eq reject.? //
   1 roles stringsAt~ l= 1 rowChange# 1 hasRows# } markStrings$
 { roles cellAt~ :old [l] :old~ 2 ge reject.? // :old~ 1 eq <-? //
   1 roles cellAt~ l= 1 rowChange# 1 hasRows# } markString$
 { symbolCheck. roleRow. markStrings. } stringList$
 { symbolCheck. roleRow. markString. } stringSlot$
 { precedingValue~ symbol# symbolCheck. roleRow.
-  roles cellAt~ :text [l] :text~ 0 eq <-? //
+  roles cellAt~ :text [l] :text~ 1 eq <-! //
   arg~ symbol# stringList. } copyStrings$
+{ roles cellAt~ :prior [l]
+  :prior~ 0 eq {1} {0} if :new#
+  :prior~ realMode~ eq {1} {0} if :old#
+  :new~ :old~ add 1 eq reject.! //
+  realMode~ roles cellAt~ l= } realSlot$
+{ precedingValue~ symbol# stringSlot. } stringTarget$
+{ precedingValue~ symbol# symbolCheck. roleRow. realSlot. } readRealSlot$
 { priorList~ 0 eq <-? //
   priorList~ symbol# symbolCheck. roleRow.
   roles stringsAt~ :text [l] :text~ 0 eq <-? //
-  precedingValue~ symbol# stringSlot. } readString$
+  :text~ realMode~ eq readRealSlot.? //
+  :text~ 1 eq stringTarget.? // } readString$
 { lastName~ priorList# arg~ lastName#
   arg~ symbol# precedingKind~ textTag~ eq stringList.? //
   hasRows~ 0 eq <-? //
@@ -218,11 +227,11 @@
 { noteNumber. roles cellAt~ :prior [l] :prior~ 1 eq reject.? //
   :prior~ realMode~ eq reject.? //
   2 roles cellAt~ l= } noteScale$
-{ noteNumber. roles cellAt~ :prior [l]
-  :prior~ 0 eq {1} {0} if :new#
-  :prior~ realMode~ eq {1} {0} if :old#
-  :new~ :old~ add 1 eq reject.! //
-  realMode~ roles cellAt~ l= } noteReal$
+{ noteNumber. realSlot. } noteReal$
+
+{ arg~ symbol# symbolCheck. roleRow.
+  roles stringsAt~ :old [l] :old~ 1 eq reject.? //
+  realMode~ roles stringsAt~ l= 1 realArrays# } noteRealList$
 { 1 trackCondition# } needCondition$
 { precedingKind~ yesTag~ eq needCondition.? // } adjacentGuard$
 { advance. kind~ 0 == <-? //
@@ -242,6 +251,9 @@
   kind~ storeTag~ == noteAssignment.? //
   kind~ scaledStoreTag~ eq noteScale.? //
   kind~ realStoreTag~ eq noteReal.? //
+  kind~ realAppendTag~ eq noteRealList.? //
+  kind~ realCopyTag~ eq noteRealList.? //
+  kind~ realWriteTag~ eq noteRealList.? //
   kind~ incrementTag~ == noteNumber.? //
   kind~ decrementTag~ eq noteNumber.? //
   kind~ incYesTag~ == noteNumber.? //
@@ -371,9 +383,10 @@
   88 image l repeatDone~ target# mark. advance. } countedBody$
 {The named list reductions run a counted script. An empty list
  leaves n unchanged. All other results expose the last index.} //
-{ load. reserve. label~ emptyCount#
+{ reserve. label~ emptyCount#
   133 192 image l emptyCount~ target# equal.
-  255 200 image l publishOrdinal. emptyCount~ target# mark. } lastOrdinal$
+  255 200 image l publishOrdinal. emptyCount~ target# mark. } publishLast$
+{ load. publishLast. } lastOrdinal$
 { ordinalSlot~ 0 gt lastOrdinal.? // advance. } finishOrdinal$
 { 12 skip# } longer$
 { callable. 5 skip#
@@ -849,7 +862,7 @@
   139 141 image l lengthAddress. 133 192 121 2 1 200 57 200 image l } index$
 { index. writeOp~ expected# consume.
   115 8 69 137 132 132 image l baseAddress. } update$
-{ 65 137 192 image l array. stringArray~ 1 eq reject.? // kind~ selection#
+{ 65 137 192 image l array. stringArray~ 0 gt reject.? // kind~ selection#
   selection~ appendOp~ == append.? //
   selection~ appendOp~ == update.! // } writeList$
 {Only byte input and file loads can populate a packed list.
@@ -869,9 +882,19 @@
 { chooseBank. 21 skip# shadowWrite~ 1 == shadowRead.? //
   listOrigin~ 1 eq skip;? //
   115 image l skip~ image l readCell. } plainRead$
+{ symbol~ 8 mul 524288 add value# dword. } realAddress$
+{ 242 65 15 16 132 196 image l baseAddress. } loadDouble$  {movsd xmm0,[r12+rax*8+base]} //
+{ 242 65 15 17 132 196 image l baseAddress. } storeDouble$
+{ 198 133 image l memoryFlag. 1 image l } installReal$
+{ reserve. label~ :miss# :miss~ target# atLeast.
+  loadDouble. 242 15 17 133 image l realAddress. setFlag.
+  banks~ mixedStore~ eq installReal.? //
+  :miss~ target# mark. } readDouble$
 { index. kind~ nameTag~ == reject.! //
   stringArray~ cellMode# arg~ symbol# memoryStore~ storage# destination. 0 cellMode#
   advance. readOp~ expected# consume. stringArray~ 0 eq reuse.? //
+  stringArray~ realMode~ eq readDouble.? //
+  stringArray~ realMode~ eq <-? //
   kind~ forwardedTag~ == forwardRead.? //
   kind~ forwardedTag~ == plainRead.! // } readList$
 { arg~ symbol# numericStore~ storage# destination.
@@ -900,7 +923,7 @@
   185 image l extraCount~ value# dword.
   243 165 image l } copyWords$              {rep movsd} //
 { constantPair~ 1 == reject.! //
-  65 137 192 image l extras l- literals. array. stringArray~ 1 eq reject.? // appendOp~ expected# consume. resize.
+  65 137 192 image l extras l- literals. array. stringArray~ 0 gt reject.? // appendOp~ expected# consume. resize.
   extras extraCount #l extraCount~ 2 + =~ runLength#
   139 133 image l lengthAddress. 61 image l capacity~ runLength~ - =~ value# dword.
   listFailure~ target# above.
@@ -958,7 +981,7 @@
   cell~ target# jump. endRow~ target# mark.
   68 137 133 image l lengthAddress. } countWords$
 { arg~ rowName# array. resize. splitOp~ expected# consume.
-  stringArray~ 1 eq reject.? // 0 lengthOnly# checkRowUse.
+  stringArray~ 0 gt reject.? // 0 lengthOnly# checkRowUse.
   lengthOnly~ 1 eq countWords.? //
   lengthOnly~ 1 eq <-? //
   reserve. label~ cell# reserve. label~ slow# reserve. label~ endRow#
@@ -1060,7 +1083,7 @@
   listKind~ byteInputOp~ eq reject.? //
   listKind~ byteOutputOp~ eq reject.? // } prohibitBytes$
 { pending~ symbol# locate. kind~ listKind#
-  stringArray~ 1 eq prohibitBytes.? //
+  stringArray~ 0 gt prohibitBytes.? //
   listKind~ byteLoadOp~ == loadBytes.? //
   listKind~ byteLoadOp~ == <-? //
   listKind~ byteInputOp~ == readBytes.? //
@@ -1135,8 +1158,9 @@
  The first half of the mapping still holds all 32 list banks.
  Checked allocation never changes the address of an older row.} //
 { conditionOffset~ 4 add value# dword. } arenaCursor$
+{ capacity~ 8 mul listBytes# mappingSize~ patch# listLimit~ listBytes~ mul value# write32. } widenLists$
 { listLimit~ listBytes~ mul arenaBase#
-  arenaBase~ 2 mul arenaLimit#
+  arenaBase~ 67108864 add arenaLimit#
   {Pad the mapping by one word for short copies at capacity.} //
   mappingSize~ patch# arenaLimit~ 8 add value# write32.
   {Copy literal spans once before any script runs. The binding
@@ -1612,15 +1636,22 @@
 {Binary64 values have separate eight-byte slots above the walk
  state. The ordinary binding table still checks initialization.
  XMM0 carries the left result. Each instruction rounds once.} //
-{ symbol~ 8 mul 524288 add value# dword. } realAddress$
 { arg~ symbol# realMode~ cellMode# slot. 0 cellMode# checkRead. } realSource$
 { realSource. 242 15 16 133 image l realAddress. } realLeft$
 { realSource. 242 15 16 141 image l realAddress. } realRight$
-{ arg~ symbol# numericStore~ storage# realMode~ cellMode# destination. 0 cellMode#
-  242 15 17 133 image l realAddress. ensureFlag. remember. advance. } storeReal$
+{An indexed hit installs memory. Later numeric stores cannot
+ replace that binding. Misses leave both presence flags alone.} //
+{ reserve. label~ installed# 128 189 image l memoryFlag. 0 image l
+  installed~ target# unequal. } guardRealStore$
+{ installed~ target# mark. } afterRealStore$
+{ arg~ symbol# numericStore~ storage# realMode~ cellMode# destination.
+  banks~ mixedStore~ eq guardRealStore.? // 0 cellMode#
+  242 15 17 133 image l realAddress. ensureFlag. remember.
+  banks~ mixedStore~ eq afterRealStore.? //
+  advance. } storeReal$
 { reserve. label~ decimalEntry# 1 usesDecimal# } needDecimal$
 { usesDecimal~ 0 eq needDecimal.? //
-  decimalEntry~ target# invoke. advance. } printReal$
+  106 0 image l decimalEntry~ target# invoke. advance. } printReal$
 { 184 image l dword. } intConstant$
 { intConstant. 242 15 42 200 image l } rightInteger$  {cvtsi2sd xmm1,eax} //
 { intConstant. 242 15 42 208 image l } scratchInteger$
@@ -1650,7 +1681,31 @@
   102 15 46 193 image l                     {ucomisd xmm0,xmm1} //
   15 138 image l numericFailure~ target# relative.  {unordered} //
   comparisonGuard. } realTest$
+{ arg~ symbol# locate. stringArray~ realMode~ eq reject.! // } realArray$
+{ realArray. resize.
+  139 133 image l lengthAddress. 61 image l capacity~ value# dword.
+  listFailure~ target# atLeast.
+  storeDouble.
+  255 133 image l lengthAddress. advance. } appendReal$
+{ realArray. advance. index. writeOp~ expected# consume.
+  reserve. label~ :miss# :miss~ target# atLeast. storeDouble. :miss~ target# mark. } writeReal$
+{ realArray. resize. lengthOffset~ :length#
+  73 141 188 36 image l baseAddress.          {lea rdi,[r12+destination]} //
+  advance. kind~ nameTag~ eq reject.! // realArray.
+  73 141 180 36 image l baseAddress.          {lea rsi,[r12+source]} //
+  139 141 image l lengthAddress. 137 141 image l :length~ value# dword.
+  243 72 165 image l advance. } copyColumn$  {rep movsq} //
+{ realArray. usesDecimal~ 0 eq needDecimal.? //
+  reserve. label~ :loop# reserve. label~ :done#
+  49 192 image l :loop~ target# mark.
+  59 133 image l lengthAddress. :done~ target# atLeast.
+  loadDouble. 80 106 1 image l decimalEntry~ target# invoke. 88 255 192 image l
+  :loop~ target# jump. :done~ target# mark. advance. } joinReals$
 { advance. kind~ :step#
+  :step~ realWriteTag~ eq writeReal.? //
+  :step~ realWriteTag~ eq <-? //
+  :step~ realAppendTag~ eq appendReal.? //
+  :step~ realAppendTag~ eq <-? //
   :step~ realStoreTag~ eq storeReal.? //
   :step~ realStoreTag~ eq <-? //
   :step~ realPrintTag~ eq printReal.? //
@@ -1667,6 +1722,15 @@
   arg~ value# rightInteger. 242 15 94 193 image l
   realSteps. } startReal$
 { realLeft. realSteps. } resumeReal$
+{Keep one accumulator. Each addsd rounds before reading the
+ next element, including when a later term cancels the sum.} //
+{ realArray. reserve. label~ :loop# reserve. label~ :done#
+  102 15 87 192 49 192 image l             {xorpd xmm0,xmm0 / xor eax,eax} //
+  :loop~ target# mark. 59 133 image l lengthAddress. :done~ target# atLeast.
+  242 65 15 88 132 196 image l baseAddress.  {addsd xmm0,[r12+rax*8+base]} //
+  255 192 image l :loop~ target# jump. :done~ target# mark.
+  ordinalSlot~ 0 gt publishLast.? //
+  realSteps. } sumReals$
 
 { 0 usedPair# measuredLoop~ 1 eq tryPair.? //
   inCycle~ 1 eq tryImmediate.? //
@@ -1735,7 +1799,7 @@
 { advance. kind~ nameTag~ == declineLoop.! //
   arg~ iteratorList~ == declineLoop.! //
   eligible~ 0 == <-? //
-  arg~ symbol# locate. stringArray~ 1 eq declineLoop.? //
+  arg~ symbol# locate. stringArray~ 0 gt declineLoop.? //
   eligible~ 0 eq <-? // arrayBase~ iteratorBase#
   advance. kind~ loadTag~ == declineLoop.! //
   arg~ iteratorIndex~ == declineLoop.! //
@@ -2422,6 +2486,13 @@
   textOperand~ 1 eq storedSpan.? //
   textOperand~ 0 eq expression.? // } scalarStatement$
 { kind~ statementTag#
+  statementTag~ realAppendTag~ eq reject.? //
+  statementTag~ realJoinTag~ eq joinReals.? //
+  statementTag~ realJoinTag~ eq <-? //
+  statementTag~ realCopyTag~ eq copyColumn.? //
+  statementTag~ realCopyTag~ eq <-? //
+  statementTag~ realSumTag~ eq sumReals.? //
+  statementTag~ realSumTag~ eq <-? //
   statementTag~ realReadTag~ eq resumeReal.? //
   statementTag~ realReadTag~ eq <-? //
   statementTag~ scaledItemTag~ eq scaledItem.? //
@@ -2557,7 +2628,7 @@
   extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
 
 { tape extentCells #l
-3 realMode# 0 usesDecimal# 0 hasRows# 0 cellMode# 0 scanningSpan# header. prelude.
+3 realMode# 0 realArrays# 0 usesDecimal# 0 hasRows# 0 cellMode# 0 scanningSpan# header. prelude.
 badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
@@ -2566,6 +2637,7 @@ pinned checkWidth #l
 fileBytes l- 0 fileBytes l capacity~ domainLimit~ - =~ lastRowStart#
 lastRowStart~ 2 - =~ lastRowStart#
 scoped~ typedPlain~ add 0 gt planBanks.? //
+realArrays~ 1 eq widenLists.? //
 hasRows~ 1 eq openArena.? //
 hasLaws~ 1 eq specializeLaw.? //
 frames l- argumentCountSlot~ 0 >> loadArgumentCount.? //
