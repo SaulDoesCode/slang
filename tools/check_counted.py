@@ -50,7 +50,7 @@ with TemporaryDirectory() as temp:
     counts = (0, 1, 2, 3, 4, 7, 19, 100)
     for name in ("sum", "score", "pair", "snapshot", "loop",
                  "choice", "independent", "decisions", "divergent", "fraction", "selector", "float-guard",
-                 "lanes", "dyadic"):
+                 "lanes", "dyadic", "real"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
     # Constant appends straddle the inline and block-copy paths.
@@ -70,8 +70,21 @@ with TemporaryDirectory() as temp:
     compare(" ".join(f"{n} {1 << bits} / =~ >" for bits in range(9) for n in edges))
     compare(" ".join(f"{n} 256 / =~ >" for n in range(-128, 128)))
     compare("amount <_ amount~ 8 / =~ > amount~ 5 + =~ 2 / =~ >", data=b"-3\n")
-    for bad in ("1 0 / =~ >", "5 3 / =~ >", "1 -2 / =~ >", "5 512 / =~ >",
-                "1 3 / =~ saved# saved~ >", "1 2 / >", "1 4 / =~ 0.1 + =~ >"):
+    # Rounded scalar arithmetic never reassociates adjacent steps.
+    compare("5 3 / =~ > 5 512 / =~ > 1 4 / =~ 0.1 + =~ >")
+    compare("1 3 / =~ saved# saved~ > saved~ 1.2 * =~ -0.1 - =~ >")
+    compare("-1 3 / =~ a# 4 7 / =~ b# a~ b~ - =~ c# c~ > a~ b~ + =~ >")
+    compare("{ ⟨s⟩private argc~ 3 / =~ 0.1 + =~ s# s~ 1.2 * =~ > } show$ show. show.", counts)
+    compare("a <_ a~ 3 / =~ > b <_ b~ 7 / =~ > 12 >", data=b"-23\n45\n")
+    compare(" ".join(f"{x} 3 / =~ -0.125 + =~ 0.333333 * =~ >" for x in edges))
+    compare("0 3 / =~ -1 * =~ > 1 3 / =~ 3 * =~ 1 - =~ >")
+    for op in ("==", "<<", "<<=", ">>", ">>="):
+        compare("{1 >} yes$ {0 >} no$ argc~ 3 / =~ 0.1 + =~ v# "
+                f"v~ 1.1 {op} yes.? no.! //", counts)
+    for bad in ("1 0 / =~ >", "1 -2 / =~ >", "1 2 / >", "1 3 / =~ 0 / =~ >",
+                "1 3 / =~ z# 4 z# z~ >", "4 z@ 1 3 / =~ z# z~ >",
+                "1 3 / =~ a# a~ unknown~ + =~ >", "2 3 / =~ 0.1 + >",
+                "2 3 / =~ 0.1 % =~ >", "1 3 / =~ 0.1234567 + =~ >"):
         compile_source(bad, reject=True)
     # A scaled slot keeps its original checked dividend. Exercise
     # independent scales and a later numeric operation in each arm.

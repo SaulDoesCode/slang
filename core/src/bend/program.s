@@ -242,6 +242,84 @@
   argument~ lookupName# scaleHead~ entryAt# findChoice. entryAt~ 0 lt <-? //
   restoreScale. scaledReadTag~ kind# saveRecord.
   forkToken. scalarScale. } useScale$
+{Rounded expressions use the same operand chain as integer
+ statements. A local is identified by its resolved slot, so a
+ private binding can shadow a real without changing its type.} //
+{ argument~ lookupName# realHead~ entryAt# findChoice. } findReal$
+{ limits :head #l realHead~ limits l argument~ limits l :head~ realHead# } registerReal$
+{ classify. kind~ storeTag~ eq badFrame.! // applyBindings.
+  findReal. entryAt~ 0 lt registerReal.? //
+  realStoreTag~ kind# saveRecord. } bindReal$
+{ choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add printOp~ eq badFrame.! //
+  realPrintTag~ kind# 0 argument# saveRecord. } outputReal$
+{ 1000000 cutResidue~ sub cutResidue# } complementFraction$
+{ first~ minus~ eq complementFraction.? // } signedFraction$
+{ 1 denominator# readBoundary.
+  cutResidue~ 0 gt signedFraction.? //
+  limits :at #l cutBoundary~ limits l cutResidue~ limits l
+  realLiteralTag~ kind# :at~ argument# choiceRecord. } decimalRight$
+{ classify. kind~ loadTag~ eq badFrame.! //
+  applyBindings. findReal. entryAt~ 0 lt badFrame.? //
+  realRightTag~ kind# choiceRecord. } namedRight$
+{ width~ 1 eq badFrame.! //
+  realOperand~ literalTag~ eq badFrame.! //
+  cutBoundary~ 0 eq {1} {0} if :zero#
+  cutResidue~ 0 eq {1} {0} if :zero~ add 2 eq badFrame.? //
+  slash~ realOperator# } realDivision$
+{ choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add realOperator# realOperator~ kind# selectComparison. } realCommand$
+{ realOperator~ addOp~ eq <-? //
+  realOperator~ subtractOp~ eq <-? //
+  realOperator~ multiplyOp~ eq <-? //
+  realOperator~ slash~ eq badFrame.! // } realOperatorCheck$
+{ last~ tilde~ eq {loadTag~} {literalTag~} if realOperand#
+  realOperand~ literalTag~ eq decimalRight.? //
+  realOperand~ loadTag~ eq namedRight.? //
+  forkToken. 0 inverse# first~ slash~ eq {1} {0} if :division#
+  :division~ 1 eq realDivision.? //
+  :division~ 0 eq realCommand.? //
+  inverse~ 0 gt <-? //
+  realOperatorCheck. realMathTag~ kind# realOperator~ argument# choiceRecord.
+  quotientConsumer. } realTerm$
+{ inLane~ 1 eq badFork.? //
+  realTestTag~ kind# realOperator~ argument# saveRecord. } testReal$
+{ last~ pound~ eq {1} {0} if :store#
+  :store~ 1 eq bindReal.? //
+  :store~ 0 eq outputReal.? // } finishReal$
+{ first~ nine~ le {1} {0} if :number#
+  last~ tilde~ eq {1} {0} if :name#
+  :number~ :name~ add 0 eq finishReal.? //
+  :number~ :name~ add 0 eq <-? //
+  realTerm. inverse~ 0 gt testReal.? //
+  inverse~ 0 gt <-? //
+  realTerms.. } realTerms$
+{ realTerms. cursor; 1 handled# } realResult$
+{ realHead~ 0 lt <-? //
+  kind~ loadTag~ eq <-! //
+  findReal. entryAt~ 0 lt <-? //
+  realReadTag~ kind# saveRecord. forkToken. realResult. } useReal$
+{ denominator~ 1 lt badFrame.? //
+  realStartTag~ kind# denominator~ argument# choiceRecord. 0 kind# } realDividend$
+{ realDividend. realResult. } roundedQuotient$
+{ unitProbe~ denominator~ eq <-? //
+  unitProbe~ denominator~ gt {1} {needsReal~} if needsReal#
+  unitProbe~ 256 ge {1} {needsReal~} if needsReal#
+  needsReal~ 1 eq <-? //
+  unitProbe~ 2 mul unitProbe# inspectUnit.. } inspectUnit$
+{ inverse~ 0 gt {0} {needsReal~} if needsReal# } clearForComparison$
+{Keep the direct comparison proof and the exact grid. A
+ non-dyadic term selects SSE2 before the first division.} //
+{ denominator~ :saved# cursor~ :position#
+  32 denominator# readBoundary. cutResidue~ 0 gt {1} {needsReal~} if needsReal#
+  :saved~ denominator# forkToken.
+  first~ slash~ eq {1} {0} if :divide#
+  :divide~ 0 eq realCommand.? //
+  :divide~ 1 eq {1} {needsReal~} if needsReal#
+  :divide~ 0 eq clearForComparison.? //
+  :position~ cursor# fetch. 0 kind# 0 explicitLocal# } inspectTerm$
+{ 0 needsReal# 1 unitProbe# inspectUnit.
+  first~ nine~ le inspectTerm.? // } choosePrecision$
 { choiceClass. kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
   quotientTag~ kind# denominator~ argument# saveRecord.
@@ -251,7 +329,9 @@
   readLine. lineCells~ 4 eq badFrame.! //
   fileBytes 0 :tag [l] :tag~ literalTag~ eq badFrame.! //
   fileBytes 1 :base [l] :base~ denominator# 2 pairAt# emitPair.
-  beginScale.
+  beginScale. choosePrecision.
+  needsReal~ 1 eq roundedQuotient.? //
+  handled~ 1 eq <-? //
   first~ nine~ gt {1} {0} if :lead#
   last~ pound~ eq {0} {1} if :plain# :plain~ :lead~ mul :print#
   :print~ 1 eq printedQuotient.? //
@@ -443,6 +523,7 @@
   walkMode~ 1 eq protectTables.? //
   0 receivingLine# applyBindings. tryChoice.
   handled~ 1 eq <-? //
+  useReal. handled~ 1 eq <-? //
   useScale. handled~ 1 eq <-? //
   checkAction.
   kind~ returnedLine~ == resumeLine.? //
@@ -1539,7 +1620,7 @@
   11 wordSize# keywordMatch. matchedWord~ 1 == enableMath.? //
   chars keyword #l 115 116 100 47 108 105 110 101 46 115 46 chars l
   11 wordSize# keywordMatch. matchedWord~ 1 == enableLine.? //
-  -1 scaleHead# -1 laneScale# -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
+  -1 realHead# -1 scaleHead# -1 laneScale# -1 templateHead# -1 valueHead# -1 checkedKeys# 0 inLane# 0 directTest#
   hasReplacements~ 1 eq useScopes.? //
   -1 lawStart# -1 lawBranch# lawNames. forkWords. 0 inspectAt# inspectSource.
   scoped~ 0 == readPlainProgram.? //

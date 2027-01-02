@@ -136,7 +136,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ scaledItemTag~ >> reject.? //
+  rawTag~ realTestTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -164,7 +164,7 @@
  including scripts compiled before their callers.} //
 { roles stringsAt~ :old [l] :old~ 1 eq <-? //
   1 roles stringsAt~ l= 1 rowChange# 1 hasRows# } markStrings$
-{ roles cellAt~ :old [l] :old~ 2 eq reject.? // :old~ 1 eq <-? //
+{ roles cellAt~ :old [l] :old~ 2 ge reject.? // :old~ 1 eq <-? //
   1 roles cellAt~ l= 1 rowChange# 1 hasRows# } markString$
 { symbolCheck. roleRow. markStrings. } stringList$
 { symbolCheck. roleRow. markString. } stringSlot$
@@ -216,7 +216,13 @@
 {A scaled local holds the original checked dividend. Reject
  other writers and reads that would discard its scale.} //
 { noteNumber. roles cellAt~ :prior [l] :prior~ 1 eq reject.? //
+  :prior~ realMode~ eq reject.? //
   2 roles cellAt~ l= } noteScale$
+{ noteNumber. roles cellAt~ :prior [l]
+  :prior~ 0 eq {1} {0} if :new#
+  :prior~ realMode~ eq {1} {0} if :old#
+  :new~ :old~ add 1 eq reject.! //
+  realMode~ roles cellAt~ l= } noteReal$
 { 1 trackCondition# } needCondition$
 { precedingKind~ yesTag~ eq needCondition.? // } adjacentGuard$
 { advance. kind~ 0 == <-? //
@@ -235,6 +241,7 @@
   kind~ assignUnlessTag~ eq noteNumber.? //
   kind~ storeTag~ == noteAssignment.? //
   kind~ scaledStoreTag~ eq noteScale.? //
+  kind~ realStoreTag~ eq noteReal.? //
   kind~ incrementTag~ == noteNumber.? //
   kind~ decrementTag~ eq noteNumber.? //
   kind~ incYesTag~ == noteNumber.? //
@@ -1297,7 +1304,7 @@
 { arg~ printFlagSlot# printFlagSlot~ 0 >> testItem.? //
   advance. kind~ loadTag~ == reject.! //
   72 141 149 240 255 95 0 73 57 213 image l badLabel~ target# above.
-  checkTextSlot. textOperand~ 2 eq reject.? //
+  checkTextSlot. textOperand~ 2 ge reject.? //
   textOperand~ 1 eq stringItem.? //
   textOperand~ 0 eq numericItem.? //
   printFlagSlot~ 0 >> afterItem.? // } printItem$
@@ -1602,6 +1609,65 @@
   arg~ pairLeft# posCell~ :resume# matchImmediate.
   usedPair~ 1 eq <-? //
   loadTag~ kind# pairLeft~ arg# :resume~ posCell# } tryImmediate$
+{Binary64 values have separate eight-byte slots above the walk
+ state. The ordinary binding table still checks initialization.
+ XMM0 carries the left result. Each instruction rounds once.} //
+{ symbol~ 8 mul 524288 add value# dword. } realAddress$
+{ arg~ symbol# realMode~ cellMode# slot. 0 cellMode# checkRead. } realSource$
+{ realSource. 242 15 16 133 image l realAddress. } realLeft$
+{ realSource. 242 15 16 141 image l realAddress. } realRight$
+{ arg~ symbol# numericStore~ storage# realMode~ cellMode# destination. 0 cellMode#
+  242 15 17 133 image l realAddress. ensureFlag. remember. advance. } storeReal$
+{ reserve. label~ decimalEntry# 1 usesDecimal# } needDecimal$
+{ usesDecimal~ 0 eq needDecimal.? //
+  decimalEntry~ target# invoke. advance. } printReal$
+{ 184 image l dword. } intConstant$
+{ intConstant. 242 15 42 200 image l } rightInteger$  {cvtsi2sd xmm1,eax} //
+{ intConstant. 242 15 42 208 image l } scratchInteger$
+{The reader supplies floor and millionths. The scaled integer
+ fits in 40 bits, so only the final division needs rounding.} //
+{ limits arg~ :whole [l] arg~ inc :at# limits :at~ :fraction [l]
+  :whole~ value# rightInteger. :fraction~ 0 eq <-? //
+  1000000 value# scratchInteger. 242 15 89 202 image l
+  :fraction~ value# scratchInteger. 242 15 88 202 image l
+  1000000 value# scratchInteger. 242 15 94 202 image l } realLiteral$
+{ arg~ addOp~ eq {88} {0} if realOpcode#
+  arg~ subtractOp~ eq {92} {realOpcode~} if realOpcode#
+  arg~ multiplyOp~ eq {89} {realOpcode~} if realOpcode#
+  arg~ slash~ eq {94} {realOpcode~} if realOpcode#
+  realOpcode~ 0 eq reject.? //
+  242 15 image l realOpcode~ image l 193 image l } realArithmetic$
+{ 114 direct# 115 inverse# } realLess$
+{ 118 direct# 119 inverse# } realAtMost$
+{ 119 direct# 118 inverse# } realGreater$
+{ 115 direct# 114 inverse# } realAtLeast$
+{ 0 direct# arg~ lessOp~ eq realLess.? //
+  arg~ atMostOp~ eq realAtMost.? //
+  arg~ greaterOp~ eq realGreater.? //
+  arg~ atLeastOp~ eq realAtLeast.? //
+  arg~ equalOp~ eq isEqual.? //
+  direct~ 0 eq reject.? //
+  102 15 46 193 image l                     {ucomisd xmm0,xmm1} //
+  15 138 image l numericFailure~ target# relative.  {unordered} //
+  comparisonGuard. } realTest$
+{ advance. kind~ :step#
+  :step~ realStoreTag~ eq storeReal.? //
+  :step~ realStoreTag~ eq <-? //
+  :step~ realPrintTag~ eq printReal.? //
+  :step~ realPrintTag~ eq <-? //
+  :step~ realTestTag~ eq realTest.? //
+  :step~ realTestTag~ eq <-? //
+  :step~ realLiteralTag~ eq realLiteral.? //
+  :step~ realRightTag~ eq realRight.? //
+  :step~ realMathTag~ eq realArithmetic.? //
+  :step~ realLiteralTag~ lt reject.? //
+  :step~ realMathTag~ gt reject.? //
+  realSteps.. } realSteps$
+{ 242 15 42 192 image l                     {cvtsi2sd xmm0,eax} //
+  arg~ value# rightInteger. 242 15 94 193 image l
+  realSteps. } startReal$
+{ realLeft. realSteps. } resumeReal$
+
 { 0 usedPair# measuredLoop~ 1 eq tryPair.? //
   inCycle~ 1 eq tryImmediate.? //
   usedPair~ 1 eq <-? //
@@ -1613,6 +1679,8 @@
   nextTag~ repeatTag~ == <-? //
   nextTag~ memoryTag~ == popValue.? //
   nextTag~ memoryTag~ == <-? //
+  nextTag~ realStartTag~ eq startReal.? //
+  nextTag~ realStartTag~ eq <-? //
   nextTag~ scaledStoreTag~ eq storeScaled.? //
   nextTag~ scaledStoreTag~ eq <-? //
   nextTag~ scaledPrintTag~ eq printScaled.? //
@@ -2350,10 +2418,12 @@
   banks~ memoryStore~ eq preferInstalled.? //
   banks~ mixedStore~ eq preferMemory.? //
   unrestricted. storeValue. } captureNumber$
-{ checkTextSlot. textOperand~ 2 eq reject.? //
+{ checkTextSlot. textOperand~ 2 ge reject.? //
   textOperand~ 1 eq storedSpan.? //
   textOperand~ 0 eq expression.? // } scalarStatement$
 { kind~ statementTag#
+  statementTag~ realReadTag~ eq resumeReal.? //
+  statementTag~ realReadTag~ eq <-? //
   statementTag~ scaledItemTag~ eq scaledItem.? //
   statementTag~ scaledItemTag~ eq <-? //
   statementTag~ rowJoinTag~ eq joinSpan.? //
@@ -2487,7 +2557,7 @@
   extentCells~ lawReadEnd# keepCells. lawWrite~ extentCells# } specializeLaw$
 
 { tape extentCells #l
-0 hasRows# 0 cellMode# 0 scanningSpan# header. prelude.
+3 realMode# 0 usesDecimal# 0 hasRows# 0 cellMode# 0 scanningSpan# header. prelude.
 badLabel~ unboundLabel# badLabel~ listFailure# scoped~ 1 == scopedErrors.? //
 {test eax,eax / jns nonnegative / add eax,r9d / cmp eax,r9d} //
 133 192 15 137 3 0 0 0 68 1 200 68 57 200 pinned l
@@ -2503,4 +2573,5 @@ ordinalSlot~ 0 gt initialOrdinal.? //
 walkMode~ 1 eq walkPrelude.? //
 advance. compile. pendingBodies~ 0 gt unresolved.? // branchState~ 0 == reject.! // current~ 0 == reject.! //
 runtime. scoped~ 1 == bindingFailure.? //
-hasRows~ 1 eq finishArena.? // } compileImage$
+hasRows~ 1 eq finishArena.? //
+usesDecimal~ 1 eq emitDecimalKernel.? // } compileImage$
