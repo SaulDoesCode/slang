@@ -881,13 +881,26 @@
   startOffset~ 8 + =~ value# dword.
   extras extraIndex~ immediate [l] immediate~ value# dword.
   extraIndex; putExtra.. } putExtra$
+{For long runs, keep the words together in the image. One
+ capacity check still covers the full append. Skip the embedded
+ data and copy into the list starting after the first pair.} //
+{ extraIndex~ extraCount~ eq <-? //
+  extras extraIndex~ :word [l] :word~ value# dword.
+  extraIndex; constantWords.. } constantWords$
+{ 72 141 53 5 0 0 0 image l              {lea rsi,[rip+5]} //
+  233 image l extraCount~ 4 mul value# dword. constantWords.
+  73 141 188 132 image l arrayBase~ 8 add value# dword.
+  185 image l extraCount~ value# dword.
+  243 165 image l } copyWords$              {rep movsd} //
 { constantPair~ 1 == reject.! //
   65 137 192 image l extras l- literals. array. stringArray~ 1 eq reject.? // appendOp~ expected# consume. resize.
   extras extraCount #l extraCount~ 2 + =~ runLength#
   139 133 image l lengthAddress. 61 image l capacity~ runLength~ - =~ value# dword.
   listFailure~ target# above.
   69 137 132 132 image l baseAddress. 65 137 140 132 image l arrayBase~ 4 + =~ value# dword.
-  0 extraIndex# putExtra.
+  0 extraIndex#
+  extraCount~ 4 lt putExtra.? //
+  extraCount~ 4 ge copyWords.? //
   129 133 image l lengthAddress. runLength~ value# dword. } batch$
 
 {Keep the input cursor unchanged until a space terminates a short

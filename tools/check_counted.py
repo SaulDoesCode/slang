@@ -53,6 +53,17 @@ with TemporaryDirectory() as temp:
                  "lanes", "dyadic"):
         compare((root / f"examples/standalone-{name}.s").read_text(), counts, hosted=True)
 
+    # Constant appends straddle the inline and block-copy paths.
+    # Include a nonempty destination, signed limits and a second list.
+    for width in (5, 6, 7, 32, 129):
+        values = [-2147483648, 2147483647] + [i - 64 for i in range(width - 2)]
+        batch = " ".join(map(str, values))
+        compare(f"8 other l 9 xs l {batch} xs l other 0 first [l] first~ > "
+                "xs joined l/ {~joined~} >")
+    compile_source("{1 xs l} fill$ 524283 fill &&& 1 2 3 4 5 6 xs l 9 >")
+    full = run([app], cwd=work, env=isolated, capture_output=True, timeout=5)
+    assert full.returncode == 2 and b"capacity" in full.stderr and not full.stdout
+
     # Every fractional residue at a denominator of 256, including
     # leading fractional zeros and the full signed integer range.
     edges = (-2147483648, -2147483647, -257, -1, 0, 1, 257, 2147483647)
