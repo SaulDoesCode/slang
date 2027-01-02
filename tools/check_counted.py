@@ -273,6 +273,26 @@ with TemporaryDirectory() as temp:
                 lines.append(" ".join(str(i % width) for i in range(size)))
                 lines.extend("\u2009".join(row) for row in table)
                 cases[name].append(("\n".join(lines) + "\n").encode())
+    # Reach older siblings, fail a complete search and distinguish
+    # exact spellings even when keys have the same numeric value.
+    cases.update(probe=[], groups=[], signatures=[], partition=[])
+    for size in (0, 1, 2, 7, 33):
+        ids = " ".join(map(str, range(size)))
+        columns = " ".join("0" for _ in range(size))
+        rows = [f"0 {i % 5} {i % 3} 0" for i in range(size)]
+        keys = ["1", "01", "+1", "β", "ββ", "σ"] * 6
+        requests = " ".join(["missing", *keys][:size])
+        numeric = " ".join(str(i % 3 - 1) for i in range(size))
+        for name, header in (("probe", [numeric]),
+                             ("groups", [" ".join(keys[:size]), requests]),
+                             ("signatures", [ids])):
+            lines = ["4", *header, columns, *rows]
+            cases[name].append(("\n".join(lines) + "\n").encode())
+        cases["partition"].append(("\n".join(["4", ids, *rows]) + "\n").encode())
+    cases["partition"].extend([
+        b"2\n0 1 2 3\n-2147483648 7\n2147483647 -9\n-2147483648 7\n0 7\n",
+        b"3\n0 1 2 3\n1 0 1\n01 0 1\n1 0 1\n1 0 01\n",
+    ])
     for name, inputs in cases.items():
         program.write_bytes((root / f"examples/standalone-{name}.s").read_bytes())
         compile_source(program.read_text())
@@ -292,6 +312,30 @@ with TemporaryDirectory() as temp:
             for command in ([cli, "run", program], [app]):
                 result = run(command, input=data, capture_output=True, timeout=5)
                 assert (result.returncode, result.stdout) == (2, b"\n invalid fallback graph"), result
+    for left, right in (("", ""), ("", "abc"), ("abc", "abcd"),
+                        ("βγ", "βδ"), ("001", "1"), ("a" * 128, "a" * 128)):
+        compare("{" + left + "} x@ {" + right + "} y@ {1 >} hit$ {2 >} miss$ "
+                "{~x~} {~y~} = hit.? miss.! //")
+    for pair in ("{~x~} 7", "7 {~x~}"):
+        compare("{001} x@ " + pair + " + =~ >")
+        compile_source("{001} x@ " + pair + " >", reject=True)
+    compare("{2147483647} x@ {~x~} 257 * =~ -2147483648 - =~ 17 % =~ >")
+    compare("3 item@ 1 2 == 7 item@! // {~item~} >")
+    compare("1 2 == later~ item@? // 1 later# 5 >")
+    compare("2 next# 7 found@ {argc~ 0 == next~ found@? next;? //} assign$ "
+            "assign. {~found~} > next~ >", (0, 1))
+    compare("9 item# 17 from@ argc~ 0 == {~from~} item@? // 8 item# item~ >", (0, 1))
+    # A conditional source read or write cannot initialize its slot on
+    # the skipped path. Named intermediate stores still check overflow.
+    for bad in ("1 2 == 7 item@? // {~item~} >",
+                "1 2 == later~ item@? // later~ > 1 later#",
+                "{2147483647} x@ {~x~} 257 * =~ product# product~ 7 % =~ >",
+                "{2147483647} x@ {~x~} 65536 * =~ 7 % =~ >",
+                "{1} x@ {~x~} 257 * =~ 0 % =~ >"):
+        compile_source(bad)
+        failed = run([app], env=isolated, capture_output=True, timeout=5)
+        assert failed.returncode == 2 and failed.stderr and not failed.stdout, (bad, failed)
+    compile_source("1 1 == missing~ item@? // 7 >", reject=True)
     compare("7 8 pos l 22 11 cells l {-1} index@ cells {~index~} pos [l] "
             "{~pos~} > pos 0 value [l] value~ >")
     compare("{} blank@ {~blank~} > -2147483648 fallback@ {z} row l "

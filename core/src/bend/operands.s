@@ -274,6 +274,7 @@
   183 realLiteralTag# 184 realRightTag# 185 realMathTag# 186 realTestTag#
   187 realAppendTag# 188 realSumTag#
   189 realCopyTag# 190 realWriteTag# 191 realJoinTag# 192 promoteTag#
+  193 memoryIfTag# 194 memoryUnlessTag#
   1 nameTag#    2 literalTag#   3 commandTag#  4 resultTag#
   5 loadTag#    6 storeTag#     7 incrementTag#
   8 callTag#    9 tailTag#     10 yesTag#     11 noTag#

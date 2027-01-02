@@ -26,14 +26,6 @@
   matchedWord~ 1 eq ordinalReadValue.? // } builtinRead$
 { countMarker~ keyword# 3 wordSize# tokenIs.
   matchedWord~ 1 eq countedCall.? // } countCommand$
-{When a second operand follows a result, use the same private
- slot as a frame input. The checked operation still runs first.} //
-{ lastRecord~ 0 lt <-? //
-  kinds lastRecord~ :prior [l] :prior~ resultTag~ eq <-! //
-  kind~ :nextKind# argument~ :nextValue#
-  fresh. assigned~ argument# storeTag~ kind# saveRecord.
-  loadTag~ kind# saveRecord.
-  :nextKind~ kind# :nextValue~ argument# } continueResult$
 { kind~ literalTag~ eq continueResult.? //
   kind~ loadTag~ eq continueResult.? //
   saveRecord. } expressionRecord$
@@ -563,16 +555,27 @@
   clearMarker~ keyword# 2 wordSize# keywordMatch.
   matchedWord~ 1 eq clearNamedList.? // } listPrimitive$
 { tokenLead~ openBrace~ eq choiceQuote.? // } inspectChoiceQuote$
+{Keep the source after the guard so an inactive write never
+ reads an uninitialized binding. Resolve the destination in
+ exactly the same scope as an unconditional store.} //
 { width~ 3 lt <-? //
   right~ 2 sub :penultimate# chars :penultimate~ :suffix [l]
-  :suffix~ pound~ eq <-! //
+  :suffix~ pound~ eq {1} {0} if :number#
+  :suffix~ atSign~ eq {1} {0} if :memory#
+  :number~ :memory~ add 1 eq <-! //
   last~ question~ eq {assignIfTag~} {assignUnlessTag~} if :sense#
+  last~ question~ eq {memoryIfTag~} {memoryUnlessTag~} if :memorySense#
+  :number~ :sense~ mul :memory~ :memorySense~ mul add :sense#
   lastRecord~ 0 lt badFrame.? //
-  kinds lastRecord~ :valueKind [l] :valueKind~ literalTag~ eq badFrame.! //
+  kinds lastRecord~ :valueKind [l]
+  :valueKind~ literalTag~ eq {1} {0} if :literal#
+  :valueKind~ loadTag~ eq {1} {0} if :load#
+  :valueKind~ interpolateTag~ eq {1} {0} if :quoted#
+  :load~ :quoted~ add :memory~ mul :literal~ add 1 eq badFrame.! //
   arguments lastRecord~ :value [l] unlinkValue.
   shorten. stem. storeTag~ kind# applyBindings.
-  :sense~ kind# saveRecord. literalTag~ kind# :value~ argument# saveRecord.
-  cursor; 1 handled# } guardedLiteral$
+  :sense~ kind# saveRecord. :valueKind~ kind# :value~ argument# saveRecord.
+  cursor; 1 handled# } guardedAssignment$
 { fetch. 0 kind# 0 explicitLocal# 0 comment#
   0 handled# walkMode~ 1 eq tryWalk.? //
   handled~ 1 eq <-? //
@@ -601,9 +604,9 @@
   handled~ 1 eq <-? //
   first~ slash~ eq quotientUse.? //
   handled~ 1 eq <-? //
-  last~ question~ eq guardedLiteral.? //
+  last~ question~ eq guardedAssignment.? //
   handled~ 1 eq <-? //
-  last~ bang~ eq guardedLiteral.? //
+  last~ bang~ eq guardedAssignment.? //
   handled~ 1 eq <-? //
   tryCount. handled~ 1 eq <-? //
   walkMode~ 1 eq walkPrimitive.? //

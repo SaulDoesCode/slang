@@ -465,6 +465,17 @@
   scanText~ inner~ == <-? //
   scanText~ limit~ == <-? //
   numericSuffix. 1 withSuffix# } checkSuffix$
+{When a second operand follows a result, use the same private
+ slot as a frame input. The checked operation still runs first.} //
+{ lastRecord~ 0 lt <-? //
+  kinds lastRecord~ :prior [l] :prior~ resultTag~ eq <-! //
+  kind~ :nextKind# argument~ :nextValue#
+  {Identify the anonymous continuation on its result. A user
+   store followed by a load must still publish its value.} //
+  fresh. assigned~ arguments lastRecord~ l=
+  assigned~ argument# storeTag~ kind# saveRecord.
+  loadTag~ kind# saveRecord.
+  :nextKind~ kind# :nextValue~ argument# } continueResult$
 { fetch. width~ 2 == commentCheck.? //
   comment~ 1 == skipComment.? //
   comment~ 1 == <-? //
@@ -474,7 +485,8 @@
   last~ followingByte# followingByte~ dollar~ == script.? //
   followingByte~ dollar~ == <-? //
   0 withSuffix# checkSuffix. withSuffix~ 1 == <-? //
-  literal. applyBindings. saveRecord. } quotedToken$
+  literal. applyBindings. kind~ interpolateTag~ eq continueResult.? //
+  saveRecord. } quotedToken$
 { first~ quoteChar# left~ 1 + =~ inner# right~ 1 - =~ limit#
   cursor; cursor~ count~ == invalid.? //
   quotedToken. } quoteOperand$

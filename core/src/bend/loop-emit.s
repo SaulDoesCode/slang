@@ -136,7 +136,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ promoteTag~ >> reject.? //
+  rawTag~ memoryUnlessTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -205,9 +205,22 @@
   tape posCell~ :tag [l] :tag~ interpolateTag~ eq <-! //
   posCell~ inc :at# tape :at~ :item [l] :item~ precedingValue~ eq <-! //
   roles listSourceAt~ :source [l] :source~ splitSource~ eq markStrings.? // } interpolatedWord$
+{Exact equality compares the original bytes. Propagate the
+ requirement back through indexed reads to the input split.} //
+{ posCell~ 6 lt <-? //
+  posCell~ 6 sub :at# tape :at~ :tag [l] :tag~ interpolateTag~ eq <-! //
+  :at; tape :at~ :left [l]
+  :at; tape :at~ :tag [l] :tag~ interpolateTag~ eq <-! //
+  :at; tape :at~ :right [l]
+  :left~ symbol# stringSlot. :right~ symbol# stringSlot. } exactWords$
+{ precedingValue~ symbol# symbolCheck. roleRow.
+  roles cellAt~ :mode [l] :mode~ 1 eq <-! //
+  priorList~ symbol# stringList. } retainWords$
 { priorList~ 0 eq <-? //
   hasRows~ 1 eq copiedWords.? //
   priorList~ symbol# symbolCheck. roleRow. interpolatedWord.
+  roles listSourceAt~ :origin [l] :origin~ splitSource~ eq retainWords.? //
+  priorList~ symbol# roleRow.
   roles stringsAt~ :text [l] :text~ 0 eq <-? //
   :text~ realMode~ eq readRealSlot.? //
   :text~ 1 eq stringTarget.? // } readString$
@@ -289,6 +302,9 @@
   kind~ noTag~ eq adjacentGuard.? //
   kind~ memoryTag~ eq memoryType.? //
   kind~ memoryTag~ == noteMemory.? //
+  kind~ sameOp~ eq exactWords.? //
+  kind~ memoryIfTag~ eq noteMemory.? //
+  kind~ memoryUnlessTag~ eq noteMemory.? //
   kind~ assignIfTag~ eq noteNumber.? //
   kind~ assignUnlessTag~ eq noteNumber.? //
   kind~ storeTag~ == noteAssignment.? //
@@ -664,9 +680,24 @@
   arg~ symbol# numericStore~ storage# destination. advance.
   kind~ literalTag~ eq reject.! // emitLiteral. save.
   :skip~ target# mark. advance. commentOp~ expected# consume. } assignLiteral$
+{An assignment and an adjacent increment with the same
+ predicate share one branch. Facts learned on the taken path
+ cannot establish a value on the skipped path.} //
+{ guardKind~ memoryIfTag~ eq {inverse~} {direct~} if conditionCode#
+  guardKind~ memoryIfTag~ eq {incYesTag~} {incNoTag~} if :step#
+  reserve. label~ :skip# :skip~ target# conditionalJump.
+  arg~ :destination# advance. kind~ interpolateTag~ eq loadSet.? //
+  operand. :destination~ symbol# memoryStore~ storage# destination. save.
+  kind~ :step~ eq increment.? //
+  commentOp~ expected# consume.
+  :skip~ target# mark. bindingEpoch; forgetRanges. } guardedMemory$
 { advance. recordCondition.
   kind~ guardKind# guardKind~ skipItemTag~ == skipMiss.? //
   guardKind~ skipItemTag~ == <-? //
+  guardKind~ memoryIfTag~ eq guardedMemory.? //
+  guardKind~ memoryIfTag~ eq <-? //
+  guardKind~ memoryUnlessTag~ eq guardedMemory.? //
+  guardKind~ memoryUnlessTag~ eq <-? //
   guardKind~ assignIfTag~ eq assignLiteral.? //
   guardKind~ assignIfTag~ eq <-? //
   guardKind~ assignUnlessTag~ eq assignLiteral.? //
@@ -761,12 +792,13 @@
 { 37 image l upper~ value# dword. } wideMask$
 { upper~ 127 <<= shortMask.? //
   upper~ 127 >> wideMask.? // } emitMask$
+{ 141 4 10 133 210 15 73 194 image l } positiveResidue$
 { rightLow~ 0 <<= checkDivisor.? //
   0 lower# rightHigh~ 0 >> remainderBound.? //
   masked~ 0 == provenMask.? //
   masked~ 1 == emitMask.? //
   masked~ 1 == <-? //
-  153 247 249 141 4 10 133 210 15 73 194 image l } remainder$
+  153 247 249 image l positiveResidue. } remainder$
 {Small remainders give a complete finite domain. Store a row per
  expression in the reader's retired file buffer. The first cell
  identifies the original remainder or join, followed by the width
@@ -1491,7 +1523,12 @@
   registerLoop~ 1 == <-? //
   139 141 image l emitSlot.
   banks~ mixedStore~ == secondMemory.? // } secondLoad$
-{ unrestricted.
+{ checkTextSlot. textOperand~ 1 eq <-! //
+  dynamic. 80 image l loadSpan. spanNumber. 137 193 88 image l
+  1 convertedWord# } secondWord$
+{ unrestricted. 0 convertedWord#
+  kind~ interpolateTag~ eq secondWord.? //
+  convertedWord~ 1 eq <-? //
   kind~ literalTag~ == secondLiteral.? //
   kind~ literalTag~ == secondLoad.! //
   advance. } secondOperand$
@@ -1570,12 +1607,20 @@
   kind~ maximumTag~ == larger.? //
   registerLoop~ 0 == firstItem.? //
   unrestricted. advance. storeValue. } extremum$
+{ kind~ addOp~ eq <-? //
+  kind~ subtractOp~ eq <-? //
+  kind~ multiplyOp~ eq <-? //
+  kind~ remainderOp~ eq <-? //
+  selectComparison. inverse~ 0 eq reject.? // } requireNumericUse$
 { lower~ leftLow# upper~ leftHigh# operandSlot~ leftSlot# operandFacts~ leftFacts#
   0 scaleInput# 0 combinedScale# kind~ literalTag~ eq tryScale.? //
   combinedScale~ 1 eq <-? //
   0 masked# kind~ literalTag~ == literalModulus.? //
   masked~ 1 == <-? //
   secondOperand. kind~ operation#
+  {A numeric consumer may parse a text cell. In a print pair
+   or list append, converting it would change the spelling.} //
+  leftWord~ convertedWord~ add 0 gt requireNumericUse.? //
   operation~ minimumTag~ == extremum.? //
   operation~ minimumTag~ == <-? //
   operation~ maximumTag~ == extremum.? //
@@ -1899,7 +1944,7 @@
   nextTag~ printOp~ == printNumber.? //
   nextTag~ printOp~ == <-? //
   nextTag~ exitOp~ == exitStatus.? //
-  nextTag~ exitOp~ == binary.! // } expression$
+  0 leftWord# nextTag~ exitOp~ == binary.! // } expression$
 
 {Replace a stable list check with the same number of bytes. The
  call site supplies r9d. Indexed updates preserve the length but
@@ -2683,6 +2728,85 @@
   banks~ memoryStore~ eq preferInstalled.? //
   banks~ mixedStore~ eq preferMemory.? //
   unrestricted. storeValue. } captureNumber$
+{Compare lengths before the bytes. Equal empty spans keep
+ the zero flag from the length comparison. Every other pair
+ leaves the result of the first differing byte in the flags.} //
+{ spanSource. 72 137 247 65 137 200 image l  {rdi = left bytes, r8d = length} //
+  loadSpan. spanSource. kind~ sameOp~ eq reject.! //
+  68 57 193 117 2 243 166 image l           {cmp ecx,r8d / jne done / repe cmpsb} //
+  0 leftSlot# 0 operandSlot# isEqual. comparisonGuard. } compareWords$
+{ kind~ interpolateTag~ eq <-! //
+  posCell~ extentCells~ ge <-? //
+  tape posCell~ :tag [l] :tag~ commandTag~ eq <-! //
+  posCell~ inc :at# tape :at~ :op [l] :op~ sameOp~ commandBase~ sub eq {1} {0} if exactPair# } inspectWords$
+{An interpolated cell can start an integer expression reduced
+ by a positive divisor. With one initial factor up to 65535
+ and at most 16 more signed words, the magnitude stays below
+ 2^48. Every intermediate is therefore exact in binary64.
+ Only cross the private store and reload made by continueResult.} //
+{ 0 validFactor# wideTerms~ 0 gt <-? //
+  wideLiteral~ 0 eq <-? //
+  wideFactor~ 65535 gt <-? // wideFactor~ -65535 lt <-? //
+  1 validFactor# } checkFactor$
+{ kind~ literalTag~ eq {1} {0} if :constant#
+  kind~ loadTag~ eq {1} {0} if :load#
+  kind~ interpolateTag~ eq {1} {0} if :word#
+  :constant~ :load~ add :word~ add 1 eq <-! //
+  :constant~ wideLiteral# arg~ wideFactor# advance. kind~ :op#
+  :op~ remainderOp~ eq {1} {0} if :last#
+  :op~ multiplyOp~ eq {1} {0} if :product#
+  :op~ addOp~ eq {1} {0} if :plus#
+  :op~ subtractOp~ eq {1} {0} if :minus#
+  :plus~ :minus~ add :product~ add :last~ add 1 eq <-! //
+  :product~ 1 eq checkFactor.? //
+  validFactor~ 0 eq <-? //
+  advance. kind~ resultTag~ eq <-! //
+  :last~ 1 eq {1} {0} if wideChain#
+  :last~ 1 eq <-? //
+  wideTerms~ 16 ge <-? //
+  arg~ :slot# :slot~ 0 le <-? //
+  advance. kind~ storeTag~ eq <-! // arg~ :slot~ eq <-! //
+  advance. kind~ loadTag~ eq <-! // arg~ :slot~ eq <-! //
+  wideTerms; advance. inspectWide.. } inspectWide$
+{ checkDivisor. 72 99 201 72 153 72 247 249 image l  {movsxd rcx,ecx / cqo / idiv rcx} //
+  positiveResidue. unrestricted.
+  advance. resultTag~ expected# consume.
+  kind~ printOp~ eq {1} {0} if :print#
+  :print~ 1 eq printNumber.? //
+  :print~ 0 eq storeValue.? // } reduceWide$
+{ 72 15 175 193 image l } wideProduct$
+{ 72 1 200 image l } wideAddition$
+{ 72 41 200 image l } wideDifference$
+{ secondOperand. kind~ :op#
+  :op~ remainderOp~ eq reduceWide.? //
+  :op~ remainderOp~ eq <-? //
+  72 99 201 image l
+  :op~ multiplyOp~ eq wideProduct.? //
+  :op~ addOp~ eq wideAddition.? //
+  :op~ subtractOp~ eq wideDifference.? //
+  advance. resultTag~ expected# consume.
+  storeTag~ expected# consume. loadTag~ expected# consume.
+  wideStep.. } wideStep$
+{ posCell~ 2 sub :start# 0 wideTerms# 0 wideChain# 1 validFactor# inspectWide.
+  :start~ posCell# advance.
+  wideChain~ 0 eq <-? //
+  72 99 192 image l wideStep. } tryWide$
+{ loadSpan. 0 exactPair# inspectWords. exactPair~ :same#
+  :same~ 1 eq compareWords.? //
+  :same~ 1 eq <-? //
+  kind~ literalTag~ eq {1} {0} if :literal#
+  kind~ loadTag~ eq {1} {0} if :load#
+  kind~ interpolateTag~ eq {1} {0} if :quoted#
+  :literal~ :load~ add :quoted~ add 0 eq {1} {0} if :span#
+  :span~ 1 eq useSpan.? //
+  :span~ 1 eq <-? //
+  unrestricted. 0 constantPair# spanNumber. tryWide.
+  1 leftWord# wideChain~ 0 eq binary.? // } interpolateWord$
+{ checkTextSlot. textOperand~ 2 ge reject.? //
+  textOperand~ 1 eq {1} {0} if :word#
+  :word~ 1 eq interpolateWord.? //
+  :word~ 1 eq <-? //
+  loadSet. expression. } interpolateValue$
 { checkTextSlot. textOperand~ 2 ge reject.? //
   textOperand~ 1 eq storedSpan.? //
   textOperand~ 0 eq expression.? // } scalarStatement$
@@ -2700,8 +2824,7 @@
   statementTag~ scaledItemTag~ eq <-? //
   statementTag~ rowJoinTag~ eq joinSpan.? //
   statementTag~ rowJoinTag~ eq <-? //
-  statementTag~ interpolateTag~ eq loadSet.? //
-  statementTag~ interpolateTag~ eq scalarStatement.? //
+  statementTag~ interpolateTag~ eq interpolateValue.? //
   statementTag~ interpolateTag~ eq <-? //
   statementTag~ loadTag~ eq scalarStatement.? //
   statementTag~ loadTag~ eq <-? //
