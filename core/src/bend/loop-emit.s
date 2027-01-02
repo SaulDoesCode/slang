@@ -2,9 +2,9 @@
  and the reader's tag and value pairs. Keep command IDs separate from
  symbol IDs. A text operand refers to a range in the source.} //
 { 15 forwardedTag# 200 commandBase#
-  32 listLimit# 524288 capacity#
+  32 listLimit# 524288 capacity# -2 splitSource#
   65536 flagsBase# 81920 lengthsBase# 82048 conditionOffset# 2097152 listBytes#
-  -2147483648 leastInteger# 2147483647 greatestInteger# 9 roleFields#
+  -2147483648 leastInteger# 2147483647 greatestInteger# 10 roleFields#
   16 domainLimit#
   3 mixedStore# 131072 memoryBase# 196608 memoryFlags#
   1 scalarRole# 2 lineRole# 1 numericStore# 2 memoryStore# } constants$
@@ -35,7 +35,7 @@
 {Grow parallel symbol tables up to the highest name used. Tag each
  initialization with the current proof generation.} //
 { slotCount~ symbol~ >> <-? //
-  0 0 0 0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
+  0 0 0 0 0 0 0 0 0 0 roles l 0 stores l -1 known l -1 arrays l -1 scripts l -1 bounds l
   slotCount; grow.. } grow$
 { symbol~ 1 << reject.? //
   symbol~ slotLimit~ >>= reject.? //
@@ -49,7 +49,7 @@
 { symbol~ roleFields~ * =~ roleAt#
   roleAt~ 1 + =~ generationAt# roleAt~ 2 + =~ lowerAt#
   roleAt~ 3 + =~ upperAt# roleAt~ 4 + =~ bankAt# roleAt~ 5 + =~ factsAt#
-  roleAt~ 6 + =~ listSourceAt# roleAt~ 7 add cellAt# roleAt~ 8 add stringsAt# } roleRow$
+  roleAt~ 6 + =~ listSourceAt# roleAt~ 7 add cellAt# roleAt~ 8 add stringsAt# roleAt~ 9 add inputAt# } roleRow$
 { 0 roles generationAt~ l= } forgetRange$
 { generation~ roles generationAt~ l=
   lower~ roles lowerAt~ l= upper~ roles upperAt~ l=
@@ -122,7 +122,7 @@
 
 { arg~ 0 << reject.? //
   arg~ commandBase~ + =~ kind# 0 arg# } command$
-{ kind~ textTag~ >> reject.! //
+{ kind~ textTag~ << reject.? //
   kind~ 144 >> reject.? //
   kind~ textTag~ - =~ textWidth#
   arg~ 0 << reject.? //
@@ -169,7 +169,13 @@
   1 roles cellAt~ l= 1 rowChange# 1 hasRows# } markString$
 { symbolCheck. roleRow. markStrings. } stringList$
 { symbolCheck. roleRow. markString. } stringSlot$
-{ precedingValue~ symbol# symbolCheck. roleRow.
+{A name after an index is a read destination. Its list, if any,
+ has no relationship to the type of the index.} //
+{ posCell~ extentCells~ ge <-? //
+  tape posCell~ :tag [l] :tag~ commandTag~ eq {1} {0} if :command#
+  posCell~ inc :at# tape :at~ :op [l] :op~ readOp~ commandBase~ sub eq {1} {0} if :read#
+  :command~ :read~ mul 1 eq <-? //
+  precedingValue~ symbol# symbolCheck. roleRow.
   roles cellAt~ :text [l] :text~ 1 eq <-! //
   arg~ symbol# stringList. } copyStrings$
 { roles cellAt~ :prior [l]
@@ -179,12 +185,44 @@
   realMode~ roles cellAt~ l= } realSlot$
 { precedingValue~ symbol# stringSlot. } stringTarget$
 { precedingValue~ symbol# symbolCheck. roleRow. realSlot. } readRealSlot$
+{A copy appends the item just read. If later edits require
+ text cells in its destination, preserve the original spelling
+ at the split as well. Only follow the same resolved item.} //
+{ posCell~ 6 add extentCells~ gt <-? //
+  tape posCell~ :tag [l] :tag~ loadTag~ eq <-! //
+  posCell~ inc :at# tape :at~ :item [l] :item~ precedingValue~ eq <-! //
+  :at; tape :at~ :tag [l] :tag~ nameTag~ eq <-! //
+  :at; tape :at~ :list [l]
+  :at; tape :at~ :tag [l] :tag~ commandTag~ eq <-! //
+  :at; tape :at~ :op [l] :op~ commandBase~ add appendOp~ eq <-! //
+  :list~ symbol# symbolCheck. roleRow.
+  roles stringsAt~ :words [l] :words~ 1 eq <-! //
+  priorList~ symbol# stringList. } copiedWords$
+{A word passed straight to interpolation is still text. Parsing
+ it as a number would erase a leading sign or zero before the
+ copy. Keep ordinary integer lists on their existing path.} //
+{ posCell~ extentCells~ ge <-? //
+  tape posCell~ :tag [l] :tag~ interpolateTag~ eq <-! //
+  posCell~ inc :at# tape :at~ :item [l] :item~ precedingValue~ eq <-! //
+  roles listSourceAt~ :source [l] :source~ splitSource~ eq markStrings.? // } interpolatedWord$
 { priorList~ 0 eq <-? //
-  priorList~ symbol# symbolCheck. roleRow.
+  hasRows~ 1 eq copiedWords.? //
+  priorList~ symbol# symbolCheck. roleRow. interpolatedWord.
   roles stringsAt~ :text [l] :text~ 0 eq <-? //
   :text~ realMode~ eq readRealSlot.? //
   :text~ 1 eq stringTarget.? // } readString$
+{A retained line can be split to validate its width and then
+ appended intact. Follow that use even across script boundaries.} //
+{ precedingKind~ nameTag~ eq <-! //
+  noteTarget. roles inputAt~ :seen [l] :seen~ 1 eq <-? //
+  1 roles inputAt~ l= 1 rowChange# } noteInput$
+{ posCell~ extentCells~ ge <-? //
+  tape posCell~ :tag [l] :tag~ commandTag~ eq <-! //
+  posCell~ inc :at# tape :at~ :op [l] :op~ commandBase~ add appendOp~ eq <-! //
+  precedingValue~ symbol# symbolCheck. roleRow.
+  roles inputAt~ :input [l] :input~ 1 eq markString.? // } retainLine$
 { lastName~ priorList# arg~ lastName#
+  precedingKind~ interpolateTag~ eq retainLine.? //
   arg~ symbol# precedingKind~ textTag~ eq stringList.? //
   hasRows~ 0 eq <-? //
   precedingKind~ interpolateTag~ eq copyStrings.? //
@@ -196,6 +234,9 @@
 { lastName~ symbol# symbolCheck. roleRow.
   roles listSourceAt~ :source [l] :source~ 0 << <-? //
   1 roles listSourceAt~ l= } byteCells$
+{ lastName~ symbol# symbolCheck. roleRow.
+  roles listSourceAt~ :source [l] :source~ 0 lt <-? //
+  splitSource~ roles listSourceAt~ l= 1 rowChange# } splitCells$
 {An immediate numeric split can stream. Keep the bytes for
  joined text, or for a split delayed past another input.} //
 { posCell~ 10 lt <-? //
@@ -216,6 +257,8 @@
   posCell~ 6 sub :at# tape :at~ :tag [l] :tag~ interpolateTag~ eq <-! //
   :at; tape :at~ :slot [l] :slot~ symbol#
   0 streamingInput# immediateRow.
+  symbolCheck. roleRow.
+  roles cellAt~ :held [l] :held~ 1 eq {0} {streamingInput~} if streamingInput#
   streamingInput~ 1 eq joinedInput.? //
   streamingInput~ 0 eq {1} {0} if :delayed#
   lastName~ symbol# symbolCheck. roleRow.
@@ -237,7 +280,7 @@
 { advance. kind~ 0 == <-? //
   kind~ nameTag~ == noteName.? //
   kind~ appendOp~ == numericCells.? //
-  kind~ splitOp~ == numericCells.? //
+  kind~ splitOp~ == splitCells.? //
   kind~ splitOp~ eq delayedRow.? //
   kind~ writeOp~ == numericCells.? //
   kind~ byteInputOp~ == byteCells.? //
@@ -258,7 +301,7 @@
   kind~ decrementTag~ eq noteNumber.? //
   kind~ incYesTag~ == noteNumber.? //
   kind~ incNoTag~ == noteNumber.? //
-  kind~ inputOp~ == noteTarget.? //
+  kind~ inputOp~ == noteInput.? //
   kind~ readOp~ eq readString.? //
   kind~ readOp~ == noteTarget.? //
   kind~ lengthOp~ == noteLength.? //
@@ -855,8 +898,24 @@
 { image checkOffset #l checkOffset~ indexes l
   kind~ nameTag~ == trackRead.? //
   kind~ writeOp~ == trackWrite.? // } track$
-{ kind~ interpolateTag~ eq loadSet.? //
-  operand.
+{ arg~ symbol# symbolCheck. roleRow.
+  roles cellAt~ :text [l] :text~ textOperand# } checkTextSlot$
+
+{ 73 141 52 4 139 14 72 131 198 4 image l } spanSource$  {rsi = bytes, ecx = length} //
+{ 1 cellMode# load. 0 cellMode# advance. } loadSpan$
+{ reserve. label~ indexReaderLabel# reserve. label~ indexError# 1 readsIndex# } needIndexReader$
+{ readsIndex~ 0 eq needIndexReader.? //
+  spanSource. 72 141 60 14 image l            {lea rdi,[rsi+rcx]} //
+  indexReaderLabel~ target# invoke.
+  131 250 255 image l indexError~ target# unequal. } spanNumber$
+{ arg~ symbol# symbolCheck. roleRow. roles cellAt~ :mode [l]
+  :mode~ 0 eq loadSet.? //
+  :mode~ 0 eq operand.? //
+  :mode~ 0 eq <-? //
+  loadSpan. spanNumber. } namedIndex$
+{ kind~ interpolateTag~ eq {1} {0} if :quoted#
+  :quoted~ 1 eq namedIndex.? //
+  :quoted~ 0 eq operand.? //
   boundList~ -1 == chooseBound.? //
   boundList~ arrayId~ == track.? //
   139 141 image l lengthAddress. 133 192 121 2 1 200 57 200 image l } index$
@@ -1012,9 +1071,13 @@
   49 192 image l tested~ target# mark. 185 1 0 0 0 image l
   advance. kind~ sameOp~ == reject.! //
   equalOp~ kind# comparison. } testLine$
+{ signedLabel~ target# invoke. newlineLabel~ target# invoke.
+  unrestricted. storeValue. } bindInputNumber$
 { arg~ pending~ == reject.! //
   pending~ symbol# lineRole~ role# recordRole.
   advance. kind~ lineKind#
+  lineKind~ storeTag~ eq bindInputNumber.? //
+  lineKind~ storeTag~ eq <-? //
   lineKind~ textTag~ == testLine.? //
   lineKind~ textTag~ == readRow.! // } consumeLine$
 { pending~ symbol# memoryStore~ storage# destination.
@@ -1256,13 +1319,11 @@
 { readCursor. 73 141 124 4 4 image l      {lea rdi,[r12+rax+4]} //
   fitSpan. 137 79 252 image l              {store length} //
   commitCursor. appendBytes. } copySpan$
-{ 73 141 52 4 139 14 72 131 198 4 image l } spanSource$  {rsi = bytes, ecx = length} //
 { textAt~ textEnd~ eq <-? //
   nextByte. character~ bindings l literalBytes.. } literalBytes$
 { bindings :offset #l
   184 image l arenaBase~ :offset~ add value# dword.  {mov eax,handle} //
   textWidth~ bindings l 0 0 0 bindings l arg~ textAt# literalBytes. advance. } literalSpan$
-{ 1 cellMode# load. 0 cellMode# advance. } loadSpan$
 { 1 cellMode# arg~ symbol# memoryStore~ storage# destination.
   0 cellMode# save. remember. advance. } saveSpan$
 { spanSource. 76 137 239 image l         {mov rdi,r13} //
@@ -1350,6 +1411,17 @@
   following~ inputOp~ eq namedList.! // } nameStatement$
 { kind~ textTag~ eq <-! //
   advance. countText.. } countText$
+{An integer default for a word read must survive a miss.
+ Render it with the ordinary signed writer into a private buffer.
+ Only its text enters the arena.} //
+{ 80 image l pollEmpty. 88 image l
+  65 85 72 131 236 16 73 137 229 image l    {save r13 / reserve 16 bytes / r13 = rsp} //
+  unsignedMagnitude. digitsLabel~ target# invoke.
+  72 137 230 76 137 233 72 41 225 image l   {rsi = rsp / rcx = r13 - rsp} //
+  copySpan. 72 131 196 16 65 93 image l saveSpan. } wordDefault$
+{ checkTextSlot. textOperand~ 1 eq wordDefault.? //
+  textOperand~ 0 eq popValue.? //
+  textOperand~ 2 ge reject.? // } storeMemory$
 { kind~ textTag~ eq <-! //
   literalSpan. 65 137 192 image l appendCell. appendStrings.. } appendStrings$
 { array. stringArray~ 1 eq reject.! //
@@ -1368,9 +1440,6 @@
   isBatch~ 1 eq advance.? //
   isBatch~ 1 eq <-? //
   literalSpan. useSpan. } stringStatement$
-
-{ arg~ symbol# symbolCheck. roleRow.
-  roles cellAt~ :text [l] :text~ textOperand# } checkTextSlot$
 
 { loadSpan. spanItem. } stringItem$
 { reserve. label~ positive#
@@ -1811,7 +1880,7 @@
   nextTag~ countedTag~ eq <-? //
   nextTag~ repeatTag~ == repeatBody.? //
   nextTag~ repeatTag~ == <-? //
-  nextTag~ memoryTag~ == popValue.? //
+  nextTag~ memoryTag~ == storeMemory.? //
   nextTag~ memoryTag~ == <-? //
   nextTag~ promoteTag~ eq promoteScale.? //
   nextTag~ promoteTag~ eq <-? //
@@ -2631,7 +2700,8 @@
   statementTag~ scaledItemTag~ eq <-? //
   statementTag~ rowJoinTag~ eq joinSpan.? //
   statementTag~ rowJoinTag~ eq <-? //
-  statementTag~ interpolateTag~ eq storedSpan.? //
+  statementTag~ interpolateTag~ eq loadSet.? //
+  statementTag~ interpolateTag~ eq scalarStatement.? //
   statementTag~ interpolateTag~ eq <-? //
   statementTag~ loadTag~ eq scalarStatement.? //
   statementTag~ loadTag~ eq <-? //

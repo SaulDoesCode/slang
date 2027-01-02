@@ -29,6 +29,8 @@ workloads.add_argument("--filtered", type=int, choices=(0, 127, 247, 255),
 workloads.add_argument("--pipeline", action="store_true", help="32 map sums and filter counts")
 workloads.add_argument("--ordered", action="store_true",
                        help="map 500,000 integers to binary64 and sum from left to right")
+workloads.add_argument("--columns", action="store_true",
+                       help="install 50,000 signed-index updates into 8,192 cells")
 workloads.add_argument("--row-loops", action="store_true",
                        help="20,000 rounds of three inherited rows with three overrides each")
 workloads.add_argument("--choices", action="store_true",
@@ -42,7 +44,7 @@ source = (root / "examples/remainder-sum.s").read_bytes()
 data = b"4000000\n-2000000\n"
 expected = b"\n 14000000"
 if args.reference and (args.lists or args.signal or args.pipeline or args.compile):
-    parser.error("--reference supports scalar, filtered and seeded reductions, --ordered, --row-loops, --choices and --couriers")
+    parser.error("--reference supports scalar, filtered and seeded reductions, --ordered, --columns, --row-loops, --choices and --couriers")
 if args.runtime_limit and not args.couriers:
     parser.error("--runtime-limit requires --couriers")
 if args.ordered:
@@ -51,6 +53,18 @@ if args.ordered:
     source = source.replace(b"argc~", b"amount <_ amount~")
     data = b"500000\n"
     expected = b"\n 41666633333.12876"
+if args.columns:
+    source = (root / "examples/standalone-columns.s").read_bytes()
+    # A full permutation each round. Every fourth destination is
+    # relative to the end of the row. Preserve leading zeros.
+    width = 8192
+    indices = [(i * 37) % width - (width if i % 4 == 0 else 0) for i in range(50000)]
+    values = [f"{i % 10000:04d}" for i in range(len(indices))]
+    row = ["-"] * width
+    data = ("\n".join((" ".join(map(str, indices)), " ".join(values), " ".join(row))) + "\n").encode()
+    for index, value in zip(indices, values):
+        row[index] = value
+    expected = ("\n " + " ".join(row)).encode()
 if args.row_loops:
     source = (root / "examples/standalone-row-loops.s").read_bytes()
     loop = b"count~ inherit &&&"

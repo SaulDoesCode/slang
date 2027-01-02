@@ -1,15 +1,12 @@
 {Runtime shared by programs compiled by the numeric emitter. Allocate
  all common labels before the first call. Linux x86-64 uses rbp for
  scalar slots, r12 for lists, r13 for output and r14/r15 for input.} //
+{ reserve. label~ signedfirstLabel# reserve. label~ signDigit#
+  reserve. label~ firstLabel# reserve. label~ weightLabel#
+  reserve. label~ convertedLabel# reserve. label~ positiveLabel# } signedLabels$
 { reserve. label~ publishstatusLabel#
-  reserve. label~ signedLabel#
-  reserve. label~ signedfirstLabel#
-  reserve. label~ signDigit#
+  0 readsIndex# reserve. label~ signedLabel# signedLabels.
   reserve. label~ rowSpace# 0 readsRows# 0 countsWords#
-  reserve. label~ firstLabel#
-  reserve. label~ weightLabel#
-  reserve. label~ convertedLabel#
-  reserve. label~ positiveLabel#
   reserve. label~ publishLabel#
   reserve. label~ integerLabel#
   reserve. label~ digitLabel#
@@ -103,19 +100,11 @@
   133 201 117 8 image l           {test ecx,ecx / jnz return} //
   65 255 192 185 1 0 0 0 195 image l } emitWordSpace$  {inc r8d / mov ecx,1 / ret} //
 
-{ 133 219 116 2 255 199 image l } errorToStderr$  {test ebx,ebx / jz +2 / inc edi} //
 {
-  49 219 image l  {Normal exit uses status zero even with no output.} //
-  publishstatusLabel~ target# mark.
-  72 141 181 0 0 48 0 76 137 234 72 41 242 image l  {stdout buffer and byte count} //
-  flushLabel~ target# unequal.
-  137 223 image l exitLabel~ target# jump.
-  readsRows~ 1 eq emitRowSpace.? //
-  countsWords~ 1 eq emitWordSpace.? //
   {Parse signed 32-bit deltas. Check each prefix in 64 bits, allowing} //
   {magnitude 2147483648 only for a negative value.} //
   signedLabel~ target# mark.
-  getbyteLabel~ target# invoke.
+  digitSource~ target# invoke.
   signedfirstLabel~ target# mark.
   69 49 210 image l  {xor r10d,r10d} //
   49 201 image l  {xor ecx,ecx} //
@@ -124,20 +113,20 @@
   firstLabel~ target# unequal.
   65 255 194 image l  {inc r10d} //
   signDigit~ target# mark.
-  getbyteLabel~ target# invoke.
+  digitSource~ target# invoke.
   firstLabel~ target# mark.
   128 250 48 image l  {cmp dl,48} //
-  badLabel~ target# below.
+  numberError~ target# below.
   128 250 57 image l  {cmp dl,57} //
-  badLabel~ target# above.
+  numberError~ target# above.
   weightLabel~ target# mark.
   72 107 201 10 image l  {imul rcx,rcx,10} //
   72 141 76 17 208 image l  {lea rcx,[rcx+rdx-48]} //
   184 255 255 255 127 image l  {mov eax,2147483647} //
   68 1 208 image l  {add eax,r10d} //
   72 57 193 image l  {cmp rcx,rax} //
-  badLabel~ target# above.
-  getbyteLabel~ target# invoke.
+  numberError~ target# above.
+  digitSource~ target# invoke.
   128 250 48 image l  {cmp dl,48} //
   convertedLabel~ target# below.
   128 250 57 image l  {cmp dl,57} //
@@ -149,6 +138,31 @@
   247 216 image l  {neg eax} //
   positiveLabel~ target# mark.
   195 image l  {ret} //
+} signedReader$
+{A retained word is bounded by rdi. Return -1 at the end.
+ The stream reader keeps its own cursor across index conversions.} //
+{ reserve. label~ digitSource# digitSource~ target# mark.
+  72 57 254 114 6 image l           {cmp rsi,rdi / jb byte} //
+  186 255 255 255 255 195 image l   {mov edx,-1 / ret} //
+  15 182 22 72 255 198 195 image l  {movzx edx,[rsi] / inc rsi / ret} //
+  indexReaderLabel~ signedLabel# indexError~ numberError# signedLabels. signedReader.
+  indexError~ target# mark. reserve. label~ :message# :message~ target# invoke.
+  {invalid list index followed by LF} //
+  105 110 118 97 108 105 100 32 108 105 115 116 32 105 110 100 101 120 10 image l
+  :message~ target# mark. 94 186 19 0 0 0 image l
+  187 2 0 0 0 137 223 image l writeLabel~ target# jump. } indexReader$
+
+{ 133 219 116 2 255 199 image l } errorToStderr$  {test ebx,ebx / jz +2 / inc edi} //
+{
+  49 219 image l  {Normal exit uses status zero even with no output.} //
+  publishstatusLabel~ target# mark.
+  72 141 181 0 0 48 0 76 137 234 72 41 242 image l  {stdout buffer and byte count} //
+  flushLabel~ target# unequal.
+  137 223 image l exitLabel~ target# jump.
+  readsRows~ 1 eq emitRowSpace.? //
+  countsWords~ 1 eq emitWordSpace.? //
+  getbyteLabel~ digitSource# badLabel~ numberError# signedReader.
+  readsIndex~ 1 eq indexReader.? //
   publishLabel~ target# mark.
   72 141 181 0 0 48 0 image l  {lea rsi,[rbp+0x300000]} //
   76 137 234 image l  {mov rdx,r13} //

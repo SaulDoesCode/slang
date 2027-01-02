@@ -212,7 +212,10 @@
   left~ index# checkText. } braceText$
 { left~ index# checkText. } rawText$
 { quoteChar~ apostrophe~ eq rawText.? // } nestedText$
-{ inner~ left# limit~ right# bounds.
+{ textTag~ kind# inner~ argument# } emptyText$
+{ inner~ limit~ eq emptyText.? //
+  inner~ limit~ eq <-? //
+  inner~ left# limit~ right# bounds.
   quoteChar~ openBrace~ eq braceText.? //
   kind~ interpolateTag~ eq <-? //
   nested~ 1 eq nestedText.? //
@@ -229,7 +232,7 @@
   literal. } quotation$
 { kind~ tape l argument~ tape l } recordPair$
 { previousOperand~ yesTag~ eq {1} {plainGuard~} if plainGuard# } guardPair$
-{ previousOperand~ textTag~ gt {1} {typedPlain~} if typedPlain# } checkQuotedList$
+{ previousOperand~ textTag~ ge {1} {typedPlain~} if typedPlain# } checkQuotedList$
 { kind~ 0 eq <-? //
   kind~ noTag~ eq guardPair.? //
   kind~ nameTag~ eq checkQuotedList.? //

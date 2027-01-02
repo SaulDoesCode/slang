@@ -23,14 +23,18 @@ def compile_source(source, reject=False):
     app.chmod(0o700)
 
 
+def check_staged():
+    assert b"INTERP" not in check_output(["readelf", "-l", app])
+    check_call([cli, "standalone", "--stages", compiler.parent, "--loops",
+                program, "-o", staged], cwd=root / "core", timeout=10)
+    assert staged.read_bytes() == app.read_bytes()
+
+
 def compare(source, counts=(0,), hosted=False, data=b""):
     program.write_text(source)
     compile_source(source)
     if hosted:
-        assert b"INTERP" not in check_output(["readelf", "-l", app])
-        check_call([cli, "standalone", "--stages", compiler.parent, "--loops",
-                    program, "-o", staged], cwd=root / "core", timeout=10)
-        assert staged.read_bytes() == app.read_bytes()
+        check_staged()
         check_call([cli, "standalone", program, "-o", older], cwd=root, timeout=15)
     check_output_lines(counts, hosted, data)
 
@@ -247,6 +251,52 @@ with TemporaryDirectory() as temp:
         error = run([app, "x"], cwd=work, env=isolated, capture_output=True, timeout=5)
         assert error.returncode == 2 and not error.stdout and b"integer overflow" in error.stderr
     print("Finite operators, script choices, nested calls and isolated lane bindings passed")
+
+    # The standalone graph examples share the ordinary list and input
+    # operations. Check the full output, including spelling and misses.
+    cases = {
+        "columns": [b"0 2 1 2\n7 5 3 9\n8 9 0\n", b"0 2 1\n7\n8 9 0\n",
+                    b"-1 0 1\n+32 003 -4\n100 42 2\n", b"\n\n\n",
+                    b"-2147483648 2147483647\nx y\nkeep\n",
+                    ("0\u20091 -1\nabc 000 +7\n" + "x" * 4097 + " y z").encode()],
+        "successors": [b"1 0 -1 3\n2 003\n+32 10\n4 -00\n5\n", b"\n"],
+    }
+    for name in ("graph", "width", "heads", "chains", "links"):
+        cases[name] = []
+        for width in ((3,) if name == "graph" else (1, 3, 7)):
+            for size in (0, 1, 4, 11):
+                table = [[str((i + j * j) % max(1, size // 2)) for j in range(width)]
+                         for i in range(size)]
+                lines = [] if name == "graph" else [str(width)]
+                if name in ("graph", "width"):
+                    lines.append(" ".join(str(size - 1 - i) for i in range(size)))
+                lines.append(" ".join(str(i % width) for i in range(size)))
+                lines.extend("\u2009".join(row) for row in table)
+                cases[name].append(("\n".join(lines) + "\n").encode())
+    for name, inputs in cases.items():
+        program.write_bytes((root / f"examples/standalone-{name}.s").read_bytes())
+        compile_source(program.read_text())
+        check_staged()
+        for data in inputs:
+            check_output_lines((0,), False, data)
+        if name == "columns":
+            for bad in (b"+", b"2x", b"-2147483649", b"2147483648"):
+                result = run([app], input=bad + b"\n9\n1\n", env=isolated,
+                             capture_output=True, timeout=5)
+                assert result.returncode == 2 and result.stderr == b"invalid list index\n" and not result.stdout, result
+        if name in ("graph", "width", "heads", "chains", "links"):
+            header = b"" if name == "graph" else b"3\n"
+            if name in ("graph", "width"):
+                header += b"0 1\n"
+            data = header + b"0 1\n1 0 1\n0 1\n"
+            for command in ([cli, "run", program], [app]):
+                result = run(command, input=data, capture_output=True, timeout=5)
+                assert (result.returncode, result.stdout) == (2, b"\n invalid fallback graph"), result
+    compare("7 8 pos l 22 11 cells l {-1} index@ cells {~index~} pos [l] "
+            "{~pos~} > pos 0 value [l] value~ >")
+    compare("{} blank@ {~blank~} > -2147483648 fallback@ {z} row l "
+            "row 2 fallback [l] {~fallback~} >")
+    print("Graph projection, signed indices, complete head and sibling tables and width failures passed")
 
     inherit = (root / "examples/standalone-inherit.s").read_text()
     compare(inherit, (0, 1, 3), hosted=True)
