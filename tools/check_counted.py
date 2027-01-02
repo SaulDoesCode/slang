@@ -105,6 +105,12 @@ with TemporaryDirectory() as temp:
     for invalid in ("ys 0 item [l] item <_ item~ >", "7 ys l", "ys byte_stdout", "ys lprod >", "{x} ys l",
                     "ys 0 item [l] 3 item# item~ >", "ys zz lcopy 3 zz 0 l="):
         compile_source(column + invalid, reject=True)
+    compare("std/line.s. 1 3 / =~ col l 7 8 / =~ col l -9 4 / =~ 0.125 + =~ saved# "
+            "saved~ col 0 l= col lsum > col joined l/ {~joined~} >")
+    compare("std/line.s. 1 2 3 xs l ⟪xs…⟫ 4 / =~ ⨝ first into first lsum > "
+            "⟪xs…⟫ 2 / =~ ⨝ second into second joined l/ {~joined~} >")
+    compare("2147483647 1 / =~ 0.125 + =~ col l -2147483648 2 / =~ col l "
+            "col joined l/ {~joined~} >")
     # Pairs start after the checked first iteration. Check all cells,
     # including signed limits, either tail and a nonzero source bank.
     packed_divide = bytes.fromhex("66 0f 5e c3")

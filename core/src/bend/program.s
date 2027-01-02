@@ -181,7 +181,28 @@
   limits :head #l scaleHead~ limits l lookupName~ limits l
   :head~ scaleHead# recordScale.
   scaledStoreTag~ kind# lookupName~ argument# saveRecord. } bindScale$
-{ choiceClass. kind~ commandTag~ eq badFrame.! //
+{ realLists~ entryAt# findChoice. } findRealList$
+{ argument~ lookupName# findRealList. entryAt~ 0 ge <-? //
+  limits :head #l realLists~ limits l argument~ limits l :head~ realLists# } registerColumn$
+{ forkToken. laneOperand. saveRecord.
+  forkToken. choiceClass. kind~ commandTag~ eq badFrame.! //
+  argument~ commandBase~ add writeOp~ eq badFrame.! //
+  saveRecord. } columnIndex$
+{ applyBindings. argument~ :list# registerColumn.
+  forkToken. choiceClass.
+  kind~ commandTag~ eq {1} {0} if :command#
+  argument~ commandBase~ add appendOp~ eq {1} {0} if :append#
+  :command~ :append~ mul :append#
+  :append~ 0 eq {realWriteTag~} {realAppendTag~} if kind#
+  :list~ argument# saveRecord.
+  :append~ 1 eq <-? //
+  cursor~ dec cursor# columnIndex. } writeColumn$
+{ argument~ :column# recordScale. promoteTag~ kind# scaleEntry~ argument# saveRecord.
+  :column~ argument# writeColumn. } promoteColumn$
+{ choiceClass. kind~ nameTag~ eq {1} {0} if :list#
+  :list~ 1 eq promoteColumn.? //
+  :list~ 1 eq <-? //
+  kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
   recordScale. scaledPrintTag~ kind# scaleEntry~ argument# saveRecord. } outputScale$
 { last~ pound~ eq {1} {0} if :store#
@@ -250,22 +271,6 @@
 { classify. kind~ storeTag~ eq badFrame.! // applyBindings.
   findReal. entryAt~ 0 lt registerReal.? //
   realStoreTag~ kind# saveRecord. } bindReal$
-{ realLists~ entryAt# findChoice. } findRealList$
-{ argument~ lookupName# findRealList. entryAt~ 0 ge <-? //
-  limits :head #l realLists~ limits l argument~ limits l :head~ realLists# } registerColumn$
-{ forkToken. laneOperand. saveRecord.
-  forkToken. choiceClass. kind~ commandTag~ eq badFrame.! //
-  argument~ commandBase~ add writeOp~ eq badFrame.! //
-  saveRecord. } columnIndex$
-{ applyBindings. argument~ :list# registerColumn.
-  forkToken. choiceClass.
-  kind~ commandTag~ eq {1} {0} if :command#
-  argument~ commandBase~ add appendOp~ eq {1} {0} if :append#
-  :command~ :append~ mul :append#
-  :append~ 0 eq {realWriteTag~} {realAppendTag~} if kind#
-  :list~ argument# saveRecord.
-  :append~ 1 eq <-? //
-  cursor~ dec cursor# columnIndex. } writeColumn$
 { choiceClass. kind~ nameTag~ eq {1} {0} if :list#
   :list~ 1 eq writeColumn.? //
   :list~ 1 eq <-? //
@@ -369,7 +374,9 @@
   :position~ cursor# fetch. 0 kind# 0 explicitLocal# } inspectTerm$
 { 0 needsReal# 1 unitProbe# inspectUnit.
   first~ nine~ le inspectTerm.? // } choosePrecision$
-{ choiceClass. kind~ commandTag~ eq badFrame.! //
+{ choiceClass. kind~ nameTag~ eq roundedQuotient.? //
+  handled~ 1 eq <-? //
+  kind~ commandTag~ eq badFrame.! //
   argument~ commandBase~ add printOp~ eq badFrame.! //
   quotientTag~ kind# denominator~ argument# saveRecord.
   cursor; 1 handled# } printedQuotient$
@@ -429,12 +436,15 @@
   1 roundedLane# cursor~ dec cursor# } roundedColumn$
 {Keep the exact grid for final prints. A reusable column stores
  the rounded result of each operation, in program order.} //
+{ forkJoin~ keyword# 3 wordSize# tokenIs.
+  matchedWord~ 1 eq <-? //
+  cursor~ 3 add cursor# cursor~ count~ ge badFork.? //
+  fetch. findLaneEnd.. } findLaneEnd$
 { 1 needsReal# owner~ 0 gt <-? //
-  count~ 8 lt <-? //
-  cursor~ :saved# count~ 8 sub cursor# fetch.
-  forkJoin~ keyword# 3 wordSize# tokenIs.
-  :saved~ cursor# fetch. matchedWord~ 0 eq {1} {0} if needsReal#
-  needsReal~ 0 eq choosePrecision.? // } columnPrecision$
+  cursor~ :saved# findLaneEnd. cursor~ :join#
+  :saved~ cursor# fetch. :join~ 8 add count~ eq <-! //
+  choosePrecision. } columnPrecision$
+
 { width~ 1 eq badFork.! //
   laneRight~ literalTag~ eq badFork.! //
   laneConstant~ denominator# beginScale.

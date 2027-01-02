@@ -136,7 +136,7 @@
   rawTag~ 1 << reject.? //
   rawTag~ forwardedTag~ == reject.? //
   rawTag~ kind# rawValue~ arg#
-  rawTag~ realJoinTag~ >> reject.? //
+  rawTag~ promoteTag~ >> reject.? //
   rawTag~ freshTag~ >>= <-? //
   rawTag~ textTag~ >>= text.? //
   rawTag~ commandTag~ == command.? // } advance$
@@ -231,7 +231,7 @@
 
 { arg~ symbol# symbolCheck. roleRow.
   roles stringsAt~ :old [l] :old~ 1 eq reject.? //
-  realMode~ roles stringsAt~ l= 1 realArrays# } noteRealList$
+  arg~ lastName# realMode~ roles stringsAt~ l= 1 realArrays# } noteRealList$
 { 1 trackCondition# } needCondition$
 { precedingKind~ yesTag~ eq needCondition.? // } adjacentGuard$
 { advance. kind~ 0 == <-? //
@@ -1136,7 +1136,8 @@
   exponent~ 5 gt reject.? //
   72 99 192 image l                            {movsxd rax,eax} //
   72 105 192 image l :factor~ value# dword.     {imul rax,rax,factor} //
-  72 5 image l :bias~ value# dword.             {add rax,bias} //
+  72 5 image l :bias~ value# dword. } scaleNumerator$  {add rax,bias} //
+{ scaleNumerator.
   reserve. label~ :positive#
   72 133 192 15 137 image l :positive~ target# relative.
   45 octet# putByte. 72 247 216 image l         {neg rax} //
@@ -1786,6 +1787,11 @@
   arg~ value# rightInteger. 242 15 94 193 image l
   realSteps. } startReal$
 { realLeft. realSteps. } resumeReal$
+{A column can receive values from several grids. Convert the
+ widened numerator exactly before dividing by its own unit.} //
+{ arg~ scaleAt# scaleNumerator.
+  242 72 15 42 192 image l  {cvtsi2sd xmm0,rax} //
+  divisor~ value# rightInteger. 242 15 94 193 image l realSteps. } promoteScale$
 {Keep one accumulator. Each addsd rounds before reading the
  next element, including when a later term cancels the sum.} //
 { realArray. reserve. label~ :loop# reserve. label~ :done#
@@ -1807,6 +1813,8 @@
   nextTag~ repeatTag~ == <-? //
   nextTag~ memoryTag~ == popValue.? //
   nextTag~ memoryTag~ == <-? //
+  nextTag~ promoteTag~ eq promoteScale.? //
+  nextTag~ promoteTag~ eq <-? //
   nextTag~ realStartTag~ eq startReal.? //
   nextTag~ realStartTag~ eq <-? //
   nextTag~ scaledStoreTag~ eq storeScaled.? //
